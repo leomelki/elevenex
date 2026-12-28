@@ -187,11 +187,9 @@ impl Stream {
                     self.ours = Some((turn, prompt));
                 }
                 self.live.turn.send_if_modified(|state| {
-                    let waiting = *state == TurnState::Starting;
-                    if waiting {
-                        *state = turn.map_or(TurnState::Idle, TurnState::Running);
-                    }
-                    waiting
+                    let TurnState::Starting(access) = *state else { return false };
+                    *state = turn.map_or(TurnState::Idle, |id| TurnState::Running { id, access });
+                    true
                 });
                 for message in std::mem::take(&mut self.held) {
                     self.handle(message).await;

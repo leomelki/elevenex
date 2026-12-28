@@ -160,6 +160,7 @@ impl Fake {
                 ];
             }
             "turn/steer" => json!({ "turnId": params["expectedTurnId"] }),
+            "turn/settings/update" => json!({ "status": "applied" }),
             "turn/interrupt" => {
                 let turn = json!({ "id": params["turnId"], "items": [], "status": "interrupted",
                     "startedAt": 10, "completedAt": 20 });

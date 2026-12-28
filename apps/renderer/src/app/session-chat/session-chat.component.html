@@ -375,6 +375,13 @@
         </div>
       }
     }
+    @let warnFullAuto = !!store.state()?.fullAutoUntilTurnEnd && !archived();
+    <ex-fold [open]="warnFullAuto">
+      <div class="feedback permission-warning" [attr.role]="warnFullAuto ? 'alert' : null">
+        <ex-icon name="shield" [size]="16" />
+        <span><strong>Full auto is still active for this turn.</strong> Codex will use your new permissions starting next turn.</span>
+      </div>
+    </ex-fold>
     <ex-composer
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"

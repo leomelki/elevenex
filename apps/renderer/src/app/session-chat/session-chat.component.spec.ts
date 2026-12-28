@@ -1762,6 +1762,35 @@ describe("connected subscription quota", () => {
     expect(root.querySelector("ex-agent-plan-meter")).toBeNull();
     expect(root.querySelector("ex-agent-usage-notice .notice")).toBeNull();
   });
+  it("keeps a visible warning for an unrestricted Codex turn while showing the next permission choice", async () => {
+    const active: SessionChatState = {
+      ...state, provider: "codex", phase: "running", canInterrupt: true, providerLocked: true,
+      permissionMode: "bypassPermissions", permissionModes: ["default", "auto", "bypassPermissions"],
+    };
+    const { fixture, root, bridge, publish, complete } = setup([], active);
+    await settle(fixture);
+    const warning = () => root.querySelector(".session-composer [role=alert]");
+    const picker = root.querySelector<HTMLButtonElement>("ex-permission-picker > button")!;
+    expect(warning()).toBeNull();
+    picker.click();
+    await settle(fixture);
+    document.querySelector<HTMLButtonElement>('[aria-label="Agent permissions"] .choice')!.click();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledWith("scope", expect.objectContaining({
+      action: { type: "permission-mode", mode: "default" },
+    }));
+    const next = { ...active, permissionMode: "default" };
+    publish({ state: { ...next, fullAutoUntilTurnEnd: true }, reset: false, cursor: "restricted" });
+    complete();
+    await settle(fixture);
+    expect(picker.textContent).toContain("Ask first");
+    expect(warning()?.textContent).toContain("Full auto is still active for this turn");
+    expect(warning()?.textContent).toContain("next turn");
+    expect(root.querySelector('ex-composer button[aria-label^="Stop agent"]')).not.toBeNull();
+    publish({ state: { ...next, phase: "idle", canInterrupt: false }, reset: false, cursor: "ended" });
+    await settle(fixture);
+    expect(warning()).toBeNull();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+  });
   it("offers the reported Antigravity modes and disables changes during a turn", async () => {
     const antigravity = {
       ...state,

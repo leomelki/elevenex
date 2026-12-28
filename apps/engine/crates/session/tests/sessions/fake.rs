@@ -91,7 +91,12 @@ impl Fake {
             resolved: None,
         };
         Arc::new(Self {
-            info: Info { id, label: "Fake", can, permission_modes: vec!["ask", "auto"] },
+            info: Info {
+                id,
+                label: "Fake",
+                can,
+                permission_modes: vec!["ask", "auto", harness::UNRESTRICTED],
+            },
             starts: Mutex::default(),
             refuse: Mutex::default(),
             talks,

@@ -203,13 +203,14 @@ async fn settings_and_presets_are_shown_and_changed() {
     let set = async |action: Value| world.command(id, action).await;
     let state = world.until(id, |state| list(&state["models"]).len() == 2).await;
     assert_eq!((&state["model"], &state["providerLocked"]), (&Value::Null, &json!(false)));
+    assert_eq!(state["permissionMode"], "auto");
     set(json!({ "type": "model", "model": "big" })).await.unwrap();
     set(json!({ "type": "reasoning", "effort": "high" })).await.unwrap();
     set(json!({ "type": "fast", "enabled": true })).await.unwrap();
-    set(json!({ "type": "permission-mode", "mode": "auto" })).await.unwrap();
+    set(json!({ "type": "permission-mode", "mode": "ask" })).await.unwrap();
     assert!(set(json!({ "type": "model", "model": "none" })).await.is_err());
     assert!(set(json!({ "type": "permission-mode", "mode": "none" })).await.is_err());
-    let state = world.until(id, |state| state["permissionMode"] == "auto").await;
+    let state = world.until(id, |state| state["permissionMode"] == "ask").await;
     assert_eq!(
         (&state["model"], &state["reasoning"], &state["fast"]),
         (&json!("big"), &json!("high"), &json!(true))
@@ -268,6 +269,7 @@ async fn settings_and_presets_are_shown_and_changed() {
     assert!(set(mix(false)).await.unwrap_err().has_code("stale-settings"));
     set(mix(true)).await.unwrap();
     let state = world.until(id, |state| state["provider"] == "codex").await;
+    assert_eq!(state["permissionMode"], "auto");
     assert_eq!((&state["model"], list(&state["models"]).len()), (&json!("small"), 2));
     let stale = json!({ "type": "provider", "provider": "codex", "expectedProvider": "claude" });
     assert!(set(stale).await.unwrap_err().has_code("stale-harness"));

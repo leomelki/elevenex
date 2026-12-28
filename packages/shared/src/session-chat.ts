@@ -352,6 +352,8 @@ export interface SessionChatState {
   readonly plan: boolean;
   readonly permissionMode: string | null;
   readonly permissionModes: readonly string[];
+  /** Codex cannot restrict the current turn. The selection applies to the next turn. */
+  readonly fullAutoUntilTurnEnd?: true;
   readonly context: {
     readonly tokens: number;
     readonly limit: number;

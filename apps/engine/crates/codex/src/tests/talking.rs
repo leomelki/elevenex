@@ -322,6 +322,96 @@ async fn retries_show_while_they_last_and_failures_stay() {
 }
 
 #[tokio::test]
+async fn automatic_review_and_full_access_reach_the_thread_and_its_turns() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let launch = harness::Launch { permission_mode: Some("auto".into()), ..launch() };
+    let mut talk = Talk::start(&fake.codex(&life), launch).await;
+    let start = fake.wait_for("thread/start").await;
+    assert_eq!(start["approvalsReviewer"], "auto_review");
+    assert_eq!(start["approvalPolicy"], "on-request");
+    assert_eq!(start["sandbox"], "workspace-write");
+    talk.conversation.set_permission_mode(harness::UNRESTRICTED.into()).await.unwrap();
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    for method in ["thread/settings/update", "turn/start"] {
+        let settings = fake.wait_for(method).await;
+        assert_eq!(settings["approvalPolicy"], "never");
+        assert_eq!(settings["sandboxPolicy"]["type"], "dangerFullAccess");
+    }
+    talk.conversation.set_permission_mode("auto".into()).await.unwrap();
+    assert!(talk.conversation.turn_keeps_full_access());
+    assert!(fake.seen("turn/interrupt").is_empty());
+    assert!(fake.seen("turn/settings/update").is_empty());
+    assert_eq!(fake.seen("turn/start").len(), 1, "the prompt is never replayed");
+    let settings = fake.wait_for("thread/settings/update").await;
+    assert_eq!(settings["approvalsReviewer"], "auto_review");
+    assert_eq!(settings["sandboxPolicy"]["type"], "workspaceWrite");
+    fake.end("t1", "turn1", "completed");
+    talk.turn_ends().await;
+    assert!(!talk.conversation.turn_keeps_full_access());
+    talk.conversation.send(prompt("p2", "again")).await.unwrap();
+    assert_eq!(fake.wait_for("turn/start").await["sandboxPolicy"]["type"], "workspaceWrite");
+}
+
+#[tokio::test]
+async fn review_changes_apply_to_the_running_turn_and_to_the_next_one() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let launch = harness::Launch { permission_mode: Some("auto".into()), ..launch() };
+    let mut talk = Talk::start(&fake.codex(&life), launch).await;
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    for (mode, reviewer) in [
+        ("default", "user"),
+        ("auto", "auto_review"),
+        (harness::UNRESTRICTED, "user"),
+        ("auto", "auto_review"),
+    ] {
+        talk.conversation.set_permission_mode(mode.into()).await.unwrap();
+        assert!(!talk.conversation.turn_keeps_full_access());
+        let next = fake.wait_for("thread/settings/update").await;
+        assert_eq!(next["approvalsReviewer"], reviewer);
+        let live = fake.wait_for("turn/settings/update").await;
+        assert_eq!(live, json!({"threadId":"t1","turnId":"turn1","approvalsReviewer":reviewer}));
+    }
+    assert_eq!(fake.seen("turn/settings/update").len(), 4);
+    assert!(fake.seen("turn/interrupt").is_empty(), "the original sandbox still applies");
+    assert_eq!(fake.seen("turn/start").len(), 1);
+    fake.end("t1", "turn1", "completed");
+    talk.turn_ends().await;
+    talk.conversation.set_permission_mode("default".into()).await.unwrap();
+    assert_eq!(fake.seen("turn/settings/update").len(), 4, "no active turn");
+    talk.conversation.send(prompt("p2", "again")).await.unwrap();
+    assert_eq!(fake.wait_for("turn/start").await["approvalsReviewer"], "user");
+}
+
+#[tokio::test]
+async fn a_refused_live_reviewer_restores_the_thread_and_an_ended_target_is_not_retried() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let mut talk = Talk::start(&fake.codex(&life), launch()).await;
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    fake.on("turn/settings/update", |_| vec![Do::Fail(-32601, "unsupported")]);
+    let error = talk.conversation.set_permission_mode("auto".into()).await.unwrap_err();
+    assert!(error.has_code("codex-refused"));
+    let restored = fake.wait_for("thread/settings/update").await;
+    assert_eq!(restored["approvalsReviewer"], "user");
+    fake.on("turn/settings/update", |_| {
+        vec![
+            Do::Say(
+                "turn/completed",
+                json!({"threadId":"t1","turn":{"id":"turn1","status":"completed"}}),
+            ),
+            Do::Reply(json!({"status":"targetUnavailable"})),
+        ]
+    });
+    talk.conversation.set_permission_mode("auto".into()).await.unwrap();
+    talk.turn_ends().await;
+    assert_eq!(fake.seen("turn/settings/update").len(), 2);
+    talk.conversation.send(prompt("p2", "again")).await.unwrap();
+    assert_eq!(fake.wait_for("turn/start").await["approvalsReviewer"], "auto_review");
+}
+
+#[tokio::test]
 async fn settings_apply_at_once_or_not_at_all() {
     let (life, fake) = (Life::new(), Fake::default());
     let mut talk = Talk::start(&fake.codex(&life), launch()).await;

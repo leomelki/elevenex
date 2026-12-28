@@ -120,6 +120,31 @@ machine, the prompt queue, pending decisions and the live tail of items. The
 rules for steering, queueing, pausing after an interruption and confirming a
 delivery therefore exist once, for every agent.
 
+Codex and Claude Code use **Auto** when there is no saved permission choice.
+New conversations remember the last mode used with that agent. Older and
+imported conversations with no mode also use Auto. An explicit **Ask first**
+is a saved choice. Auto leaves tool review to the provider.
+
+In **Full auto**, once the provider accepts the switch, the session approves
+pending and incoming tool permission requests once each. It never saves an
+allow rule. Plan mode suspends automatic approvals. Questions, plan reviews,
+links and confirmations still go to the person. If delivery fails and the
+provider is still waiting, the request returns to the person.
+
+Claude Code changes permissions on its running process. Codex stores the
+selection with `thread/settings/update` for future turns. For a turn that can
+request approvals, `turn/settings/update` also routes subsequent reviews to
+the person or to Codex's reviewer. That request names the active turn so it
+cannot change a later one. Steps already under review keep their reviewer.
+
+Codex fixes its sandbox and approval policy at turn start. Switching into
+Full auto during a sandboxed turn lets Elevenex answer permission requests
+but leaves the sandbox in place until the next turn. When an unrestricted
+turn is still running after a more restrictive choice, the chat state carries
+`fullAutoUntilTurnEnd`. The current turn continues without interruption.
+The flag clears on completion or a switch back to Full auto. Elevenex checks
+its own tool permissions against the new choice immediately.
+
 ```text
         prompt                 TurnStarted               TurnEnded
  Idle ─────────► Starting ───────────────► Running ───────────────────► Idle

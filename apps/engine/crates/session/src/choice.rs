@@ -53,6 +53,12 @@ pub(crate) struct Start {
     pub permission_mode: Option<String>,
 }
 
+/// These two harnesses have native automatic review. Other harnesses choose
+/// their own default, even if they offer an optional mode named "auto".
+pub(crate) fn default_permission_mode(harness: &str) -> Option<String> {
+    matches!(harness, "codex" | "claude").then(|| "auto".into())
+}
+
 impl Presets {
     pub fn get(&self, id: &str) -> Option<&Preset> {
         self.presets.iter().find(|preset| preset.id == id)
@@ -71,7 +77,7 @@ impl Presets {
         Start {
             harness: harness.to_owned(),
             selection: preset.map_or(last.selection, |preset| preset.selection.clone()),
-            permission_mode: last.permission_mode,
+            permission_mode: last.permission_mode.or_else(|| default_permission_mode(harness)),
         }
     }
 

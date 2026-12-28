@@ -146,6 +146,7 @@ impl Actor {
                 if !with.same(&self.facts.settings) {
                     self.apply(with, None);
                 }
+                self.approve_permissions().await;
             }
             Agent::Starting { events: None, .. } => {
                 drop(talk);
@@ -236,7 +237,7 @@ impl Actor {
             match done.unwrap_or(Done::Nothing) {
                 Done::Sent(id, result) => self.sent(&id, result).await,
                 Done::Steered(id, result) => self.steered(&id, result).await,
-                Done::Decided(id, result, reply) => self.decided(&id, result, reply).await,
+                Done::Decided(id, result) => self.decided(&id, result).await,
                 _ => {}
             }
         }

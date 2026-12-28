@@ -61,6 +61,7 @@ pub struct Talk {
 struct Line {
     calls: mpsc::UnboundedSender<Call>,
     events: Events,
+    keeps_full_access: bool,
 }
 
 impl Fake {
@@ -76,7 +77,12 @@ impl Fake {
             agents: true,
         };
         Arc::new(Self {
-            info: Info { id, label, can, permission_modes: vec!["ask", "auto"] },
+            info: Info {
+                id,
+                label,
+                can,
+                permission_modes: vec!["ask", "auto", harness::UNRESTRICTED],
+            },
             talks,
             started: tokio::sync::Mutex::new(started),
             files: Mutex::default(),
@@ -162,7 +168,9 @@ impl Harness for Fake {
                 clock: 1_800_000_000_000 + items as i64 * 1000,
             };
             self.talks.send(talk).ok();
-            let line: Arc<dyn Conversation> = Arc::new(Line { calls, events });
+            let keeps_full_access = self.info.id == "codex"
+                && launch.permission_mode.as_deref() == Some(harness::UNRESTRICTED);
+            let line: Arc<dyn Conversation> = Arc::new(Line { calls, events, keeps_full_access });
             Ok(line)
         })
     }
@@ -232,6 +240,10 @@ impl Line {
     }
 }
 impl Conversation for Line {
+    fn turn_keeps_full_access(&self) -> bool {
+        self.keeps_full_access
+    }
+
     fn send(&self, prompt: Prompt) -> Later<'_, Result<(), SendError>> {
         Box::pin(async move { self.hand_over(Call::Send(prompt)) })
     }

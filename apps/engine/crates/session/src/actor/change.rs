@@ -1,11 +1,11 @@
 //! Changing how a conversation goes on: settings, its harness, its past.
 
-use super::{Actor, Done, Reply, guarded, queue::Waiting, within};
+use super::{Actor, Done, Reply, agent::Agent, guarded, queue::Waiting, within};
 use crate::{
     PromptState, Receipt, Settings, SettingsChange, choice::UsedSettings, prompt::NewPrompt,
 };
 use base::{Error, Result, Topic};
-use harness::{Cut, Fork, ItemId, Json, Saved};
+use harness::{Cut, Fork, ItemId, Json, Saved, UNRESTRICTED};
 use parking_lot::Mutex;
 use std::{sync::Arc, time::Duration};
 use store::{Outcome, Transaction, params};
@@ -17,6 +17,7 @@ const COPY: Duration = Duration::from_secs(60);
 pub(super) struct Applying {
     /// What the agent uses so far. It takes a change in steps.
     used: Arc<Mutex<Settings>>,
+    pub changes_modes: bool,
     reply: Option<Reply<Settings>>,
 }
 
@@ -70,8 +71,16 @@ impl Actor {
     pub(super) fn apply(&mut self, before: Settings, reply: Option<Reply<Settings>>) {
         let Some(talk) = self.agent.talk().cloned() else { return };
         let (now, limit) = (self.facts.settings.clone(), self.hub.limits.send);
+        let changes_modes =
+            before.plan != now.plan || before.permission_mode != now.permission_mode;
+        if before.permission_mode != now.permission_mode {
+            // Both the chat stream and MCP read this first. Keep the confirmed
+            // mode until acknowledgement, but revoke Full auto immediately.
+            self.reported.permission_mode =
+                before.permission_mode.clone().filter(|mode| mode != UNRESTRICTED);
+        }
         let used = Arc::new(Mutex::new(before));
-        self.change = Some(Applying { used: used.clone(), reply });
+        self.change = Some(Applying { used: used.clone(), changes_modes, reply });
         self.calls.spawn(async move {
             let call = guarded(async {
                 let before = used.lock().clone();
@@ -104,8 +113,17 @@ impl Actor {
 
     pub(super) async fn applied(&mut self, result: Result<()>) {
         let Some(applying) = self.change.take() else { return };
+        let modes_applied = result.is_ok() && applying.changes_modes;
         match result {
-            Ok(()) => self.settled(applying),
+            Ok(()) => {
+                if applying.changes_modes {
+                    // Adapters need not echo our own changes. A report from
+                    // before the switch must no longer override the choice.
+                    self.reported.permission_mode = None;
+                    self.reported.plan = None;
+                }
+                self.settled(applying);
+            }
             Err(error) => {
                 tracing::warn!(session = %self.id, ?error, "the agent did not take new settings");
                 if self.occupied() {
@@ -113,7 +131,8 @@ impl Actor {
                     // showing a setting that is not in effect.
                     let revision = self.facts.settings.revision + 1;
                     let back = Settings { revision, ..applying.used.lock().clone() };
-                    if let Err(error) = self.save_settings(back).await {
+                    if let Err(error) = self.save_settings(back.clone()).await {
+                        self.facts.settings = back;
                         tracing::error!(session = %self.id, ?error, "could not restore settings");
                     }
                     if let Some(reply) = applying.reply {
@@ -126,8 +145,15 @@ impl Actor {
                 }
             }
         }
-        if let Some((change, expected, reply)) = self.changes.pop_front() {
+        // A no-op or a stale edit may complete immediately. Drain those too,
+        // so a queued revocation takes effect before we answer any tools.
+        while self.change.is_none()
+            && let Some((change, expected, reply)) = self.changes.pop_front()
+        {
             self.configure(change, expected, reply).await;
+        }
+        if modes_applied {
+            self.approve_permissions().await;
         }
     }
 
@@ -138,10 +164,14 @@ impl Actor {
         merge.model = news.model.clone().or(merge.model.take());
         merge.effort = news.effort.clone().or(merge.effort.take());
         merge.fast = news.fast.or(merge.fast);
-        merge.plan = news.plan.or(merge.plan);
-        merge.permission_mode = news.permission_mode.clone().or(merge.permission_mode.take());
-        // While a change is on its way this may be about the time before it.
-        if self.change.is_none() {
+        // Startup can still be reporting the old mode after a person has
+        // changed it. The new choice will be applied when the agent is ready.
+        let settings = &self.facts.settings;
+        let starting = matches!(&self.agent, Agent::Starting { with, .. }
+            if with.plan != settings.plan || with.permission_mode != settings.permission_mode);
+        if !starting && !self.change.as_ref().is_some_and(|change| change.changes_modes) {
+            merge.plan = news.plan.or(merge.plan);
+            merge.permission_mode = news.permission_mode.clone().or(merge.permission_mode.take());
             let modes = SettingsChange {
                 plan: news.plan,
                 permission_mode: news.permission_mode,
@@ -201,6 +231,7 @@ impl Actor {
         self.harness = chosen;
         self.facts.native_id = None;
         self.facts.settings = settings.clone();
+        self.reported = harness::Settings::default();
         self.quota = None;
         self.catalog = None;
         self.publisher.listed();

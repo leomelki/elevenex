@@ -72,6 +72,14 @@ impl World {
     }
 
     pub async fn with(limits: Limits, observer: Option<Arc<dyn TurnObserver>>) -> Self {
+        Self::with_harness("fake", limits, observer).await
+    }
+
+    pub async fn with_harness(
+        harness: &'static str,
+        limits: Limits,
+        observer: Option<Arc<dyn TurnObserver>>,
+    ) -> Self {
         let dir = testkit::folder().unwrap();
         let store = Store::open(&dir.path().join("engine.db")).await.unwrap();
         store
@@ -87,7 +95,7 @@ impl World {
             })
             .await
             .unwrap();
-        Self::build(dir, store, Fake::new("fake"), Fake::new("other"), limits, observer).await
+        Self::build(dir, store, Fake::new(harness), Fake::new("other"), limits, observer).await
     }
 
     async fn build(

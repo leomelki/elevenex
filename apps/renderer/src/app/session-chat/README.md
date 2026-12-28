@@ -363,6 +363,13 @@ one-shot requests omit Always allow. Model/permission choices come from runtime
 capabilities. Archived sessions are read only and load persisted history without
 attaching a runtime.
 
+Permission changes arrive on the current chat stream. The picker shows the
+selected mode. Codex can keep unrestricted access for a turn that started
+in Full auto. While the engine reports `fullAutoUntilTurnEnd`, a warning
+above the composer explains that the restriction starts next turn. Every
+window reads this flag from live state, including after reconnecting.
+Changing permissions never interrupts a turn or resends its prompt.
+
 ## Background work and activity
 
 `SessionActivity` in the composer controls summarizes work that outlives its turn and runtime

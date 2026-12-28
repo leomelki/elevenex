@@ -148,16 +148,21 @@ impl Facts {
                  FROM session WHERE id = ?1",
             )?
             .query_row([id.get()], |row| {
+                let harness: String = row.get(1)?;
+                // Imported conversations and older sessions can have no saved mode.
+                let permission_mode = row
+                    .get::<_, Option<String>>(7)?
+                    .or_else(|| crate::choice::default_permission_mode(&harness));
                 Ok(Self {
                     task: TaskId::from_row(row.get(0)?),
-                    harness: row.get(1)?,
+                    harness,
                     native_id: row.get(2)?,
                     native_state: row.get::<_, Option<String>>(3)?.and_then(|text| json(&text)),
                     cwd: row.get(4)?,
                     settings: Settings {
                         revision: row.get(5)?,
                         selection: selection(&row.get::<_, String>(6)?),
-                        permission_mode: row.get(7)?,
+                        permission_mode,
                         plan: row.get(8)?,
                     },
                     started: row.get(9)?,

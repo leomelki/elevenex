@@ -622,6 +622,11 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
     throw invalid();
   if (activePromptId !== undefined && (!activePromptId || (phase !== 'running' && phase !== 'waiting')))
     throw invalid();
+  const fullAutoUntilTurnEnd = raw['fullAutoUntilTurnEnd'];
+  if (fullAutoUntilTurnEnd !== undefined && (fullAutoUntilTurnEnd !== true ||
+      raw['provider'] !== 'codex' || (phase !== 'running' && phase !== 'waiting') ||
+      (raw['permissionMode'] === 'bypassPermissions' && !raw['plan'])))
+    throw invalid();
   const permission =
     raw["permission"] === null ? null : chatObject(raw["permission"]);
   const question =
@@ -692,6 +697,7 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
     plan: bool(raw["plan"]),
     permissionMode: nullable(raw["permissionMode"]),
     permissionModes: array(raw["permissionModes"], 20, (v) => chatText(v)),
+    ...(fullAutoUntilTurnEnd ? { fullAutoUntilTurnEnd } : {}),
     models: array(raw["models"], 100, (value) => {
       const m = chatObject(value);
       return {

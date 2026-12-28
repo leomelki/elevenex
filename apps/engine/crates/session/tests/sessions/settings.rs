@@ -17,6 +17,35 @@ fn effort(name: &str) -> SettingsChange {
 }
 
 #[tokio::test(start_paused = true)]
+async fn missing_modes_use_native_auto_but_saved_choices_win() {
+    let world = World::with_harness("claude", Default::default(), None).await;
+    let id = world.session().await;
+    // Older and imported rows lack a mode. Read one without writing a migration.
+    world
+        .store
+        .write(move |db| {
+            db.execute("UPDATE session SET permission_mode = NULL WHERE id = ?1", [id.get()])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let session = world.sessions.snapshot(id).await.unwrap();
+    assert_eq!(session.settings.permission_mode.as_deref(), Some("auto"));
+    let explicit = SettingsChange { permission_mode: Some("ask".into()), ..Default::default() };
+    world.sessions.configure(id, explicit, None).await.unwrap();
+    world.send(id, "Go").await;
+    let mut talk = world.fake.next().await;
+    assert_eq!(talk.launch.permission_mode.as_deref(), Some("ask"));
+    talk.turn("ok").await;
+    world.idle(id).await;
+    settle().await;
+    let next = world.sessions.snapshot(world.session().await).await.unwrap();
+    assert_eq!(next.settings.permission_mode.as_deref(), Some("ask"));
+    let other = world.sessions.choose_harness(next.session, "other", None).await.unwrap();
+    assert!(other.permission_mode.is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn settings_wait_for_the_agent_or_reach_it_directly() {
     let world = World::new().await;
     let id = world.session().await;

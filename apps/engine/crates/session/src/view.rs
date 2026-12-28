@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub archived: bool,
     pub agent: AgentState,
     pub turn: Turn,
+    /// The provider locked in full access at the start of this turn.
+    pub turn_keeps_full_access: bool,
     /// Decisions the agent waits for, oldest first.
     pub asks: Arc<[Ask]>,
     pub queue: Arc<[Arc<Queued>]>,

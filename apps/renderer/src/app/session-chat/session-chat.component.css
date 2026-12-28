@@ -162,6 +162,16 @@ ex-chat-loading.hydrated { --chat-loading-exit-duration: var(--dur-fast); }
   background: var(--danger-soft);
   color: var(--danger);
 }
+.feedback.permission-warning {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  background: var(--attention-soft);
+  color: var(--ink);
+  line-height: var(--text-caption-line);
+}
+.permission-warning ex-icon {
+  color: var(--attention);
+}
 .feedback span {
   min-width: 0;
 }

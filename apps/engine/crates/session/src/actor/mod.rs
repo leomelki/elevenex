@@ -33,7 +33,13 @@ use harness::{
 };
 use publish::Publisher;
 use queue::Waiting;
-use std::{collections::VecDeque, panic::AssertUnwindSafe, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    panic::AssertUnwindSafe,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 use store::{Outcome, Transaction};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -151,7 +157,7 @@ enum Done {
     Sent(Arc<str>, Result<(), SendError>),
     Steered(Arc<str>, Result<(), SendError>),
     Stopped(u64, Result<()>),
-    Decided(Arc<str>, Result<()>, Reply<()>),
+    Decided(Arc<str>, Result<()>),
     Applied(Result<()>),
     Forked(Result<Saved>),
     /// Nothing to do but look again.
@@ -193,7 +199,8 @@ pub(crate) struct Actor {
     settle_at: Option<Instant>,
 
     asks: Vec<Ask>,
-    answering: Vec<Arc<str>>,
+    /// An automatic decision has no caller waiting for the result.
+    answering: HashMap<Arc<str>, Option<Reply<()>>>,
     /// The decision that delegators were last told of.
     blocked_on: Option<Arc<str>>,
     work: Vec<Work>,
@@ -275,7 +282,7 @@ impl Actor {
             comparing: None,
             settle_at: None,
             asks: vec![],
-            answering: vec![],
+            answering: HashMap::new(),
             blocked_on: None,
             work: vec![],
             reported: harness::Settings::default(),
@@ -448,7 +455,7 @@ impl Actor {
                     self.stop_answered(result);
                 }
             }
-            Done::Decided(id, result, reply) => self.decided(&id, result, reply).await,
+            Done::Decided(id, result) => self.decided(&id, result).await,
             Done::Applied(result) => self.applied(result).await,
             Done::Forked(saved) => self.forked(saved).await,
             Done::Nothing => {}

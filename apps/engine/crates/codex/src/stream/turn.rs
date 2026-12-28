@@ -109,7 +109,16 @@ impl Stream {
                 None
             }
         };
-        self.live.turn.send_replace(TurnState::Running(id.clone()));
+        // A turn/start reply can precede this notification. Preserve the
+        // original sandbox even if the person has changed modes meanwhile.
+        let access = self.live.wanted.lock().access();
+        self.live.turn.send_if_modified(|state| {
+            if matches!(state, TurnState::Running { id: current, .. } if *current == id) {
+                return false;
+            }
+            *state = TurnState::Running { id: id.clone(), access };
+            true
+        });
         self.turn = Some(Current { id, busy: false, retrying: false });
         self.events.send(Event::TurnStarted { prompt }).await;
     }

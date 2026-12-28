@@ -56,6 +56,65 @@ async fn text_arrives_as_it_is_written_and_a_finished_turn_folds_for_the_next_re
 }
 
 #[tokio::test]
+async fn permission_changes_reach_every_reader_during_the_same_turn() {
+    let world = World::new().await;
+    let id = world.session().await;
+    world.sends(id, "go").await;
+    let mut talk = world.fake.next().await;
+    let prompt = talk.prompt().await;
+    let first = talk.begins(&prompt).await;
+    let mut one = world.chat.watch(TASK, id, None, None).await.unwrap();
+    let mut two = world.chat.watch(TASK, id, None, None).await.unwrap();
+    let (mut local, mut remote) = (Reader::default(), Reader::default());
+    for (reader, viewer) in [(&mut local, &mut one), (&mut remote, &mut two)] {
+        reader.until(viewer, |r| r.state["activePromptId"] == *first.id).await;
+        assert_eq!(reader.state["permissionMode"], "auto");
+    }
+    for mode in ["ask", "auto"] {
+        world.command(id, json!({"type":"permission-mode", "mode":mode})).await.unwrap();
+        for (reader, viewer) in [(&mut local, &mut one), (&mut remote, &mut two)] {
+            reader.until(viewer, |r| r.state["permissionMode"] == mode).await;
+            assert_eq!(reader.state["activePromptId"], *first.id);
+            assert_eq!(reader.state["phase"], "running");
+            assert_eq!(reader.resets, 1);
+        }
+    }
+    assert!(talk.calls.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn leaving_full_auto_warns_every_reader_only_until_the_codex_turn_ends() {
+    let world = World::new().await;
+    let id = world.session().await;
+    world.sessions.choose_harness(id, "codex", None).await.unwrap();
+    let set = async |mode: &str| {
+        world.command(id, json!({"type":"permission-mode", "mode":mode})).await.unwrap();
+    };
+    set(harness::UNRESTRICTED).await;
+    world.sends(id, "go").await;
+    let mut talk = world.other.next().await;
+    let prompt = talk.prompt().await;
+    let first = talk.begins(&prompt).await;
+    let mut viewer = world.chat.watch(TASK, id, None, None).await.unwrap();
+    let mut reader = Reader::default();
+    reader.until(&mut viewer, |r| r.state["activePromptId"] == *first.id).await;
+    assert!(reader.state.get("fullAutoUntilTurnEnd").is_none());
+    for mode in ["ask", harness::UNRESTRICTED, "auto"] {
+        set(mode).await;
+        reader.until(&mut viewer, |r| r.state["permissionMode"] == mode).await;
+        assert_eq!(reader.state["fullAutoUntilTurnEnd"] == true, mode != harness::UNRESTRICTED);
+        assert_eq!(reader.state["activePromptId"], *first.id);
+        let reopened = world.open(id).await;
+        assert_eq!(reader.state["fullAutoUntilTurnEnd"], reopened["state"]["fullAutoUntilTurnEnd"]);
+    }
+    assert!(talk.calls.try_recv().is_err());
+    talk.ends().await;
+    reader.until(&mut viewer, |r| r.state["phase"] == "idle").await;
+    assert!(reader.state.get("fullAutoUntilTurnEnd").is_none());
+    assert_eq!(reader.state["permissionMode"], "auto");
+}
+
+#[tokio::test]
 async fn a_reader_that_comes_back_gets_what_it_missed_and_nothing_twice() {
     let world = World::new().await;
     let id = world.session().await;

@@ -61,6 +61,12 @@ pub trait Harness: Send + Sync + 'static {
 /// A method returns when the agent has taken the request, not when the work is
 /// done. Dropping the last reference kills the process.
 pub trait Conversation: Send + Sync + 'static {
+    /// True while the running turn has unrestricted access that a permission
+    /// change cannot revoke. This only describes the provider's own tools.
+    fn turn_keeps_full_access(&self) -> bool {
+        false
+    }
+
     /// Start a turn. Only called while none is running.
     fn send(&self, prompt: Prompt) -> Later<'_, Result<(), SendError>>;
 

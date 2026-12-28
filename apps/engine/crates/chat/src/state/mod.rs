@@ -73,6 +73,8 @@ pub struct State {
     plan: bool,
     permission_mode: Option<String>,
     permission_modes: Vec<&'static str>,
+    #[serde(skip_serializing_if = "crate::wire::is_false")]
+    full_auto_until_turn_end: bool,
     context: Option<Context>,
     plan_usage: Option<PlanUsage>,
     model_quota: Option<ModelQuota>,
@@ -233,6 +235,9 @@ pub fn state(from: &Inputs<'_>) -> State {
     // The one that has waited longest and holds up the agent comes first.
     let ask = now.blocked_on().or(now.asks.first());
     let selection = &now.settings.selection;
+    let plan = now.reported.plan.unwrap_or(now.settings.plan);
+    let permission_mode =
+        now.reported.permission_mode.as_ref().or(now.settings.permission_mode.as_ref());
     let model = now.reported.model.clone().unwrap_or_else(|| selection.model.clone());
     let models = from.catalog.map(|catalog| catalog::models(catalog, can)).unwrap_or_default();
     State {
@@ -265,12 +270,10 @@ pub fn state(from: &Inputs<'_>) -> State {
         model: model.map(|model| cut(&from.known_name(model), 1000)),
         models,
         reasoning: now.reported.effort.clone().unwrap_or_else(|| selection.effort.clone()),
-        plan: now.reported.plan.unwrap_or(now.settings.plan),
-        permission_mode: now
-            .reported
-            .permission_mode
-            .clone()
-            .or_else(|| now.settings.permission_mode.clone()),
+        plan,
+        full_auto_until_turn_end: now.turn_keeps_full_access
+            && (plan || permission_mode.map(String::as_str) != Some(harness::UNRESTRICTED)),
+        permission_mode: permission_mode.cloned(),
         permission_modes: from.info.permission_modes.iter().copied().take(20).collect(),
         context: now.context.and_then(context),
         plan_usage: from.plan_usage(),

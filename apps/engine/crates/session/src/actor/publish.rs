@@ -166,7 +166,9 @@ impl Actor {
                 Agent::Closing { .. } => AgentState::Closing,
             },
             turn,
-            asks: self.asks.as_slice().into(),
+            turn_keeps_full_access: self.turn.is_some()
+                && self.agent.talk().is_some_and(|talk| talk.turn_keeps_full_access()),
+            asks: self.visible_asks().cloned().collect(),
             queue: self.queue.iter().map(|waiting| waiting.prompt.clone()).collect(),
             paused: self.facts.paused,
             sent: self.given.iter().map(|(prompt, _)| prompt).chain(on_the_way).cloned().collect(),

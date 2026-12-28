@@ -206,6 +206,15 @@ pub struct TurnId {
     pub id: String,
 }
 
+/// `turn/settings/update` in Codex 0.177. A completed turn is a successful
+/// no-op. Its successor already has the new thread settings.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum TurnSettingsUpdate {
+    Applied,
+    TargetUnavailable,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Terminal {

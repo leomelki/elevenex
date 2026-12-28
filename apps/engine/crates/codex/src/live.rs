@@ -10,9 +10,9 @@ use crate::{
     inbox::{Inbox, Message},
     link::{CallError, Hook, Link},
     memory::Extra,
-    policy::{Mode, Wanted},
+    policy::{Access, Mode, Wanted},
     server::Lease,
-    wire::{Page, Terminal, Thread, ThreadReply, TurnReply},
+    wire::{Page, Terminal, Thread, ThreadReply, TurnReply, TurnSettingsUpdate},
 };
 use base::{Error, Life, Millis, Result};
 use harness::{Conversation, Decision, Item, Later, Prompt, Selection, SendError};
@@ -55,9 +55,12 @@ pub enum Inner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnState {
     Idle,
-    /// Asked for, and its id not known yet.
-    Starting,
-    Running(String),
+    /// Permissions sent with turn/start, before its id is known.
+    Starting(Access),
+    Running {
+        id: String,
+        access: Access,
+    },
 }
 
 /// Something Codex waits for.
@@ -159,13 +162,20 @@ impl Live {
     }
 
     async fn send(&self, prompt: Prompt) -> Result<(), SendError> {
-        let mut params = self.wanted.lock().turn(&self.thread);
+        let input = self.input(&prompt).await;
+        // A concurrent settings change must see either the idle thread or
+        // the turn that actually received these permissions.
+        let _one = self.changing.lock().await;
+        let (mut params, access) = {
+            let wanted = self.wanted.lock();
+            (wanted.turn(&self.thread), wanted.access())
+        };
         params["clientUserMessageId"] = (*prompt.id).into();
-        params["input"] = self.input(&prompt).await;
+        params["input"] = input;
         self.turn.send_if_modified(|turn| {
             let idle = *turn == TurnState::Idle;
             if idle {
-                *turn = TurnState::Starting;
+                *turn = TurnState::Starting(access);
             }
             idle
         });
@@ -183,13 +193,13 @@ impl Live {
     }
 
     /// The running turn, once a turn that is starting has got its id.
-    async fn running_turn(&self) -> Result<Option<String>> {
+    async fn running_turn(&self) -> Result<Option<(String, Access)>> {
         let mut turn = self.turn.subscribe();
-        let known = turn.wait_for(|turn| *turn != TurnState::Starting);
+        let known = turn.wait_for(|turn| !matches!(turn, TurnState::Starting(_)));
         let turn = tokio::time::timeout(STOP_LIMIT, known).await;
         match turn {
             Ok(Ok(turn)) => match &*turn {
-                TurnState::Running(id) => Ok(Some(id.clone())),
+                TurnState::Running { id, access } => Ok(Some((id.clone(), *access))),
                 _ => Ok(None),
             },
             _ => Err(Error::timeout("Codex did not start the turn in time.").code("codex-timeout")),
@@ -198,7 +208,7 @@ impl Live {
 
     async fn steer(&self, prompt: Prompt) -> Result<(), SendError> {
         let gone = || SendError::Refused(Error::conflict("That turn is over.").code("no-turn"));
-        let turn = self.running_turn().await.map_err(SendError::Refused)?.ok_or_else(gone)?;
+        let (turn, _) = self.running_turn().await.map_err(SendError::Refused)?.ok_or_else(gone)?;
         let params = json!({
             "threadId": self.thread,
             "expectedTurnId": turn,
@@ -224,7 +234,7 @@ impl Live {
     }
 
     async fn interrupt(&self) -> Result<()> {
-        let Some(turn) = self.running_turn().await? else { return Ok(()) };
+        let Some((turn, _)) = self.running_turn().await? else { return Ok(()) };
         // Codex leaves a command running when its turn is stopped. The one the
         // turn waits for is what the person wants to stop. Others were left
         // running on purpose.
@@ -271,18 +281,40 @@ impl Live {
 
     async fn change(&self, edit: impl FnOnce(&mut Wanted) + Send) -> Result<()> {
         let _one = self.changing.lock().await;
-        let (before, params) = {
-            let mut wanted = self.wanted.lock();
-            let before = wanted.clone();
-            edit(&mut wanted);
-            (before, wanted.turn(&self.thread))
-        };
-        // Codex can start a turn by itself. It must not use the old settings.
-        let updated = self.link().call::<Value>("thread/settings/update", params).await;
-        updated.map(drop).map_err(|error| {
-            *self.wanted.lock() = before;
-            error.into()
-        })
+        let before = self.wanted.lock().clone();
+        let mut next = before.clone();
+        edit(&mut next);
+        let active =
+            if before.reviewer() != next.reviewer() { self.running_turn().await? } else { None };
+
+        // The thread setting covers future turns, including ones Codex starts.
+        // It has no effect on a turn that is already using its own sandbox.
+        self.update_thread(&next).await?;
+        if let Some((turn, Access::Reviewable)) = active
+            && let Err(error) = self.update_reviewer(&turn, &next).await
+        {
+            if let Err(restore) = self.update_thread(&before).await {
+                tracing::warn!(?restore, "could not restore the Codex thread settings");
+            }
+            return Err(error);
+        }
+        *self.wanted.lock() = next;
+        Ok(())
+    }
+
+    async fn update_thread(&self, wanted: &Wanted) -> Result<()> {
+        self.link().call::<Value>("thread/settings/update", wanted.turn(&self.thread)).await?;
+        Ok(())
+    }
+
+    async fn update_reviewer(&self, turn: &str, next: &Wanted) -> Result<()> {
+        let params = json!({
+            "threadId": self.thread, "turnId": turn, "approvalsReviewer": next.reviewer()
+        });
+        // The id pins the change to this turn. If it ended, the thread
+        // update already covers whatever comes next.
+        self.link().call::<TurnSettingsUpdate>("turn/settings/update", params).await?;
+        Ok(())
     }
 
     async fn decide(&self, id: Arc<str>, decision: Decision) -> Result<()> {
@@ -500,6 +532,10 @@ impl Drop for Handle {
 }
 
 impl Conversation for Handle {
+    fn turn_keeps_full_access(&self) -> bool {
+        matches!(*self.live.turn.borrow(), TurnState::Running { access: Access::Unrestricted, .. })
+    }
+
     fn send(&self, prompt: Prompt) -> Later<'_, Result<(), SendError>> {
         Box::pin(self.live.send(prompt))
     }

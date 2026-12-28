@@ -11,7 +11,9 @@ use crate::{
     prompt, title, view::blocks,
 };
 use base::{Error, Millis, Result, SessionId};
-use harness::{AskKind, Conversation, Decision, Event, ItemId, Outcome, Prompt, SendError};
+use harness::{
+    Ask, AskKind, Conversation, Decision, Event, ItemId, Outcome, Prompt, SendError, UNRESTRICTED,
+};
 use std::{sync::Arc, time::Duration};
 use store::{Transaction, params};
 use tokio::time::{Instant, timeout};
@@ -98,7 +100,12 @@ impl Actor {
             Some(Event::Asked(ask)) => {
                 match self.asks.iter_mut().find(|known| known.id == ask.id) {
                     Some(known) => *known = ask,
-                    None => self.asks.push(ask),
+                    None => {
+                        if self.full_auto() && matches!(ask.kind, AskKind::Permission { .. }) {
+                            self.approve_once(ask.id.clone());
+                        }
+                        self.asks.push(ask);
+                    }
                 }
                 self.note_blocked().await;
             }
@@ -639,24 +646,81 @@ impl Actor {
 
     // Decisions.
 
+    fn full_auto(&self) -> bool {
+        let settings = &self.facts.settings;
+        matches!(self.harness.info().id, "codex" | "claude")
+            && settings.permission_mode.as_deref() == Some(UNRESTRICTED)
+            && !settings.plan
+            && self.agent.is_ready()
+            && !self.change.as_ref().is_some_and(|change| change.changes_modes)
+            && !self
+                .changes
+                .iter()
+                .any(|(change, _, _)| change.plan.is_some() || change.permission_mode.is_some())
+            && self.stop.is_none()
+            && !self.held
+    }
+
+    /// A live mode change does not answer requests already on the provider's
+    /// pipe. Only tool use is covered, never a plan, confirmation or question.
+    pub(super) async fn approve_permissions(&mut self) {
+        if self.asks.is_empty() || !self.full_auto() {
+            return;
+        }
+        let pending: Vec<_> = self
+            .asks
+            .iter()
+            .filter(|ask| matches!(ask.kind, AskKind::Permission { .. }))
+            .map(|ask| ask.id.clone())
+            .collect();
+        for id in pending {
+            self.approve_once(id);
+        }
+        self.note_blocked().await;
+    }
+
+    fn approve_once(&mut self, id: Arc<str>) {
+        if !self.answering.contains_key(&id)
+            && let Some(talk) = self.agent.talk().cloned()
+        {
+            self.send_decision(talk, id, Decision::Approve { always: false }, None);
+        }
+    }
+
+    /// Keep a request until delivery succeeds. If it fails, leave it for the
+    /// person without flashing an approval card on the successful path.
+    pub(super) fn visible_asks(&self) -> impl Iterator<Item = &Ask> {
+        self.asks.iter().filter(|ask| !matches!(self.answering.get(&ask.id), Some(None)))
+    }
+
     pub(super) fn decide(&mut self, id: Arc<str>, decision: Decision, reply: Reply<()>) {
         let talk = match self.answerable(&id, &decision) {
             Ok(talk) => talk,
             Err(error) => return self.answer(reply, Err(error)),
         };
-        self.answering.push(id.clone());
+        self.send_decision(talk, id, decision, Some(reply));
+    }
+
+    fn send_decision(
+        &mut self,
+        talk: Arc<dyn Conversation>,
+        id: Arc<str>,
+        decision: Decision,
+        reply: Option<Reply<()>>,
+    ) {
+        self.answering.insert(id.clone(), reply);
         let limit = self.hub.limits.send;
         self.calls.spawn(async move {
             let call = guarded(async { talk.decide(id.clone(), decision).await });
             let result = within(limit, call).await;
-            Done::Decided(id, result, reply)
+            Done::Decided(id, result)
         });
     }
 
     fn answerable(&self, id: &Arc<str>, decision: &Decision) -> Result<Arc<dyn Conversation>> {
         let ask = self.asks.iter().find(|ask| ask.id == *id).ok_or_else(decided_already)?;
         let talk = self.agent.talk().cloned().ok_or_else(decided_already)?;
-        if self.answering.contains(id) {
+        if self.answering.contains_key(id) {
             return Err(
                 Error::conflict("This is being answered already.").code("already-answering")
             );
@@ -667,8 +731,8 @@ impl Actor {
         Ok(talk)
     }
 
-    pub(super) async fn decided(&mut self, id: &Arc<str>, result: Result<()>, reply: Reply<()>) {
-        self.answering.retain(|other| other != id);
+    pub(super) async fn decided(&mut self, id: &Arc<str>, result: Result<()>) {
+        let Some(reply) = self.answering.remove(id) else { return };
         let pending = self.asks.iter().any(|ask| ask.id == *id);
         let answer = match result {
             Ok(()) => {
@@ -677,14 +741,22 @@ impl Actor {
                 Ok(())
             }
             Err(_) if !pending => Err(decided_already()),
-            Err(error) => Err(error),
+            Err(error) => {
+                if reply.is_none() {
+                    tracing::warn!(session = %self.id, ?error, "could not approve tool use");
+                    self.note_blocked().await;
+                }
+                Err(error)
+            }
         };
-        self.answer(reply, answer);
+        if let Some(reply) = reply {
+            self.answer(reply, answer);
+        }
     }
 
     /// Tell delegators that this conversation waits for a decision, once each.
     pub(super) async fn note_blocked(&mut self) {
-        let ask = self.asks.iter().find(|ask| blocks(ask)).map(|ask| ask.id.clone());
+        let ask = self.visible_asks().find(|ask| blocks(ask)).map(|ask| ask.id.clone());
         if ask == self.blocked_on {
             return;
         }

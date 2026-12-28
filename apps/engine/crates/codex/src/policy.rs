@@ -39,6 +39,16 @@ impl Mode {
     }
 }
 
+/// Codex freezes the sandbox and approval policy when the turn starts.
+/// Only the reviewer can change between steps of a reviewable turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    WorkspaceOnly,
+    Reviewable,
+    Unrestricted,
+}
+
 /// The user's own settings that apply where they chose nothing here.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -108,20 +118,25 @@ impl Wanted {
     fn tier(&self) -> &'static str {
         if self.selection.fast { "fast" } else { "default" }
     }
-    fn approvals(&self) -> &'static str {
+    pub fn access(&self) -> Access {
         match self.mode {
-            Mode::Default | Mode::Auto if !self.plan => "on-request",
-            _ => "never",
+            _ if self.plan => Access::ReadOnly,
+            Mode::AcceptEdits => Access::WorkspaceOnly,
+            Mode::Default | Mode::Auto => Access::Reviewable,
+            Mode::Bypass => Access::Unrestricted,
         }
     }
-    fn reviewer(&self) -> &'static str {
+    fn approvals(&self) -> &'static str {
+        if self.access() == Access::Reviewable { "on-request" } else { "never" }
+    }
+    pub fn reviewer(&self) -> &'static str {
         if self.mode == Mode::Auto && !self.plan { "auto_review" } else { "user" }
     }
     fn sandbox(&self) -> Value {
-        if self.plan {
+        if self.access() == Access::ReadOnly {
             return json!({ "type": "readOnly", "networkAccess": false });
         }
-        if self.mode == Mode::Bypass {
+        if self.access() == Access::Unrestricted {
             return json!({ "type": "dangerFullAccess" });
         }
         let own = self.defaults.sandbox_workspace_write.clone().unwrap_or_default();
@@ -162,9 +177,9 @@ impl Wanted {
 
     /// For `thread/start` and `thread/resume`.
     pub fn thread(&self) -> Value {
-        let sandbox = match self.mode {
-            _ if self.plan => "read-only",
-            Mode::Bypass => "danger-full-access",
+        let sandbox = match self.access() {
+            Access::ReadOnly => "read-only",
+            Access::Unrestricted => "danger-full-access",
             _ => "workspace-write",
         };
         json!({

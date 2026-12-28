@@ -6,13 +6,13 @@ use crate::{
 };
 use base::{Error, Millis, SessionId, Topic};
 use harness::{
-    Ask, AskKind, Body, Decision, Event, Later, Outcome, Question, SendError, Work, WorkKind,
-    WorkStatus,
+    Ask, AskKind, Body, Decision, Event, Later, Outcome, Question, SendError, UNRESTRICTED, Work,
+    WorkKind, WorkStatus,
 };
 use parking_lot::Mutex;
 use session::{
-    AgentState, By, Change, CompletionKind, Draft, Limits, Mode, Phase, PromptState, Read, TurnEnd,
-    TurnObserver, TurnRef,
+    AgentState, By, Change, CompletionKind, Draft, Limits, Mode, Phase, PromptState, Read,
+    SettingsChange, TurnEnd, TurnObserver, TurnRef,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -222,6 +222,142 @@ async fn clean_exits_before_handover_also_have_a_restart_limit() {
     settle().await;
     assert_eq!(world.state(&receipt).await, "failed");
     assert_eq!(world.fake.starts.lock().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn full_auto_covers_pending_and_new_tool_requests_only_after_the_switch_succeeds() {
+    for harness in ["codex", "claude"] {
+        let world = World::with_harness(harness, Limits::default(), None).await;
+        let (id, mut agent) = running(&world).await;
+        assert_eq!(agent.launch.permission_mode.as_deref(), Some("auto"));
+        let change = |mode: &str| SettingsChange {
+            permission_mode: Some(mode.into()),
+            ..Default::default()
+        };
+        agent.emit(Event::Settings(change("ask"))).await;
+        agent.emit(Event::Asked(permission("pending"))).await;
+        world.until(id, |now| now.asks.len() == 1).await;
+        for accepted in [false, true] {
+            let set = world.sessions.configure(id, change(UNRESTRICTED), None);
+            let (changed, ()) = tokio::join!(set, async {
+                let Call::Mode(mode, reply) = agent.next().await else { panic!() };
+                assert_eq!(mode, UNRESTRICTED);
+                let now = world.sessions.snapshot(id).await.unwrap();
+                assert_eq!(now.reported.permission_mode.as_deref(), Some("ask"));
+                assert!(agent.calls.try_recv().is_err());
+                if accepted {
+                    reply.send(Ok(())).unwrap();
+                } else {
+                    reply.send(Err(Error::unavailable("Refused"))).unwrap();
+                }
+            });
+            assert_eq!(changed.is_ok(), accepted);
+            let now = world.sessions.snapshot(id).await.unwrap();
+            let shown =
+                now.reported.permission_mode.as_ref().or(now.settings.permission_mode.as_ref());
+            assert_eq!(shown.unwrap(), if accepted { UNRESTRICTED } else { "ask" });
+            assert_eq!(now.asks.is_empty(), accepted);
+        }
+
+        for request in ["pending", "new"] {
+            if request == "new" {
+                agent.emit(Event::Asked(permission(request))).await;
+            }
+            let Call::Decide(ask, decision, reply) = agent.next().await else { panic!() };
+            assert_eq!(&*ask, request);
+            assert_eq!(decision, Decision::Approve { always: false });
+            assert!(world.sessions.snapshot(id).await.unwrap().asks.is_empty());
+            reply.send(Ok(())).unwrap();
+        }
+
+        for (name, kind) in [
+            ("plan", AskKind::Plan { text: "Proceed?".into() }),
+            (
+                "form",
+                AskKind::Confirm {
+                    title: "OK?".into(),
+                    source: "tool".into(),
+                    description: String::new(),
+                },
+            ),
+            (
+                "question",
+                AskKind::Questions { message: "Which?".into(), questions: vec![], blocking: true },
+            ),
+            ("link", AskKind::Link { message: "Open?".into(), url: "https://example.com".into() }),
+        ] {
+            agent.emit(Event::Asked(Ask { kind, ..permission(name) })).await;
+        }
+        world.until(id, |now| now.asks.len() == 4).await;
+        agent
+            .emit(Event::Settings(SettingsChange { plan: Some(true), ..Default::default() }))
+            .await;
+        agent.emit(Event::Asked(permission("planning"))).await;
+        world.until(id, |now| now.asks.len() == 5).await;
+        assert!(agent.calls.try_recv().is_err());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queued_revocation_prevents_an_approval_during_a_mode_switch() {
+    let world = World::with_harness("codex", Limits::default(), None).await;
+    let (id, mut agent) = running(&world).await;
+    agent.emit(Event::Asked(permission("pending"))).await;
+    world.until(id, |now| now.asks.len() == 1).await;
+    let mode = |value: &str| {
+        let change = SettingsChange { permission_mode: Some(value.into()), ..Default::default() };
+        world.sessions.configure(id, change, None)
+    };
+    let (grant, ()) = tokio::join!(mode(UNRESTRICTED), async {
+        let Call::Mode(_, reply) = agent.next().await else { panic!() };
+        let (again, revoked, ()) = tokio::join!(biased; mode(UNRESTRICTED), mode("auto"), async {
+            settle().await;
+            reply.send(Ok(())).unwrap();
+            let Call::Mode(mode, reply) = agent.next().await else { panic!() };
+            assert_eq!(mode, "auto");
+            reply.send(Ok(())).unwrap();
+        });
+        again.unwrap();
+        revoked.unwrap();
+    });
+    grant.unwrap();
+    let now = world.sessions.snapshot(id).await.unwrap();
+    assert_eq!(now.settings.permission_mode.as_deref(), Some("auto"));
+    assert_eq!(now.asks.len(), 1);
+    assert!(agent.calls.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_automatic_approval_is_left_for_the_person_unless_withdrawn() {
+    let world = World::with_harness("codex", Limits::default(), None).await;
+    let id = world.session().await;
+    let full = SettingsChange { permission_mode: Some(UNRESTRICTED.into()), ..Default::default() };
+    world.sessions.configure(id, full, None).await.unwrap();
+    world.send(id, "Go").await;
+    let mut agent = world.fake.next().await;
+    assert_eq!(agent.launch.permission_mode.as_deref(), Some(UNRESTRICTED));
+    let prompt = agent.takes().await;
+    agent.starts(&prompt).await;
+    for name in ["withdrawn", "open"] {
+        agent.emit(Event::Asked(permission(name))).await;
+        let Call::Decide(ask, _, reply) = agent.next().await else { panic!() };
+        assert_eq!(&*ask, name);
+        agent.emit(Event::Asked(permission(name))).await;
+        if name == "withdrawn" {
+            agent.emit(Event::Withdrawn { id: ask }).await;
+        }
+        settle().await;
+        assert!(agent.calls.try_recv().is_err());
+        reply.send(Err(Error::unavailable("Cannot answer"))).unwrap();
+    }
+    let now = world.until(id, |now| !now.asks.is_empty()).await;
+    assert_eq!(now.asks.len(), 1);
+    assert_eq!(&*now.asks[0].id, "open");
+    let (answer, ()) = tokio::join!(world.sessions.decide(id, "open", Decision::Decline), async {
+        let Call::Decide(_, Decision::Decline, reply) = agent.next().await else { panic!() };
+        reply.send(Ok(())).unwrap();
+    });
+    answer.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

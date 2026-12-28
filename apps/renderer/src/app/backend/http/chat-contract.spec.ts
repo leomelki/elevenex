@@ -71,6 +71,15 @@ describe('the state of a conversation', () => {
     ]);
   });
 
+  it('only carries a pending Full auto restriction for a live Codex turn', () => {
+    const active = { phase: 'running', canInterrupt: true, permissionMode: 'auto', fullAutoUntilTurnEnd: true };
+    expect(state(active).fullAutoUntilTurnEnd).toBe(true);
+    expect(state({ ...active, phase: 'waiting' }).fullAutoUntilTurnEnd).toBe(true);
+    expect(state().fullAutoUntilTurnEnd).toBeUndefined();
+    for (const invalid of [{ phase: 'idle' }, { fullAutoUntilTurnEnd: 'true' }, { provider: 'claude' }, { permissionMode: 'bypassPermissions' }])
+      expect(() => state({ ...active, ...invalid })).toThrow();
+  });
+
   it('names the conversations that got work once each, and never itself', () => {
     const child = { session: { sessionId: 3, taskId: 1, title: 'Review' }, status: 'waiting', detail: 'Choose a timeout', startedAt: at, endedAt: null };
     const work = (sessions: readonly object[]) => state({ work: { running: [], recent: [], totalRunning: 0, sessions, totalSessionsRunning: 1 } });

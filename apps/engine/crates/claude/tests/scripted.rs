@@ -536,6 +536,28 @@ async fn a_refused_choice_changes_nothing() {
 }
 
 #[tokio::test]
+async fn automatic_review_and_full_access_change_on_the_same_process() {
+    let mode =
+        |value: &str| wait(json!({"request":{"subtype":"set_permission_mode","mode":value}}));
+    let fake = Fake::new(steps([
+        turn("$prompt1").to_vec(),
+        vec![mode(harness::UNRESTRICTED), mode("auto"), done()],
+    ]));
+    let mut launch = launch(fake.folder.path());
+    launch.permission_mode = Some("auto".into());
+    let mut talk = Talk::launched(&fake, launch).await;
+    assert!(fake.arguments().iter().any(|arg| arg == "--permission-mode=auto"));
+    talk.conversation.send(prompt("Hi")).await.unwrap();
+    talk.until(|event| matches!(event, Event::TurnStarted { .. })).await;
+    talk.conversation.set_permission_mode(harness::UNRESTRICTED.into()).await.unwrap();
+    talk.conversation.set_permission_mode("auto".into()).await.unwrap();
+    assert_eq!(talk.outcome().await, Outcome::Done);
+    let sent = fake.requests("set_permission_mode");
+    assert_eq!(sent[0]["mode"], harness::UNRESTRICTED);
+    assert_eq!(sent[1]["mode"], "auto");
+}
+
+#[tokio::test]
 async fn reports_modes_it_changed_by_itself_only() {
     let mode = |mode: &str| system("status", json!({ "status": null, "permissionMode": mode }));
     let changed = wait(json!({ "request": { "subtype": "set_permission_mode" } }));
