@@ -117,6 +117,10 @@ pub async fn read(
             // Codex saves a conversation with its first prompt.
             return if memory.fresh { Ok(Timeline::empty()) } else { Err(missing()) };
         }
+        Err(error) if is_unwritten(&error) => {
+            let begins = memory.fresh || live.is_some();
+            return if begins { Ok(Timeline::empty()) } else { Err(missing()) };
+        }
         Err(error) => return Err(error),
     };
     // Before reading, so that what is written meanwhile is noticed next time.
@@ -173,6 +177,13 @@ pub fn is_missing(error: &Error) -> bool {
             .any(|known| words.contains(known))
 }
 
+/// With the first prompt Codex creates a conversation's file a moment before it
+/// writes the first line, and fails to read it in between.
+fn is_unwritten(error: &Error) -> bool {
+    let words = error.message();
+    error.has_code("codex-failed") && words.contains("rollout at") && words.ends_with("is empty")
+}
+
 /// Rebuild the index of a conversation it does not cover, such as one copied
 /// from another machine. Without it Codex would report an empty conversation.
 async fn index(lease: &Lease, id: &str) -> Result<()> {
@@ -219,7 +230,8 @@ async fn turns(
             Err(error) => {
                 let error = Error::from(error);
                 // Loaded, and not yet given anything to save.
-                return if is_missing(&error) { Ok(Vec::new()) } else { Err(error) };
+                let nothing = is_missing(&error) || is_unwritten(&error);
+                return if nothing { Ok(Vec::new()) } else { Err(error) };
             }
         };
         cursor = page.next_cursor;

@@ -479,3 +479,21 @@ async fn a_reader_that_falls_behind_blocks_nobody() {
     slow.turn_ends().await;
     assert_eq!(slow.items().len(), 1);
 }
+
+#[tokio::test]
+async fn a_conversation_can_be_opened_while_codex_creates_its_file() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let codex = fake.codex(&life);
+    let mut talk = Talk::start(&codex, launch()).await;
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    const EMPTY: &str = "failed to read thread: thread-store internal error: failed to read \
+        session metadata /s/r.jsonl: rollout at /s/r.jsonl is empty";
+    fake.on("thread/read", |_| vec![Do::Fail(-32603, EMPTY)]);
+    assert!(codex.history(saved("t1"), None).await.unwrap().items.is_empty());
+    // Of a conversation nobody has open it means that its history is gone.
+    let lost = codex.history(saved("other"), None).await.unwrap_err();
+    assert!(lost.has_code("missing-history"), "{lost:?}");
+    fake.on("thread/read", |_| vec![Do::Fail(-32603, "disk")]);
+    assert!(codex.history(saved("t1"), None).await.unwrap_err().has_code("codex-failed"));
+}
