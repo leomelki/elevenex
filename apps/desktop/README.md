@@ -362,6 +362,9 @@ Remote runtimes use `desktop-remote/` for releases and
 
 `engine/` in the root belongs to the local engine: its database, terminal output,
 attachments and saved documents. Updates replace the program, never this data.
+`data/` beside it is from versions before the engine. The first start takes over what is in it
+(`apps/engine/crates/import`), only reads it, and does not start while such a version still runs.
+Nobody needs it after that.
 Archives for servers are cached beside it. The agents keep their own sign-ins and
 histories in the user's home, as they do when they run in a terminal.
 
