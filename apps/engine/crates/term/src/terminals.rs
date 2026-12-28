@@ -179,22 +179,7 @@ impl Terminals {
         if create.owner.as_ref().is_some_and(|owner| owner.is_empty() || owner.len() > 100) {
             return Err(Error::invalid("Invalid terminal owner."));
         }
-        let size = match create.size {
-            Some(size) => Size::new(size.cols, size.rows)
-                .ok_or_else(|| Error::invalid("Invalid terminal size."))?,
-            None => Size::default(),
-        };
-        let kind = match create.script {
-            Some(name) => {
-                let manager = scripts::manager_for(cwd, &name).await?;
-                Kind::Script { command: format!("{manager} run {name}"), name }
-            }
-            None => Kind::Shell {
-                profile: create.profile,
-                integrate: create.integration.unwrap_or(true),
-            },
-        };
-        self.open_terminal(task, cwd, kind, create.owner, size, None).await
+        self.open_terminal(task, cwd, create, None).await
     }
 
     /// Show a terminal. `generation` and `drawn` say what the view shows of it
@@ -246,10 +231,13 @@ impl Terminals {
             return Ok(terminal.current_row());
         };
         let Identity { cwd, owner, .. } = &terminal.identity;
-        let manager = scripts::manager_for(cwd, name).await?;
-        let kind = Kind::Script { command: format!("{manager} run {name}"), name: name.clone() };
-        let size = terminal.state().history.size();
-        self.open_terminal(task, cwd, kind, owner.clone(), size, Some(&terminal)).await
+        let create = Create {
+            owner: owner.clone(),
+            script: Some(name.clone()),
+            size: Some(terminal.state().history.size()),
+            ..Create::default()
+        };
+        self.open_terminal(task, cwd, create, Some(&terminal)).await
     }
 
     /// End the program and remove the terminal.
@@ -419,35 +407,43 @@ impl Terminals {
         &self,
         task: TaskId,
         cwd: &Path,
-        kind: Kind,
-        owner: Option<String>,
-        size: Size,
+        create: Create,
         replacing: Option<&Arc<Terminal>>,
     ) -> Result<TerminalRow> {
+        let size = create.size.unwrap_or_default();
+        let size = Size::new(size.cols, size.rows)
+            .ok_or_else(|| Error::invalid("Invalid terminal size."))?;
         let (me, cwd) = (self.clone(), cwd.to_owned());
         let old = replacing.cloned();
         let work = async move {
             let environment = me.0.environments.login().await;
             let token = base::uuid();
-            let (title, launch, integration) = match &kind {
-                Kind::Shell { profile, integrate } => {
+            let owner = create.owner;
+            let (kind, title, launch, integration) = match create.script {
+                Some(name) => {
+                    let manager = scripts::manager_for(&cwd, &name).await?;
+                    let launch = shell::script(&environment, &manager, &name, &cwd).await?;
+                    let command = format!("{manager} run {name}");
+                    (
+                        Kind::Script { name: name.clone(), command },
+                        name,
+                        launch,
+                        Integration::Disabled,
+                    )
+                }
+                None => {
                     let shell = shell::interactive(
                         &environment,
-                        profile.as_ref(),
+                        create.profile.as_ref(),
                         &cwd,
-                        *integrate,
+                        create.integration.unwrap_or(true),
                         &token,
                         &me.0.assets,
                     )
                     .await?;
-                    (shell::stem(&shell.launch.program), shell.launch, shell.integration)
+                    let title = shell::stem(&shell.launch.program);
+                    (Kind::Shell, title, shell.launch, shell.integration)
                 }
-                Kind::Script { name, command } => {
-                    let manager = command.split(' ').next().unwrap_or("npm");
-                    let launch = shell::script(&environment, manager, name, &cwd).await?;
-                    (name.clone(), launch, Integration::Disabled)
-                }
-                Kind::Run { .. } => return Err(Error::internal("Runs are started elsewhere.")),
             };
             let setup = Setup {
                 size,

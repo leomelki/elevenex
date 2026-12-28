@@ -136,10 +136,7 @@ pub struct Identity {
 /// What it was opened for, and what starting it again takes.
 #[derive(Clone, Debug)]
 pub enum Kind {
-    Shell {
-        profile: Option<crate::shell::Profile>,
-        integrate: bool,
-    },
+    Shell,
     Script {
         name: String,
         command: String,
@@ -357,13 +354,13 @@ impl Terminal {
             RunState::Exited | RunState::Stopped | RunState::Declined => Status::Exited,
         };
         let command = match kind {
-            Kind::Shell { .. } => {
+            Kind::Shell => {
                 commands.current().or(commands.last()).and_then(|command| command.command.clone())
             }
             Kind::Script { command, .. } | Kind::Run { command } => Some(command.clone()),
         };
         let can_rerun = match kind {
-            Kind::Shell { .. } => {
+            Kind::Shell => {
                 alive && commands.repeatable().is_some() && state.keyboard == Keyboard::Person
             }
             Kind::Script { .. } => status == Status::Failed && !alive,
@@ -402,7 +399,7 @@ impl Terminal {
 
     /// A name for what is going on, better than the shell's own.
     fn activity(&self, state: &State) -> Option<String> {
-        if !matches!(self.identity.kind, Kind::Shell { .. }) {
+        if !matches!(self.identity.kind, Kind::Shell) {
             return None;
         }
         let title = |during: Option<u64>| {

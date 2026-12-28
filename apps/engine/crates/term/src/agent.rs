@@ -9,7 +9,7 @@ use crate::{
     Position, Size, View,
     journal::{Journal, Run, unknown},
     services::Service,
-    shell::{self, Command, Integration},
+    shell::{self, Integration},
     terminal::{
         Access, Identity, Keyboard, Kind, Phase, Receipt, RunState, Setup, State, Terminal,
         TerminalId,
@@ -216,21 +216,7 @@ impl Terminals {
         let token = base::uuid();
         // An unknown program is a failed run, not a failed request: the agent
         // may repeat this and must get the same answer.
-        let plan = match &program {
-            Program::Shell => {
-                shell::interactive(&environment, None, &cwd, true, &token, &self.0.assets).await
-            }
-            Program::Line(line) => shell::command(&environment, Command::Line(line), &cwd)
-                .await
-                .map(shell::Shell::plain),
-            Program::Vector(words) => {
-                let (name, args) =
-                    words.split_first().ok_or_else(|| Error::invalid("No program."))?;
-                shell::command(&environment, Command::Vector(name, args), &cwd)
-                    .await
-                    .map(shell::Shell::plain)
-            }
-        };
+        let plan = shell::for_agent(&environment, &program, &cwd, &token, &self.0.assets).await;
         let title = title
             .and_then(|title| crate::signals::label(&title))
             .or_else(|| match &program {

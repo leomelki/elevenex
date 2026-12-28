@@ -1,6 +1,6 @@
 //! Which program a terminal runs, and with which environment.
 
-use crate::pty::Launch;
+use crate::{Program, pty::Launch};
 use base::{Context, Error, Kind, Result, clip};
 use proc::Environment;
 use serde::{Deserialize, Serialize};
@@ -74,13 +74,6 @@ pub enum Integration {
 pub struct Shell {
     pub launch: Launch,
     pub integration: Integration,
-}
-
-impl Shell {
-    /// A program that is not a shell to talk to.
-    pub fn plain(launch: Launch) -> Self {
-        Self { launch, integration: Integration::Unsupported }
-    }
 }
 
 /// Where the start-up files for shells that need some live. The same for every
@@ -176,14 +169,17 @@ fn integrated(
     Integration::Pending
 }
 
-/// A command line for the platform's plain shell, or an argument vector.
-pub async fn command(
+/// Only an interactive shell gets the shell integration.
+pub async fn for_agent(
     environment: &Environment,
-    command: Command<'_>,
+    program: &Program,
     cwd: &Path,
-) -> Result<Launch> {
-    let (program, args) = match command {
-        Command::Line(line) if cfg!(windows) => {
+    token: &str,
+    assets: &Assets,
+) -> Result<Shell> {
+    let (program, args) = match program {
+        Program::Shell => return interactive(environment, None, cwd, true, token, assets).await,
+        Program::Line(line) if cfg!(windows) => {
             // Without this PowerShell reports 1 for every failure of a program
             // and prints what is not ASCII in the console's old encoding.
             let script = format!(
@@ -193,8 +189,10 @@ pub async fn command(
             let args = ["-NoLogo", "-NoProfile", "-Command", &script].map(OsString::from);
             (windows_powershell(environment), args.to_vec())
         }
-        Command::Line(line) => ("/bin/sh".into(), vec!["-c".into(), line.into()]),
-        Command::Vector(program, args) => {
+        Program::Line(line) => ("/bin/sh".into(), vec!["-c".into(), line.into()]),
+        Program::Vector(words) => {
+            let (program, args) =
+                words.split_first().ok_or_else(|| Error::invalid("No program."))?;
             let found = find(environment, program).await?;
             let is_script = found.extension().is_some_and(|kind| {
                 kind.eq_ignore_ascii_case("cmd") || kind.eq_ignore_ascii_case("bat")
@@ -213,13 +211,8 @@ pub async fn command(
         }
     };
     let vars = variables(environment, None);
-    Ok(Launch { program, args, cwd: cwd.to_owned(), vars })
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum Command<'a> {
-    Line(&'a str),
-    Vector(&'a str, &'a [String]),
+    let launch = Launch { program, args, cwd: cwd.to_owned(), vars };
+    Ok(Shell { launch, integration: Integration::Unsupported })
 }
 
 /// Run a script of the project's package manager.
