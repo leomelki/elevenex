@@ -231,6 +231,20 @@ async fn text_stops_at_its_limit_and_when_nobody_listens() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn keeping_finished_searches_for_their_counts_does_not_hold_a_slot() {
+    let setup = setup(&[("a", "needle")]).await;
+    let mut finished = Vec::new();
+    for _ in 0..4 {
+        let next = setup.search.text(&setup.place.root, query("needle"));
+        let mut hits = tokio::time::timeout(Duration::from_secs(5), next).await.unwrap().unwrap();
+        assert_eq!(hits.next().await.unwrap().hits.len(), 1);
+        assert!(hits.next().await.is_none());
+        finished.push(hits);
+    }
+    assert!(finished.iter().all(|hits| !hits.omitted().matches));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn half_a_list_never_says_that_there_is_no_such_file() {
     let setup = setup_with(&[("known.rs", "")], Slow(Git::default())).await;
     setup.place.put("new.rs", "");

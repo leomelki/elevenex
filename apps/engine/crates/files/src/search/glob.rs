@@ -16,14 +16,12 @@ impl Filter {
     pub fn new(include: &[String], exclude: &[String]) -> Result<Self> {
         Ok(Self { include: parse(include)?, exclude: parse(exclude)? })
     }
-    pub fn is_empty(&self) -> bool {
-        self.include.is_empty() && self.exclude.is_empty()
-    }
     /// An excluded folder excludes everything in it.
-    pub fn allows(&self, path: &str) -> bool {
-        if self.is_empty() {
+    pub fn allows(&self, folder: &str, name: &str) -> bool {
+        if self.include.is_empty() && self.exclude.is_empty() {
             return true;
         }
+        let path = crate::path::join(folder, name);
         let names: Vec<&str> = path.split('/').collect();
         (self.include.is_empty() || self.include.iter().any(|glob| glob.matches(&names, false)))
             && !self.exclude.iter().any(|glob| glob.matches(&names, true))
@@ -178,7 +176,8 @@ mod tests {
 
     fn allows(include: &[&str], exclude: &[&str], path: &str) -> bool {
         let own = |list: &[&str]| list.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
-        Filter::new(&own(include), &own(exclude)).unwrap().allows(path)
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        Filter::new(&own(include), &own(exclude)).unwrap().allows(folder, name)
     }
 
     #[test]

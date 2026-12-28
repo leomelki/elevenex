@@ -82,15 +82,15 @@ pub struct Omitted {
 /// stops the search.
 pub struct Hits {
     found: mpsc::Receiver<FileHits>,
-    work: Arc<Work>,
+    counts: Arc<Counts>,
 }
 
 impl Hits {
     /// Final once the stream has ended.
     pub fn omitted(&self) -> Omitted {
         Omitted {
-            matches: self.work.full.load(Ordering::Relaxed),
-            large_files: self.work.large.load(Ordering::Relaxed),
+            matches: self.counts.full.load(Ordering::Relaxed),
+            large_files: self.counts.large.load(Ordering::Relaxed),
         }
     }
 }
@@ -100,10 +100,12 @@ impl futures_util::Stream for Hits {
         self.found.poll_recv(cx)
     }
 }
-impl Drop for Hits {
-    fn drop(&mut self) {
-        self.work.stop.store(true, Ordering::Relaxed);
-    }
+
+/// Readers can keep the final counts without holding an index or a search slot.
+#[derive(Default)]
+struct Counts {
+    full: AtomicBool,
+    large: AtomicUsize,
 }
 
 struct Work {
@@ -114,9 +116,7 @@ struct Work {
     files: Files,
     /// How many more matches may be reported.
     left: AtomicUsize,
-    full: AtomicBool,
-    large: AtomicUsize,
-    stop: AtomicBool,
+    counts: Arc<Counts>,
     _turn: OwnedSemaphorePermit,
 }
 
@@ -133,9 +133,7 @@ pub fn start(
         folder: query.folder,
         files,
         left: AtomicUsize::new(query.limit.clamp(1, 10_000)),
-        full: AtomicBool::new(false),
-        large: AtomicUsize::new(0),
-        stop: AtomicBool::new(false),
+        counts: Arc::default(),
         _turn: turn,
     });
     let (sender, found) = mpsc::channel(32);
@@ -143,31 +141,27 @@ pub fn start(
         let (work, sender) = (work.clone(), sender.clone());
         tokio::task::spawn_blocking(move || work.run(&sender));
     }
-    Ok(Hits { found, work })
+    Ok(Hits { found, counts: work.counts.clone() })
 }
 
 impl Work {
     fn run(&self, sender: &mpsc::Sender<FileHits>) {
         let mut buffer = Vec::new();
+        let stopped = || sender.is_closed() || self.counts.full.load(Ordering::Relaxed);
         self.files.visit(|folder, names| {
             if !is_within(folder, self.folder.as_str()) {
-                return !self.stop.load(Ordering::Relaxed);
+                return !stopped();
             }
             let at = on_disk(self.root.real(), folder);
             for name in names {
-                if self.stop.load(Ordering::Relaxed) {
+                if stopped() {
                     return false;
                 }
-                let path = join(folder, name);
-                if self.filter.allows(&path)
-                    && self.may_match(&at.join(name), &mut buffer)
-                    && !self.report(&path, sender)
-                {
-                    self.stop.store(true, Ordering::Relaxed);
-                    return false;
+                if self.filter.allows(folder, name) && self.may_match(&at.join(name), &mut buffer) {
+                    self.report(&join(folder, name), sender);
                 }
             }
-            true
+            !stopped()
         });
     }
 
@@ -180,7 +174,7 @@ impl Work {
             return false;
         }
         if metadata.len() > Document::LIMIT {
-            self.large.fetch_add(1, Ordering::Relaxed);
+            self.counts.large.fetch_add(1, Ordering::Relaxed);
             return false;
         }
         buffer.clear();
@@ -196,15 +190,16 @@ impl Work {
         found
     }
 
-    /// Open the file through its root and report every match. False to stop.
-    fn report(&self, path: &str, sender: &mpsc::Sender<FileHits>) -> bool {
-        let Ok(path) = TreePath::parse(path) else { return true };
-        let Ok(document) = self.root.read_now(&path, Document::LIMIT) else { return true };
-        let Some(text) = as_text(&document.bytes) else { return true };
+    /// Open the file through its root and report every match.
+    fn report(&self, path: &str, sender: &mpsc::Sender<FileHits>) {
+        let Ok(path) = TreePath::parse(path) else { return };
+        let Ok(document) = self.root.read_now(&path, Document::LIMIT) else { return };
+        let Some(text) = as_text(&document.bytes) else { return };
         let hits = self.hits(&String::from_utf8_lossy(&text));
-        let full = self.full.load(Ordering::Relaxed);
-        // Fails once nobody listens any more.
-        (hits.is_empty() || sender.blocking_send(FileHits { path, hits }).is_ok()) && !full
+        if !hits.is_empty() {
+            // The receiver may have closed while we were reading.
+            let _ = sender.blocking_send(FileHits { path, hits });
+        }
     }
 
     fn hits(&self, text: &str) -> Vec<Hit> {
@@ -217,7 +212,7 @@ impl Work {
         while let Some(found) = self.pattern.find(bytes, from) {
             let one = |left: usize| left.checked_sub(1);
             if self.left.try_update(Ordering::Relaxed, Ordering::Relaxed, one).is_err() {
-                self.full.store(true, Ordering::Relaxed);
+                self.counts.full.store(true, Ordering::Relaxed);
                 break;
             }
             let newlines = memchr::memchr_iter(b'\n', &bytes[from..found.start]);

@@ -148,13 +148,12 @@ impl Search {
         let matches = wanted.folder(folder);
         for (name, letters) in names {
             let Some(score) = wanted.score(&matches, name, letters) else { continue };
-            let path = || join(folder, name);
             if hidden.is_some_and(|view| view.is_hidden_file(folder, name))
-                || !self.filter.is_empty() && !self.filter.allows(&path())
+                || !self.filter.allows(folder, name)
             {
                 continue;
             }
-            best.offer(score, folder.len() + name.len(), path);
+            best.offer(score, folder.len() + name.len(), || join(folder, name));
         }
     }
 
