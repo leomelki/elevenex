@@ -1,1 +1,0 @@
-ALTER TABLE `app_settings` ADD `claude_config_directories` text;

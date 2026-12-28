@@ -1,1 +1,0 @@
-ALTER TABLE `app_settings` ADD `session_toolbar_buttons` text;

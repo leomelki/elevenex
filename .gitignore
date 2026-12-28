@@ -1,8 +1,6 @@
 node_modules/
 .pnpm-store/
 dist/
-apps/electron/.stage/
-apps/backend/agent/
 .angular/
 .env
 *.local
@@ -11,9 +9,6 @@ apps/backend/agent/
 *.db-shm
 *.db-wal
 *.ts.map
-apps/backend/bundle/
-apps/backend/src/generated/git-sha.ts
-apps/frontend/src/build-info.ts
 dev
 .DS_Store
 .worktrees/
@@ -23,7 +18,6 @@ artifacts/
 VERIFICATION.md
 apps/desktop/renderer/
 apps/desktop/.stage/
-dist-runtime/
 apps/desktop/release/
 apps/desktop/assets/icons/
 apps/renderer/public/icons/

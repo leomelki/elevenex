@@ -1,1 +1,0 @@
-ALTER TABLE `sessions` DROP COLUMN `gemini_session_id`;

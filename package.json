@@ -6,9 +6,6 @@
   "license": "CC-BY-NC-4.0",
   "packageManager": "pnpm@8.15.4",
   "scripts": {
-    "backend:dev": "pnpm --dir apps/backend start:dev",
-    "backend:prod": "pnpm --dir apps/backend start:prod",
-    "backend:build": "pnpm --dir apps/backend build",
     "desktop:dev": "pnpm --dir apps/desktop dev",
     "desktop:icons": "node scripts/desktop-icons.mjs",
     "desktop:preview": "node scripts/desktop-shell.mjs preview",
