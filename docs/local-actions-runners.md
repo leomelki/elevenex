@@ -6,11 +6,11 @@ CI runs on our own machines wherever they can do the job, and on GitHub's where 
 | --- | --- | --- |
 | `BUILD_RUNNER_LABEL` | WSL Ubuntu x64 | Lint and tests of the desktop, engine tests on Linux, engines for Linux and Windows, browser host, Linux x64 installers |
 | `MACOS_BUILD_RUNNER_LABEL` | Apple Silicon Mac | Engines for macOS, DMG with its launch check |
-| `WINDOWS_INSTALLER_RUNNER_LABEL` | Windows x64 | Windows installer of releases |
+| `WINDOWS_INSTALLER_RUNNER_LABEL` | Windows x64 | Windows installer |
 
 What stays on GitHub's runners, and why:
 
-- **Testing the engine on Windows**, and the Windows package of a pull request. Smart App Control stops the programs that Rust compiles and runs while it builds, and it cannot make exceptions. For a release, Linux compiles the engine for Windows, our own Windows makes the installer with it, and GitHub's Windows launches the result.
+- **Testing the engine on Windows.** Smart App Control stops the programs that Rust compiles and runs while it builds, and it cannot make exceptions. So Linux compiles the engine for Windows, our own Windows makes the installer with it, and GitHub's Windows launches the result.
 - **Linux ARM64 packages**, for which there is no machine, trying the engines on clean systems, and publishing.
 
 A pull request compiles its engine quickly and only for the package it belongs to. On Linux that one uses the C library of the runner, so such a package needs the same distribution or a newer one. Releases have the static engine that servers get, which runs everywhere.
