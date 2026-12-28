@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { EngineUsage, RemoteHost, RemoteStage } from '@elevenex/shared';
 import type { DownloadProgress } from '../backend/download';
 import type { Ask } from './askpass';
@@ -43,6 +44,8 @@ export interface ConnectOptions {
   /** Classifies a macOS Local Network privacy block from SSH output; injectable for tests. */
   readonly localNetworkBlocked?: (stderr: string) => Promise<LocalNetworkTarget | undefined>;
 }
+
+const LEAVE = 500;
 
 class OtherShell extends Error {}
 
@@ -104,7 +107,13 @@ async function connectShell(options: ConnectOptions, remoteShell: RemoteShell): 
       return remoteTransport({
         link: bridge.link, version, background, signedOut, remoteShell,
         ...(setup.target?.startsWith('linux-') ? { connectEnrollment: true as const } : {}),
-        stop: () => { cancellation.abort(); return ssh.stop(); },
+        stop: async () => {
+          // The bridge leaves when its input ends, and SSH with it.
+          stdin.end();
+          await Promise.race([ssh.exited, delay(LEAVE, undefined, { signal })]).catch(() => undefined);
+          cancellation.abort();
+          await ssh.stop();
+        },
       });
     })()]);
   } catch (error) { cancellation.abort(); await ssh.stop(); throw error; }

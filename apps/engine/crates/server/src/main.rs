@@ -18,6 +18,7 @@
 //!   a desktop shares its own with other computers.
 //!
 //! On Linux, `connect` makes a server a device of Elevenex Connect, see `service`.
+//! `uninstall [--with-data] [--anyway]` takes all of this off a machine again.
 //! `version` says what it is, which also shows that it runs on this machine.
 
 use base::Error;
@@ -51,6 +52,7 @@ fn main() -> ExitCode {
         }
         ["serve"] => serve(false),
         ["serve", "--background"] => serve(true),
+        ["uninstall", ref how @ ..] if how.iter().all(|how| HOW.contains(how)) => uninstall(how),
         ["bridge"] => bridge(false),
         ["bridge", "--exact"] => bridge(true),
         ["bridge", "--shared"] => share(),
@@ -61,9 +63,9 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Whoever started the engine shows this to a person. `connect` was
-            // typed by one.
-            let what = if matches!(arguments[..], ["connect", ..]) { "" } else { FAILED };
+            // Whoever started the engine shows this to a person.
+            let by_a_person = matches!(arguments[..], ["connect" | "uninstall", ..]);
+            let what = if by_a_person { "" } else { FAILED };
             eprintln!("{what}{}", error.message());
             tracing::error!(?error, "the engine did not start");
             ExitCode::FAILURE
@@ -109,6 +111,29 @@ fn bridge(exact: bool) -> base::Result<()> {
     runtime.block_on(remote::run(tokio::io::stdin(), tokio::io::stdout(), wanted));
     // A read from standard input cannot be called off.
     runtime.shutdown_background();
+    Ok(())
+}
+
+const HOW: [&str; 2] = ["--with-data", "--anyway"];
+
+fn uninstall(how: &[&str]) -> base::Result<()> {
+    let home = Home::of_this_program().map(|(home, _)| home).or_else(|_| Home::usual())?;
+    let runtime = runtime(2)?;
+    let done = runtime.block_on(async {
+        #[cfg(target_os = "linux")]
+        server::service::remove(&home).await;
+        remote::remove(&home, how.contains(&"--with-data"), how.contains(&"--anyway")).await
+    });
+    runtime.shutdown_background();
+    done?;
+    if home.path().exists() {
+        println!(
+            "Elevenex is removed. Projects and conversations are still in {}.",
+            home.path().display()
+        );
+    } else {
+        println!("Elevenex is removed.");
+    }
     Ok(())
 }
 

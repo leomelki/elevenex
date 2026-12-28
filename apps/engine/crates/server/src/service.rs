@@ -60,6 +60,22 @@ pub async fn run_with(relay: Relay, arguments: &[&str]) -> Result<()> {
     }
 }
 
+/// Leave the account, if this server is part of one. The engine is taken off this
+/// machine, so nothing may keep that from happening.
+pub async fn remove(home: &Home) {
+    let left = async {
+        let store = Store::new(home.path());
+        if store.load()?.is_some() {
+            Unit::of(home)?.remove().await?;
+            connect::leave(&Relay::new()?, &store).await?;
+        }
+        Ok::<_, Error>(())
+    };
+    if let Err(error) = left.await {
+        eprintln!("{}", error.message());
+    }
+}
+
 /// What other devices call this machine.
 fn name() -> String {
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();

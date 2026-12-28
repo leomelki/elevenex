@@ -104,7 +104,7 @@ async fn launch(home: &Home, version: &Version) -> Result<Option<Child>> {
 }
 
 #[cfg(windows)]
-pub use windows::signed_in;
+pub use windows::{forget, signed_in};
 
 /// sshd runs its programs in session 0, which has no screen, and in a job that
 /// ends with the connection. Somebody else has to start the engine.
@@ -147,6 +147,16 @@ mod windows {
         programs.is_none_or(|programs| programs.lines().any(|line| line.starts_with('"')))
     }
 
+    /// Homes of different installations and users have tasks of their own.
+    fn task(home: &Home) -> String {
+        let place = base::digest_hex([home.path().as_os_str().as_encoded_bytes()]);
+        format!("Elevenex engine {}", &place[..16])
+    }
+
+    pub async fn forget(home: &Home) {
+        ask("schtasks.exe", &["/Delete", "/F", "/TN", &task(home)], &[]).await;
+    }
+
     /// The scheduler starts it on the desktop of whoever is signed in, so that
     /// apps can show windows. Registering the task again changes nothing for
     /// an engine it started before.
@@ -156,9 +166,7 @@ mod windows {
             ask("whoami.exe", &["/user", "/fo", "csv", "/nh"], &[]).await.ok_or_else(failed)?;
         let sid = known.trim().rsplit(',').next().map(|sid| sid.trim_matches('"').to_owned());
         let sid = sid.filter(|sid| sid.starts_with("S-1-")).ok_or_else(failed)?;
-        // Homes of different installations have tasks of their own.
-        let place = base::digest_hex([home.path().as_os_str().as_encoded_bytes()]);
-        let name = format!("Elevenex {sid} {}", &place[..12]);
+        let name = task(home);
         let xml = |text: &str| {
             text.replace('&', "&amp;")
                 .replace('<', "&lt;")
