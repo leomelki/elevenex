@@ -287,8 +287,8 @@ Development and release builds can run side by side. Each build selects its
 native application name and Electron profile before taking the instance lock
 and starting services. A duplicate launch for the same profile focuses the
 running window. Windows also shows the builds as separate taskbar apps.
-Remote runtimes use `desktop-remote/` for releases and
-`desktop-remote-dev/<id>/` for development on the server.
+Remote engines use [separate server directories](REMOTE_DEVELOPMENT.md#what-is-where)
+for releases and development.
 
 `engine/` in the root belongs to the local engine: its database, terminal output,
 attachments and saved documents. Updates replace the program, never this data.
@@ -298,18 +298,11 @@ Elevenex does not need it after that. Agents may still look there for files that
 Archives for servers are cached beside it. The agents keep their own sign-ins and
 histories in the user's home, as they do when they run in a terminal.
 
-Builds stamp `dist/backend-release.json` with the full source SHA and the
-`runtime-<sha>` tag, which say which runtime a server gets. `ELEVENEX_BACKEND_VERSION`
-and `ELEVENEX_RELEASE_TAG` select another published one at build time:
-
-```sh
-ELEVENEX_BACKEND_VERSION=<full-40-character-sha> pnpm desktop:build
-```
-
-`pnpm desktop:backend` bundles that runtime and produces the archive and checksum for
-the host platform in `dist-runtime/`. Use an official portable Node distribution with
-dependencies installed for the same Node ABI. Release CI builds these archives
-and verifies their checksums before publication.
+Builds stamp `dist/backend-release.json` with the source SHA and release tag.
+Release CI supplies the matching server engine metadata for `dist/engines.json`.
+The installer checks both the download and the unpacked executable. See
+[developing for servers](REMOTE_DEVELOPMENT.md#developing-for-servers) for
+the commands to build and test an engine for a specific platform.
 
 ### CI and releases
 
@@ -339,9 +332,9 @@ paths validate the full set of assets before publishing.
 | Windows x64 | NSIS installer, signed when Windows certificate secrets are configured |
 
 Each prerelease uses `runtime-<sha>` or `runtime-pr-<number>-<sha>` and includes
-the `elevenex-new-desktop-*` installers, matching runtimes for servers, their SHA-256 checksums, and `manifest-new-desktop.json`. Every
-installer is stamped with the exact tag and SHA of its matching runtime.
-Publication requires the full installer and runtime set.
+the `elevenex-new-desktop-*` installers, matching server engines, the browser
+host, SHA-256 checksums and `manifest-new-desktop.json`. Every installer is
+stamped with the exact tag and SHA of its matching engine.
 
 ### How it starts and ends
 
@@ -525,12 +518,12 @@ stay in memory.
 
 Local task pages use main-authorized sandboxed Electron guests, with no preload
 or Node privileges. Trusted Angular overlays compose above the stable guest DOM.
-Remote task backends own sandboxed Chromium and provide bounded JPEG display and
-typed human input over their managed private IPC/SSH transport. Pages never
+On a server, the engine starts a browser host for sandboxed Chromium. The desktop
+receives JPEG or H.264 and sends typed input over the private connection. Pages never
 receive the app bridge or credentials; app CSP stays unchanged.
 See [the feature guide](../renderer/src/app/task-browser/README.md) for driver,
 privacy, persistent task profile, network, resource and capability policies, and
-[the host guide](../backend/src/desktop-browser/README.md) for installation/transport.
+[the host guide](../browser-host/README.md) for installation and transport.
 
 Task browser site data survives conversation changes, task eviction and app
 restarts in Chromium-owned task profiles. Navigation keeps pages visible while

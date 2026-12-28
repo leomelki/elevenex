@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
-// Real production renderer, Code OSS extension and disposable Nest task. Only
+// Real production renderer, Code OSS extension and disposable engine task. Only
 // native picker responses are deterministic; no capture hooks enter the app.
 export default async function* (capture) {
   const origin = process.env.ELEVENEX_CODE_CAPTURE_ORIGIN;

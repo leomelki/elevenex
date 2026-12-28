@@ -88,22 +88,6 @@ callbacks. The reusable native capture is
 FFmpeg H.264 through the production component with a preview-only bridge.
 This is neither a WAN benchmark nor a packaged/foreign-OS verification.
 
-Delivery verification: 63 browser-host tests, 167 desktop tests, seven capture-tool
-tests and 669 renderer tests pass. Desktop lint/build, backend production TypeScript,
-typed lint for the changed host modules, the native Electron smoke and the separate
-native remote-input regression pass. Existing host formatting differences are
-excluded from typed lint; the new test modules also pass ordinary backend lint.
-The final capture includes native paired text and a deliberately future document
-frame waiting for Angular's matching surface. Its report is
-`artifacts/desktop-capture/browser-typing-final/report.json` (`verified: true`, no
-errors/warnings); all four PNGs were inspected. The preview process was stopped.
-The repository scripts ran directly through Node because the installed pnpm tried
-to download its pinned manager and could not fetch it. Dependencies were unchanged.
-
-An additional whole-backend test-source TypeScript check still reports pre-existing
-errors in unrelated test fixtures. Browser integration fixture typing was corrected;
-the production-only check and browser-host test sources have no type diagnostics.
-
 ## Follow-up: first image and stalled interactions
 
 The follow-up review found more failure paths after the original audit:
@@ -119,21 +103,7 @@ The follow-up review found more failure paths after the original audit:
 | Resizing published an epoch before incrementing the input generation, and overlapping layouts could abandon half-applied viewport metrics. | Publish generation with its epoch, serialize complete size/DPR updates, and gate capture/human/agent actions while applying. A real Chromium test reproduced the old generation remaining in the event feed. |
 | An old successful input receipt could overwrite a newer driver generation. | Retain newer authoritative tab state; verify through the real Electron registration/preload with a deliberately held receipt. |
 
-The new capture owner is `runtime-capture.ts`; the main codec/cursor owner is
-`remote-frames.ts`. Existing HTTP/JPEG clients and older strict input hosts
-retain their supported contracts. No dependency, page observation permission,
-credential exposure or mutation replay was added. CDP semantics were checked
-against the locked Playwright protocol types and the official
-[Page protocol](https://chromedevtools.github.io/devtools-protocol/tot/Page/).
-
-Verification: 73 browser-host tests (including real sandboxed Chromium hover
-pixels, click delivery and hide/show), 183 desktop transport/runtime tests and
-699 Angular renderer tests pass. Desktop lint/build, backend production
-TypeScript, typed lint for the changed host modules, native Electron smoke and
-the native delayed-input receipt regression pass. The standard scripts ran
-through Node because the local pnpm launcher stalled. The native stream capture
-report is `artifacts/desktop-capture/browser-stream-resilience-verified/report.json`
-(`verified: true`, no errors/warnings); light/dark, narrow reduced-motion and
-paused-display PNGs were inspected. This is local development verification;
-external SSH/WAN latency, arbitrary sites and packaged/foreign-OS launches are
-not established by these checks.
+See [Chromium capture](../apps/browser-host/src/chrome/capture.ts) and
+[desktop frame delivery](../apps/desktop/src/browser/remote-frames.ts) for
+the current implementations. CDP semantics follow the locked Playwright
+protocol types and the [Page protocol](https://chromedevtools.github.io/devtools-protocol/tot/Page/).

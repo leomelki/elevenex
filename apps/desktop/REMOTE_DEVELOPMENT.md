@@ -291,7 +291,7 @@ launcher. On Windows:
   file with such permissions gets a message that names the cause.
 
 Git on the server is the server's own, with its own credentials and configuration. See
-[the Git support and tuning policy](../backend/src/config/README.md#git-versions-and-performance).
+[the Git support and tuning policy](../../docs/git-compatibility.md).
 
 ## Developing for servers
 

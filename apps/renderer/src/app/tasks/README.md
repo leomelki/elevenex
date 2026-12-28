@@ -36,7 +36,7 @@ The connected sidebar shows same-task MCP delegates in their coding session's
 child disclosure. When an already nested conversation delegates, its new child
 appears alongside it to keep the outline two levels deep. Sidebar moves change
 placement, and the backend retains the original delegator for agent handoffs.
-See [cross-harness delegation](../../../../backend/src/mcp/README.md#cross-harness-delegation).
+See [cross-harness delegation](../../../../engine/crates/mcp/src/tools/delegation.rs).
 
 Native subagents use the same disclosure and row components beneath their
 owning session. A `TaskSession` with `kind: 'native-agent'` is a scoped

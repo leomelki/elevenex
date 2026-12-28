@@ -90,15 +90,18 @@ For platform targets and signing, see the [desktop setup guide](apps/desktop/REA
 
 ## Remote Servers
 
-Elevenex connects over SSH and prepares what it needs on supported Linux and
-macOS hosts. For host requirements and how updates work, see the
+Elevenex brings the same Rust engine to servers over SSH or Elevenex Connect.
+For host requirements and how updates work, see the
 [remote development guide](apps/desktop/REMOTE_DEVELOPMENT.md).
 
 ## Data
 
 The engine keeps its state in one SQLite database on the machine it runs on; see [data locations](apps/desktop/README.md#data-locations). The schema is in `apps/engine/crates/store/schema/` and is applied when the engine starts. A released migration never changes: add the next one in `crates/store/src/migrate.rs`.
 
-On its first start the engine takes over the projects, tasks and conversations of earlier versions. Their files are only read.
+On first start, the engine can import projects, tasks and conversations from
+an earlier `elevenex.db` into `engine.db`. The [importer](apps/engine/crates/import)
+reads the earlier database directly and leaves it intact. Close the earlier
+version before starting the engine on the same data.
 
 ## Project Status
 

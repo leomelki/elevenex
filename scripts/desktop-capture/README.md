@@ -652,7 +652,7 @@ reversal, zoom, and focus. Both scenarios cover light, dark and narrow
 reduced-motion layouts against the same preview URL.
 
 `scenarios/session-attachments.mjs` exercises selected files, sent thumbnails,
-fullscreen image dismissal and native video controls. It uses the workspace's
+fullscreen image dismissal and native video controls. It uses the browser host's
 `ffmpeg-static` to encode the recording fixture for offscreen capture.
 
 `scenarios/session-reply-layout.mjs` measures reply and media positions, natural
@@ -830,11 +830,12 @@ pointer dragging, Escape cancellation, keyboard controls, width retention and
 window constraints in both themes and with reduced motion.
 
 `scenarios/task-code-compact.mjs` verifies the genuine compact Code workbench
-through production UI/IPC against a running disposable Nest backend. Supply
-`ELEVENEX_CODE_CAPTURE_ORIGIN`, `ELEVENEX_CODE_CAPTURE_ACCESS`, the existing
+through production UI/IPC against a disposable [engine](../../apps/engine/ARCHITECTURE.md#processes).
+Supply its loopback origin in `ELEVENEX_CODE_CAPTURE_ORIGIN`, its startup key
+in `ELEVENEX_CODE_CAPTURE_ACCESS`, the existing
 `ELEVENEX_CODE_CAPTURE_PROJECT/TASK/SESSION` IDs, `ELEVENEX_CODE_SMOKE_CACHE`
 and `ELEVENEX_CODE_TEST_WORKSPACE`. The test-only process adapter connects the
-capture to this backend without starting or changing the user's backend manager.
+capture to that engine without changing the user's running instance.
 It covers both themes, native Quick Open/Quick Search, actual toolbar saving,
 dirty-file retention through expansion/collapse, narrow/reduced-motion layout
 and hidden iframe focus and actual settings layered over the live editor. Use `--built` after `desktop:build`. Its window debugger
@@ -868,9 +869,9 @@ upload/download including empty directories, picker cancellation, keyboard menu
 navigation, both themes and a narrow reduced-motion layout. Only the native
 picker responses are deterministic, confined to temporary test files; this does
 not verify the operating system's picker appearance. Run sequentially with other
-native captures after building. When starting a disposable backend, set both
-`DB_PATH` and `ELEVENEX_DATA_ROOT` explicitly, as well as its runtime/migrations
-directory, to avoid inheriting a running development session's database.
+native captures after building. Start the engine with a fresh `data` folder
+in its stdin configuration and keep stdin open for the duration of the capture.
+
 ### Native task browser integration
 
 `scenarios/browser-agent-feedback.mjs` uses `/browser-agent` to check the real

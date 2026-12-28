@@ -18,14 +18,12 @@ contexts, ancestor policy, RP IDs, focus and TLS before sending a ceremony to th
 This preserves native `PublicKeyCredential` objects and extension serialization;
 no website API is replaced and no production virtual authenticator is created.
 
-`RuntimeWebAuthn` owns the extension worker, one request, a 100 ms serialized
-poll and its cleanup. The extension bounds options to 64 KiB and expires requests
-after two minutes. It rejects requests until a capable viewer opts in. Task
-state contains an opaque UUID, operation and engine-supplied origin only. The
-private `POST .../runtime/tasks/:taskId/webauthn` reads options or consumes a
-result using that UUID and the current viewer lease. Public TCP, browser-origin
-callers, agents and the preload bridge cannot call this operation. There is no
-credential database or ceremony log on the host.
+The host's [WebAuthnRelay](../apps/browser-host/src/chrome/webauthn.ts) owns
+the extension worker and one pending request. It rejects requests until a
+capable viewer opts in. State contains an opaque UUID, operation and
+engine-supplied origin. Desktop main uses the private viewer's `webauthn`
+command to read options or complete that request. Agents and the preload
+bridge cannot call it. The host keeps no credential database or ceremony log.
 
 The proxy API supplies an origin, not a tab ID. Admission requires a currently
 presented tab at that origin; agent control is revoked for every same-origin tab.
@@ -119,10 +117,9 @@ the streamed page's authenticated state.
 ## Regression checks
 
 The normal desktop suite includes `browser-webauthn.test.cjs` for validation,
-stale replies, viewer cancellation and at-most-once completion. Backend
-`runtime-webauthn.integration.spec.ts` uses sandboxed Chromium and tests original
-origin serialization, RP spoofing, abort, hide and viewer loss. Existing private
-IPC integration tests cover transport denial without a viewer lease.
+stale replies, viewer cancellation and at-most-once completion.
+[Browser host tests](../apps/browser-host/test/webauthn.test.ts) exercise
+origin serialization, RP spoofing, navigation and viewer loss in Chromium.
 
 After building both applications, run
 `node apps/desktop/test/browser-webauthn-native.cjs` for native Electron + remote
