@@ -8,9 +8,9 @@ inputs:
   target:
     description: Rust's name of another platform to compile for
     default: ''
-  clang:
-    description: Whether C has to be compiled for a Linux without glibc
-    default: 'false'
+  compiler:
+    description: "What else has to be compiled here on Linux: `musl` for a Linux without glibc, `windows` for Windows"
+    default: ''
 
 runs:
   using: composite
@@ -20,7 +20,7 @@ runs:
       env:
         CACHE: ${{ inputs.cache }}
         TARGET: ${{ inputs.target }}
-        CLANG: ${{ inputs.clang }}
+        COMPILER: ${{ inputs.compiler }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
     # Runners of our own keep these folders on disk instead.
     - uses: actions/cache@v4

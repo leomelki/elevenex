@@ -59,14 +59,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Static, so one file runs on every distribution. Any Linux builds both.
-          - { target: linux-x64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: x86_64-unknown-linux-musl, clang: 'true' }
-          - { target: linux-arm64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: aarch64-unknown-linux-musl, clang: 'true' }
+          # For Linux it is static, so one file runs on every distribution. Linux builds
+          # the one for Windows too: our own Windows cannot, see `docs/local-actions-runners.md`,
+          # and GitHub's takes much longer.
+          - { target: linux-x64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: x86_64-unknown-linux-musl, compiler: musl }
+          - { target: windows-x64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: x86_64-pc-windows-gnullvm, compiler: windows }
+          - { target: linux-arm64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: aarch64-unknown-linux-musl, compiler: musl }
           - { target: macos-arm64, runner: macos-15, local-runner: '${{ vars.MACOS_BUILD_RUNNER_LABEL }}' }
-          # Hosted, beside the other one: we have a single Mac.
-          - { target: macos-x64, runner: macos-15, triple: x86_64-apple-darwin }
-          # Hosted: Smart App Control on our own Windows does not run what Rust compiles.
-          - { target: windows-x64, runner: windows-2022 }
+          - { target: macos-x64, runner: macos-15, local-runner: '${{ vars.MACOS_BUILD_RUNNER_LABEL }}', triple: x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,7 +79,7 @@ jobs:
         with:
           cache: release-${{ matrix.target }}
           target: ${{ matrix.triple }}
-          clang: ${{ matrix.clang || 'false' }}
+          compiler: ${{ matrix.compiler }}
       - uses: actions/download-artifact@v4
         with:
           name: elevenex-browser-host
