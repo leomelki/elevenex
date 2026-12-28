@@ -32,7 +32,7 @@ pub(crate) struct Hub {
     /// Permits to start an agent. Starting is what makes a machine stutter.
     pub starting: Semaphore,
     pub titles: Semaphore,
-    /// SHA-256 of live agent tokens. The database has the same, for the rest.
+    /// SHA-256 of the current run's live agent tokens.
     pub tokens: Mutex<FxHashMap<String, SessionId>>,
     /// `(caller, child)` pairs with a call waiting for that child, which will
     /// return its news. No message is sent meanwhile.

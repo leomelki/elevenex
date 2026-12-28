@@ -211,10 +211,6 @@ fn put_away(db: &Transaction<'_>, group: &[SessionId], by: ArchivedBy) -> store:
     for id in lifted.query_map([&ids], |row| row.get(0))? {
         rows.push(SessionId::from_row(id?));
     }
-    db.execute(
-        "DELETE FROM agent_token WHERE session_id IN (SELECT value FROM json_each(?1))",
-        [&ids],
-    )?;
     // Nobody will tell the archived ones anything any more.
     db.execute(
         "UPDATE delegation SET reported_at = ?2

@@ -283,10 +283,28 @@ async fn tokens_belong_to_one_running_agent() {
     let token = agent.launch.mcp.clone().unwrap().token;
     assert_eq!(world.sessions.authenticate(&token).await.unwrap(), Some(id));
     assert_eq!(world.sessions.authenticate("guess").await.unwrap(), None);
-    let stored = world.sql("SELECT digest FROM agent_token").await;
-    assert_ne!(stored, token);
     world.sessions.archive(id, Default::default(), session::ArchivedBy::Person).await.unwrap();
     assert_eq!(world.sessions.authenticate(&token).await.unwrap(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn abandoning_a_start_revokes_its_token_and_its_timeout() {
+    let world = World::new().await;
+    let id = world.session().await;
+    world.fake.refuse.lock().push_back(None);
+    world.sessions.prewarm(id).await.unwrap();
+    settle().await;
+    let token = world.fake.starts.lock()[0].mcp.clone().unwrap().token;
+    assert_eq!(world.sessions.authenticate(&token).await.unwrap(), Some(id));
+    world.sessions.choose_harness(id, "other", None).await.unwrap();
+    assert_eq!(world.sessions.authenticate(&token).await.unwrap(), None);
+    world.send(id, "Go").await;
+    let mut next = world.other.next().await;
+    next.turn("Ready").await;
+    world.idle(id).await;
+    pass(world.limits.start).await;
+    assert!(next.is_alive());
+    assert_eq!(world.sessions.snapshot(id).await.unwrap().agent, AgentState::Ready);
 }
 
 #[tokio::test(start_paused = true)]

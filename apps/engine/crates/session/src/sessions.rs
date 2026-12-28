@@ -482,6 +482,6 @@ impl Sessions {
 
     /// The conversation an agent's bearer token belongs to.
     pub async fn authenticate(&self, token: &str) -> Result<Option<SessionId>> {
-        token::resolve(&self.0, token).await
+        Ok(token::resolve(&self.0, token))
     }
 }

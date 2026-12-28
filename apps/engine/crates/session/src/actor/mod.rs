@@ -630,6 +630,9 @@ impl Actor {
 
 impl Drop for Actor {
     fn drop(&mut self) {
+        if !self.agent.is_off() {
+            crate::token::revoke(&self.hub, self.id);
+        }
         self.hub.pulse(self.id, self.facts.task, None, false);
         self.hub.cold(self.id);
         self.hub.forget(self.id, self.publisher.sender());

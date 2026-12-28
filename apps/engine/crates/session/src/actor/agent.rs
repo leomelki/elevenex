@@ -123,7 +123,11 @@ impl Actor {
             selection: settings.selection,
             permission_mode: settings.permission_mode,
             plan: settings.plan,
-            mcp: None,
+            mcp: self
+                .hub
+                .mcp_url
+                .as_ref()
+                .map(|url| Mcp { url: url.clone(), token: token::mint(&self.hub, self.id) }),
             instructions: place.instructions,
             extra_dirs: place.extra_dirs,
         };
@@ -156,7 +160,7 @@ impl Actor {
     async fn start_failed(&mut self, error: Error) {
         tracing::warn!(session = %self.id, ?error, "the agent did not start");
         self.agent = Agent::Off;
-        token::revoke(&self.hub, self.id).await;
+        token::revoke(&self.hub, self.id);
         if let Some(sending) = self.sending.take() {
             self.failed(sending.prompt, error).await;
         }
@@ -183,6 +187,7 @@ impl Actor {
             // Dropping the call to start it ends whatever was started.
             Agent::Starting { .. } => {
                 self.calls.abort_all();
+                token::revoke(&self.hub, self.id);
                 Agent::Off
             }
             Agent::Ready { talk, events, .. } => {
@@ -209,7 +214,11 @@ impl Actor {
                 self.calls.abort_all();
                 self.agent = Agent::Closing { talk: None, events, until: Instant::now() + DEATH };
             }
-            Agent::Starting { .. } => self.close_agent(),
+            Agent::Starting { .. } => {
+                // Discard any result already queued before switching harnesses.
+                self.calls.shutdown().await;
+                token::revoke(&self.hub, self.id);
+            }
             Agent::Closing { talk: None, .. } | Agent::Off => {
                 self.gone(Err(Error::internal(why))).await;
             }
@@ -220,6 +229,7 @@ impl Actor {
     pub(super) async fn gone(&mut self, result: Result<()>) {
         let asked = matches!(self.agent, Agent::Closing { .. }) || self.leaving.is_some();
         self.agent = Agent::Off;
+        token::revoke(&self.hub, self.id);
         // Calls that were under way know best how they ended. Give them a moment.
         let patience = Instant::now() + ECHO;
         while let Ok(Some(done)) = timeout_at(patience, self.calls.join_next()).await {
@@ -281,7 +291,6 @@ impl Actor {
         self.reported = harness::Settings::default();
         self.catalog = None;
         self.reconciled = false;
-        token::revoke(&self.hub, self.id).await;
     }
 
     pub(super) async fn bound(&mut self, native_id: String, state: Option<Json>) {
@@ -364,9 +373,6 @@ async fn start(
     events: Events,
 ) -> Result<Arc<dyn Conversation>> {
     let _permit = hub.starting.acquire().await;
-    if let Some(url) = &hub.mcp_url {
-        launch.mcp = Some(Mcp { url: url.clone(), token: token::mint(hub, launch.session).await? });
-    }
     let start = async |launch: Launch| {
         let started = guarded(async { harness.start(launch, events.clone()).await });
         let late = || Error::timeout("The agent took too long to start.").code("start-timeout");

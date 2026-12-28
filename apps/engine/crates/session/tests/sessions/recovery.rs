@@ -101,7 +101,9 @@ async fn a_conversation_is_resumed_with_its_history() {
     let item = Item { id: "x".into(), at: base::Millis(0), body: harness::Body::User(text) };
     world.fake.save(&agent.native_id, &[Arc::new(item)]);
     let old = world.sessions.snapshot(id).await.unwrap().tail;
+    let token = agent.launch.mcp.as_ref().unwrap().token.clone();
     let world = world.crash().await;
+    assert_eq!(world.sessions.authenticate(&token).await.unwrap(), None);
     let (_, now) = world.sessions.watch(id).await.unwrap().read(None);
     assert_ne!(now, old, "a cursor of an earlier run matches nothing");
     assert_eq!(old.to_string().parse::<Cursor>().unwrap(), old);
