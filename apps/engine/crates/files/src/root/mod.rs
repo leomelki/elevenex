@@ -17,6 +17,7 @@ use crate::{
 };
 use base::{Error, Result};
 use std::{
+    borrow::Cow,
     ffi::{OsStr, OsString},
     fs::Metadata,
     path::{Path, PathBuf},
@@ -111,11 +112,14 @@ impl Root {
 
     /// The real location, for showing to a person or starting a process in.
     pub fn path(&self) -> PathBuf {
-        let path = match &self.0.only {
-            Some(name) => self.0.folder.join(name),
-            None => self.0.folder.clone(),
-        };
-        plain(&path)
+        plain(&self.granted())
+    }
+
+    fn granted(&self) -> Cow<'_, Path> {
+        match &self.0.only {
+            Some(name) => Cow::Owned(self.0.folder.join(name)),
+            None => Cow::Borrowed(self.real()),
+        }
     }
     pub(crate) fn real(&self) -> &Path {
         &self.0.folder
@@ -133,11 +137,7 @@ impl Root {
 
     /// Refuse to continue in a folder that merely has the same path.
     pub(crate) fn check(&self) -> Result<()> {
-        let path = match &self.0.only {
-            Some(name) => self.0.folder.join(name),
-            None => self.0.folder.clone(),
-        };
-        match std::fs::symlink_metadata(path) {
+        match std::fs::symlink_metadata(self.granted()) {
             Ok(now) if Identity::of(&now) == self.0.identity => Ok(()),
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 Err(crate::fault::explain(error))

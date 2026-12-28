@@ -96,7 +96,7 @@ impl MediaSources {
         for (root, videos) in any.chain(self.pictures.iter().map(|root| (root, false))) {
             let Ok(place) = root.place(real) else { continue };
             let mut file = root.reader_now(&place)?;
-            let start = file.start()?;
+            let start = file.piece(32)?;
             if let Some(content_type) = kind::picture(&start) {
                 if file.size > LARGEST_PICTURE {
                     return Err(Error::too_large("This picture is too large to show.")
@@ -147,7 +147,7 @@ impl Link {
     fn to(root: &Root, text: &str, at: Option<(u32, Option<u32>)>) -> Result<Self> {
         let real = std::fs::canonicalize(local_path(root, text)?).explain()?;
         let metadata = std::fs::metadata(&real).explain()?;
-        let kind = What::of(&metadata);
+        let kind = What::of(metadata.file_type());
         let (line, column) = (at.map(|(line, _)| line), at.and_then(|(_, column)| column));
         if let Ok(place) = root.place(&real) {
             return Ok(Self { target: Target::Inside(place), kind, line, column });

@@ -9,11 +9,10 @@ use bytes::Bytes;
 use serde::Serialize;
 use std::{
     collections::BinaryHeap,
-    fs::{File, Metadata},
+    fs::{File, FileType},
     io::{ErrorKind, Read, Seek, SeekFrom},
     ops::Range,
     pin::Pin,
-    sync::Arc,
     task::{self, Poll},
     time::{Duration, UNIX_EPOCH},
 };
@@ -29,8 +28,7 @@ pub enum What {
 }
 
 impl What {
-    pub(crate) fn of(metadata: &Metadata) -> Self {
-        let kind = metadata.file_type();
+    pub(crate) fn of(kind: FileType) -> Self {
         if kind.is_file() {
             Self::File
         } else if kind.is_dir() {
@@ -107,7 +105,7 @@ impl Root {
         let spot = self.find(place)?;
         let metadata = spot.stat().explain()?;
         Ok(Stat {
-            kind: What::of(&metadata),
+            kind: What::of(metadata.file_type()),
             link: spot.link,
             size: metadata.len(),
             modified: millis(metadata.modified()),
@@ -148,12 +146,7 @@ impl Root {
                 kept.pop();
             }
             let Ok(kind) = entry.file_type() else { continue };
-            let what = match kind {
-                kind if kind.is_file() => What::File,
-                kind if kind.is_dir() => What::Folder,
-                _ => What::Other,
-            };
-            kept.push((name, what, kind.is_symlink()));
+            kept.push((name, What::of(kind), kind.is_symlink()));
         }
         drop(folder);
         let more = kept.len() > limit;
@@ -172,7 +165,10 @@ impl Root {
 
     fn leads_to(&self, folder: &TreePath, link: &str) -> What {
         let target = folder.join(link).and_then(|place| self.find(&place));
-        target.ok().and_then(|spot| spot.stat().ok()).map_or(What::Other, |found| What::of(&found))
+        target
+            .ok()
+            .and_then(|spot| spot.stat().ok())
+            .map_or(What::Other, |found| What::of(found.file_type()))
     }
 
     /// Open for reading, in ranges or from start to end.
@@ -225,16 +221,14 @@ impl Root {
 }
 
 impl FileReader {
-    pub(crate) fn whole(mut self, limit: u64) -> Result<Document> {
+    fn whole(mut self, limit: u64) -> Result<Document> {
         if self.size > limit {
             return Err(
                 Error::too_large("This file is too large to open here.").code("file-too-large")
             );
         }
-        let mut bytes = Vec::with_capacity(self.size as usize + 1);
-        self.file.seek(SeekFrom::Start(0)).explain()?;
-        // Read one byte past the expected end to notice a file that grew.
-        (&mut self.file).take(self.size + 1).read_to_end(&mut bytes).explain()?;
+        // A newly opened reader starts at zero. Read one extra byte to notice growth.
+        let bytes = self.piece(self.size + 1)?;
         if bytes.len() as u64 != self.size || !self.is_unchanged()? {
             return Err(changing());
         }
@@ -246,12 +240,11 @@ impl FileReader {
         Ok(Version::of(&self.file.metadata().explain()?) == self.version)
     }
 
-    /// The first bytes, for recognizing what kind of file this is.
-    pub(crate) fn start(&mut self) -> Result<Vec<u8>> {
-        let mut start = Vec::with_capacity(32);
-        self.file.seek(SeekFrom::Start(0)).explain()?;
-        (&mut self.file).take(32).read_to_end(&mut start).explain()?;
-        Ok(start)
+    /// Read at most this many bytes at the current position.
+    pub(crate) fn piece(&mut self, length: u64) -> Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(length as usize);
+        (&mut self.file).take(length).read_to_end(&mut bytes).explain()?;
+        Ok(bytes)
     }
 
     /// Copy contents and, where they exist, permissions: scripts stay executable.
@@ -271,22 +264,19 @@ impl FileReader {
     /// Send `range` in pieces, reading one ahead. The range is cut to the size of
     /// the file. If the file changes on the way, the last item is an error, so a
     /// mixture of two versions is never taken for the whole.
-    pub fn stream(self, range: Range<u64>) -> Chunks {
+    pub fn stream(mut self, range: Range<u64>) -> Chunks {
         const PIECE: u64 = 256 * 1024;
         let (sender, pieces) = mpsc::channel(1);
         let end = range.end.min(self.size);
         let start = range.start.min(end);
-        let shared = Arc::new(self);
         tokio::task::spawn_blocking(move || {
-            let send = || -> Result<()> {
-                let mut file = &shared.file;
-                file.seek(SeekFrom::Start(start)).explain()?;
+            let mut send = || -> Result<()> {
+                self.file.seek(SeekFrom::Start(start)).explain()?;
                 let mut left = end - start;
                 while left > 0 {
-                    let mut piece = Vec::with_capacity(left.min(PIECE) as usize);
-                    file.take(left.min(PIECE)).read_to_end(&mut piece).explain()?;
+                    let piece = self.piece(left.min(PIECE))?;
                     left -= piece.len() as u64;
-                    if piece.is_empty() || (left == 0 && !shared.is_unchanged()?) {
+                    if piece.is_empty() || (left == 0 && !self.is_unchanged()?) {
                         return Err(changing());
                     }
                     if sender.blocking_send(Ok(piece.into())).is_err() {
