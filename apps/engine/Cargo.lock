@@ -724,6 +724,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "import"
+version = "0.1.0"
+dependencies = [
+ "base",
+ "base64 0.23.1",
+ "files",
+ "futures-util",
+ "git",
+ "harness",
+ "proc",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "session",
+ "store",
+ "tempfile",
+ "testkit",
+ "tokio",
+ "tracing",
+ "work",
+]
+
+[[package]]
 name = "inotify"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

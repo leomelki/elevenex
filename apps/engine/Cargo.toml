@@ -29,6 +29,7 @@ files = { path = "crates/files" }
 apps = { path = "crates/apps" }
 browser = { path = "crates/browser" }
 mcp = { path = "crates/mcp" }
+import = { path = "crates/import" }
 testkit = { path = "crates/testkit" }
 
 axum = { version = "0.8.9", default-features = false, features = ["ws", "http1", "json", "tokio", "query", "matched-path"] }
