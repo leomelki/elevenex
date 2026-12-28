@@ -172,6 +172,25 @@ async fn commits_some_blocks_of_a_file() {
 }
 
 #[tokio::test]
+async fn a_change_only_in_the_index_stays_selectable_in_the_same_preview() {
+    let world = World::new().await;
+    let reviews = world.reviews();
+    let place = world.place();
+    world.write("dir/b.txt", "staged\n");
+    world.run(&["add", "dir/b.txt"]);
+    world.write("dir/b.txt", "b\n");
+    world.write("new.txt", "on disk\n");
+    let disk = preview(&reviews, &place, json!({})).await.unwrap();
+    assert_eq!(names(&disk), ["A new.txt +1 -0"]);
+    let query = json!({ "includeUnstaged": false, "revision": disk.revision });
+    let staged = preview(&reviews, &place, query).await.unwrap();
+    assert_eq!(names(&staged), ["M dir/b.txt +1 -1 staged", "A new.txt +1 -0"]);
+    commit(&world, &reviews, &Selection::default(), &staged.revision).await.unwrap();
+    assert_eq!(world.run(&["show", "HEAD:dir/b.txt"]), "staged");
+    assert_eq!(std::fs::read(world.path("dir/b.txt")).unwrap(), b"b\n");
+}
+
+#[tokio::test]
 async fn a_staged_selection_is_checked_under_the_git_lock() {
     let world = World::new().await;
     let reviews = world.reviews();
