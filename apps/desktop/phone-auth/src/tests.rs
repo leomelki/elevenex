@@ -91,3 +91,25 @@ fn registration_requires_a_roaming_credential_and_preserves_exclusions() {
         json!({"origin":"https://example.org"});
     assert!(parse(&input).is_err());
 }
+
+#[test]
+fn handshake_waits_never_request_user_verification() {
+    let phone = Phone::new(|_| panic!("unexpected approval prompt during pairing"));
+    phone.cable_status_update(CableState::ConnectingToTunnelServer);
+    assert_eq!(
+        phone.connection_error(WebauthnCError::Internal),
+        Error::Relay
+    );
+    for _ in 0..2 {
+        phone.cable_status_update(CableState::Handshaking);
+        phone.cable_status_update(CableState::WaitingForAuthenticatorResponse);
+    }
+    assert_eq!(
+        phone.connection_error(WebauthnCError::Closed),
+        Error::Handshake
+    );
+    assert_eq!(
+        phone.connection_error(WebauthnCError::PermissionDenied),
+        Error::Bluetooth
+    );
+}

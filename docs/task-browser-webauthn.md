@@ -149,9 +149,13 @@ Electron's platform integrations. The helper uses
 for one registration or assertion, with a new QR code per attempt. It keeps
 Bluetooth discovery, the encrypted tunnel and the QR bitmap local. There is
 no remembered pairing, raw Bluetooth forwarding or phone PIN input. The QR
-is cleared as soon as the nearby advertisement is matched. Cancel, navigation,
-viewer loss and timeout terminate the helper. Closing the desktop also ends
-the stdin lease. No QR or helper diagnostics go into logs or agent APIs.
+is cleared as soon as the nearby advertisement is matched. The sheet stays
+on **Phone detected** until the encrypted connection is established. Only
+then does it ask for approval. Repeated wait notifications during setup
+never trigger extra approval prompts. If setup fails, the sheet distinguishes
+service connectivity from a failed handshake without exposing connection data.
+Cancel, navigation, viewer loss and timeout terminate the helper. Closing
+the desktop also ends the stdin lease. No QR or helper diagnostics go into logs or agent APIs.
 
 The helper verifies HTTPS (or HTTP localhost), exact serialized origin,
 domain boundaries including private public suffixes, credential lists, RP hash,

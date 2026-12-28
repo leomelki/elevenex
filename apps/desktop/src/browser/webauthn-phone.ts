@@ -64,7 +64,8 @@ export function phoneProvider(executable: string): PhoneProvider {
     try {
       child.stdin.write(input + '\n');
       child.stdout.setEncoding('utf8');
-      let pending = '', total = 0, stage = 0;
+      let pending = '', total = 0;
+      let stage: 'starting' | 'scanning' | 'connecting' | 'verify' = 'starting';
       for await (const chunk of child.stdout) {
         signal.throwIfAborted();
         if (typeof chunk !== 'string') break;
@@ -78,15 +79,19 @@ export function phoneProvider(executable: string): PhoneProvider {
           pending = pending.slice(end + 1);
           const qr = event['qr'], status = event['status'];
           if (typeof event['error'] === 'string') return { name: 'Phone' + event['error'] };
-          if (stage === 0 && typeof qr === 'string' && /^[01]+$/.test(qr)) {
+          if (stage === 'starting' && typeof qr === 'string' && /^[01]+$/.test(qr)) {
             const size = Math.sqrt(qr.length);
             if (size < 21 || size > 97 || size % 4 !== 1) throw new Error('Invalid QR size');
-            stage = 1;
+            stage = 'scanning';
             await progress({ qr });
-          } else if ((stage === 1 && status === 'connecting') || (stage === 2 && status === 'verify')) {
-            stage++;
+          } else if ((status === 'connecting' || status === 'verify') && Object.keys(event).length === 1) {
+            // Progress may repeat while the phone waits. A repeated status
+            // must neither tear down the tunnel nor reset the sheet focus.
+            if (stage === status) continue;
+            if (stage !== (status === 'connecting' ? 'scanning' : 'connecting')) throw new Error('Unexpected phone progress');
+            stage = status;
             await progress({ status });
-          } else if (stage === 3 && event['response']) {
+          } else if (stage === 'verify' && event['response']) {
             return { json: phoneCredential(request, event['response']) };
           } else throw new Error('Unexpected phone event');
         }

@@ -5,6 +5,7 @@ use qrcode::{Color, QrCode};
 use request::{Command, Request};
 use serde_json::{Value, json};
 use std::io::{BufRead, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use webauthn_authenticator_rs::{
     cable::connect_cable_authenticator,
     error::{CtapError, WebauthnCError},
@@ -21,6 +22,8 @@ enum Error {
     NoCredential,
     Excluded,
     Connection,
+    Relay,
+    Handshake,
 }
 type Result<T> = std::result::Result<T, Error>;
 
@@ -46,7 +49,31 @@ fn send(value: Value) {
 }
 
 #[derive(Debug)]
-struct Phone;
+struct Phone {
+    report: fn(Value),
+    handshake_started: AtomicBool,
+}
+
+impl Phone {
+    fn new(report: fn(Value)) -> Self {
+        Self {
+            report,
+            handshake_started: AtomicBool::new(false),
+        }
+    }
+
+    fn connection_error(&self, error: WebauthnCError) -> Error {
+        match error {
+            WebauthnCError::BluetoothError(_)
+            | WebauthnCError::PermissionDenied
+            | WebauthnCError::NoBluetoothAdapter
+            | WebauthnCError::NoSelectedToken => Error::Bluetooth,
+            _ if self.handshake_started.load(Ordering::Relaxed) => Error::Handshake,
+            _ => Error::Relay,
+        }
+    }
+}
+
 impl UiCallback for Phone {
     fn request_pin(&self) -> Option<String> {
         None
@@ -63,20 +90,27 @@ impl UiCallback for Phone {
             .into_iter()
             .map(|c| if c == Color::Dark { '1' } else { '0' })
             .collect();
-        send(json!({"qr":qr}));
+        (self.report)(json!({"qr":qr}));
     }
     fn dismiss_qr_code(&self) {
-        send(json!({"status":"connecting"}));
+        (self.report)(json!({"status":"connecting"}));
     }
     fn cable_status_update(&self, state: CableState) {
-        if state == CableState::WaitingForAuthenticatorResponse {
-            send(json!({"status":"verify"}));
+        // The library reports WaitingForAuthenticatorResponse for both
+        // handshake reads as well as the actual credential command.
+        if state == CableState::Handshaking {
+            self.handshake_started.store(true, Ordering::Relaxed);
         }
     }
 }
 
 async fn authenticate(request: Request) -> Result<Value> {
-    let mut phone = connect_cable_authenticator(request.kind(), &Phone).await?;
+    let ui = Phone::new(send);
+    let mut phone = connect_cable_authenticator(request.kind(), &ui)
+        .await
+        .map_err(|error| ui.connection_error(error))?;
+    // Only a connected authenticator can receive the credential command.
+    send(json!({"status":"verify"}));
     let reply = match &request.command {
         Command::Get(command) => phone.phone_assertion(command.clone()).await?,
         Command::Create(command) => phone.phone_registration(command.clone()).await?,

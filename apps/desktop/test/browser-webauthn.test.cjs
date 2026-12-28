@@ -230,7 +230,7 @@ test('only eligible viewers can offer a phone, with a separate native fallback',
   assert.match(prompt.phoneFailureView(request, 'PhoneBluetooth').detail, /Bluetooth/);
 });
 
-test('phone subprocess starts only for a live request, bounds QR output and stops on cancel', async context => {
+function phoneFixture(context) {
   const { phoneProvider } = require('../dist/browser/webauthn-phone');
   const { EventEmitter } = require('node:events');
   const { PassThrough } = require('node:stream');
@@ -249,6 +249,53 @@ test('phone subprocess starts only for a live request, bounds QR output and stop
   const call = phoneProvider('/private/phone');
   const request = pending();
   const valid = webAuthnOptions(options(request), request);
+  return { call, valid, children };
+}
+
+test('repeated handshake waits cannot end phone sign-in before the signed result', async context => {
+  const { call, valid, children } = phoneFixture(context);
+  const seen = [];
+  const result = call(valid, new AbortController().signal, async event => seen.push(event.status ?? 'qr'));
+  const child = children[0];
+  const authData = Buffer.concat([require('node:crypto').createHash('sha256').update('example.test').digest(), Buffer.from([5, 0, 0, 0, 1])]);
+  const response = {
+    id: 'AQ', rawId: 'AQ', type: 'public-key',
+    response: {
+      clientDataJSON: Buffer.from(JSON.stringify({ origin: valid.origin, crossOrigin: false, challenge: 'AQ', type: 'webauthn.get' })).toString('base64url'),
+      authenticatorData: authData.toString('base64url'), signature: 'Ag', userHandle: 'Aw',
+    },
+  };
+  // The old helper emitted a verification event for both handshake reads
+  // and a third for the actual credential command. Keep the stream open.
+  child.stdout.write(JSON.stringify({ qr: '1'.repeat(37 ** 2) }) + '\n{"status":"connecting"}\n');
+  child.stdout.write('{"status":"verify"}\n{"status":"verify"}\n');
+  await tick();
+  assert.ok(!child.killed, 'the phone was disconnected during pairing');
+  child.stdout.end('{"status":"verify"}\n' + JSON.stringify({ response }) + '\n');
+  assert.equal(JSON.parse((await result).json).response.signature, 'Ag');
+  assert.deepEqual(seen, ['qr', 'connecting', 'verify']);
+});
+
+test('connection progress can repeat, but cannot go backwards or ignore cancellation', async context => {
+  const { call, valid, children } = phoneFixture(context);
+  const start = JSON.stringify({ qr: '0'.repeat(37 ** 2) }) + '\n{"status":"connecting"}\n{"status":"connecting"}\n';
+  const seen = [];
+  const controller = new AbortController();
+  const connecting = call(valid, controller.signal, async event => seen.push(event.status ?? 'qr'));
+  children[0].stdout.write(start);
+  await tick();
+  assert.deepEqual(seen, ['qr', 'connecting']);
+  assert.ok(!children[0].killed);
+  controller.abort();
+  assert.equal((await connecting).name, 'AbortError');
+  assert.ok(children[0].killed);
+  const backwards = call(valid, new AbortController().signal, async () => {});
+  children[1].stdout.end(start + '{"status":"verify"}\n{"status":"connecting"}\n');
+  assert.equal((await backwards).name, 'PhoneConnection');
+});
+
+test('phone subprocess starts only for a live request, bounds QR output and stops on cancel', async context => {
+  const { call, valid, children } = phoneFixture(context);
   const controller = new AbortController(), seen = [];
   const result = call(valid, controller.signal, async event => { seen.push(event); controller.abort(); });
   const qr = '1'.repeat(41 * 41);

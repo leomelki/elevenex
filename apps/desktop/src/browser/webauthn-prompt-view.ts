@@ -91,12 +91,13 @@ export function confirmView(request: BrowserWebAuthnRequest, platform: PromptPla
 export function phoneView(request: BrowserWebAuthnRequest, progress?: PhoneProgress): PromptView {
   const qr = progress && 'qr' in progress ? progress.qr : undefined;
   const verify = progress && 'status' in progress && progress.status === 'verify';
-  const title = qr ? 'Scan with your phone' : verify ? 'Check your phone' : 'Connect your phone';
+  const title = qr ? 'Scan with your phone' : verify ? 'Check your phone' : progress ? 'Phone detected' : 'Connect your phone';
   const status = qr ? 'Waiting for your phone…' : verify ? 'Waiting for approval…' : progress ? 'Connecting…' : 'Preparing QR code…';
   return {
     phase: 'phone', title, origin: request.origin, ...(qr ? { qr } : {}),
     detail: verify ? 'Confirm the site on your phone, then approve with your fingerprint, face or screen lock.'
       : qr ? 'Open your phone’s camera and scan this code. Keep Bluetooth on and both devices nearby.'
+      : progress ? 'Keep your phone nearby while Elevenex sets up a secure connection.'
       : 'Keep your phone nearby with Bluetooth and internet enabled on both devices.',
     note: '', status, primary: null, secondary: 'Cancel', accounts: [], announce: title + '. ' + status,
   };
@@ -104,6 +105,8 @@ export function phoneView(request: BrowserWebAuthnRequest, progress?: PhoneProgr
 
 export function phoneFailureView(request: BrowserWebAuthnRequest, name: string): PromptView {
   const detail = name === 'PhoneBluetooth' ? 'Turn on Bluetooth and allow Elevenex to use it in your privacy settings.'
+    : name === 'PhoneRelay' ? 'Your phone was detected, but Elevenex couldn’t reach the passkey service. Check the internet connection on both devices and try again.'
+    : name === 'PhoneHandshake' ? 'Your phone was detected, but the secure connection didn’t finish. Close the prompt on your phone and scan a new code.'
     : name === 'PhoneNoCredential' ? 'This phone has no matching passkey for this site.'
     : name === 'PhoneExcluded' ? 'This phone already has a passkey for this account.'
     : name === 'PhoneDenied' ? 'The phone declined the request or the code expired.'
