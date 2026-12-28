@@ -386,6 +386,26 @@ async fn moves_and_removes_without_replacing_or_losing_anything() {
 
 #[tokio::test]
 #[cfg(windows)]
+async fn a_rename_waiting_for_a_lock_cannot_replace_a_new_destination() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let place = Place::new().await;
+    place.put("from", "before");
+    let path = place.task();
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(path.join("from")).unwrap();
+    let edit = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        fs::write(path.join("to"), "mine").unwrap();
+        drop(held);
+    });
+    let result = place.root.rename(&at("from"), &at("to")).await;
+    edit.join().unwrap();
+    assert!(result.unwrap_err().has_code("target-exists"));
+    assert_eq!(place.get("from"), "before");
+    assert_eq!(place.get("to"), "mine");
+}
+
+#[tokio::test]
+#[cfg(windows)]
 async fn deleting_a_locked_file_does_not_delete_an_edit_made_while_waiting() {
     use std::os::windows::fs::OpenOptionsExt;
     let place = Place::new().await;

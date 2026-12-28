@@ -198,7 +198,8 @@ impl Root {
         let entry = source.folder.stat(&old).explain()?;
         let target = self.entry(to)?;
         let mut new = target.child()?.to_owned();
-        if target.folder.exists(&new).explain()? {
+        let changing_case = target.folder.exists(&new).explain()?;
+        if changing_case {
             let real = |spot: &Spot| fs::canonicalize(spot.folder.path());
             let same_folder = real(&source).explain()? == real(&target).explain()?;
             if !same_folder || old != new || from == to {
@@ -218,7 +219,15 @@ impl Root {
                 Err(_) => {}
             }
         }
-        patiently(|| fs::rename(source.folder.at(&old), target.folder.at(&new))).explain()
+        patiently(|| {
+            // A retry can be hundreds of milliseconds after the first check.
+            let _deciding = DECIDING.lock();
+            if !changing_case && target.folder.exists(&new)? {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(source.folder.at(&old), target.folder.at(&new))
+        })
+        .explain()
     }
 
     /// Remove an entry. A link is removed itself, not what it leads to.
