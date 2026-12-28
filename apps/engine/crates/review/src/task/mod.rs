@@ -107,24 +107,28 @@ impl Reviews {
             None if read.exact => self.exact(place, read.comparison).await?,
             None => self.open(place, read.comparison).await?,
         };
-        if let Some(settled) = listing.settled().filter(|_| read.exact) {
+        if read.exact
+            && let Some(settled) = listing.settling.clone()
+        {
             listing = settled.await.map_err(|error| error.duplicate())?;
         }
         let wanted = read.query.as_deref().unwrap_or_default().trim().to_lowercase();
-        let rows = listing.rows.iter().enumerate();
-        let matches = rows.filter(|(_, row)| row.matches(&wanted)).map(|(at, _)| at);
-        let matches: Vec<usize> = matches.collect();
+        let matches: Vec<usize> = listing
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| row.matches(&wanted).then_some(at))
+            .collect();
         if read.offset > matches.len() {
             return Err(Error::invalid("There are not that many changed files."));
         }
         let end = matches.len().min(read.offset + PAGE_FILES);
         let rows = &matches[read.offset..end];
-        let repository = listing.worktree.repository();
         let files = &self.0.files;
         if read.exact {
-            listing.measure(files, repository, matches.iter().copied(), NO_HURRY).await?;
+            listing.measure(files, matches.iter().copied(), NO_HURRY).await?;
         }
-        let measures = listing.measure(files, repository, rows.iter().copied(), COUNTING).await?;
+        let measures = listing.measure(files, rows.iter().copied(), COUNTING).await?;
         let shown = rows.iter().zip(&measures);
         let files = shown.map(|(at, measure)| listing.rows[*at].shown(*measure)).collect();
 
@@ -165,11 +169,9 @@ impl Reviews {
         let listed = self.known(place, read.comparison, &read.revision).await?;
         let gone = || Error::not_found("This file is not part of these changes.");
         let mut row = listed.row(&read.path).ok_or_else(gone)?;
-        let settled = match listed.settled() {
-            Some(settled) => Some(settled.await.map_err(|error| error.duplicate())?),
-            None => None,
-        };
-        if let Some(settled) = &settled {
+        let settled;
+        if let Some(exact) = listed.settling.clone() {
+            settled = exact.await.map_err(|error| error.duplicate())?;
             match settled.row(&read.path) {
                 Some(same) => row = same,
                 None => return Ok(read.told("This file has no changes any more.", String::new())),

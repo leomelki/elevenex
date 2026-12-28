@@ -43,7 +43,7 @@ impl Reviews {
                     Error::invalid("Choose at least one file to commit.").code("nothing-to-commit")
                 );
             }
-            let request = self.request(&preview, &chosen, selection.include_unstaged).await?;
+            let request = self.request(&preview, &chosen).await?;
             tidy(&ask(request).await?).ok_or_else(|| {
                 Error::unavailable("No commit message came back. Write one and try again.")
                     .code("no-message")
@@ -54,13 +54,8 @@ impl Reviews {
         })
     }
 
-    async fn request(
-        &self,
-        preview: &Preview,
-        chosen: &[Chosen<'_>],
-        everything: bool,
-    ) -> Result<String> {
-        let listing = preview.listing();
+    async fn request(&self, preview: &Preview, chosen: &[Chosen<'_>]) -> Result<String> {
+        let listing = &preview.listing;
         let repository = listing.worktree.repository();
         let mut text = String::from(
             "Write the Git commit message for the changes below.\n\
@@ -92,13 +87,13 @@ impl Reviews {
         }
         text.push_str("\nFiles:\n");
         for file in chosen.iter().take(MOST_NAMES) {
-            let verb = match file.letter() {
+            let verb = match file.item.letter {
                 Letter::Added => "new",
                 Letter::Deleted => "deleted",
                 Letter::Renamed => "renamed",
                 Letter::Modified | Letter::Conflicted => "changed",
             };
-            let _ = writeln!(text, "- {} ({verb})", file.path());
+            let _ = writeln!(text, "- {} ({verb})", file.item.path);
         }
         if chosen.len() > MOST_NAMES {
             let _ = writeln!(text, "- and {} more", chosen.len() - MOST_NAMES);
@@ -111,7 +106,7 @@ impl Reviews {
             if left < LEAST_PER_FILE {
                 break;
             }
-            let Some(change) = file.change(everything).filter(|_| !file.is_secret()) else {
+            let Some(change) = file.change.filter(|_| !file.item.secret) else {
                 continue;
             };
             let shown = match file.partial() {
@@ -123,7 +118,7 @@ impl Reviews {
             };
             let patch = shown.patch(share.min(left));
             left = left.saturating_sub(patch.len());
-            let _ = write!(text, "\n--- {}\n{patch}", file.path());
+            let _ = write!(text, "\n--- {}\n{patch}", file.item.path);
         }
         Ok(text)
     }

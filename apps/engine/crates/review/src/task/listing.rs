@@ -18,10 +18,7 @@ use futures_util::{
     future::{BoxFuture, Shared},
     stream,
 };
-use git::{
-    Change, ChangeKind, Entry, FileChange, Head, Oid, RepoPath, Repository, Status, TextDiff,
-    Worktree,
-};
+use git::{Change, ChangeKind, Entry, FileChange, Head, Oid, RepoPath, Status, TextDiff, Worktree};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
@@ -219,11 +216,6 @@ impl Listing {
         self.index.get(path).map(|at| &self.rows[*at])
     }
 
-    /// The list this one stands in for.
-    pub fn settled(&self) -> Option<Settling> {
-        self.settling.clone()
-    }
-
     /// Rough heap size, for cache weights.
     pub fn weight(&self) -> usize {
         let names = self.rows.iter().map(|row| 3 * row.path.len());
@@ -237,10 +229,10 @@ impl Listing {
     pub async fn measure(
         &self,
         files: &Files,
-        repository: &Repository,
         rows: impl IntoIterator<Item = usize>,
         limit: Duration,
     ) -> Result<Vec<Option<Measure>>> {
+        let repository = self.worktree.repository();
         let end = tokio::time::Instant::now() + limit;
         let measure = |at: usize| async move {
             let found = async {

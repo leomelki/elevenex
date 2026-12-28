@@ -5,7 +5,7 @@
 //! chosen file against it: what is committed is what was shown, or nothing.
 
 use super::{
-    Comparison, Inner, Kind, Letter, Place, Reviews, file_revision,
+    Comparison, Inner, Kind, Letter, PAGE_FILES, Place, Reviews, file_revision,
     listing::{Listing, Row, What},
     moved,
 };
@@ -16,12 +16,11 @@ use crate::{
 };
 use base::{Error, Result, TaskId};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use git::{FileChange, Lines, NewCommit, Oid, Pick, RepoPath, TextDiff};
+use git::{FileChange, Lines, NewCommit, Pick, TextDiff};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, sync::Arc};
 
-const PAGE_FILES: usize = 100;
 const MOST_EXCEPTIONS: usize = 1000;
 
 /// Everything that can be committed, except for some.
@@ -110,27 +109,27 @@ pub enum Flag {
 
 pub struct Preview {
     revision: String,
-    listing: Arc<Listing>,
+    pub(super) listing: Arc<Listing>,
     /// The index. `None` if nothing is staged.
-    staged: Option<Oid>,
+    staged: Option<Arc<git::Comparison>>,
     items: Vec<Item>,
 }
 
-struct Item {
-    path: Arc<str>,
-    letter: Letter,
-    /// The file on disk against the last commit.
-    all: Option<FileChange>,
-    /// The file in the index against the last commit.
-    index: Option<FileChange>,
-    /// It could not be read for the preview.
-    unread: Option<RepoPath>,
+/// The two immutable comparisons already own the file changes.
+pub(super) struct Item {
+    pub(super) path: Arc<str>,
+    pub(super) letter: Letter,
+    /// Row in the checkout listing, absent for staged-only changes.
+    disk: Option<usize>,
+    /// File in the staged comparison.
+    index: Option<usize>,
     unstaged: bool,
-    secret: bool,
+    pub(super) secret: bool,
 }
 
 pub(super) struct Chosen<'a> {
-    item: &'a Item,
+    pub(super) item: &'a Item,
+    pub(super) change: Option<&'a FileChange>,
     /// Only these blocks, of this comparison.
     part: Option<(Arc<Shown>, &'a [usize])>,
 }
@@ -141,15 +140,19 @@ impl Reviews {
         let preview = self.preview(place, read.revision.as_deref()).await?;
         let everything = read.selection.include_unstaged;
         let files = &self.0.files;
-        let size = |item: &Item| match item.change(everything).and_then(|file| files.known(file)) {
+        let change = |item: &Item| preview.change(item, everything);
+        let size = |item: &Item| match change(item).and_then(|file| files.known(file)) {
             Some(Measure::Lines(lines)) => lines.added + lines.removed,
             _ => 0,
         };
         let wanted = read.query.as_deref().unwrap_or_default().trim().to_lowercase();
-        let visible = || preview.items.iter().filter(|item| item.is_visible(everything));
+        // Staged-only rows follow the checkout rows and cannot be taken from disk.
+        let visible =
+            if everything { &preview.items[..preview.listing.rows.len()] } else { &preview.items };
+
         let matches =
             |item: &&Item| wanted.is_empty() || item.path.to_lowercase().contains(&wanted);
-        let mut found: Vec<&Item> = visible().filter(matches).collect();
+        let mut found: Vec<&Item> = visible.iter().filter(matches).collect();
         // What can be chosen first, then what needs attention.
         found.sort_by_cached_key(|item| {
             let can = item.can_choose(everything);
@@ -165,7 +168,7 @@ impl Reviews {
         let page = &found[from..end];
         let items = stream::iter(0..page.len()).map(|at| async move {
             let item = page[at];
-            let measure = match item.change(everything) {
+            let measure = match change(item) {
                 Some(change) => files.measure(repository, change).await?,
                 None => Measure::Large,
             };
@@ -173,12 +176,12 @@ impl Reviews {
         });
         let items = items.buffered(AT_ONCE).try_collect().await?;
         let mut selected = Selected::default();
-        for Chosen { item, part } in self.0.choose(&preview, &read.selection).await? {
+        for Chosen { item, change, part } in self.0.choose(&preview, &read.selection).await? {
             selected.files += 1;
             let staged = item.index.is_some();
             selected.staged += usize::from(staged);
             selected.unstaged += usize::from(!staged);
-            let measure = match (&part, item.change(everything)) {
+            let measure = match (&part, change) {
                 (Some((shown, blocks)), _) => Some(Measure::Lines(sum(shown.diff(), blocks))),
                 (None, Some(change)) => files.known(change),
                 (None, None) => None,
@@ -198,8 +201,8 @@ impl Reviews {
             items,
             next_cursor: (end < found.len()).then(|| end.to_string()),
             matches: found.len(),
-            total: visible().count(),
-            unstaged: visible().filter(|item| item.unstaged).count(),
+            total: visible.len(),
+            unstaged: visible.iter().filter(|item| item.unstaged).count(),
             selected,
         })
     }
@@ -222,21 +225,21 @@ impl Reviews {
         let chosen = self.0.choose(&preview, selection).await?;
         if !selection.include_unstaged {
             let now = preview.listing.worktree.staged_tree().await?;
-            if preview.staged.is_some_and(|seen| seen != now) {
+            if preview.staged.as_ref().is_some_and(|seen| seen.new != now) {
                 return Err(moved());
             }
         }
-        let pick = |Chosen { item, part }: &Chosen<'_>| {
-            let staged = item.index.as_ref().filter(|_| !selection.include_unstaged);
-            match (staged, &item.all, &item.unread, part) {
-                (Some(staged), ..) => Some(Pick::reviewed_staged(staged)),
-                (_, Some(change), _, Some((_, blocks))) => Pick::edits(change, blocks.to_vec()),
-                (_, Some(change), _, None) => Some(Pick::reviewed(change)),
-                (_, _, Some(path), _) => Some(Pick::file(path.clone())),
-                _ => None,
-            }
+        let pick = |Chosen { item, change, part }: Chosen<'_>| match (change, part) {
+            (Some(change), _) if !selection.include_unstaged => Some(Pick::reviewed_staged(change)),
+            (Some(change), Some((_, blocks))) => Pick::edits(change, blocks.to_vec()),
+            (Some(change), None) => Some(Pick::reviewed(change)),
+            (None, _) => match preview.disk(item)? {
+                What::Unread(path) | What::OnDisk { path, .. } => Some(Pick::file(path.clone())),
+                What::Compared(_) => None,
+            },
         };
-        let files = chosen.iter().map(pick).collect::<Option<Vec<_>>>().ok_or_else(whole_only)?;
+        let files =
+            chosen.into_iter().map(pick).collect::<Option<Vec<_>>>().ok_or_else(whole_only)?;
         if files.is_empty() {
             return Err(
                 Error::invalid("Choose at least one file to commit.").code("nothing-to-commit")
@@ -251,7 +254,7 @@ impl Reviews {
         expected: Option<&str>,
     ) -> Result<Arc<Preview>> {
         if let Some(expected) = expected {
-            let root = self.checkout(place).await?.worktree;
+            let root = self.0.git.worktree(&place.path).await?;
             if let Some(known) = self.0.previews.lock().get(expected)
                 && known.listing.worktree.root() == root.root()
             {
@@ -287,17 +290,17 @@ impl Reviews {
         if expected.is_some_and(|expected| expected != revision) {
             return Err(moved());
         }
-        let mut items: Vec<Item> = listing.rows.iter().map(Item::new).collect();
+        let mut items: Vec<_> =
+            listing.rows.iter().enumerate().map(|(at, row)| Item::new(row, Some(at))).collect();
         let mut index: FxHashMap<Arc<str>, usize> =
             items.iter().enumerate().map(|(at, item)| (item.path.clone(), at)).collect();
-        for change in staged.iter().flat_map(|staged| &staged.files) {
+        for (position, change) in staged.iter().flat_map(|staged| &staged.files).enumerate() {
             let row = Row::compared(change.clone());
             let at = *index.entry(row.path.clone()).or_insert_with(|| {
-                let staged_only = Item { all: None, ..Item::new(&row) };
-                items.push(staged_only);
+                items.push(Item::new(&row, None));
                 items.len() - 1
             });
-            items[at].index = Some(change.clone());
+            items[at].index = Some(position);
         }
         for change in changes.filter(|change| change.unstaged.is_some()) {
             for path in std::iter::once(&change.path).chain(&change.from) {
@@ -306,8 +309,10 @@ impl Reviews {
                 }
             }
         }
-        let weight = listing.weight() + items.len() * size_of::<Item>();
-        let preview = Arc::new(Preview { revision, listing, staged: tree, items });
+        let index_bytes =
+            staged.as_ref().map_or(0, |diff| diff.files.len() * size_of::<FileChange>());
+        let weight = listing.weight() + items.len() * size_of::<Item>() + index_bytes;
+        let preview = Arc::new(Preview { revision, listing, staged, items });
         self.0.previews.lock().insert(preview.revision.clone(), preview.clone(), weight);
         self.0.note(place, Kind::Commit, &preview.revision);
         Ok(preview)
@@ -345,12 +350,13 @@ impl Inner {
             if hidden || excluded.contains(&*item.path) {
                 continue;
             }
+            let change = preview.change(item, everything);
             let part = match part {
                 None => None,
                 Some(part) if part.blocks.is_empty() => continue,
-                Some(part) => Some(self.part(preview, item, part).await?),
+                Some(part) => Some(self.part(preview, change.ok_or_else(whole_only)?, part).await?),
             };
-            chosen.push(Chosen { item, part });
+            chosen.push(Chosen { item, change, part });
         }
         // Chosen from lines that are not there any more.
         if parts.is_empty() { Ok(chosen) } else { Err(moved()) }
@@ -359,10 +365,9 @@ impl Inner {
     async fn part<'a>(
         &self,
         preview: &Preview,
-        item: &Item,
+        change: &FileChange,
         part: &'a Part,
     ) -> Result<(Arc<Shown>, &'a [usize])> {
-        let change = item.all.as_ref().ok_or_else(whole_only)?;
         if file_revision(change) != part.file_revision {
             return Err(moved());
         }
@@ -379,8 +384,18 @@ impl Inner {
 }
 
 impl Preview {
-    pub(super) fn listing(&self) -> &Listing {
-        &self.listing
+    fn disk(&self, item: &Item) -> Option<&What> {
+        Some(&self.listing.rows[item.disk?].what)
+    }
+
+    fn change(&self, item: &Item, everything: bool) -> Option<&FileChange> {
+        if !everything && let Some(index) = item.index {
+            return Some(&self.staged.as_ref()?.files[index]);
+        }
+        match self.disk(item)? {
+            What::Compared(change) => Some(change),
+            _ => None,
+        }
     }
 
     pub(super) fn check_ready(&self) -> Result<()> {
@@ -394,29 +409,14 @@ impl Preview {
 }
 
 impl Item {
-    fn new(row: &Row) -> Self {
-        let (all, unread) = match &row.what {
-            What::Compared(change) => (Some(change.clone()), None),
-            What::Unread(path) | What::OnDisk { path, .. } => (None, Some(path.clone())),
-        };
+    fn new(row: &Row, disk: Option<usize>) -> Self {
         let secret = may_hold_secrets(&row.path);
         let (path, letter) = (row.path.clone(), row.letter);
-        Self { path, letter, all, index: None, unread, unstaged: false, secret }
+        Self { path, letter, disk, index: None, unstaged: false, secret }
     }
 
     fn can_choose(&self, everything: bool) -> bool {
-        match everything {
-            true => self.all.is_some() || self.unread.is_some(),
-            false => self.index.is_some(),
-        }
-    }
-    /// Staged, but on disk as in the last commit: nothing to take from there.
-    fn is_visible(&self, everything: bool) -> bool {
-        !everything || self.can_choose(true)
-    }
-    /// What would be committed, or could be.
-    fn change(&self, everything: bool) -> Option<&FileChange> {
-        self.index.as_ref().filter(|_| !everything).or(self.all.as_ref())
+        if everything { self.disk.is_some() } else { self.index.is_some() }
     }
 
     fn shown(&self, measure: Measure) -> CommitFile {
@@ -433,18 +433,6 @@ impl Item {
 }
 
 impl Chosen<'_> {
-    pub(super) fn path(&self) -> &str {
-        &self.item.path
-    }
-    pub(super) fn letter(&self) -> Letter {
-        self.item.letter
-    }
-    pub(super) fn is_secret(&self) -> bool {
-        self.item.secret
-    }
-    pub(super) fn change(&self, everything: bool) -> Option<&FileChange> {
-        self.item.change(everything)
-    }
     /// The file with only the chosen blocks changed.
     pub(super) fn partial(&self) -> Option<TextDiff> {
         let (shown, blocks) = self.part.as_ref()?;
