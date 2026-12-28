@@ -1,33 +1,32 @@
 //! Starting the host when it is first needed, and stopping it when it is not.
 
 use crate::{
-    delivery::{Source, deliver, deliver_node},
+    delivery::{Source, deliver},
     process::{Listener, Order, Process, Pump},
-    runtime::Runtime,
+    runtime::{self, Node},
 };
 use base::{Context, Error, Kind, Life, Result};
 use parking_lot::Mutex;
-use proc::{Child, Environment, Environments, Spec, StderrTail};
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use proc::{Child, Environments, Spec, StderrTail};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// `apps/browser-host` as it was installed on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// `main.cjs`, with its packages beside it.
     pub script: PathBuf,
-    /// A Node.js 22 or newer, or an Electron. `None` looks for `node` where the
-    /// user's shell does.
+    /// An Electron, on a machine that has our app.
     pub node: Option<PathBuf>,
     /// For viewers on slow connections. The host may have its own.
     pub ffmpeg: Option<PathBuf>,
     /// Where it can be had if it is not here yet.
     pub source: Option<Source>,
-    /// What to fetch if this machine has no `node` that is new enough.
-    pub runtime: Option<Runtime>,
+    /// What it runs on without an Electron, see [`runtime::published`]. Without
+    /// either it is the `node` of whoever develops this.
+    pub runtime: Option<Source>,
+    /// This engine. Chromium starts through it where Linux makes that necessary,
+    /// see `helper`.
+    pub helper: Option<PathBuf>,
 }
 
 pub(crate) struct Host {
@@ -47,8 +46,6 @@ pub(crate) struct Host {
 const START: Duration = Duration::from_secs(20);
 /// It saves tabs and closes Chromium within 4 seconds, or gives up itself.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// How the host exits on a Node it cannot run on.
-const TOO_OLD: i32 = 69;
 
 impl Host {
     /// The one that runs, if it does.
@@ -85,42 +82,32 @@ impl Host {
             return Err(not_installed());
         }
         let environment = self.environments.login().await;
-        if let (false, Some(source), Some(folder)) =
-            (is_here, &program.source, program.script.parent())
-        {
-            Box::pin(deliver(source, folder, &environment)).await?;
-        }
         tokio::fs::create_dir_all(&self.data)
             .await
             .context(Kind::Unavailable, "The browser's folder cannot be used.")?;
-
-        if let Some(node) = &program.node {
-            return self.start_with(program, node, environment).await;
-        }
-        let Some(runtime) = &program.runtime else {
-            let node = environment.find("node").await.ok_or_else(no_node)?;
-            return self.start_with(program, &node, environment).await;
-        };
-        let own = runtime.program(&self.data);
-        if !tokio::fs::metadata(&own).await.is_ok_and(|node| node.is_file()) {
-            if let Some(node) = environment.find("node").await {
-                match self.start_with(program, &node, environment.clone()).await {
-                    Err(error) if error.has_code("no-node") => {}
-                    started => return started,
-                }
+        let kept = self.data.join("runtime");
+        let host = async {
+            match (&program.source, program.script.parent()) {
+                (Some(source), Some(folder)) => deliver(source, folder, &environment).await,
+                _ => Ok(false),
             }
-            Box::pin(deliver_node(runtime, &self.data, &environment)).await?;
-        }
-        self.start_with(program, &own, environment).await
-    }
-
-    async fn start_with(
-        &self,
-        program: &Program,
-        node: &Path,
-        environment: Arc<Environment>,
-    ) -> Result<Process> {
-        let spec = Spec::new(node, &self.data, environment)
+        };
+        let runtime = async {
+            let source = program.runtime.as_ref().filter(|_| program.node.is_none());
+            let Some(source) = source else { return Ok(None) };
+            let new = deliver(source, &kept, &environment).await?;
+            runtime::node(&kept, new, &environment).await.map(Some)
+        };
+        let (_, runtime) = Box::pin(async { tokio::try_join!(host, runtime) }).await?;
+        let node = match (&program.node, runtime) {
+            (Some(program), _) => Node { program: program.clone(), libraries: None },
+            (None, Some(node)) => node,
+            (None, None) => {
+                let program = environment.find("node").await.ok_or_else(not_installed)?;
+                Node { program, libraries: None }
+            }
+        };
+        let mut spec = Spec::new(&node.program, &self.data, environment)
             .arg(&program.script)
             // Electron is a Node with this, and Node ignores it.
             .env("ELECTRON_RUN_AS_NODE", "1")
@@ -128,16 +115,18 @@ impl Host {
             .without_env("NODE_OPTIONS")
             .without_env("DEBUG")
             .without_env("PWDEBUG");
-        let child = spec.spawn().map_err(|error| match error.code_str() {
-            Some("missing-program") => no_node().source_error(error),
-            _ => error,
-        })?;
+        if let Some(libraries) = node.libraries {
+            spec = spec.env("LD_LIBRARY_PATH", libraries);
+        }
+        let child = spec.spawn()?;
 
         let (process, pump) = Process::new();
         process.tell(Order::Start {
             data: &self.data,
             own_ports: &self.own_ports,
             ffmpeg: program.ffmpeg.as_deref(),
+            runtime: program.runtime.as_ref().map(|_| &*kept),
+            helper: program.helper.as_deref(),
         });
         let supervised = supervise(
             child,
@@ -150,10 +139,7 @@ impl Host {
         self.life.spawn_graceful(supervised);
         tokio::select! {
             () = process.until_ready() => Ok(process),
-            exit = process.until_gone() => Err(match exit {
-                Some(TOO_OLD) => too_old(node),
-                _ => did_not_start(),
-            }),
+            _ = process.until_gone() => Err(did_not_start()),
             () = tokio::time::sleep(START) => {
                 // Asked for nothing, it ends by itself.
                 Err(did_not_start())
@@ -165,15 +151,6 @@ impl Host {
 fn not_installed() -> Error {
     Error::unavailable("This installation of Elevenex has no browser for agents.")
         .code("no-browser")
-}
-fn no_node() -> Error {
-    Error::unavailable("The browser needs Node.js 22 or newer, and there is none on this machine. Install it from https://nodejs.org, then try again.")
-        .code("no-node")
-}
-fn too_old(node: &Path) -> Error {
-    let node = node.display();
-    Error::unavailable(format!("The browser needs Node.js 22 or newer. The one at {node} is older. Update it, then try again."))
-        .code("no-node")
 }
 fn did_not_start() -> Error {
     Error::unavailable("The browser could not be started. The engine's log says why.")

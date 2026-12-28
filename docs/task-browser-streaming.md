@@ -145,81 +145,23 @@ Putting WebRTC inside the same TCP SSH tunnel preserves its blocking behavior.
 WebTransport also requires a new QUIC/UDP listener and does not solve the current
 SSH deployment constraint. Neither transport is advertised as implemented.
 
-## Browser host provisioning and startup failures
+## What the browser host needs from a machine
 
-The browser host has a `setup` subcommand that can check Chromium independently
-of a running engine.
+Nothing, also on Linux: no Node.js, no libraries or fonts, no downloader, no
+administrator. [The browser host's guide](../apps/browser-host/README.md#what-a-machine-needs)
+says how. `elevenex-engine try-browser` downloads everything once more into a folder of
+its own, opens a page, and says whose sandbox and libraries the browser had. It leaves
+task profiles and running browsers alone.
 
-Run it on the **machine whose engine runs the browser**, as the same user, with the
-folder that the engine uses. Setup downloads the locked Playwright Chromium
-when absent, then verifies a disposable sandboxed browser can render and capture
-a page using the same security/extension launch options as task browsers. Linux
-also needs fontconfig and a usable system font. `--check` performs verification
-without installing a browser or system packages. Both modes leave task profiles
-and live browsers alone.
-
-```sh
-# On a server, after an agent asked for a browser there once.
-cd ~/.elevenex/server/current/browser-host
-node main.cjs setup --data ~/.elevenex/server/data/browser --check
-```
-
-What an agent is told when its browser cannot start contains this command with the
-right paths for its machine. A [server](../apps/desktop/REMOTE_DEVELOPMENT.md#browser-and-apps)
-gets the browser host when it is needed for the first time, which needs Node.js 22 or newer.
-
-### Explicit Linux system provisioning
-
-When libraries, fonts or AppArmor permission are missing, setup prints a separate
-administrator command. Run that command deliberately, then repeat `--check` as
-the account running the engine. Its `--system` mode requires an explicit `--data` because
-sudo can reset the environment. It never downloads or executes Chromium as root,
-changes task data ownership, or claims that a root-run browser is ready.
-
-On apt-based distributions it selects available original/t64 package names and
-installs only missing packages from a small Chromium library/font set. GTK, Xvfb
-and a display server are not required. Other distributions receive package-manager
-guidance instead of an attempted apt installation. Packages remain host-managed
-and receive normal distribution security updates; no private copies of shared
-libraries or replacement libc are installed.
-
-If Ubuntu's AppArmor user-namespace restriction is enabled, system setup installs
-an attachment for the **exact canonical managed Chromium executable**, with a
-stable path-derived profile name. It grants `userns` while retaining Chromium's
-own sandbox. There is no home-directory-wide wildcard or global sysctl change.
-Unsafe policy metacharacters in paths are rejected; ordinary spaces and Unicode
-paths are supported. Policy files are compiled before atomic publication, loaded
-explicitly, and rolled back on load failure. Symlinks and administrator-owned
-files are refused. Local administrator additions belong in
-`/etc/apparmor.d/local/<profile-name>`. A new Chromium executable path requires
-setup again; policies for other versions/installations are left alone.
-
-### Diagnosis and compatibility
-
-Browser downloads do not include Linux shared libraries. After a launch failure,
-the actual executable's bounded `--version` probe determines whether its loader
-is missing libraries; only then is bounded `ldd` output consulted. A working
-loader is not rejected because `ldd` alone disagrees (for example with nix-ld).
-Only validated, bounded library names and fixed diagnostics reach viewers; raw
-Chromium argv, proxy information, page output and task profile paths do not.
-
-Root, AppArmor and other OS/container sandbox restrictions are distinct errors.
-The sandbox is never disabled automatically or through a setup flag. Seccomp,
-user-namespace and container restrictions beyond the scoped AppArmor permission
-remain administrator decisions. `--system` completion means provisioning finished;
-only a successful normal-user rendering check establishes browser readiness.
+Diagnostics that reach viewers are fixed sentences. Raw Chromium argv, proxy
+information, page output and task profile paths do not.
 
 Startup prefers the app-owned distribution, then an existing Playwright cache
 (respecting `PLAYWRIGHT_BROWSERS_PATH`), then the existing system Chrome fallback.
-It downloads only when neither Chromium distribution exists. Reload retries
-explicitly after a host repair. Full Chromium remains necessary for Elevenex's
+It downloads only when neither Chromium distribution exists. Full Chromium remains necessary for Elevenex's
 extension-backed WebAuthn; the existing system Chrome fallback retains platform
 and enterprise-policy limitations. Do not substitute a headless-shell binary
-without verifying those features. Basic fonts do not guarantee coverage for every
-language; install additional distribution fonts as needed.
-
-Use [Playwright's supported platforms](https://playwright.dev/docs/intro#system-requirements)
-and [container guidance](https://playwright.dev/docs/docker#recommended-docker-configuration).
+without verifying those features.
 Older releases and other distributions are best effort. A newer libc requirement
 calls for a supported OS/image, not replacing host libc or pinning an obsolete
 browser. The provisioning/diagnosis separation follows

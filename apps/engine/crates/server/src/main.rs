@@ -20,6 +20,8 @@
 //! On Linux, `connect` makes a server a device of Elevenex Connect, see `service`.
 //! `uninstall [--with-data] [--anyway]` takes all of this off a machine again.
 //! `version` says what it is, which also shows that it runs on this machine.
+//! `try-browser` says whether agents can use a browser on this machine.
+//! `browser-helper` is for the browser host on Linux, see `browser::helper`.
 
 use base::Error;
 use remote::{Home, Key, Place, Wanted};
@@ -38,7 +40,27 @@ use tokio::{
 
 const FAILED: &str = "Elevenex engine failed to start: ";
 
+/// Becomes Chromium if all goes well.
+#[cfg(target_os = "linux")]
+fn browser_helper() -> Option<ExitCode> {
+    let mut arguments = std::env::args_os().skip(1);
+    arguments.next().filter(|first| first == "browser-helper")?;
+    let what = arguments.next().unwrap_or_default();
+    let rest: Vec<_> = arguments.collect();
+    Some(match browser::helper::main(&what.to_string_lossy(), &rest) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("browser-helper: {error}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(failed) = browser_helper() {
+        return failed;
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let done = match arguments[..] {
@@ -53,6 +75,7 @@ fn main() -> ExitCode {
         ["serve"] => serve(false),
         ["serve", "--background"] => serve(true),
         ["uninstall", ref how @ ..] if how.iter().all(|how| HOW.contains(how)) => uninstall(how),
+        ["try-browser"] => try_browser(),
         ["bridge"] => bridge(false),
         ["bridge", "--exact"] => bridge(true),
         ["bridge", "--shared"] => share(),
@@ -64,7 +87,8 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Whoever started the engine shows this to a person.
-            let by_a_person = matches!(arguments[..], ["connect" | "uninstall", ..]);
+            let by_a_person =
+                matches!(arguments[..], ["connect" | "uninstall" | "try-browser", ..]);
             let what = if by_a_person { "" } else { FAILED };
             eprintln!("{what}{}", error.message());
             tracing::error!(?error, "the engine did not start");
@@ -142,6 +166,17 @@ fn uninstall(how: &[&str]) -> base::Result<()> {
     } else {
         println!("Elevenex is removed.");
     }
+    Ok(())
+}
+
+/// Downloads everything once more, to see that it can.
+fn try_browser() -> base::Result<()> {
+    let folder = std::env::temp_dir().join(format!("elevenex-try-browser-{}", std::process::id()));
+    let runtime = runtime(2)?;
+    let tried = runtime.block_on(server::try_browser(folder.clone()));
+    runtime.shutdown_background();
+    let _ = std::fs::remove_dir_all(folder);
+    println!("Agents can use a browser here: {}", tried?);
     Ok(())
 }
 

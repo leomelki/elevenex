@@ -22,5 +22,5 @@ mod routes;
 pub mod service;
 mod web;
 
-pub use config::{Config, built_at, built_from};
+pub use config::{Config, built_at, built_from, try_browser};
 pub use engine::Engine;

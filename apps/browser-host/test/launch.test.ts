@@ -152,7 +152,7 @@ describe('Browser host startup and recovery', () => {
     ['Host system is missing dependencies to run browsers', 'dependencies'],
     ['Library not loaded: @rpath/libExample.dylib', 'dependencies'],
     ['No usable sandbox!', 'sandbox'],
-    ['Running as root without --no-sandbox is not supported', 'root'],
+    ['Running as root without --no-sandbox is not supported', 'sandbox'],
     ['Failed to move to new namespace: Operation not permitted', 'sandbox'],
     ["libc.so.6: version `GLIBC_2.38' not found", 'incompatible'],
     ['spawn chrome ENOEXEC: Exec format error', 'incompatible'],

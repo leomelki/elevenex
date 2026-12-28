@@ -19,6 +19,7 @@ export function playwrightInstaller(): string {
 export async function installBrowser(
   directory: string,
   signal: AbortSignal,
+  environment: NodeJS.ProcessEnv,
 ): Promise<void> {
   const cli = playwrightInstaller();
   await access(cli);
@@ -29,7 +30,7 @@ export async function installBrowser(
       [cli, 'install', 'chromium', '--no-shell'],
       {
         cwd: directory,
-        env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: directory },
+        env: { ...process.env, ...environment, PLAYWRIGHT_BROWSERS_PATH: directory },
         detached: process.platform !== 'win32',
         stdio: ['ignore', 'ignore', 'pipe'],
       },

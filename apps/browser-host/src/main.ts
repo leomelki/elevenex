@@ -3,8 +3,6 @@ import { z } from 'zod';
 import { Browsers } from './browsers.js';
 import { Channel } from './channel.js';
 import { BrowserStartError } from './chrome/start-error.js';
-import { setUpFor } from './chrome/setup-command.js';
-import { setUp } from './chrome/setup.js';
 import { Failure } from './failure.js';
 import type { Link, Viewer } from './viewer.js';
 
@@ -17,7 +15,7 @@ const orders = z.discriminatedUnion('do', [
   z.object({ do: z.literal('view'), id, task: id, ports, viewer: id }),
   z.object({ do: z.literal('close'), id, task: id }),
   // Without an answer.
-  z.object({ do: z.literal('start'), data: z.string(), ownPorts: ports, ffmpeg: z.string().optional() }),
+  z.object({ do: z.literal('start'), data: z.string(), ownPorts: ports, ffmpeg: z.string().optional(), runtime: z.string().optional(), helper: z.string().optional() }),
   z.object({ do: z.literal('ports'), task: id, ports }),
   z.object({ do: z.literal('cancel'), id }),
   /** A viewer is gone, or this many bytes for it have arrived. */
@@ -50,7 +48,6 @@ function serve(): void {
       const order = orders.parse(message);
       switch (order.do) {
         case 'start': {
-          setUpFor(order.data);
           browsers = new Browsers(order, {
             conversation: (task, session) => new Promise(resolve => {
               questions.set(++asked, resolve);
@@ -154,14 +151,4 @@ function aborted(signal: AbortSignal): Promise<never> {
   return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Failure('cancelled', 'Cancelled.')), { once: true }));
 }
 
-const [command, ...rest] = process.argv.slice(2);
-if (command === undefined) serve();
-else {
-  const lifetime = new AbortController();
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => lifetime.abort());
-  void (command === 'setup' ? setUp(rest, lifetime.signal) : Promise.reject(new Error(`Unknown command: ${command}`)))
-    .catch((error: unknown) => {
-      console.error(error instanceof Error ? error.message : error);
-      process.exitCode = 1;
-    });
-}
+serve();

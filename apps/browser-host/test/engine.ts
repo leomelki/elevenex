@@ -9,6 +9,9 @@ import type { BrowserCodeResult, BrowserHumanRequest, TaskBrowserState } from '@
 
 export type State = TaskBrowserState;
 
+/** What the engine brings to a Linux: the unpacked `browser-runtime.mjs`, and itself. */
+export const onLinux = { runtime: process.env['BROWSER_RUNTIME'], helper: process.env['BROWSER_HELPER'] };
+
 /** The other end of the channel: starts the host the way the engine does. */
 export class Engine {
   readonly child: ChildProcess;
@@ -33,7 +36,7 @@ export class Engine {
     this.child.stdin!.on('error', () => undefined);
     this.child.stderr!.on('data', chunk => { this.stderr += String(chunk); });
     this.child.stdout!.on('data', (chunk: Buffer) => this.receive(chunk));
-    this.control({ do: 'start', data, ownPorts });
+    this.control({ do: 'start', data, ownPorts, ...onLinux });
   }
   static async start(data?: string, ownPorts: readonly number[] = []): Promise<Engine> {
     const engine = new Engine(data ?? await mkdtemp(join(tmpdir(), 'elevenex-host-')), ownPorts);

@@ -87,6 +87,7 @@ impl World {
                 ffmpeg: None,
                 source: None,
                 runtime: None,
+                helper: None,
             }),
             own_ports: vec![4999],
             limits: Limits::default(),

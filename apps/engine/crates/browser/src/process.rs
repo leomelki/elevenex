@@ -34,6 +34,11 @@ pub(crate) enum Order<'a> {
         own_ports: &'a [u16],
         #[serde(skip_serializing_if = "Option::is_none")]
         ffmpeg: Option<&'a Path>,
+        /// Libraries and fonts for Chromium, where the machine has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        runtime: Option<&'a Path>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        helper: Option<&'a Path>,
     },
     State {
         task: TaskId,

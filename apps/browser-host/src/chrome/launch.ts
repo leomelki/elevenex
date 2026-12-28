@@ -3,9 +3,9 @@ import { access } from 'node:fs/promises';
 import { managedBrowserExecutable } from './install.js';
 import {
   browserStartError,
-  diagnoseBrowserStartFailure,
   BrowserStartError,
 } from './start-error.js';
+import type { Linux, Target } from './linux.js';
 import {
   chromeMajorVersion,
   type UserAgents,
@@ -13,28 +13,28 @@ import {
 } from './user-agent.js';
 
 type LaunchOptions = NonNullable<Parameters<BrowserType['launchPersistentContext']>[1]>;
-type LaunchTarget = { executablePath: string } | { channel: 'chrome' | 'msedge' };
 
 /** Start one target with the User-Agent of its real version. A mismatch can only
  * come from an installed Chrome; it is corrected before any site is opened. */
 async function launchTarget(
   profile: string,
   options: LaunchOptions,
-  target: LaunchTarget,
+  target: Target,
   userAgents: UserAgents,
   signal: AbortSignal,
+  linux: Linux | undefined,
+  managed = false,
 ): Promise<BrowserContext> {
   const key =
     'executablePath' in target
       ? target.executablePath
       : 'channel:' + target.channel;
   const { chromium } = await import('patchright-core');
-  const launch = (major: number | undefined) =>
-    chromium.launchPersistentContext(profile, {
-      ...options,
-      ...target,
-      args: [...(options.args ?? []), ...userAgentArgs(major, 'channel' in target && target.channel === 'msedge')],
-    });
+  const launch = (major: number | undefined) => {
+    const all = { ...options, ...target, args: [...(options.args ?? []), ...userAgentArgs(major, 'channel' in target && target.channel === 'msedge')] };
+    const start = (ready: LaunchOptions) => chromium.launchPersistentContext(profile, ready);
+    return linux ? linux.start(target, managed, all, start) : start(all);
+  };
   const expected = await userAgents.expected(key);
   const context = await launch(expected);
   const actual = chromeMajorVersion(context.browser()?.version());
@@ -45,9 +45,8 @@ async function launchTarget(
   return launch(actual);
 }
 
-/** Prefer app-owned Chromium, but allow an already provisioned Playwright cache
- * (including PLAYWRIGHT_BROWSERS_PATH) and the existing system Chrome fallback.
- * Installing Chromium cannot repair missing OS libraries, sandbox or permissions. */
+/** Our own Chromium, else one of Playwright, else the browser of the machine, else
+ * we download ours. A download does not help if ours is there and does not start. */
 export async function launchBrowser(
   cache: string,
   profile: string,
@@ -55,82 +54,41 @@ export async function launchBrowser(
   install: () => Promise<void>,
   signal: AbortSignal,
   userAgents: UserAgents,
+  linux?: Linux,
 ): Promise<BrowserContext> {
   // Seventy megabytes that nobody needs before there is a page to show.
   const configured = (await import('patchright-core')).chromium.executablePath();
-  if (process.platform === 'linux' && process.getuid?.() === 0)
-    throw new BrowserStartError('root');
   let managed: string;
   try {
     managed = managedBrowserExecutable(cache, configured);
   } catch {
     throw new BrowserStartError('incompatible');
   }
-  const failures: unknown[] = [];
-  let firstExecutable: string | undefined;
-  for (const executablePath of new Set([managed, configured])) {
+  const start = (target: Target) => {
     signal.throwIfAborted();
-    try {
-      await access(executablePath);
-    } catch (error: unknown) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'ENOENT'
-      )
-        continue;
-      throw browserStartError(error);
-    }
-    firstExecutable ??= executablePath;
-    try {
-      return await launchTarget(
-        profile,
-        options,
-        { executablePath },
-        userAgents,
-        signal,
-      );
-    } catch (error: unknown) {
-      failures.push(error);
-    }
-  }
-  signal.throwIfAborted();
+    return launchTarget(profile, options, target, userAgents, signal, linux, 'executablePath' in target && target.executablePath === managed);
+  };
+  const targets: Target[] = [];
+  for (const executablePath of new Set([managed, configured])) if (await exists(executablePath)) targets.push({ executablePath });
   // Every Windows has Edge, which saves a download of 180 MB.
-  for (const channel of process.platform === 'win32' ? (['chrome', 'msedge'] as const) : (['chrome'] as const)) {
-    try {
-      return await launchTarget(profile, options, { channel }, userAgents, signal);
-    } catch (error: unknown) {
-      failures.push(error);
-    }
-    signal.throwIfAborted();
-  }
-  if (firstExecutable)
-    throw await diagnoseBrowserStartFailure(
-      failures[0],
-      firstExecutable,
-      signal,
-    );
-  // No distribution exists. The pool coalesces installs across concurrent tasks.
-  // Dependency/package-manager elevation is reserved for explicit host setup.
+  targets.push({ channel: 'chrome' }, ...(process.platform === 'win32' ? [{ channel: 'msedge' as const }] : []));
+  const failures: unknown[] = [];
+  for (const target of targets) try { return await start(target); } catch (error) { signal.throwIfAborted(); failures.push(error); }
+  if (await exists(managed)) throw browserStartError(failures[0]);
+  // Installs for several tasks at once are one.
   try {
     await install();
   } catch (error: unknown) {
     signal.throwIfAborted();
-    if (error instanceof BrowserStartError) throw error;
-    throw new BrowserStartError('download');
+    throw error instanceof BrowserStartError ? error : new BrowserStartError('download');
   }
-  signal.throwIfAborted();
-  try {
-    return await launchTarget(
-      profile,
-      options,
-      { executablePath: managed },
-      userAgents,
-      signal,
-    );
-  } catch (error: unknown) {
-    throw await diagnoseBrowserStartFailure(error, managed, signal);
+  return start({ executablePath: managed }).catch((error: unknown) => { signal.throwIfAborted(); throw browserStartError(error); });
+}
+
+async function exists(path: string): Promise<boolean> {
+  try { await access(path); return true; } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    throw browserStartError(error);
   }
 }
 

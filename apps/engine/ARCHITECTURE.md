@@ -199,7 +199,8 @@ own process group. Nothing else supervises the engine.
 
 Two features need JavaScript because the agent's code is JavaScript: Playwright
 scripts and the Pi extension. The browser host is a Node program started on
-first use and stopped when idle. The engine itself never needs Node.
+first use and stopped when idle. The engine itself never needs Node, and brings one
+to servers together with all that Chromium needs.
 
 `proc::Environments` captures the login environment on demand. A missing
 program or an explicit catalog refresh replaces that snapshot for future

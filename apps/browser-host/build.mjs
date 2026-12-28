@@ -9,7 +9,6 @@ const here = dirname(fileURLToPath(import.meta.url)), require = createRequire(im
 
 /** Loaded from the disk by themselves, or read from it, so they are delivered as they are. */
 const DRIVERS = ['patchright-core', 'patchright'];
-const TOO_OLD = "if (Number(process.versions.node.split('.')[0]) < 22) { console.error('Node.js ' + process.versions.node + ' is too old for the browser.'); process.exit(69); }";
 
 /** The packages of this repository are used as they were compiled. */
 export function compilePackages() {
@@ -29,7 +28,7 @@ export async function bundle(entry, outfile) {
   await build({
     entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'cjs', target: 'node22',
     external: [...DRIVERS, 'patchright/test', 'ffmpeg-static'],
-    banner: { js: TOO_OLD }, sourcemap: 'linked', sourcesContent: false, legalComments: 'none', logLevel: 'warning',
+    sourcemap: 'linked', sourcesContent: false, legalComments: 'none', logLevel: 'warning',
   });
 }
 

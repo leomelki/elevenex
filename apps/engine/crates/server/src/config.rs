@@ -108,20 +108,27 @@ impl Config {
     }
 }
 
-/// It is delivered beside the engine, perhaps with a Node.js of its own. A
-/// server gets it when it is needed.
+/// It is delivered beside the engine. A server gets it when it is needed, with
+/// all that it runs on.
 fn browser_host(
     node: Option<PathBuf>,
     source: Option<browser::Source>,
 ) -> Option<browser::Program> {
     let folder = std::env::current_exe().ok()?.parent()?.join("browser-host");
     let script = folder.join("main.cjs");
-    let own = folder.join(if cfg!(windows) { "node.exe" } else { "node" });
-    let node = node.or_else(|| own.is_file().then_some(own));
     let is_there = script.is_file() || source.is_some();
-    // A server may have no Node.js. A desktop is one.
-    let runtime = source.as_ref().and_then(|_| browser::Runtime::published());
-    is_there.then_some(browser::Program { script, node, ffmpeg: None, source, runtime })
+    let runtime = source.as_ref().and_then(|_| browser::runtime::published());
+    let helper = std::env::current_exe().ok();
+    is_there.then_some(browser::Program { script, node, ffmpeg: None, source, runtime, helper })
+}
+
+/// See [`browser::try_out`].
+///
+/// # Errors
+/// What an agent would be told.
+pub async fn try_browser(data: PathBuf) -> Result<String> {
+    let program = browser_host(None, published_browser_host());
+    Box::pin(browser::try_out(program, data)).await
 }
 
 /// The browser host that was published with this engine: `<url> <digest>`.

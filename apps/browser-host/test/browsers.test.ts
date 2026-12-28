@@ -1,3 +1,4 @@
+import { onLinux } from './engine.js';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -11,7 +12,7 @@ import { site } from './engine.js';
 test('an unattended browser closes, sooner when it is empty, and never while somebody is asked', async () => {
   const data = await mkdtemp(join(tmpdir(), 'elevenex-host-')), { url, server } = await site('<title>Shop</title>');
   const open = new Set<number>();
-  const browsers = new Browsers({ data, ownPorts: [] }, {
+  const browsers = new Browsers({ data, ownPorts: [], ...onLinux }, {
     conversation: () => Promise.resolve(true),
     open: (task, now) => { if (now) open.add(task); else open.delete(task); },
     requests: () => undefined,

@@ -50,6 +50,7 @@ async fn world() -> World {
         ffmpeg: None,
         source: None,
         runtime: None,
+        helper: None,
     })
     .await
 }

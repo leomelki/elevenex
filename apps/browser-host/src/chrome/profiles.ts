@@ -5,6 +5,7 @@ import type { Settings } from '../settings.js';
 import { installDownloadPolicy } from './download-policy.js';
 import { installBrowser } from './install.js';
 import { browserLaunchOptions, launchBrowser } from './launch.js';
+import { Linux, prepareLinux } from './linux.js';
 import { browserStartError } from './start-error.js';
 import { UserAgents } from './user-agent.js';
 import { prepareWebAuthnExtension } from './webauthn-extension.js';
@@ -27,11 +28,16 @@ export class BrowserProfiles {
   private readonly userAgents: UserAgents;
   private readonly program: string;
   private readonly downloads: string;
+  private readonly linux?: Linux;
+  private readonly environment: Promise<NodeJS.ProcessEnv>;
 
   constructor(private readonly settings: Settings) {
     this.program = join(settings.data, 'chromium');
     this.downloads = join(settings.data, 'downloads');
     this.userAgents = new UserAgents(this.program);
+    if (process.platform === 'linux') this.linux = new Linux(settings);
+    this.environment = prepareLinux(settings.runtime);
+    this.environment.catch(() => undefined);
   }
 
   /** What an earlier host that was killed left behind. */
@@ -67,6 +73,7 @@ export class BrowserProfiles {
   }
 
   private async launch(task: number, contextOptions: BrowserContextOptions): Promise<BrowserContext> {
+    await this.environment;
     const profile = join(this.folder(task), 'profile');
     for (const folder of [this.program, profile, this.downloads]) await mkdir(folder, { recursive: true, mode: 0o700 });
     const downloadsPath = await mkdtemp(join(this.downloads, 'task-'));
@@ -74,7 +81,7 @@ export class BrowserProfiles {
     let context: BrowserContext;
     try {
       context = await launchBrowser(this.program, profile, { downloadsPath, ...contextOptions, ...browserLaunchOptions() },
-        () => this.install(), this.lifetime.signal, this.userAgents);
+        () => this.install(), this.lifetime.signal, this.userAgents, this.linux);
     } catch (error) {
       await forget();
       throw error;
@@ -112,7 +119,8 @@ export class BrowserProfiles {
   }
 
   private install(): Promise<void> {
-    return this.installation ??= installBrowser(this.program, this.lifetime.signal)
+    return this.installation ??= this.environment
+      .then(environment => installBrowser(this.program, this.lifetime.signal, environment))
       .finally(() => { this.installation = undefined; });
   }
 

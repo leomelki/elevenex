@@ -45,19 +45,24 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 imara-diff = "0.2"
+landlock = "0.4"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 memchr = "2.8"
 notify = "9"
 parking_lot = "0.13"
 portable-pty = "0.9"
-# Only in engines for Linux, for Elevenex Connect: servers have no desktop to do it.
+# Only in engines for Linux: for Elevenex Connect, because servers have no desktop to
+# do it, and for downloads on servers without curl.
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 rustc-hash = "2.1"
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+seccompiler = "0.5"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "fs", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

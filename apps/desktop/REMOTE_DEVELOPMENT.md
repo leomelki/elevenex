@@ -141,14 +141,14 @@ screen. That interrupts running agents, terminals and other connected computers.
 ### Browser and apps
 
 An agent that asks for a browser makes the engine fetch the
-[browser host](../browser-host/README.md) that was published with it, about 4 MB. It
-runs on the server's Node.js if that is 22 or newer. Otherwise the engine fetches one
-from nodejs.org, about 60 MB, of a fixed version and checksum (`crates/browser/src/runtime.rs`),
-and keeps it beside the browser's data. Nothing is installed for the user. Alpine and
-others without glibc need a Node.js of their own.
+[browser host](../browser-host/README.md) that was published with it, about 4 MB, and what
+that runs on: 23 to 30 MB for macOS and Windows, 61 MB for Linux, kept for later engines.
+Then it downloads Chromium, unless the server has Chrome. The server needs nothing else and
+nobody has to install anything, see
+[what a machine needs](../browser-host/README.md#what-a-machine-needs).
+`elevenex-engine try-browser` tries it out.
 
-Chromium needs a few libraries that small Linux servers do not have. The agent then gets
-one sentence with the command that installs them, which needs an administrator. [Task apps](../../docs/task-apps.md)
+[Task apps](../../docs/task-apps.md)
 work on Linux servers with `python3`, `xvfb`, `dbus` and `ffmpeg`, and not yet on macOS
 and Windows servers.
 
@@ -347,6 +347,8 @@ engines on macOS. Windows engines can also be cross-compiled with llvm-mingw.
 | `node scripts/server-engine.mjs linux-x64` | Builds and packs one engine, and prints what the app has to know |
 | `sh scripts/try-server-engine.sh <file.gz>` | On the system it is for: installs, starts, reaches and removes it in a folder of its own |
 | `node scripts/browser-host.mjs <folder>` | Packs the browser host that engines of a release fetch |
+| `node scripts/browser-runtime.mjs <folder>` | Packs what it runs on, which is published once for many releases. `--check` compares |
+| `sh scripts/try-browser.sh <engine.gz> <browser-host.tar.gz> [image …]` | Opens a page like an agent, here and in containers |
 
 `reusable-build-engines.yml` builds the engines before packaging the desktop so the app
 can contain the checksums. For Windows, Linux stages the executable with

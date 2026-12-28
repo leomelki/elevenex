@@ -6,4 +6,8 @@ export interface Settings {
   readonly ownPorts: readonly number[];
   /** For viewers on slow connections. Without it pages are shown as pictures. */
   readonly ffmpeg?: string;
+  /** Libraries and fonts for a Linux that lacks some. */
+  readonly runtime?: string;
+  /** The engine, which starts Chromium for us where Linux makes that necessary. */
+  readonly helper?: string;
 }

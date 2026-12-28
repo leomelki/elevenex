@@ -1,8 +1,9 @@
+import { onLinux } from './engine.js';
 import type { BrowserHumanRequest } from '@elevenex/shared';
 import { BrowserProfiles } from '../src/chrome/profiles.js';
 import { TaskBrowser } from '../src/chrome/task-browser.js';
 
-export const profiles = (data = process.env['ELEVENEX_DATA_ROOT']!) => new BrowserProfiles({ data, ownPorts: [] });
+export const profiles = (data = process.env['ELEVENEX_DATA_ROOT']!) => new BrowserProfiles({ data, ownPorts: [], ...onLinux });
 
 /** With what tests ask for directly and the engine by messages. */
 export class TestTask extends TaskBrowser {
