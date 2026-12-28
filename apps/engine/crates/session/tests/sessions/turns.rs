@@ -172,6 +172,20 @@ async fn an_agent_that_keeps_dying_before_the_prompt_is_not_started_forever() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn clean_exits_before_handover_also_have_a_restart_limit() {
+    let watcher = Arc::new(Watcher { slow: true, ..Watcher::default() });
+    let world = World::with(Limits::default(), Some(watcher)).await;
+    let id = world.session().await;
+    let receipt = world.send(id, "Go").await;
+    for _ in 0..2 {
+        world.fake.next().await.emit(Event::Closed(Ok(()))).await;
+    }
+    settle().await;
+    assert_eq!(world.state(&receipt).await, "failed");
+    assert_eq!(world.fake.starts.lock().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
 async fn decisions_are_answered_once_and_can_be_withdrawn_meanwhile() {
     let world = World::new().await;
     let (id, mut agent) = running(&world).await;

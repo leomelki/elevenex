@@ -239,12 +239,13 @@ impl Actor {
                 Stage::Taken => taken = Some(sending.prompt.id.clone()),
                 // It was not given to this process, so the next one gets it.
                 // But not one after another.
-                Stage::Agent | Stage::Observing => match &result {
-                    Err(error) if sending.starts > 1 => {
-                        self.failed(sending.prompt, error.duplicate()).await;
-                    }
-                    _ => self.sending = Some(sending.again()),
-                },
+                Stage::Agent | Stage::Observing if sending.starts > 1 => {
+                    let error = result.as_ref().err().map(Error::duplicate).unwrap_or_else(|| {
+                        Error::unavailable("The agent exited before it could take this message.")
+                    });
+                    self.failed(sending.prompt, error).await;
+                }
+                Stage::Agent | Stage::Observing => self.sending = Some(sending.again()),
             }
         }
         if let Some(prompt) = self.steering.take() {
