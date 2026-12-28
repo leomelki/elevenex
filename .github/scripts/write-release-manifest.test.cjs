@@ -8,12 +8,8 @@ const { test } = require('node:test');
 
 const sha = 'b'.repeat(40);
 const tag = `runtime-pr-123-${sha}`;
-const targets = [
-  'elevenex-remote-runtime-linux-x64.tar.gz',
-  'elevenex-remote-runtime-linux-arm64.tar.gz',
-  'elevenex-remote-runtime-darwin-arm64.tar.gz',
-  'elevenex-remote-runtime-win32-x64.zip',
-];
+const engines = ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64'].map(key => `elevenex-engine-${key}.gz`);
+const parts = ['elevenex-browser-host.tar.gz'];
 const desktop = [
   'elevenex-new-desktop-macos-arm64.dmg',
   'elevenex-new-desktop-macos-arm64.zip',
@@ -23,13 +19,7 @@ const desktop = [
   'elevenex-new-desktop-linux-arm64.deb',
   'elevenex-new-desktop-windows-x64.exe',
 ];
-const backend = [
-  'elevenex-backend-macos-arm64.tar.gz',
-  'elevenex-backend-linux-x64.tar.gz',
-  'elevenex-backend-linux-arm64.tar.gz',
-  'elevenex-backend-windows-x64.tar.gz',
-];
-const assets = [...targets, ...desktop, ...backend];
+const assets = [...engines, ...parts, ...desktop];
 
 function fixture(context, extra = []) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'elevenex-manifest-'));
@@ -47,28 +37,6 @@ function fixture(context, extra = []) {
   return staged;
 }
 
-test('split releases require both verified components for all desktop targets', (context) => {
-  const components = backend.flatMap(archive => ['ffmpeg', 'onnx'].map(name => archive.replace('-backend-', `-${name}-`)));
-  const directory = fixture(context, components);
-  const result = publish(directory);
-  assert.equal(result.status, 0, result.stderr);
-  const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest-new-desktop.json'), 'utf8'));
-  assert.deepEqual(manifest.components.map(asset => asset.archive), components);
-  rmSync(path.join(directory, components[1]));
-  assert.notEqual(publish(directory).status, 0);
-});
-
-test('Connect installer belongs to this release and its checksum is verified', context => {
-  const archive = `elevenex-connect-${tag}.sh`;
-  const directory = fixture(context, [archive]);
-  const result = publish(directory);
-  assert.equal(result.status, 0, result.stderr);
-  const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest-new-desktop.json'), 'utf8'));
-  assert.equal(manifest.connect[0].archive, archive);
-  writeFileSync(path.join(directory, archive), 'changed');
-  assert.notEqual(publish(directory).status, 0);
-});
-
 function publish(directory, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'write-release-manifest.cjs'), directory], {
     encoding: 'utf8',
@@ -85,7 +53,7 @@ test('complete preview assets produce a manifest with matching runtime identity 
   assert.equal(manifest.releaseTag, tag);
   assert.equal(manifest.ref, 'refs/pull/123/head');
   assert.equal(manifest.pullRequest, 123);
-  for (const [section, expected] of [[manifest.targets, targets], [manifest.desktop, desktop], [manifest.backend, backend]]) {
+  for (const [section, expected] of [[manifest.engines, engines], [manifest.parts, parts], [manifest.desktop, desktop]]) {
     assert.deepEqual(section.map(asset => asset.archive), expected);
     for (const asset of section) {
       assert.equal(asset.sha256, createHash('sha256').update(asset.archive).digest('hex'));
@@ -106,7 +74,7 @@ test('branch releases retain the commit-based runtime tag', (context) => {
 });
 
 test('missing, corrupt and checksum-less uploads prevent publication', (context) => {
-  for (const asset of [targets[0], desktop[3], backend[3]]) {
+  for (const asset of [engines[0], desktop[3], parts[0]]) {
     const missing = fixture(context);
     rmSync(path.join(missing, asset));
     assert.notEqual(publish(missing).status, 0, asset);

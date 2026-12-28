@@ -4,8 +4,8 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      build-runtimes:
-        description: Build and verify unsigned runtime archives as well as desktop installers
+      build-engines:
+        description: Build and try the engines for servers as well as desktop installers
         type: boolean
         default: false
 
@@ -36,11 +36,44 @@ jobs:
       source-sha: ${{ github.sha }}
       allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' }}
 
-  runtimes:
-    name: Build and smoke-test runtimes
-    if: github.event_name == 'workflow_dispatch' && inputs.build-runtimes
-    uses: ./.github/workflows/reusable-build-runtime.yml
+  engine:
+    name: Test the engine on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      # Its answers are checked with the desktop's own code.
+      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            apps/engine/target
+          key: engine-tests-${{ matrix.runner }}-${{ hashFiles('apps/engine/Cargo.lock') }}
+      - run: cargo test --workspace --no-fail-fast
+        working-directory: apps/engine
+        env:
+          CARGO_INCREMENTAL: '0'
+
+  server-engines:
+    name: Build and try engines for servers
+    if: github.event_name == 'workflow_dispatch' && inputs.build-engines
+    uses: ./.github/workflows/reusable-build-engines.yml
     with:
       source-sha: ${{ github.sha }}
       release-tag: ${{ format('runtime-{0}', github.sha) }}
-      allow-custom-runner: true

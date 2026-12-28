@@ -13,6 +13,7 @@ export const serverTargets = {
   'macos-x64': ['darwin', 'x64'], 'macos-arm64': ['darwin', 'arm64'],
   'windows-x64': ['win32', 'x64'], 'windows-arm64': ['win32', 'arm64'],
 };
+const releases = 'https://github.com/leomelki/elevenex/releases/download';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 /**
@@ -30,6 +31,7 @@ export async function buildServerEngine(root, target, { release = false, directo
     Object.assign(options.env, release ? { CARGO_PROFILE_RELEASE_OPT_LEVEL: 's' } : { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_DEV_STRIP: 'symbols' });
   } else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);
   else if (arch !== process.arch) options = { triple: triples[platform][arch] };
+  if (release) options.env = { ...options.env, ...await browserHost(directory) };
   const program = await compileEngine(root, { release, ...options });
   const bytes = await readFile(program), packed = await promisify(gzip)(bytes, { level: release ? 9 : 1 });
   const path = join(resolve(directory), `elevenex-engine-${target}.gz`);
@@ -42,13 +44,21 @@ export async function buildServerEngine(root, target, { release = false, directo
   };
 }
 
+/** What `browser-host.mjs` packed into the same folder, and where it will be published. */
+async function browserHost(directory) {
+  const name = 'elevenex-browser-host.tar.gz', tag = process.env['ELEVENEX_RELEASE_TAG'];
+  const sum = await readFile(join(directory, name + '.sha256'), 'utf8').catch(() => undefined);
+  if (!sum || !tag) { console.warn('Agents get no browser on servers with this engine.'); return {}; }
+  return { ELEVENEX_BROWSER_HOST: `${releases}/${tag}/${name} ${sum.slice(0, 64)}` };
+}
+
 /** For the app: every engine that was built for this release, without the paths of the machine that did it. */
 export async function releasedEngines(directory, tag) {
   const engines = {};
   for (const name of await readdir(directory).catch(() => [])) {
     if (!name.endsWith('.json')) continue;
     const { path, ...file } = JSON.parse(await readFile(join(directory, name), 'utf8'));
-    engines[basename(name, '.json')] = { ...file, url: `https://github.com/leomelki/elevenex/releases/download/${tag}/${basename(path)}` };
+    engines[basename(name, '.json')] = { ...file, url: `${releases}/${tag}/${basename(path)}` };
   }
   return engines;
 }

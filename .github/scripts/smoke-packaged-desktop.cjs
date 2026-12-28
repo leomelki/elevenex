@@ -22,6 +22,10 @@ function checkPackagedRelease(executable) {
     assert.equal(release.version, process.env.ELEVENEX_BACKEND_VERSION, 'Packaged backend revision');
   }
   assert.equal(release.tag, process.env.ELEVENEX_RELEASE_TAG ?? `runtime-${release.version}`, 'Packaged backend release tag');
+  const engines = JSON.parse(extractFile(join(resources, 'app.asar'), 'dist/engines.json'));
+  // A release has to be able to work with servers.
+  if (process.env.ELEVENEX_SERVER_ENGINES) for (const target of ['linux-x64', 'linux-arm64'])
+    assert.match(engines[target]?.url ?? '', new RegExp(`/${release.tag}/elevenex-engine-${target}\\.gz$`));
   if (process.env.ELEVENEX_DESKTOP_CHANNEL) {
     assert.equal(release.channel, process.env.ELEVENEX_DESKTOP_CHANNEL);
     assert.equal(release.build, Number(process.env.GITHUB_RUN_NUMBER));

@@ -16,8 +16,8 @@ function packageKind(archive) {
 }
 
 // Release notes are built from the validated manifest so every link names an
-// asset that was actually published. Only desktop installers are listed; the
-// backend and SSH runtime assets are still attached to the release.
+// asset that was actually published. Only desktop installers are listed: the
+// engines for servers are attached as well, and desktops fetch them.
 function renderReleaseNotes({ manifest, repository, tag, sha, pullRequest }) {
   const base = `https://github.com/${repository}/releases/download/${tag}`;
   const rows = Object.entries(platformNames).flatMap(([key, name]) => {

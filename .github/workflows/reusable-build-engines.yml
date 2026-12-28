@@ -1,0 +1,135 @@
+name: Reusable server engine build
+
+# What desktops bring to other machines: the engine as one file, and the parts
+# that an engine fetches there when they are needed.
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        description: Exact commit to build
+        type: string
+        required: true
+      release-tag:
+        description: Release that will have these files
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  ELEVENEX_BACKEND_VERSION: ${{ inputs.source-sha }}
+  ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag }}
+
+jobs:
+  browser-host:
+    name: Browser host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - run: pnpm --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - run: node scripts/browser-host.mjs engines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elevenex-browser-host
+          path: engines/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  engine:
+    name: Engine for ${{ matrix.target }}
+    needs: browser-host
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Static, so one file runs on every distribution. Any Linux builds both.
+          - { target: linux-x64, runner: ubuntu-24.04, triple: x86_64-unknown-linux-musl }
+          - { target: linux-arm64, runner: ubuntu-24.04, triple: aarch64-unknown-linux-musl }
+          - { target: macos-arm64, runner: macos-15, triple: aarch64-apple-darwin }
+          - { target: macos-x64, runner: macos-15, triple: x86_64-apple-darwin }
+          - { target: windows-x64, runner: windows-2022, triple: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target "${{ matrix.triple }}"
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+      - name: Set up clang
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y clang
+          fi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            apps/engine/target
+          key: server-engine-${{ matrix.target }}-${{ hashFiles('apps/engine/Cargo.lock', 'scripts/musl.mjs') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-browser-host
+          path: engines
+      - run: node scripts/server-engine.mjs "${{ matrix.target }}" --release engines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elevenex-engine-${{ matrix.target }}
+          path: engines/elevenex-engine-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      # What the desktop has to know about it. Not part of the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-engine-${{ matrix.target }}
+          path: engines/${{ matrix.target }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    name: Run it on ${{ matrix.runner }}
+    needs: engine
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+          - { runner: macos-15, target: macos-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-engine-${{ matrix.target }}
+          path: engines
+      - name: Install, start, reach and remove it as a desktop does
+        run: sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz
+      - name: On a distribution without glibc
+        if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD:/work:ro" -w /work alpine:3 sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz

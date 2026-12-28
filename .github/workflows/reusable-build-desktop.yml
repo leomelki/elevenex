@@ -8,7 +8,7 @@ on:
         type: string
         required: true
       release-tag:
-        description: Release containing the matching runtimes (empty for CI)
+        description: Release with the engines for servers, which this run has built (empty for CI)
         type: string
         default: ''
       allow-custom-runner:
@@ -25,6 +25,8 @@ on:
       APPLE_APP_SPECIFIC_PASSWORD:
         required: false
       APPLE_TEAM_ID:
+        required: false
+      APPLE_APP_DISPLAY_PROFILE_BASE64:
         required: false
       WINDOWS_CERT_BASE64:
         required: false
@@ -61,9 +63,6 @@ jobs:
           key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
       - run: pnpm desktop:lint
-      # The backend archive test launches the bundled binary after extraction.
-      - name: Install FFmpeg for archive tests
-        run: node scripts/install-runtime-ffmpeg.cjs
       - run: xvfb-run -a pnpm desktop:test
         env:
           electron_config_cache: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-electron', runner.temp) || '' }}
@@ -206,8 +205,73 @@ jobs:
             apps/engine/target
           key: engine-${{ matrix.target }}-${{ hashFiles('apps/engine/Cargo.lock') }}
 
+      - name: Verify the helper that shows apps on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          node --test scripts/task-app-macos-signing.test.cjs
+          node --test scripts/task-app-macos-update.test.cjs
+          node scripts/test-task-app-macos.cjs
+
+      # Permissions to capture the screen are given to this helper by its signature,
+      # so it keeps its own inside the app, see `signIgnore`.
+      - name: Prepare the signature of the helper that shows apps
+        if: runner.os == 'macOS' && inputs.release-tag != ''
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_DISPLAY_PROFILE_BASE64: ${{ secrets.APPLE_APP_DISPLAY_PROFILE_BASE64 }}
+        run: |
+          for key in APPLE_CERT_BASE64 APPLE_CERT_PASSWORD APPLE_ID_EMAIL APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            test -n "${!key}" || { echo "Missing required signing credential: $key"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/elevenex-agent-signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          certificate="$RUNNER_TEMP/elevenex-agent-signing.p12"
+          trap 'rm -f "$certificate"' EXIT
+          printf '%s' "$APPLE_CERT_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign > /dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # codesign uses the user search list to resolve the certificate chain,
+          # even when the signing keychain is supplied explicitly.
+          keychain_paths="$(security list-keychains -d user)"
+          existing_keychains=()
+          while IFS='"' read -r _ existing _; do
+            [[ -z "$existing" || "$existing" == "$keychain" ]] || existing_keychains+=("$existing")
+          done <<< "$keychain_paths"
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="$APPLE_TEAM_ID" '
+            /"Developer ID Application:/ && index($0, "(" team ")\"") && !found { print $2; found=1 }
+          ')"
+          [[ "$identity" =~ ^[0-9A-F]{40}$ ]] || { echo "Missing valid Developer ID Application certificate for APPLE_TEAM_ID"; exit 1; }
+          xcrun notarytool store-credentials elevenex-agent-runtime --keychain "$keychain" \
+            --apple-id "$APPLE_ID_EMAIL" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID"
+          echo "ELEVENEX_APP_DISPLAY_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_NOTARY_PROFILE=elevenex-agent-runtime" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING=1" >> "$GITHUB_ENV"
+          # Optional until Apple approves persistent capture for the agent App ID.
+          if [[ -n "$APPLE_APP_DISPLAY_PROFILE_BASE64" ]]; then
+            capture_profile="$RUNNER_TEMP/elevenex-agent.provisionprofile"
+            printf '%s' "$APPLE_APP_DISPLAY_PROFILE_BASE64" | base64 --decode > "$capture_profile"
+            echo "ELEVENEX_APP_DISPLAY_PERSISTENT_CAPTURE_PROFILE=$capture_profile" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: inputs.release-tag != ''
+        with:
+          pattern: server-engine-*
+          path: server-engines
+          merge-multiple: true
+
       - name: Package desktop
         env:
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && format('{0}/server-engines', github.workspace) || '' }}
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
@@ -251,21 +315,11 @@ jobs:
           read -ra targets <<< "$PACKAGE_ARGS"
           "${display[@]}" pnpm desktop:package "${targets[@]}" "--$ARCH" "${args[@]}"
 
-      - name: Build the release-matched Linux Connect installer
-        if: matrix.target == 'linux-x64'
+      - name: Remove the temporary signing keychain
+        if: always() && runner.os == 'macOS' && inputs.release-tag != ''
         run: |
-          node scripts/connect-linux/package.mjs
-          cd artifacts/connect-linux
-          sha256sum -c *.sha256
-          sh -n *.sh
-
-      - uses: actions/upload-artifact@v4
-        if: matrix.target == 'linux-x64'
-        with:
-          name: elevenex-connect-linux
-          path: artifacts/connect-linux/
-          if-no-files-found: error
-          retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+          rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile"
+          security delete-keychain "$RUNNER_TEMP/elevenex-agent-signing.keychain-db" || true
 
       - name: Launch packaged desktop
         # Smart App Control can block locally built executables on a persistent Windows host.

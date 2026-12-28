@@ -5,12 +5,10 @@ on:
   push:
     branches: [main, master, feat/new-ui]
     paths:
-      - 'apps/backend/**'
+      - 'apps/browser-host/**'
       - 'apps/desktop/**'
       - 'apps/engine/**'
       - 'apps/renderer/**'
-      - 'apps/frontend/proxy.conf.json'
-      - 'apps/electron/remote-server-utils.cjs'
       - 'packages/**'
       - 'scripts/**'
       - 'docs/design-system/project/tokens.css'
@@ -73,27 +71,19 @@ jobs:
           script: |
             await require('./.github/scripts/resolve-release.cjs')({ github, context, core });
 
-  build-runtime:
+  build-engines:
     needs: prepare
     if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
-    name: Build runtime assets
-    uses: ./.github/workflows/reusable-build-runtime.yml
+    name: Build engines for servers
+    uses: ./.github/workflows/reusable-build-engines.yml
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
-      release-signing: true
-      allow-custom-runner: ${{ !inputs.pull_request }}
-    secrets:
-      APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
-      APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-      APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_DISPLAY_PROFILE_BASE64: ${{ secrets.APPLE_APP_DISPLAY_PROFILE_BASE64 }}
 
+  # An app knows the exact engines that it brings to servers.
   build-desktop:
-    needs: prepare
-    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
+    needs: [prepare, build-engines]
+    if: ${{ !cancelled() && needs.build-engines.result == 'success' && (!inputs.pull_request || needs.prepare.result == 'success') }}
     name: Build desktop installers
     uses: ./.github/workflows/reusable-build-desktop.yml
     with:
@@ -106,6 +96,7 @@ jobs:
       APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_DISPLAY_PROFILE_BASE64: ${{ secrets.APPLE_APP_DISPLAY_PROFILE_BASE64 }}
       WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
 
@@ -113,10 +104,10 @@ jobs:
     name: Publish release assets
     needs:
       - prepare
-      - build-runtime
+      - build-engines
       - build-desktop
     if: >-
-      ${{ !cancelled() && needs.build-runtime.result == 'success' && needs.build-desktop.result == 'success'
+      ${{ !cancelled() && needs.build-engines.result == 'success' && needs.build-desktop.result == 'success'
           && (!inputs.pull_request || needs.prepare.result == 'success') }}
     permissions:
       contents: write
