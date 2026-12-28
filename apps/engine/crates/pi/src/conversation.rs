@@ -2,9 +2,10 @@
 //! the turn; the handle only passes it requests.
 
 use base::{Error, Life, Millis, Result};
+use harness::driver::{Handle, Request, Sent};
 use harness::{
-    Ask, Body, ContextUsage, Conversation, Decision, Event, Events, Item, ItemId, Later,
-    NoticeKind, Outcome, Prompt, Selection, SendError, Settings, Tone,
+    Ask, Body, ContextUsage, Decision, Event, Events, Item, ItemId, NoticeKind, Outcome, Prompt,
+    Selection, SendError, Settings, Tone,
 };
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -27,83 +28,11 @@ use crate::{
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const CLOSE_LIMIT: Duration = Duration::from_secs(3);
 
-type Sent = Result<(), SendError>;
-
-enum Request {
-    Send(Prompt, oneshot::Sender<Sent>),
-    Steer(Prompt, oneshot::Sender<Sent>),
-    Interrupt(oneshot::Sender<Result<()>>),
-    Select(Selection, oneshot::Sender<Result<()>>),
-    Decide(Arc<str>, Decision, oneshot::Sender<Result<()>>),
-    Close(oneshot::Sender<()>),
-}
-
-/// Dropping it ends the driver, and with it the process.
-pub struct Handle(mpsc::Sender<Request>);
-
 fn ended() -> Error {
     Error::unavailable("This Pi conversation has ended.").code("agent-exited")
 }
 fn unsupported(what: &'static str) -> Error {
     Error::invalid(what).code("unsupported")
-}
-
-impl Handle {
-    async fn ask<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Request) -> Option<T> {
-        let (reply, answer) = oneshot::channel();
-        self.0.send(make(reply)).await.ok()?;
-        answer.await.ok()
-    }
-    async fn deliver(&self, make: impl FnOnce(oneshot::Sender<Sent>) -> Request) -> Sent {
-        let (reply, answer) = oneshot::channel();
-        if self.0.send(make(reply)).await.is_err() {
-            return Err(SendError::Refused(ended()));
-        }
-        // The driver answers everything it takes, unless it is torn down.
-        answer.await.unwrap_or_else(|_| Err(SendError::Unknown(ended())))
-    }
-}
-
-impl Conversation for Handle {
-    fn send(&self, prompt: Prompt) -> Later<'_, Sent> {
-        Box::pin(self.deliver(|reply| Request::Send(prompt, reply)))
-    }
-    fn steer(&self, prompt: Prompt) -> Later<'_, Sent> {
-        Box::pin(self.deliver(|reply| Request::Steer(prompt, reply)))
-    }
-    fn interrupt(&self) -> Later<'_, Result<()>> {
-        Box::pin(async { self.ask(Request::Interrupt).await.unwrap_or_else(|| Err(ended())) })
-    }
-    fn select(&self, selection: Selection) -> Later<'_, Result<()>> {
-        Box::pin(async {
-            let outcome = self.ask(|reply| Request::Select(selection, reply)).await;
-            outcome.unwrap_or_else(|| Err(ended()))
-        })
-    }
-    fn set_permission_mode(&self, _mode: String) -> Later<'_, Result<()>> {
-        Box::pin(async { Err(unsupported("Pi has no permission modes. It never asks.")) })
-    }
-    fn set_plan(&self, enabled: bool) -> Later<'_, Result<()>> {
-        let outcome = if enabled { Err(unsupported("Pi has no plan mode.")) } else { Ok(()) };
-        Box::pin(async { outcome })
-    }
-    fn decide(&self, id: Arc<str>, decision: Decision) -> Later<'_, Result<()>> {
-        Box::pin(async {
-            let outcome = self.ask(|reply| Request::Decide(id, decision, reply)).await;
-            outcome.unwrap_or_else(|| Err(ended()))
-        })
-    }
-    fn stop_work(&self, _id: Arc<str>) -> Later<'_, Result<()>> {
-        Box::pin(async { Err(unsupported("Pi has no background work.")) })
-    }
-    fn background(&self, _id: Arc<str>) -> Later<'_, Result<()>> {
-        Box::pin(async { Err(unsupported("Pi has no background work.")) })
-    }
-    fn close(&self) -> Later<'_, ()> {
-        Box::pin(async {
-            self.ask(Request::Close).await;
-        })
-    }
 }
 
 /// What a reply from Pi will be about.
@@ -179,7 +108,8 @@ pub async fn start(
     session.file = ready.file.clone().or(session.file);
     let state = session.file.as_deref().map(history::state);
     events.send(Event::Bound { native_id: session.id.clone(), state }).await;
-    let (sender, requests) = mpsc::channel(32);
+    let none = "Pi has no background work.";
+    let (handle, requests) = Handle::channel(ended, none, none);
     let life = setup.life.clone();
     let mut driver = Driver {
         setup,
@@ -203,7 +133,7 @@ pub async fn start(
     driver.opened(&ready).await;
     // Graceful, so that ending the engine lets Pi save first.
     life.clone().spawn_graceful(driver.run(life));
-    Ok(Handle(sender))
+    Ok(handle)
 }
 
 impl Driver {
@@ -314,6 +244,16 @@ impl Driver {
                 // Taken up by the next prompt.
                 self.wanted = selection;
                 let _ = reply.send(Ok(()));
+            }
+            Request::Mode(_, reply) => {
+                let _ = reply.send(Err(unsupported("Pi has no permission modes. It never asks.")));
+            }
+            Request::Plan(enabled, reply) => {
+                let _ = reply.send(if enabled {
+                    Err(unsupported("Pi has no plan mode."))
+                } else {
+                    Ok(())
+                });
             }
             Request::Decide(id, decision, reply) => {
                 let _ = reply.send(self.decide(&id, decision));

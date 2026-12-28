@@ -7,6 +7,7 @@
 //! Saved history and live events use the same [`Item`] type and the same ids.
 //! That is what lets `chat` merge them without guessing.
 
+pub mod driver;
 mod event;
 mod item;
 mod json;

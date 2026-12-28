@@ -5,8 +5,9 @@
 //! supplies text while a step is being written.
 
 use base::{Error, Life, Millis, Result, clip};
+use harness::driver::{Handle, Request, Sent};
 use harness::{
-    Ask, Body, ContextUsage, Conversation, Decision, Event, Events, Item, ItemId, Later, Launch,
+    Ask, Body, ContextUsage, Conversation, Decision, Event, Events, Item, ItemId, Launch,
     ModelQuota, Outcome, Prompt, Selection, SendError, Settings, Work,
 };
 use parking_lot::Mutex;
@@ -39,83 +40,8 @@ const LOG_LAG: Duration = Duration::from_millis(250);
 const STOP_LIMIT: Duration = Duration::from_secs(10);
 const CLOSE_LIMIT: Duration = Duration::from_secs(3);
 
-type Sent = Result<(), SendError>;
-
-enum Request {
-    Send(Prompt, oneshot::Sender<Sent>),
-    Steer(Prompt, oneshot::Sender<Sent>),
-    Interrupt(oneshot::Sender<Result<()>>),
-    Select(Selection, oneshot::Sender<Result<()>>),
-    Mode(String, oneshot::Sender<Result<()>>),
-    Plan(bool, oneshot::Sender<Result<()>>),
-    Decide(Arc<str>, Decision, oneshot::Sender<Result<()>>),
-    Close(oneshot::Sender<()>),
-}
-
-/// Dropping it ends the session.
-pub struct Handle(mpsc::Sender<Request>);
-
-fn unsupported(what: &'static str) -> Error {
-    Error::invalid(what).code("unsupported")
-}
 fn no_turn() -> Error {
     Error::conflict("The turn has already ended.").code("no-turn")
-}
-
-impl Handle {
-    async fn deliver(&self, make: impl FnOnce(oneshot::Sender<Sent>) -> Request) -> Sent {
-        let (reply, answer) = oneshot::channel();
-        if self.0.send(make(reply)).await.is_err() {
-            return Err(SendError::Refused(gone()));
-        }
-        // The driver answers everything it takes, unless it is torn down.
-        answer.await.unwrap_or_else(|_| Err(SendError::Unknown(gone())))
-    }
-    async fn ask(&self, make: impl FnOnce(oneshot::Sender<Result<()>>) -> Request) -> Result<()> {
-        let (reply, answer) = oneshot::channel();
-        self.0.send(make(reply)).await.map_err(|_| gone())?;
-        answer.await.unwrap_or_else(|_| Err(gone()))
-    }
-}
-
-impl Conversation for Handle {
-    fn send(&self, prompt: Prompt) -> Later<'_, Sent> {
-        Box::pin(self.deliver(|reply| Request::Send(prompt, reply)))
-    }
-    fn steer(&self, prompt: Prompt) -> Later<'_, Sent> {
-        Box::pin(self.deliver(|reply| Request::Steer(prompt, reply)))
-    }
-    fn interrupt(&self) -> Later<'_, Result<()>> {
-        Box::pin(self.ask(Request::Interrupt))
-    }
-    fn select(&self, selection: Selection) -> Later<'_, Result<()>> {
-        Box::pin(self.ask(|reply| Request::Select(selection, reply)))
-    }
-    fn set_permission_mode(&self, mode: String) -> Later<'_, Result<()>> {
-        Box::pin(self.ask(|reply| Request::Mode(mode, reply)))
-    }
-    fn set_plan(&self, enabled: bool) -> Later<'_, Result<()>> {
-        Box::pin(self.ask(move |reply| Request::Plan(enabled, reply)))
-    }
-    fn decide(&self, id: Arc<str>, decision: Decision) -> Later<'_, Result<()>> {
-        Box::pin(self.ask(|reply| Request::Decide(id, decision, reply)))
-    }
-    fn stop_work(&self, _id: Arc<str>) -> Later<'_, Result<()>> {
-        let text = "Antigravity can only stop its background work together with the turn.";
-        Box::pin(async move { Err(unsupported(text)) })
-    }
-    fn background(&self, _id: Arc<str>) -> Later<'_, Result<()>> {
-        let text = "Antigravity decides by itself what runs in the background.";
-        Box::pin(async move { Err(unsupported(text)) })
-    }
-    fn close(&self) -> Later<'_, ()> {
-        Box::pin(async {
-            let (reply, done) = oneshot::channel();
-            if self.0.send(Request::Close(reply)).await.is_ok() {
-                let _ = done.await;
-            }
-        })
-    }
 }
 
 /// A prompt on its way. The agent does not confirm it; the first thing it does
@@ -260,7 +186,11 @@ impl crate::Runtime {
         let state = launch.saved.and_then(|saved| saved.state);
         events.send(Event::Bound { native_id: id.clone(), state }).await;
         let log = crate::history::log(&brain, &id)?;
-        let (sender, requests) = mpsc::channel(32);
+        let (handle, requests) = Handle::channel(
+            gone,
+            "Antigravity can only stop its background work together with the turn.",
+            "Antigravity decides by itself what runs in the background.",
+        );
         self.live.lock().insert(id.clone());
         let mut driver = Driver {
             quota: server.quotas.watch(),
@@ -298,7 +228,7 @@ impl crate::Runtime {
         }
         // Graceful, so that ending the engine closes the session first.
         self.life.spawn_graceful(driver.run(self.life.clone()));
-        Ok(Arc::new(Handle(sender)))
+        Ok(Arc::new(handle))
     }
 }
 
