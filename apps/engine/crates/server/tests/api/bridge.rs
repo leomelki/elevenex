@@ -1,11 +1,7 @@
 //! Desktops of different versions on one machine, with the real program.
 
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
-};
+use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -46,10 +42,7 @@ impl Machine {
         let program = folder.join(remote::PROGRAM);
         if !program.exists() {
             std::fs::create_dir_all(&folder).unwrap();
-            let built = Path::new(env!("CARGO_BIN_EXE_elevenex-engine"));
-            std::fs::hard_link(built, &program)
-                .or_else(|_| std::fs::copy(built, &program).map(drop))
-                .unwrap();
+            testkit::put_program(env!("CARGO_BIN_EXE_elevenex-engine"), &program).unwrap();
         }
         program
     }
@@ -109,7 +102,10 @@ impl Desktop {
         let channel = self.channels;
         self.send(OPEN, channel, target.as_bytes()).await;
         self.send(DATA, channel, words.as_bytes()).await;
-        self.send(END, channel, b"").await;
+        // HTTP takes this for a caller that lost interest.
+        if target != "engine" {
+            self.send(END, channel, b"").await;
+        }
         let mut heard = Vec::new();
         loop {
             match self.receive().await.expect("the bridge has ended") {

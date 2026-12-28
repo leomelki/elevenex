@@ -40,6 +40,17 @@ pub fn named(prefix: &str) -> io::Result<TempDir> {
     tempfile::Builder::new().prefix(prefix).rand_bytes(5).tempdir_in(root)
 }
 
+/// Put a program somewhere else. A copy that another thread still has open for
+/// writing while it starts something cannot be run on Linux ("text file busy"),
+/// so this makes a link.
+///
+/// # Errors
+/// If neither a link nor a copy can be made.
+pub fn put_program(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))
+}
+
 /// A new root, locked for as long as this process lives.
 fn own_root(all: &Path) -> io::Result<PathBuf> {
     let root = tempfile::Builder::new().prefix("").rand_bytes(5).tempdir_in(all)?.keep();

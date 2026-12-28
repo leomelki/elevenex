@@ -358,7 +358,7 @@ impl World {
         let (fake, address) = Fake::new().await;
         let folder = testkit::folder().unwrap();
         let name = if cfg!(windows) { "opencode.exe" } else { "opencode" };
-        std::fs::copy(std::env::current_exe().unwrap(), folder.path().join(name)).unwrap();
+        testkit::put_program(std::env::current_exe().unwrap(), folder.path().join(name)).unwrap();
         let mut vars: Vec<_> =
             std::env::vars_os().filter(|(key, _)| !key.eq_ignore_ascii_case("PATH")).collect();
         let path = std::env::var_os("PATH").unwrap_or_default();

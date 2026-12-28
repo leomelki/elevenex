@@ -35,6 +35,9 @@ const PATIENCE = 4000;
 function serve(): void {
   // Whatever a library prints must not end up between our messages.
   console.log = console.info = console.debug = console.error;
+  // On Unix the engine also sends a signal. The end of our input says the same,
+  // and leaves time to save tabs and end the browsers.
+  process.on('SIGTERM', () => undefined);
   // On Unix, `process.stdout` blocks the program while a pipe is full.
   const output = process.platform === 'win32' ? process.stdout : new Socket({ fd: 1, readable: false, writable: true });
   const running = new Map<number, AbortController>();

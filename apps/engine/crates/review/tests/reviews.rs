@@ -316,7 +316,9 @@ async fn conflicts_and_files_that_cannot_be_read_are_shown_as_such() {
 /// Links are ordinary files where the system cannot make them, and Git knows.
 #[tokio::test]
 async fn links_modes_and_files_that_become_folders() {
-    let world = World::with("[core]\n\tsymlinks = false\n\tfilemode = false\n").await;
+    let world = World::with("[core]\n\tsymlinks = false\n").await;
+    // `git init` finds out what the system can do and writes that down.
+    world.run(&["config", "core.filemode", "false"]);
     let reviews = world.reviews();
     world.write("link", "a.txt");
     world.write("becomes", "file\n");

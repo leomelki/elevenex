@@ -73,4 +73,5 @@ process.stdin.on('data', chunk => {
     }
   }
 });
+process.on('SIGTERM', () => {});
 process.stdin.on('end', () => { note('end'); process.exit(0); });

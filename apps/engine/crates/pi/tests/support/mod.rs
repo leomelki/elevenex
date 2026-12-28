@@ -31,7 +31,7 @@ impl Fake {
             std::fs::write(path, script.to_string()).unwrap();
         }
         let target = folder.path().join(format!("pi{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(env!("CARGO_BIN_EXE_fake-pi"), target).unwrap();
+        testkit::put_program(env!("CARGO_BIN_EXE_fake-pi"), target).unwrap();
         Self { folder, life: Life::new() }
     }
     pub fn path(&self) -> &Path {

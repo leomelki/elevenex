@@ -47,7 +47,7 @@ impl Fake {
             std::fs::write(path, script.to_string()).unwrap();
         }
         let target = folder.path().join(format!("agy{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(env!("CARGO_BIN_EXE_fake-agy"), target).unwrap();
+        testkit::put_program(env!("CARGO_BIN_EXE_fake-agy"), target).unwrap();
         let life = Life::new();
         let own = [("PATH", folder.path().into()), ("FAKE_SCRIPT", folder.path().into())];
         let agy = Antigravity::new(environment(folder.path(), &own), &life);
