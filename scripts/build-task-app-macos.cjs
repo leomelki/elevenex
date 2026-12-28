@@ -1,4 +1,5 @@
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { createHash } = require('node:crypto');
 const { mkdirSync, copyFileSync, rmSync, readFileSync, readdirSync, writeFileSync, mkdtempSync } = require('node:fs');
 const { join, resolve } = require('node:path');
@@ -107,8 +108,14 @@ async function buildMacAppDisplay({ binDirectory, arch = process.arch,
     try {
       const archive = join(directory, 'Elevenex Agent.zip');
       execFileSync('/usr/bin/ditto',['-c','-k','--keepParent',bundle,archive],{stdio:'inherit'});
-      execFileSync('/usr/bin/xcrun',['notarytool','submit',archive,'--keychain-profile',profile,
-        ...(keychain ? ['--keychain',keychain] : []),'--wait','--timeout','10m'],{stdio:'inherit',timeout:660_000});
+      // The desktop compiler shares this event loop. Let it start the renderer
+      // while Apple processes the helper, but always wait before stapling it.
+      const submission = spawn('/usr/bin/xcrun', [
+        'notarytool', 'submit', archive, '--keychain-profile', profile,
+        ...(keychain ? ['--keychain', keychain] : []), '--wait', '--timeout', '10m',
+      ], { stdio: 'inherit', timeout: 660_000 });
+      const [code, signal] = await once(submission, 'exit');
+      if (code !== 0) throw new Error(`Helper notarization failed (${signal ?? code})`);
       execFileSync('/usr/bin/xcrun',['stapler','staple',bundle],{stdio:'inherit'});
       execFileSync('/usr/bin/xcrun',['stapler','validate',bundle],{stdio:'inherit'});
       execFileSync('/usr/sbin/spctl',['--assess','--type','execute',bundle],{stdio:'inherit'});

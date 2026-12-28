@@ -189,12 +189,10 @@ jobs:
         with:
           cache: quick-${{ matrix.target }}
 
+      # For releases these run with the macos-arm64 server build.
       - name: Verify the helper that shows apps on a Mac
-        if: runner.os == 'macOS'
-        run: |
-          node --test scripts/task-app-macos-signing.test.cjs
-          node --test scripts/task-app-macos-update.test.cjs
-          node scripts/test-task-app-macos.cjs
+        if: runner.os == 'macOS' && inputs.release-tag == ''
+        run: node --test scripts/task-app-macos-signing.test.cjs scripts/task-app-macos-update.test.cjs scripts/test-task-app-macos.cjs
 
       # Permissions to capture the screen are given to this helper by its signature,
       # so it keeps its own inside the app, see `signIgnore`.

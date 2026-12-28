@@ -4,9 +4,25 @@ CI runs on our own machines wherever they can do the job, and on GitHub's where 
 
 | Repository variable | Machine | Jobs |
 | --- | --- | --- |
-| `BUILD_RUNNER_LABEL` | WSL Ubuntu x64 | Lint and tests of the desktop, engine tests on Linux, engines for Linux and Windows, browser host, Linux x64 installers |
+| `BUILD_RUNNER_LABEL` | WSL Ubuntu x64 | Lint and tests of the desktop, engine tests on Linux, engines for Linux and Windows, Linux x64 installers |
 | `MACOS_BUILD_RUNNER_LABEL` | Apple Silicon Mac | Engines for macOS, DMG with its launch check |
-| `WINDOWS_INSTALLER_RUNNER_LABEL` | Windows x64 | Windows installer |
+| `WINDOWS_INSTALLER_RUNNER_LABEL` | Windows x64 | Browser host, Windows installer |
+
+The browser host has no native dependencies in its server archive. It builds on
+Windows while the Linux runners are busy, falling back to the Linux label when
+the Windows label is unset. Its job passes the archive checksum to all five
+compilers. Only publishing needs to download the archive. Windows signing
+depends on the Windows cross-build alone. Every installer still waits for all
+five final engine checksums, including the Windows executable after its
+optional signing step.
+
+On releases the two Linux runners compile the engines first, then run desktop
+checks and packaging side by side. One Apple Silicon job builds both Mac
+architectures concurrently. [The Mac build script](../.github/scripts/build-macos-engines.sh)
+keeps separate Cargo target directories to avoid the build lock and limits
+each compiler to three jobs on the 8 GB Mac. It also runs the native helper
+tests before signing credentials are prepared. Pull requests without server
+builds run those tests during Mac packaging. All checks still gate publication.
 
 What stays on GitHub's runners, and why:
 
@@ -21,7 +37,7 @@ A workflow can do anything to the machine it runs on. Only branches of this repo
 
 ## Setting up a machine
 
-Node, pnpm and Rust are installed by the workflows in the pinned versions, in the folder of the runner or its user. Rust and everything compiled stays in `elevenex-engine` in the runner's tool cache (`RUNNER_TOOL_CACHE`), so later runs only compile what changed. It starts over when that takes more than 20 GB, or 8 GB on a Mac, or when less than 6 GB are free. Give every runner a tool cache of its own, which is the default.
+Node, pnpm and Rust are installed by the workflows in the pinned versions, in the folder of the runner or its user. The pnpm store lives in `elevenex-pnpm-store` in the runner's tool cache (`RUNNER_TOOL_CACHE`), outside the setup directory that gets recreated each time. Rust and everything compiled stays in `elevenex-engine` in that same tool cache, so later runs only compile what changed. The Rust cache starts over when it takes more than 20 GB, or 8 GB on a Mac, or when less than 6 GB are free. Give every runner a tool cache of its own, which is the default.
 
 - **WSL:** keep the runner on the Linux filesystem. Install Git, curl, xz, make, g++, Python 3, xvfb, xauth, fakeroot, OpenSSH and the GTK, ALSA, GBM and NSS libraries for Electron. Enable user namespaces for the account of the runner. Clang is downloaded when it is missing.
 - **Windows:** install Git for Windows with Bash, Windows PowerShell, and the Visual Studio C++ Build Tools with a Windows SDK. Installers use a short temporary path for dependencies, and their uninstaller is extracted without starting it.

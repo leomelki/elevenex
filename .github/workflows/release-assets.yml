@@ -73,15 +73,6 @@ jobs:
 
   # `prepare` only lets a pull request through whose branch is in this repository,
   # so everything here may run on our own runners.
-  checks:
-    needs: prepare
-    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
-    name: Check
-    uses: ./.github/workflows/reusable-check-desktop.yml
-    with:
-      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
-      allow-custom-runner: true
-
   build-engines:
     needs: prepare
     if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
@@ -94,6 +85,17 @@ jobs:
     secrets:
       WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+  # Reserve both Linux slots for the three cross-builds first. Checks fit
+  # alongside Linux packaging while the Mac signs and notarizes the desktop.
+  checks:
+    needs: [prepare, build-engines]
+    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
+    name: Check
+    uses: ./.github/workflows/reusable-check-desktop.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
+      allow-custom-runner: true
 
   try-engines:
     needs: [prepare, build-engines]

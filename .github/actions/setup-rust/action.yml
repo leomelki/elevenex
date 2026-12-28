@@ -30,4 +30,4 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           apps/engine/target
-        key: engine-${{ inputs.cache }}-${{ hashFiles('apps/engine/Cargo.lock', 'apps/engine/Cargo.toml', 'scripts/musl.mjs', '.github/actions/setup-rust/install.sh') }}
+        key: engine-${{ inputs.cache }}-${{ hashFiles('apps/engine/Cargo.lock', 'apps/engine/Cargo.toml', 'scripts/browser-runtime.json', 'scripts/musl.mjs', '.github/actions/setup-rust/install.sh') }}

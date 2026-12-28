@@ -12,6 +12,25 @@ const app = 'com.apple.application-identifier';
 const team = 'com.apple.developer.team-identifier';
 const mac = { skip: process.platform !== 'darwin' };
 
+test('Electron seals locale data with its framework and still signs nested executables', () => {
+  const { signIgnore } = require('../apps/desktop/electron-builder.json').mac;
+  const skipped = file => signIgnore.some(pattern => new RegExp(pattern).test(file));
+  const contents = 'Elevenex Desktop.app/Contents';
+  const framework = contents + '/Frameworks/Electron Framework.framework';
+  for (const prefix of ['', 'Versions/A/', 'Versions/Current/']) {
+    const root = framework + '/' + prefix;
+    assert.ok(skipped(root + 'Resources/fr.lproj/locale.pak'));
+    assert.ok(skipped(root + 'Resources/id_FEMININE.lproj/locale.pak'));
+    for (const file of ['Electron Framework', 'Libraries/libEGL.dylib', 'Helpers/chrome_crashpad_handler',
+      'Resources/fr.lproj/locale.pak.node', 'Resources/fr.lproj/worker']) {
+      assert.equal(skipped(root + file), false, file);
+    }
+  }
+  assert.equal(skipped(framework), false);
+  assert.equal(skipped(contents + '/Resources/engine/elevenex-engine'), false);
+  assert.equal(skipped(contents + '/Resources/fr.lproj/locale.pak'), false);
+});
+
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'elevenex-capture-signing-test-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

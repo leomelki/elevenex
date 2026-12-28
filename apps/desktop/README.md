@@ -137,6 +137,13 @@ near the root of the drive, or package with `--win dir` to try the app without a
 We use **electron-builder** because its configuration covers all three
 requested installer formats and the repository already uses it.
 
+On macOS, the Electron Framework signature seals Chromium's localized
+`locale.pak` data. The `mac.signIgnore` rule skips individual signatures for
+those files through the framework's real and symlinked resource paths. Signing
+them separately makes hundreds of timestamp requests. Keep the rule narrow
+so framework code, helpers and the engine are still signed. The bundled
+Elevenex Agent retains its separate signature and notarization.
+
 Desktop and engine builds can use local GitHub Actions runner pools on trusted
 branches. See the [local runner guide](../../docs/local-actions-runners.md) for
 the WSL, Windows and macOS labels, prerequisites, and verification workflows.

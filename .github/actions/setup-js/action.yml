@@ -19,7 +19,11 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
         cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
-    # pnpm 8 defaults to a store inside PNPM_HOME, which setup deletes.
+    # pnpm 8 defaults to a store inside PNPM_HOME, which setup recreates.
+    - name: Keep the runner's pnpm store between builds
+      if: runner.os != 'Windows' && runner.environment == 'self-hosted'
+      shell: bash
+      run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/elevenex-pnpm-store" >> "$GITHUB_ENV"
     # Keep downloaded files across jobs, separate from the NSIS virtual store.
     - name: Keep the Windows runner's pnpm store outside the setup directory
       if: runner.os == 'Windows' && runner.environment == 'self-hosted'

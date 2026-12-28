@@ -41,7 +41,8 @@
     "icon": "assets/icons/icon.icns",
     "category": "public.app-category.developer-tools",
     "signIgnore": [
-      "/Elevenex Agent\\.app"
+      "/Elevenex Agent\\.app",
+      "/Contents/Frameworks/Electron Framework\\.framework/(?:Versions/(?:A|Current)/)?Resources/[^/]+\\.lproj/locale\\.pak$"
     ],
     "extendInfo": {
       "NSLocalNetworkUsageDescription": "Elevenex Desktop connects over SSH to servers and computers on your local network."
