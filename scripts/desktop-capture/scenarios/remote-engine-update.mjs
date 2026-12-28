@@ -15,6 +15,8 @@ export default async function* (capture) {
     await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 1, agents: 2, terminals: 1, apps: 0 }));
     await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('Another computer is connected, and 2 agents and one terminal are running'));
     await capture.waitFor(() => document.activeElement?.closest('[aria-labelledby="engine-update-title"]'));
+    await capture.settle();
+    await capture.motion.finish();
     yield { name: `${theme}-in-use`, inspect: ['[aria-labelledby="engine-update-title"]', '.update-actions button'] };
 
     await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 0, agents: 0, terminals: 1, apps: 0 }));
