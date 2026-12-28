@@ -311,16 +311,31 @@ pub(crate) struct Store {
 /// Delete objects no snapshot has used for longer than promised. Git renews
 /// the time of an object it would write again.
 fn sweep(store: &Path) {
-    let old = |path: &Path| {
-        let written = std::fs::metadata(path).and_then(|found| found.modified()).ok();
-        written.and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Snapshot::KEPT)
+    // Neither a relocated object store nor a junction in a fan-out directory
+    // grants permission to delete the files it leads to.
+    if !crate::canonical(store).is_ok_and(|real| real == store) {
+        return;
+    }
+    let list = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let hex = |entry: &std::fs::DirEntry, lengths: &[usize]| {
+        let name = entry.file_name();
+        let bytes = name.as_encoded_bytes();
+        lengths.contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_hexdigit)
     };
-    let list = |folder: &Path| {
-        std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path())
-    };
-    for folder in list(store).filter(|folder| folder.is_dir()) {
-        for object in list(&folder).filter(|object| old(object)) {
-            let _ = std::fs::remove_file(object);
+    for folder in list(store) {
+        if !hex(&folder, &[2]) || !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        for object in list(&folder.path()) {
+            // Loose SHA-1 and SHA-256 objects have two digits in the directory.
+            if !hex(&object, &[38, 62]) {
+                continue;
+            }
+            let Ok(file) = object.metadata() else { continue };
+            let age = file.modified().ok().and_then(|at| at.elapsed().ok());
+            if file.is_file() && age.is_some_and(|age| age > Snapshot::KEPT) {
+                let _ = std::fs::remove_file(object.path());
+            }
         }
     }
 }

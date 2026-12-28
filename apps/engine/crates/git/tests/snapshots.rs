@@ -27,6 +27,44 @@ async fn compare(worktree: &Worktree, old: Oid, new: Oid) -> Arc<Comparison> {
 }
 
 #[tokio::test]
+async fn sweeping_old_objects_does_not_follow_links_or_remove_unrelated_files() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let store = root.join(".git/elevenex/objects");
+    let outside = sandbox.path("outside");
+    let other = store.join("misc");
+    let object = "a".repeat(38);
+    for (folder, name) in [(&outside, object.as_str()), (&other, "notes")] {
+        write(folder, name, "mine");
+        std::fs::File::options()
+            .write(true)
+            .open(folder.join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+    }
+    let link = store.join("ab");
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let worktree = sandbox.worktree(&root).await;
+    worktree.snapshot().await.unwrap();
+    assert!(sandbox.life.close(support::SOON).await);
+    assert!(outside.join(object).exists());
+    assert!(other.join("notes").exists());
+}
+
+#[tokio::test]
 async fn a_previously_read_file_that_grows_too_large_reverts_to_the_index() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");
