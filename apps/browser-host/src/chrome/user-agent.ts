@@ -98,7 +98,8 @@ export class UserAgents {
   }
 }
 
-export function userAgentArgs(major: number | undefined): string[] {
+/** Edge names itself after Chrome's string, and always in its client hints. */
+export function userAgentArgs(major: number | undefined, edge = false): string[] {
   const userAgent = major === undefined ? undefined : chromeUserAgent(major);
-  return userAgent ? ['--user-agent=' + userAgent] : [];
+  return userAgent ? ['--user-agent=' + userAgent + (edge ? ` Edg/${major}.0.0.0` : '')] : [];
 }

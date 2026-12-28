@@ -113,6 +113,12 @@ describe('Browser host startup and recovery', () => {
     });
     expect(install).not.toHaveBeenCalled();
   });
+  if (process.platform === 'win32') it('starts Edge under its own name when there is no Chrome', async () => {
+    launch.mockRejectedValueOnce(new Error('no Chrome')).mockResolvedValue(context);
+    expect(await run()).toBe(context);
+    const [agent] = userAgentArgs(149);
+    expect(launch).toHaveBeenLastCalledWith(join(root, 'profile'), { ...options, args: [agent + ' Edg/149.0.0.0'], channel: 'msedge' });
+  });
   it('relaunches an installed Chrome once with its own version and remembers it', async () => {
     version = '151.0.7900.12';
     launch.mockResolvedValue(context);

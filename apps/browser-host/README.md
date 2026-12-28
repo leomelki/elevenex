@@ -43,6 +43,22 @@ minute. Its tabs come back with it.
 When Chromium cannot start on a Linux machine the message names a command:
 `node main.cjs setup --data <folder> [--check | --system]`.
 
+## What sites see
+
+People drive these pages, so sites have to see an ordinary browser and not a test.
+It is a real one, without a window: nothing here pretends to be another browser,
+device or system. `test/sites.test.ts` asks a page.
+
+- The driver is Patchright, Playwright with the same API that does not announce
+  itself. Its version is pinned; compare `launch.ts` when that changes.
+- `navigator.webdriver` is false, and no `HeadlessChrome` is in the User-Agent of
+  documents, workers, service workers or requests. The name and version are those
+  of the browser that runs, as in its client hints.
+- `Runtime` of the debugging protocol, which a page can notice, is only enabled for
+  diagnostics of a task's own servers.
+- What an agent's code does can still give it away, such as `addInitScript`. So can a
+  machine without a graphics card.
+
 ## Working on it
 
 `node build.mjs` writes `dist/main.cjs`. `node build.mjs --stage <folder>` also

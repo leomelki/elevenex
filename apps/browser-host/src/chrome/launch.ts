@@ -33,7 +33,7 @@ async function launchTarget(
     chromium.launchPersistentContext(profile, {
       ...options,
       ...target,
-      args: [...(options.args ?? []), ...userAgentArgs(major)],
+      args: [...(options.args ?? []), ...userAgentArgs(major, 'channel' in target && target.channel === 'msedge')],
     });
   const expected = await userAgents.expected(key);
   const context = await launch(expected);
