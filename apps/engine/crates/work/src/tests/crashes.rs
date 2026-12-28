@@ -55,6 +55,22 @@ async fn preparing_goes_on_after_a_crash_anywhere() {
 }
 
 #[tokio::test]
+async fn reserving_a_name_does_not_give_ownership_of_what_appears_there() {
+    let mut world = World::new().await;
+    let (repo, _) = world.repo().await;
+    world.stop_at("reserved");
+    let task = world.work.create_task(new_task(repo, "New")).await.unwrap();
+    world.reached().await;
+    let path = reserved_path(&world).await;
+    world.die().await;
+    write(&path, "notes", "mine");
+    world.start_again();
+    world.ready(task.id).await;
+    assert_eq!(std::fs::read_to_string(path.join("notes")).unwrap(), "mine");
+    assert_ne!(world.root(task.id).await, path);
+}
+
+#[tokio::test]
 async fn a_checkout_git_did_not_finish_is_made_again() {
     let mut world = World::new().await;
     let (repo, root) = world.repo().await;
@@ -71,6 +87,7 @@ async fn a_checkout_git_did_not_finish_is_made_again() {
     std::fs::write(registration.join("locked"), "initializing").unwrap();
     std::fs::remove_file(registration.join("index")).unwrap();
     std::fs::remove_file(path.join("a.txt")).unwrap();
+    write(&path, "notes", "saved while the engine was down");
 
     world.restart().await;
     world.ready(task.id).await;
@@ -79,6 +96,17 @@ async fn a_checkout_git_did_not_finish_is_made_again() {
     assert_eq!(world.git(&folder, &["status", "--porcelain"]), "");
     assert_eq!(world.branch(&folder), "killed");
     assert_eq!(world.worktrees(&root), 1);
+    let preserved = std::fs::read_dir(folder.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|at| at.join("notes").exists())
+        .unwrap();
+    assert!(!preserved.join(".git").exists());
+    assert_eq!(
+        std::fs::read_to_string(preserved.join("notes")).unwrap(),
+        "saved while the engine was down"
+    );
 }
 
 #[tokio::test]

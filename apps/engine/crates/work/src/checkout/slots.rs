@@ -96,16 +96,10 @@ impl Work {
     ) -> Result<()> {
         let common = path_text(repository.common_dir())?;
         let rest = match self.find_checkout(&slot.path, &common).await {
-            _ if slot.building => match debris::clear(repository.common_dir(), &slot.path).await {
-                Ok(()) => return self.drop_slot(slot.id).await,
-                // A program has a file open. It is still marked as unfinished,
-                // so the next task tries again.
-                Err(error) => {
-                    tracing::warn!(?error, path = ?slot.path, "an unfinished workspace remains");
-                    slot.rest
-                }
-            },
             Found::Ours(worktree) => {
+                if slot.building && debris::interrupt(repository.common_dir(), &slot.path).await? {
+                    return self.drop_slot(slot.id).await;
+                }
                 let status = worktree.status().await?;
                 // Commits somebody made without a branch must stay findable.
                 let known = status.head.branch.is_some() || status.head.commit == slot.rest;
@@ -130,7 +124,7 @@ impl Work {
         let write = self.0.store.write(move |db| {
             db.execute("UPDATE task SET worktree_id = NULL WHERE worktree_id = ?1", [id.get()])?;
             db.execute(
-                "UPDATE worktree SET rest_commit = ?2, used_at = ?3 WHERE id = ?1",
+                "UPDATE worktree SET rest_commit = ?2, used_at = ?3, building = 0 WHERE id = ?1",
                 params![id.get(), rest, Millis::now().0],
             )?;
             Ok(())
