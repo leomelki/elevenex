@@ -52,4 +52,4 @@ jobs:
       - name: Open a page as an agent does
         run: >-
           sh scripts/try-browser.sh engines/elevenex-engine-${{ matrix.target }}.gz engines/elevenex-browser-host.tar.gz
-          ${{ runner.os == 'Linux' && 'alpine:3 debian:13-slim ubuntu:22.04 almalinux:8 amazonlinux:2 fedora:latest' || '' }}
+          ${{ runner.os == 'Linux' && 'alpine:3 debian:11-slim ubuntu:22.04 almalinux:8 amazonlinux:2 fedora:latest busybox:latest' || '' }}
