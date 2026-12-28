@@ -95,7 +95,7 @@ fn is_outside(path: &str) -> bool {
 fn joined<'a>(parts: impl IntoIterator<Item = &'a ChangeSummary>) -> Option<ChangeSummary> {
     let mut parts = parts.into_iter();
     let mut all = parts.next()?.clone();
-    let mut omitted = all.total - all.files.len().min(all.total);
+    let mut omitted = all.total.saturating_sub(all.files.len());
     let mut totals = lines(&all);
     let mut places: FxHashMap<String, usize> = FxHashMap::default();
     let mut undone = FxHashSet::default();
@@ -149,7 +149,7 @@ fn both(first: Option<String>, second: Option<&str>) -> Option<String> {
     }
 }
 
-fn lines(summary: &ChangeSummary) -> LineTotals {
+pub fn lines(summary: &ChangeSummary) -> LineTotals {
     summary.line_totals.unwrap_or_else(|| LineTotals {
         added: summary.files.iter().map(|file| file.added).sum(),
         deleted: summary.files.iter().map(|file| file.deleted).sum(),

@@ -101,7 +101,7 @@ impl Chat {
         let parts = std::iter::once(text).chain(original.added.iter().map(String::as_str));
         let text = parts.collect::<Vec<_>>().join("\n\n");
         check_length(&text)?;
-        let envelope = Envelope { text, note: theme.map(Theme::note), ..original.envelope.clone() };
+        let envelope = Envelope { text, note: theme.map(Theme::note), ..original.envelope };
         let draft = Draft { id: base::uuid().into(), envelope, images: kept, mode: Mode::Auto };
         self.0.options.sessions.edit(session, original.item.id.clone(), draft).await?;
         Ok(())
@@ -124,11 +124,12 @@ impl Chat {
         let gone = || Error::conflict("This message can no longer be edited.").code("not-editable");
         let at = view.position(item_id).ok_or_else(gone)?;
         let item = view.get(at).ok_or_else(gone)?.clone();
-        if !projector(&self.0, setting).message(&item, 1).editable {
+        let Body::User(message) = &item.body else { return Err(gone()) };
+        let prompt = Prompt::of(message);
+        if !prompt.editable(message, projector(&self.0, setting).can_edit) {
             return Err(gone());
         }
-        let Body::User(message) = &item.body else { return Err(gone()) };
-        let envelope = Prompt::of(message).envelope;
+        let envelope = prompt.envelope;
         let (text, added) = take_apart(&envelope.text, &self.0.options.uploads);
         check_length(&text)?;
         Ok(Original {

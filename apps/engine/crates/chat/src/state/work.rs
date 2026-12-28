@@ -247,12 +247,7 @@ pub fn signals<'a>(items: impl DoubleEndedIterator<Item = &'a Arc<Item>>) -> Vec
         found.push(Signal {
             id: cut(&item.id, 420),
             kind,
-            tone: match notice.tone {
-                Tone::Info => "info",
-                Tone::Success => "success",
-                Tone::Warning => "warning",
-                Tone::Danger => "danger",
-            },
+            tone: crate::project::tone(notice.tone),
             title: line(&notice.title, 300).unwrap_or_else(|| "Notice".into()),
             detail: cut(notice.detail.trim(), 1000),
             at: item.at,

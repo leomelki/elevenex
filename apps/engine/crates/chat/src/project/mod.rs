@@ -20,7 +20,7 @@ use crate::{
     text::{clip_result, cut, line, preview, short_json},
     wire::{
         AgentEntry, ChangeSummary, Heading, Inbound, Invocation, Kind, MediaLine, Notice,
-        PART_TEXT, ROW_TEXT, Receipt, Record, ToolLine,
+        PART_TEXT, Receipt, Record, ToolLine,
     },
 };
 use base::{clip_utf16, digest_hex};
@@ -49,55 +49,22 @@ impl Projector<'_> {
     /// The row of an item. Tools carry a heading; their evidence stays here
     /// until someone opens it. `peer` is the result of a call or the call of a
     /// result.
-    pub fn row<'a>(&self, item: &'a Item, peer: Option<&Item>) -> Record<'a> {
-        match (&item.body, peer.map(|peer| (peer, &peer.body))) {
-            (Body::Call(call), Some((result_item, Body::Result(result)))) => Record {
-                agent: agents::of_call(self.harness, item, call, Some(result_item)),
-                receipt: Some(self.receipt(result_item, result, call)),
-                ..self.call(item, call)
-            },
-            (Body::Call(call), _) => self.call(item, call),
-            (Body::Result(result), Some((call_item, Body::Call(call)))) => {
-                let titles = heading::of_call(call);
-                Record {
-                    agent: agents::of_result(self.harness, call_item, item),
-                    invocation: Some(Invocation {
-                        id: call_item.id.clone(),
-                        tool_details: Heading {
-                            meta: titles.meta,
-                            revision: evidence_revision(call_item),
-                            summary: Some(titles.summary),
-                        },
-                        tool_kind: Some(call.kind.as_str()),
-                    }),
-                    ..self.result(item, result, Some(call))
-                }
-            }
-            (Body::Result(result), _) => self.result(item, result, None),
-            _ => self.message(item, ROW_TEXT),
-        }
-    }
-
-    /// Anything but a tool, with at most `units` of its text.
-    pub fn message<'a>(&self, item: &'a Item, units: usize) -> Record<'a> {
-        let base = Record { id: item.id.clone(), timestamp: item.at, ..Record::default() };
+    pub fn row<'a>(&self, item: &'a Item, peer: Option<&Item>, units: usize) -> Record<'a> {
+        let base = || Record { id: item.id.clone(), timestamp: item.at, ..Record::default() };
         let said = |kind, text: &'a str| {
             let (text, text_source) = preview(text, units);
             let truncated = text_source.is_some();
-            Record { kind, text: text.into(), text_source, truncated, ..base.clone() }
+            Record { kind, text: text.into(), text_source, truncated, ..base() }
         };
         match &item.body {
             Body::User(message) => {
                 let prompt = Prompt::of(message);
                 let mentions = prompt.mentions();
+                let editable = prompt.editable(message, self.can_edit);
                 let Prompt { envelope, sender } = prompt;
                 let files = &envelope.attachments;
                 let media =
                     media::of_message(item, &envelope.text, &message.images, files, self.uploads);
-                let editable = message.editable
-                    && self.can_edit
-                    && sender.is_none()
-                    && !envelope.text.trim().is_empty();
                 let (text, text_source) = preview(&envelope.text, units);
                 Record {
                     editable,
@@ -107,7 +74,7 @@ impl Projector<'_> {
                     truncated: text_source.is_some(),
                     text: Cow::Owned(text.to_owned()),
                     text_source,
-                    ..base
+                    ..base()
                 }
             }
             Body::Assistant { text, phase, .. } => Record {
@@ -121,9 +88,34 @@ impl Projector<'_> {
             Body::Thinking { text } => said(Kind::Thinking, text),
             Body::Error { text } => Record { error: true, ..said(Kind::Error, text) },
             Body::Notice(notice) => self.notice(item, notice, units),
-            // Callers send tools elsewhere. If one did not, show what it is.
-            Body::Call(call) => self.call(item, call),
-            Body::Result(result) => self.result(item, result, None),
+            Body::Call(call) => {
+                let result = peer.and_then(result_of);
+                Record {
+                    agent: agents::of_call(self.harness, item, call, result.map(|(item, _)| item)),
+                    receipt: result.map(|(item, result)| receipt(item, result, Some(call))),
+                    tool_details: Some(call_heading(item, call)),
+                    ..tool(item, Kind::ToolUse, Some(call))
+                }
+            }
+            Body::Result(result) => {
+                let peer = peer.and_then(call_of);
+                let call = peer.map(|(_, call)| call);
+                let receipt = receipt(item, result, call);
+                Record {
+                    agent: peer.and_then(|(call, _)| agents::of_result(self.harness, call, item)),
+                    invocation: peer.map(|(item, call)| Invocation {
+                        id: item.id.clone(),
+                        tool_kind: Some(call.kind.as_str()),
+                        tool_details: call_heading(item, call),
+                    }),
+                    changes: self.changed(result, call, receipt.error),
+                    error: receipt.error,
+                    media: media::of_result(item, &result.images).refs(),
+                    tool_details: Some(receipt.tool_details),
+                    tool_id: Some(result.call_id.clone()),
+                    ..tool(item, Kind::ToolResult, call)
+                }
+            }
         }
     }
 
@@ -142,45 +134,13 @@ impl Projector<'_> {
                 inbound: inbound.map(inbound_wire),
                 kind: notice_kind(notice.kind),
                 title,
-                tone: match notice.tone {
-                    Tone::Info => "info",
-                    Tone::Success => "success",
-                    Tone::Warning => "warning",
-                    Tone::Danger => "danger",
-                },
+                tone: tone(notice.tone),
             }),
             truncated: text_source.is_some(),
             text: Cow::Owned(text.to_owned()),
             text_source,
             timestamp: item.at,
             ..Record::default()
-        }
-    }
-
-    fn call(&self, item: &Item, call: &ToolCall) -> Record<'static> {
-        let titles = heading::of_call(call);
-        Record {
-            agent: agents::of_call(self.harness, item, call, None),
-            tool_details: Some(Heading {
-                meta: titles.meta,
-                revision: evidence_revision(item),
-                summary: Some(titles.summary),
-            }),
-            ..tool(item, Kind::ToolUse, Some(call))
-        }
-    }
-
-    fn result(&self, item: &Item, result: &ToolResult, call: Option<&ToolCall>) -> Record<'static> {
-        let outcome = outcome::of_result(result, call);
-        let kind = call.map(|call| call.kind);
-        let meta = heading::of_result(kind, result, outcome.failed, outcome.execution.as_ref());
-        Record {
-            changes: self.changed(result, call, outcome.failed),
-            error: outcome.failed,
-            media: media::of_result(item, &result.images).refs(),
-            tool_details: Some(Heading { meta, revision: evidence_revision(item), summary: None }),
-            tool_id: Some(result.call_id.clone()),
-            ..tool(item, Kind::ToolResult, call)
         }
     }
 
@@ -193,17 +153,6 @@ impl Projector<'_> {
         let call = call.filter(|call| call.kind.may_write() && !failed)?;
         let changes = self.changes.reported(&[(call, result)], self.root)?;
         Some(limited(changes, 200))
-    }
-
-    fn receipt(&self, item: &Item, result: &ToolResult, call: &ToolCall) -> Receipt {
-        let outcome = outcome::of_result(result, Some(call));
-        let meta =
-            heading::of_result(Some(call.kind), result, outcome.failed, outcome.execution.as_ref());
-        Receipt {
-            error: outcome.failed,
-            id: item.id.clone(),
-            tool_details: Heading { meta, revision: evidence_revision(item), summary: None },
-        }
     }
 
     /// The evidence behind a tool's heading: its input, or its output. `None`
@@ -239,12 +188,9 @@ impl Projector<'_> {
     /// A tool in the activity of a folded turn. `None` for a result that its
     /// call already stands for.
     pub fn line(&self, item: &Item, peer: Option<&Item>) -> Option<Line> {
-        match (&item.body, peer.map(|peer| (peer, &peer.body))) {
-            (Body::Call(call), peer) => {
-                let result = match peer {
-                    Some((item, Body::Result(result))) => Some((item, result)),
-                    _ => None,
-                };
+        match &item.body {
+            Body::Call(call) => {
+                let result = peer.and_then(result_of);
                 let outcome = result.map(|(_, result)| outcome::of_result(result, Some(call)));
                 let failed = outcome.as_ref().is_some_and(|outcome| outcome.failed);
                 let titles = heading::of_call(call);
@@ -266,11 +212,8 @@ impl Projector<'_> {
                 };
                 Some(Line::Tool(Box::new(row)))
             }
-            (Body::Result(result), peer) => {
-                let call = match peer {
-                    Some((item, Body::Call(call))) => Some((item, call)),
-                    _ => None,
-                };
+            Body::Result(result) => {
+                let call = peer.and_then(call_of);
                 let outcome = outcome::of_result(result, call.map(|(_, call)| call));
                 let media = if outcome.failed {
                     vec![]
@@ -340,6 +283,32 @@ pub enum Line {
     Media(MediaLine),
 }
 
+fn call_of(item: &Item) -> Option<(&Item, &ToolCall)> {
+    let Body::Call(call) = &item.body else { return None };
+    Some((item, call))
+}
+
+fn result_of(item: &Item) -> Option<(&Item, &ToolResult)> {
+    let Body::Result(result) = &item.body else { return None };
+    Some((item, result))
+}
+
+fn call_heading(item: &Item, call: &ToolCall) -> Heading {
+    let titles = heading::of_call(call);
+    Heading { meta: titles.meta, revision: evidence_revision(item), summary: Some(titles.summary) }
+}
+
+fn receipt(item: &Item, result: &ToolResult, call: Option<&ToolCall>) -> Receipt {
+    let outcome = outcome::of_result(result, call);
+    let kind = call.map(|call| call.kind);
+    let meta = heading::of_result(kind, result, outcome.failed, outcome.execution.as_ref());
+    Receipt {
+        error: outcome.failed,
+        id: item.id.clone(),
+        tool_details: Heading { meta, revision: evidence_revision(item), summary: None },
+    }
+}
+
 fn has_reply(entry: &AgentEntry) -> bool {
     entry.result.as_ref().is_some_and(|result| result.reply.is_some())
 }
@@ -362,14 +331,7 @@ const NOTICE: usize = 1000;
 /// Keep the first files and say how many there are.
 pub fn limited(mut changes: ChangeSummary, files: usize) -> ChangeSummary {
     if changes.files.len() > files {
-        let sum = |count: fn(&crate::wire::ChangedFile) -> u64| {
-            changes.files.iter().map(count).sum::<u64>()
-        };
-        let all = crate::wire::LineTotals {
-            added: sum(|file| file.added),
-            deleted: sum(|file| file.deleted),
-        };
-        changes.line_totals.get_or_insert(all);
+        changes.line_totals = Some(crate::changes::lines(&changes));
         changes.total = changes.total.max(changes.files.len());
         changes.files.truncate(files);
     }
@@ -380,10 +342,8 @@ pub fn limited(mut changes: ChangeSummary, files: usize) -> ChangeSummary {
 }
 
 fn inbound_wire(inbound: &harness::Inbound) -> Inbound {
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-    let agent_id = inbound.agent_id.clone();
     Inbound {
-        agent_id: agent_id.filter(|id| (1..=256).contains(&id.len()) && id.chars().all(plain)),
+        agent_id: inbound.agent_id.clone().filter(|id| agents::valid_id(id)),
         delivery: match inbound.delivery {
             Delivery::Message => "message",
             Delivery::Assignment => "assignment",
@@ -394,6 +354,15 @@ fn inbound_wire(inbound: &harness::Inbound) -> Inbound {
         },
         name: inbound.name.as_deref().and_then(|name| line(name, 240)),
         withheld: inbound.withheld,
+    }
+}
+
+pub fn tone(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Info => "info",
+        Tone::Success => "success",
+        Tone::Warning => "warning",
+        Tone::Danger => "danger",
     }
 }
 

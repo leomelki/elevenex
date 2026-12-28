@@ -120,7 +120,7 @@ impl<'a> Turn<'a> {
             .reply
             .clone()
             .filter(|at| self.is_reply(*at))
-            .map(|at| project.message(self.items[at], PART_TEXT))
+            .map(|at| project.row(self.items[at], None, PART_TEXT))
             .collect();
         let mut agents = AgentIndex::default();
         let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -192,7 +192,7 @@ impl<'a> Turn<'a> {
             total,
         };
         let record =
-            Record { completed_turn: Some(turn), ..project.message(self.items[0], ROW_TEXT) };
+            Record { completed_turn: Some(turn), ..project.row(self.items[0], None, ROW_TEXT) };
         let row = Row::new(&record, true)?;
         // Measured with the prompt, which has its own limit and is always sent.
         Ok((row.bytes() < REPLY_BYTES + ROW_TEXT).then_some(row))
@@ -237,7 +237,7 @@ impl<'a> Turn<'a> {
                 Some(Line::Media(line)) => to_raw_value(&line)?,
                 None => to_raw_value(&())?,
             },
-            _ => to_raw_value(&project.message(item, ROW_TEXT))?,
+            _ => to_raw_value(&project.row(item, None, ROW_TEXT))?,
         })
     }
 

@@ -10,6 +10,7 @@ use crate::{
     project::{Projector, limited, starts},
     row::{Cache, Row},
     transcript::{Links, Transcript},
+    wire::ROW_TEXT,
 };
 use base::Result;
 use harness::ItemId;
@@ -179,8 +180,10 @@ impl Painter<'_> {
         if let Some(changes) = changes.flatten() {
             // A turn that is sent item by item carries its changes on the prompt.
             let changes = Some(limited(changes, folded::FILES));
-            let record =
-                crate::wire::Record { turn_changes: changes, ..self.project.row(item, None) };
+            let record = crate::wire::Record {
+                turn_changes: changes,
+                ..self.project.row(item, None, ROW_TEXT)
+            };
             return Ok(Arc::new(Row::new(&record, true)?));
         }
         let peer = links.peer(view, index).and_then(|peer| view.get(peer));
@@ -199,5 +202,5 @@ pub fn draw(
     peer: Option<&Arc<harness::Item>>,
 ) -> Result<Arc<Row>> {
     let peer_item = peer.map(|peer| &**peer);
-    cache.row(item, peer, || Row::new(&project.row(item, peer_item), starts(item)))
+    cache.row(item, peer, || Row::new(&project.row(item, peer_item, ROW_TEXT), starts(item)))
 }

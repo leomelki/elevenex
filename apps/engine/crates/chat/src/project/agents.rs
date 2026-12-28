@@ -214,7 +214,7 @@ fn launched(
 fn waited(input: &Fields<'_>, result: Option<&ToolResult>) -> (Operation, Option<OperationResult>) {
     let mut agents: Vec<String> = Vec::new();
     for id in input.texts(&["receiverThreadIds", "ids", "targets"]) {
-        if agents.len() < MOST && agent_id(&id).is_some() && !agents.contains(&id) {
+        if agents.len() < MOST && valid_id(&id) && !agents.contains(&id) {
             agents.push(id);
         }
     }
@@ -448,8 +448,12 @@ fn changed(changes: &Fields<'_>) -> Option<ChangeSummary> {
 }
 
 fn agent_id(id: &str) -> Option<String> {
+    valid_id(id).then(|| id.to_owned())
+}
+
+pub(super) fn valid_id(id: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-    ((1..=256).contains(&id.len()) && id.chars().all(plain)).then(|| id.to_owned())
+    (1..=256).contains(&id.len()) && id.chars().all(plain)
 }
 
 /// The contract tells fewer states apart than the harness does.

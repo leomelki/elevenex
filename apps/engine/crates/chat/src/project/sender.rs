@@ -50,6 +50,12 @@ impl Prompt {
     pub fn of(message: &UserMessage) -> Self {
         Self::read(&message.text, message.steered)
     }
+    pub fn editable(&self, message: &UserMessage, can_edit: bool) -> bool {
+        message.editable
+            && can_edit
+            && self.sender.is_none()
+            && !self.envelope.text.trim().is_empty()
+    }
     pub fn mentions(&self) -> Vec<MentionRef> {
         let mut found: Vec<MentionRef> = Vec::new();
         for mention in &self.envelope.mentions {

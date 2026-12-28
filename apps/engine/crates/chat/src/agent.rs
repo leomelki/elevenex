@@ -128,7 +128,7 @@ fn reply(
         // There is no reading of details here, so tools come with theirs.
         let record = project.evidence(item, call).unwrap_or_else(|| {
             // Nor of pictures, which need the conversation they are from.
-            Record { media: vec![], editable: false, ..project.message(item, ROW_TEXT) }
+            Record { media: vec![], editable: false, ..project.row(item, None, ROW_TEXT) }
         });
         let row = to_raw_value(&record)?;
         bytes += row.get().len();

@@ -11,7 +11,7 @@ use crate::{
     text::{from_offset, revision},
     transcript::{Links, Transcript},
     window::Frame,
-    wire::{Record, TextSource},
+    wire::TextSource,
 };
 use base::{Context as _, Error, Kind, Result, SessionId, TaskId, clip_utf16, utf16_len};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -216,11 +216,7 @@ impl Chat {
             }
             (Body::Result(result), Part::Text) => result.text.as_str().into(),
             (_, Part::Input) | (Body::Call(_), Part::Text) => "".into(),
-            _ => {
-                let record = projector(&self.0, &setting).message(item, usize::MAX);
-                let Record { text, .. } = record;
-                text
-            }
+            _ => projector(&self.0, &setting).row(item, None, usize::MAX).text,
         };
         let text = match &read.source {
             None => &*text,
@@ -270,22 +266,12 @@ impl Chat {
             Source::Path(path) => self.file(session, path).await?,
             Source::Image(index) => {
                 let image = images(&item).get(index).ok_or_else(missing)?;
-                self.image(session, &*setting.harness, saved, &item.id, image).await?
+                let (mime, data) =
+                    self.image_data(session, &*setting.harness, saved, &item.id, image).await?;
+                format!("data:{mime};base64,{data}")
             }
         };
         Ok(Media { item_id, media_id, source })
-    }
-
-    async fn image(
-        &self,
-        session: SessionId,
-        harness: &dyn Harness,
-        saved: Option<Saved>,
-        item: &ItemId,
-        image: &Image,
-    ) -> Result<String> {
-        let (mime, data) = self.image_data(session, harness, saved, item, image).await?;
-        Ok(format!("data:{mime};base64,{data}"))
     }
 
     /// The type and Base64 text of an image, wherever it is kept.
