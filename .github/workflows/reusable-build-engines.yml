@@ -19,6 +19,11 @@ on:
         description: Whether this commit may be built on runners of our own
         type: boolean
         default: false
+    secrets:
+      WINDOWS_CERT_BASE64:
+        required: false
+      WINDOWS_CERT_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -85,8 +90,16 @@ jobs:
         with:
           name: elevenex-browser-host
           path: engines
-      - run: node scripts/server-engine.mjs "${{ matrix.target }}" --release engines
+      - run: node scripts/server-engine.mjs "${{ matrix.target }}" ${{ matrix.compiler == 'windows' && '--stage-windows' || '--release' }} engines
       - uses: actions/upload-artifact@v4
+        if: matrix.compiler == 'windows'
+        with:
+          name: unsigned-engine-${{ matrix.target }}
+          path: engines/elevenex-engine.exe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.compiler != 'windows'
         with:
           name: elevenex-engine-${{ matrix.target }}
           path: engines/elevenex-engine-*
@@ -95,8 +108,68 @@ jobs:
           retention-days: 30
       # What the desktop has to know about it. Not part of the release.
       - uses: actions/upload-artifact@v4
+        if: matrix.compiler != 'windows'
         with:
           name: server-engine-${{ matrix.target }}
           path: engines/${{ matrix.target }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Sign, try and pack the Windows engine
+    needs: engine
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-engine-windows-x64
+          path: engines
+      # Only this step on a disposable hosted runner sees the certificate.
+      # Sign the binary itself before either the desktop or the server gets it.
+      - name: Sign the engine when configured
+        shell: powershell
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (!$env:CERTIFICATE) {
+            'Windows engine is unsigned because WINDOWS_CERT_BASE64 is unset. Smart App Control may block it.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit 0
+          }
+          $file = 'engines/elevenex-engine.exe'
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:CERTIFICATE), $env:PASSWORD)
+          try {
+            Set-AuthenticodeSignature -LiteralPath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com' | Out-Null
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+              throw "Invalid or untimestamped Windows engine signature ($($signature.Status))"
+            }
+          } finally { $cert.Dispose() }
+      - name: Check that the engine runs and matches the release
+        shell: powershell
+        run: |
+          $about = & .\engines\elevenex-engine.exe version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $about.version -ne $env:ELEVENEX_BACKEND_VERSION) { throw 'Wrong Windows engine' }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node source/scripts/server-engine.mjs windows-x64 --pack-windows engines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elevenex-engine-windows-x64
+          path: engines/elevenex-engine-windows-x64.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-engine-windows-x64
+          path: engines/windows-x64.json
           if-no-files-found: error
           retention-days: 7

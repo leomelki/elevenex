@@ -3,7 +3,10 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { createServer, connect } = require('node:net');
 const { Duplex } = require('node:stream');
+const { ConnectAccount } = require('../dist/connect/account');
+const { ConnectDesktop } = require('../dist/connect/desktop');
 const { openDesktop, serveDesktop } = require('../dist/connect/transport');
+const { bridge, ORDER } = require('./bridge-fixture.cjs');
 
 const timeout = { timeout: 15000 };
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -55,6 +58,31 @@ test('a device reaches the engine and its servers, and never sees the key', time
   await transport.close(); await gone;
   for (let tries = 0; listeners.size && tries < 200; tries++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(listeners.size, 0, 'the bridge has ended');
+});
+
+test('a Connect server waits for explicit update approval and reports a startup failure', timeout, async t => {
+  const [near, far] = wires();
+  t.mock.method(ConnectAccount.prototype, 'link', async () => near);
+  const desktop = new ConnectDesktop({}, {}, {}, () => ['unused'], 'unused', async () => {}, async () => false);
+  t.after(() => desktop.dispose());
+  const orders = [];
+  const other = bridge(far, far, () => undefined, (kind, _id, body) => {
+    if (kind !== ORDER) return;
+    orders.push(JSON.parse(body));
+    other.news({ news: 'failed', code: 'engine-failed', message: 'The earlier database is busy.' });
+  });
+  const prompt = Promise.withResolvers();
+  const opening = desktop.connect({
+    host: { id: 'linux' }, signal: AbortSignal.timeout(5000), progress: () => undefined,
+    waiting: (usage, update) => prompt.resolve({ usage, update }),
+  });
+  other.news({ news: 'waiting', earlier: true, usage: {} });
+  const { usage, update } = await Promise.race([prompt.promise, opening]);
+  assert.equal(usage.earlier, true);
+  assert.deepEqual(orders, []);
+  update();
+  await assert.rejects(opening, error => error.message === 'The earlier database is busy.' && !error.failure.transient);
+  assert.deepEqual(orders, [{ order: 'update' }]);
 });
 
 test('a new engine or a revoked device ends the connection', timeout, async t => {

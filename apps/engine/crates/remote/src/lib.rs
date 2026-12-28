@@ -26,7 +26,7 @@
 mod agent;
 mod bridge;
 mod destination;
-#[cfg(unix)]
+#[cfg_attr(windows, path = "earlier_windows.rs")]
 mod earlier;
 mod frame;
 mod home;

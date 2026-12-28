@@ -100,7 +100,15 @@ fn serve(background: bool) -> base::Result<()> {
     });
     // Nobody listens. Whoever started it looks here.
     served.inspect_err(|error| {
-        let _ = std::fs::write(home.run("failed"), error.message());
+        // A locked database alone cannot identify a process that is safe to stop.
+        let message = if error.has_code("earlier-engine-running") {
+            "The previous project database is still in use on this server. \
+             Check which process has desktop-remote/data/elevenex.db open, close it on the server, \
+             then reconnect. Keep the database and its log files in place."
+        } else {
+            error.message()
+        };
+        let _ = std::fs::write(home.run("failed"), message);
     })
 }
 

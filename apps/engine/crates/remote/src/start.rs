@@ -104,6 +104,8 @@ async fn launch(home: &Home, version: &Version) -> Result<Option<Child>> {
 }
 
 #[cfg(windows)]
+pub(crate) use windows::powershell;
+#[cfg(windows)]
 pub use windows::{forget, signed_in};
 
 /// sshd runs its programs in session 0, which has no screen, and in a job that
@@ -133,6 +135,11 @@ mod windows {
         let done =
             tokio::time::timeout(Duration::from_secs(30), command.output()).await.ok()?.ok()?;
         done.status.success().then(|| String::from_utf8_lossy(&done.stdout).into_owned())
+    }
+
+    pub(crate) async fn powershell(script: &str, environment: &[(&str, String)]) -> Option<String> {
+        let args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+        ask(r"WindowsPowerShell\v1.0\powershell.exe", &args, environment).await
     }
 
     /// Whether this account has a desktop, also a locked or disconnected one:
@@ -211,8 +218,7 @@ mod windows {
             ),
             ("ELEVENEX_FOLDER", home.path().to_string_lossy().into_owned()),
         ];
-        let args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT];
-        let started = ask(r"WindowsPowerShell\v1.0\powershell.exe", &args, &environment).await;
+        let started = powershell(SCRIPT, &environment).await;
         started.map(drop).ok_or_else(|| Error::unavailable(cannot()).code("engine-failed"))
     }
 }

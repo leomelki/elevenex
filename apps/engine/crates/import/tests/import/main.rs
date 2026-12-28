@@ -405,6 +405,33 @@ async fn documents_and_attachments_can_still_be_read() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn remote_projects_belong_to_the_release_server_only() {
+    let mut old = Old::new(VERSIONS[2].1);
+    old.project(1, "On the server");
+    old.stop();
+    let home = old.path(if cfg!(windows) { "Elevenex" } else { ".elevenex" });
+    let source = home.join("desktop-remote/data");
+    fs::create_dir_all(&source).unwrap();
+    let db = source.join("elevenex.db");
+    fs::copy(old.path("data/elevenex.db"), &db).unwrap();
+    let before = fs::read(&db).unwrap();
+    for (server, expected) in [("server-dev/checkout", false), ("server", true)] {
+        let data = home.join(server).join("data");
+        let store = Store::open(&data.join("engine.db")).await.unwrap();
+        import::take_over(&store, &old.of_git(), &data).await.unwrap();
+        let report = Report::read(&store).await.unwrap();
+        assert_eq!(report.is_some(), expected);
+        if let Some(report) = report {
+            assert_eq!(report.from, source);
+            assert_eq!(report.projects, 1);
+            assert_eq!(column(&store, "SELECT name FROM project".into()).await, "On the server");
+        }
+        store.close().await;
+    }
+    assert_eq!(fs::read(db).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_earlier_engine_that_runs_is_left_alone() {
     let mut old = Old::new(VERSIONS[2].1);
     a_full_life(&old);

@@ -10,7 +10,7 @@ import { posixInstaller, windowsInstaller } from './install';
 import { Link } from './link';
 import { localNetworkBlocked, type LocalNetworkTarget } from './local-network';
 import type { FindEngine } from './release';
-import { Setup } from './setup';
+import { Setup, windowsLaunchFailure } from './setup';
 import { spawnSsh } from './ssh';
 import type { SshAuthentication } from './ssh-authentication';
 import { remoteTransport, type RemoteTransport } from './transport';
@@ -88,6 +88,10 @@ async function connectShell(options: ConnectOptions, remoteShell: RemoteShell): 
   const setup = new Setup(options, stdin, signal);
   const ended = ssh.exited.then(async () => {
     const stderr = ssh.diagnostics();
+    if (remoteShell === 'windows' && setup.stage === 'runtime') {
+      const launch = new RegExp(`^ELX:${nonce}:failed:run:(\\d{1,10})$`, 'm').exec(stderr);
+      if (launch) throw windowsLaunchFailure(Number(launch[1]));
+    }
     if (setup.stage === 'authentication') {
       if (hasOtherShell(remoteShell, ssh.child.exitCode, stderr) || setup.isWindows) throw new OtherShell();
       // Before the remote shell answered, a macOS privacy block looks like an ordinary outage.

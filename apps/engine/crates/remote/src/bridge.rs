@@ -247,7 +247,6 @@ impl Search<'_> {
     ) -> Result<Option<(Following, About)>> {
         let best = if self.exact { self.own.clone() } else { self.home.best(self.own) };
         let Some(stream) = self.place.connect(self.key).await? else {
-            #[cfg(unix)]
             self.outlive_the_earlier(link, orders).await?;
             start(self.home, &best, self.place, self.key).await?;
             return Ok(None);
@@ -293,24 +292,29 @@ impl Search<'_> {
     }
 
     /// Agents may be at work in it, so a person decides.
-    #[cfg(unix)]
     async fn outlive_the_earlier(
         &self,
         link: &Link,
         orders: &mut mpsc::UnboundedReceiver<Bytes>,
     ) -> Result<()> {
         let Some(earlier) = crate::earlier::Earlier::of(self.home) else { return Ok(()) };
-        let mut asked = false;
-        while earlier.running().await.is_some() {
-            if !asked {
+        let mut asked = None;
+        while let Some(owner) = earlier.running().await {
+            if asked.is_some_and(|previous| previous != owner) {
+                return Err(Error::conflict(
+                    "Another earlier version of Elevenex started on this server. Connect again to update it.",
+                )
+                .code("engine-failed"));
+            }
+            if asked.is_none() {
                 link.news(&News::Waiting { usage: Usage::default(), earlier: true })?;
-                asked = true;
+                asked = Some(owner);
             }
             tokio::select! {
                 // Somebody at the server may end it as well.
                 () = sleep(Duration::from_secs(2)) => {}
                 order = next(orders) => if order == Order::Update {
-                    earlier.stop().await?;
+                    earlier.stop(owner).await?;
                 }
             }
         }

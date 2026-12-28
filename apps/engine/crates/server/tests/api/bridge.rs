@@ -34,7 +34,7 @@ impl Machine {
         Self { folder: testkit::folder().unwrap() }
     }
     fn home(&self) -> PathBuf {
-        self.folder.path().join("server")
+        self.folder.path().join(if cfg!(windows) { "Elevenex/server" } else { ".elevenex/server" })
     }
     /// What the desktop's script does.
     fn install(&self, version: &str) -> PathBuf {
@@ -147,6 +147,84 @@ impl Desktop {
 
 fn version(protocol: u32, built: u64, digit: char) -> String {
     format!("{protocol}-{built}-{}", digit.to_string().repeat(16))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_a_node_server_waits_for_approval_and_imports_its_projects() {
+    let machine = Machine::new();
+    let root = machine.home().with_file_name("desktop-remote");
+    let revision = "a".repeat(40);
+    let target = if cfg!(windows) { "windows-x64" } else { "linux-arm64" };
+    let runtime = root.join("runtimes").join(format!("runtime-{revision}-{target}"));
+    let node = runtime.join("backend").join("node").join(if cfg!(windows) {
+        "node.exe"
+    } else {
+        "bin/node"
+    });
+    let script = root.join("clients").join("b".repeat(64)).join("runtime.js");
+    std::fs::create_dir_all(node.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    let installed = Command::new("node").args(["-p", "process.execPath"]).output().await.unwrap();
+    assert!(installed.status.success());
+    testkit::put_program(String::from_utf8(installed.stdout).unwrap().trim(), &node).unwrap();
+    // Keep a real WAL database open until the bridge stops this supervisor.
+    std::fs::write(&script, r#"
+        const db = new (require('node:sqlite').DatabaseSync)('data/elevenex.db');
+        db.exec("PRAGMA journal_mode=WAL; CREATE TABLE projects (id INTEGER, name TEXT); INSERT INTO projects VALUES (7, 'Before')");
+        setInterval(() => db.isOpen, 1000);
+        process.stdout.write('open');
+    "#).unwrap();
+    let mut previous = Command::new(node)
+        .arg(script)
+        .arg(if cfg!(windows) { "daemon" } else { "handoff" })
+        .arg(&root)
+        .arg(runtime)
+        .arg(revision)
+        .current_dir(&root)
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut output = previous.stdout.take().unwrap();
+    tokio::time::timeout(PATIENCE, output.read_exact(&mut [0; 4])).await.unwrap().unwrap();
+    let version = version(remote::PROTOCOL, 10, 'a');
+    for cancel in [true, false] {
+        let mut desktop = machine.connect(&version, &[]).await;
+        let news = desktop.news().await;
+        assert_eq!(news["news"], "waiting", "{news}");
+        assert_eq!(news["earlier"], true);
+        assert!(previous.try_wait().unwrap().is_none());
+        if cancel {
+            desktop.leave().await;
+            assert!(previous.try_wait().unwrap().is_none());
+            continue;
+        }
+        desktop.order("update").await;
+        desktop.ready().await;
+        desktop.stop().await;
+    }
+    tokio::time::timeout(PATIENCE, previous.wait()).await.unwrap().unwrap();
+    let db = store::Connection::open(machine.home().join("data/engine.db")).unwrap();
+    let name: String =
+        db.query_row("SELECT name FROM project WHERE id=7", [], |row| row.get(0)).unwrap();
+    assert_eq!(name, "Before");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_database_owner_is_never_an_update_target() {
+    let machine = Machine::new();
+    let data = machine.home().with_file_name("desktop-remote").join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let db = store::Connection::open(data.join("elevenex.db")).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE projects (id INTEGER, name TEXT)")
+        .unwrap();
+    let mut desktop = machine.connect(&version(remote::PROTOCOL, 10, 'a'), &[]).await;
+    let news = desktop.news().await;
+    assert_eq!(news["news"], "failed", "{news}");
+    assert!(news["message"].as_str().unwrap().contains("desktop-remote/data/elevenex.db"));
+    db.execute("INSERT INTO projects VALUES (7, 'Still open')", []).unwrap();
+    desktop.leave().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

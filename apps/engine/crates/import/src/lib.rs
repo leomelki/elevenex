@@ -107,10 +107,14 @@ pub async fn take_over(store: &Store, git: &Git, data: &Path) -> Result<()> {
 }
 
 /// In the same folder, beside it, or where a computer that others work on kept
-/// it: `~/.elevenex/desktop-remote`, now `~/.elevenex/server`.
+/// it: `desktop-remote` beside `server` under `~/.elevenex` or `%LOCALAPPDATA%\Elevenex`.
 fn earlier_data(data: &Path) -> Option<PathBuf> {
     let home = data.parent();
-    let shared = home.filter(|home| home.ends_with(".elevenex/server")).and_then(Path::parent);
+    let shared = home
+        .filter(|home| {
+            home.ends_with(".elevenex/server") || cfg!(windows) && home.ends_with("Elevenex/server")
+        })
+        .and_then(Path::parent);
     let folders = [
         Some(data.to_owned()),
         home.map(|home| home.join("data")),

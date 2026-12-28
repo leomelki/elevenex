@@ -84,9 +84,18 @@ not read its data. Versions that nobody used for a week are deleted.
 
 Development wants exactly the engine that was just built (`bridge --exact`).
 
-The first engine on a server that still runs the Node-based one of earlier versions asks
-in the same way before it stops that and takes over its projects. On Windows servers
-end its `node.exe` by hand.
+If the earlier Node server is still running, the bridge asks before taking over its
+projects. **Cancel connection** leaves it running. **Update now** interrupts its
+agents and terminals. The bridge checks the supervisor for this account and installation
+again before stopping it. This includes a Node process started by an earlier update
+(`handoff` on Linux and macOS) and both desktop and background supervisors on Windows.
+Windows uses PowerShell and CIM to identify the process.
+
+The importer reads the previous `desktop-remote/data/elevenex.db` beside the new
+`server` directory and leaves the original in place. If it cannot get exclusive
+access, startup stops. Close any earlier Elevenex clients, check which process still
+has that database open on the server, and reconnect once it has stopped. Do not
+delete the database or its WAL files.
 
 `run/key` is the secret of a server: whoever can read it can use the engine. Both
 sides prove that they know it without sending it. There is no TCP listener for apps.
@@ -97,6 +106,12 @@ never changes (`run/agent.sock`). When that app leaves, the agent of another
 connected app takes its place. Without any, Git over SSH has to wait for one.
 
 ### Windows servers
+
+Smart App Control and other Windows application policies can block an unsigned
+`elevenex-engine.exe`, even when the previous Node runtime ran successfully. Check
+**Event Viewer → Applications and Services Logs → Microsoft → Windows → CodeIntegrity →
+Operational** for event 3077 naming that executable. Use a release signed by a publisher
+the server trusts. The installer reports the Windows error number when available.
 
 Whatever sshd starts ends with the connection and has no screen. The Task Scheduler
 therefore starts the engine on the desktop of the signed-in account, also a locked or
@@ -306,8 +321,8 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ```
 
 They link against musl with Rust's own linker and need any `clang` for the C code of
-SQLite and ring; `scripts/musl.mjs` finds one and fetches the headers. Engines for
-macOS and Windows servers can only be built on such a computer.
+SQLite and ring. `scripts/musl.mjs` finds one and fetches the headers. Build macOS
+engines on macOS. Windows engines can also be cross-compiled with llvm-mingw.
 
 | Command | What it does |
 | --- | --- |
@@ -315,8 +330,13 @@ macOS and Windows servers can only be built on such a computer.
 | `sh scripts/try-server-engine.sh <file.gz>` | On the system it is for: installs, starts, reaches and removes it in a folder of its own |
 | `node scripts/browser-host.mjs <folder>` | Packs the browser host that engines of a release fetch |
 
-`reusable-build-engines.yml` does the same for a release, before the app is packaged, so
-that the app can contain the checksums.
+`reusable-build-engines.yml` builds the engines before packaging the desktop so the app
+can contain the checksums. For Windows, Linux stages the executable with
+`--stage-windows`. A hosted Windows runner signs it when the release has
+`WINDOWS_CERT_BASE64` (a base64-encoded code-signing PFX) and `WINDOWS_CERT_PASSWORD`.
+It verifies the signature and timestamp, runs `version`, then uses `--pack-windows`
+to compress and hash the final executable. Without a certificate the release is
+unsigned and can be blocked on protected machines. Development builds are unsigned.
 
 ## Checks
 

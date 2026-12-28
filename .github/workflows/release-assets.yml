@@ -91,6 +91,9 @@ jobs:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
       allow-custom-runner: true
+    secrets:
+      WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
 
   try-engines:
     needs: [prepare, build-engines]

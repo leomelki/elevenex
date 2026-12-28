@@ -9,12 +9,23 @@ import { engineId, type EngineFile } from './release';
 /** What start-up files print before our script may not grow without end. */
 const NOISE = 64 * 1024;
 
+/** Only the Win32 error number crosses SSH. Localized exception text can include private paths. */
+export function windowsLaunchFailure(code: number): RemoteError {
+  // Invalid image hash, group policy, system integrity and reputation checks (winerror.h).
+  if ([577, 1260, 4551, 4556, 4557, 4558, 4559, 4580, 4581, 4582].includes(code)) {
+    return failure('installation', 'compatibility', `Windows blocked elevenex-engine.exe (error ${code}). Smart App Control or another security policy may require a trusted signature. Use a signed Elevenex release or ask the server administrator to check the Code Integrity log.`, 'install-prerequisites');
+  }
+  const reason = code ? ` (error ${code})` : '';
+  return failure('installation', 'compatibility', `Windows could not run elevenex-engine.exe${reason}. Check the account’s permissions and the Windows Code Integrity log on the server.`, 'install-prerequisites');
+}
+
 const PROBLEMS: Readonly<Record<string, (target: string) => RemoteError>> = {
   platform: () => failure('discovery', 'compatibility', 'Elevenex runs on servers with Linux, macOS or Windows and an x64 or ARM64 processor.', 'install-prerequisites'),
   folder: () => failure('installation', 'configuration', 'Elevenex cannot write to its folder in the home directory of this account. Check the permissions there, then try again.', 'edit'),
   space: () => failure('installation', 'configuration', 'The engine could not be written on this server. Check that there is free disk space, then try again.', 'edit'),
   damaged: () => failure('installation', 'unavailable', 'The engine did not arrive complete on this server. Trying again usually helps.', 'retry', true),
-  run: target => failure('installation', 'compatibility', `This server does not run the engine for ${target}. If its home directory is mounted with “noexec”, programs there cannot start.`, 'install-prerequisites'),
+  run: target => target.startsWith('windows-') ? windowsLaunchFailure(0)
+    : failure('installation', 'compatibility', `This server does not run the engine for ${target}. If its home directory is mounted with “noexec”, programs there cannot start.`, 'install-prerequisites'),
 };
 
 /** Follows the words of the installer until the engine takes over the connection. */
@@ -68,6 +79,8 @@ export class Setup {
     else if (word === 'install') this.at('installation');
     else if (word.startsWith('failed:')) {
       if (word === 'failed:platform' && this.stage === 'authentication') this.isWindows = true;
+      const launch = /^failed:run:(\d{1,10})$/.exec(word);
+      if (launch && this.target?.startsWith('windows-')) throw windowsLaunchFailure(Number(launch[1]));
       const problem = PROBLEMS[word.slice('failed:'.length)];
       if (!this.isWindows && problem) throw problem(this.target ?? 'this system');
     }

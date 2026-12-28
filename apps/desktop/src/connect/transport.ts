@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { Duplex } from 'node:stream';
 import type { BackendManager } from '../backend/manager';
+import type { ConnectOptions } from '../remote/bootstrap';
 import { followBridge } from '../remote/bridge';
 import { Link } from '../remote/link';
 import { remoteTransport, type RemoteTransport } from '../remote/transport';
@@ -33,8 +34,8 @@ export function serveDesktop(stream: Duplex, backend: Pick<BackendManager, 'star
 }
 
 /** Nothing is kept across connections. The outcome of a lost request is unknown. */
-export async function openDesktop(stream: Duplex, signal: AbortSignal): Promise<RemoteTransport> {
-  const { link, ready } = followBridge(news => new Link(stream, stream, news), {});
+export async function openDesktop(stream: Duplex, signal: AbortSignal, waiting?: ConnectOptions['waiting']): Promise<RemoteTransport> {
+  const { link, ready } = followBridge(news => new Link(stream, stream, news), { waiting });
   const stop = () => { link.close(); stream.destroy(); };
   signal.addEventListener('abort', stop, { once: true });
   void link.closed.then(() => { signal.removeEventListener('abort', stop); stream.destroy(); });

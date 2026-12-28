@@ -92,6 +92,19 @@ while (($byte=$channel.ReadByte()) -ne 10) { if ($byte -lt 0 -or $line.Length -g
 $id,$packed,$digest,$bytes,$url=$line.ToString().Split(' ')
 $engine=Join-Path $engines ($id+'\elevenex-engine.exe')
 function Test-Sum([string]$path,[string]$sum) { (Test-Path -LiteralPath $path) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $sum }
+function Start-Engine([string]$path,[string]$arguments) {
+  # A PowerShell pipeline would turn the connection into text and hide the Win32 error.
+  $start=[Diagnostics.ProcessStartInfo]::new($path,$arguments)
+  $start.UseShellExecute=$false
+  $start.RedirectStandardOutput=$arguments -eq 'version'
+  try { return [Diagnostics.Process]::Start($start) } catch {
+    $code=[int]$_.Exception.GetBaseException().NativeErrorCode
+    if ($start.RedirectStandardOutput) { Fail ('run:'+$code) }
+    # After ready, stdout belongs to the binary bridge, including on a cached install.
+    [Console]::Error.WriteLine('ELX:${nonce}:failed:run:'+$code)
+    exit 1
+  }
+}
 if (!(Test-Path -LiteralPath $engine)) {
   $new=Join-Path $engines ('.new-'+[Guid]::NewGuid().ToString('N'))
   try { [void][IO.Directory]::CreateDirectory($new) } catch { Fail 'folder' }
@@ -115,16 +128,14 @@ if (!(Test-Path -LiteralPath $engine)) {
     try { $to=[IO.File]::Create($program); try { $from.CopyTo($to) } catch { Fail 'space' } finally { $to.Dispose() } } finally { $from.Dispose() }
     [IO.File]::Delete($file)
     if (!(Test-Sum $program $digest)) { Fail 'damaged' }
-    try { [void](& $program version); if ($LASTEXITCODE -ne 0) { Fail 'run' } } catch { Fail 'run' }
+    $probe=Start-Engine $program 'version'
+    try { [void]$probe.StandardOutput.ReadToEnd(); $probe.WaitForExit(); if ($probe.ExitCode -ne 0) { Fail 'run' } } finally { $probe.Dispose() }
     try { [IO.Directory]::Move($new,(Join-Path $engines $id)) } catch { if (!(Test-Path -LiteralPath $engine)) { Fail 'folder' } }
   } finally { if ([IO.Directory]::Exists($new)) { [IO.Directory]::Delete($new,$true) } }
 }
 Say 'ready'
-# A pipeline of PowerShell would turn the connection into text.
-$start=[Diagnostics.ProcessStartInfo]::new($engine,'${command(purpose, namespace)}')
-$start.UseShellExecute=$false
-$process=[Diagnostics.Process]::Start($start)
-$process.WaitForExit(); exit $process.ExitCode
+$process=Start-Engine $engine '${command(purpose, namespace)}'
+try { $process.WaitForExit(); exit $process.ExitCode } finally { $process.Dispose() }
 `;
   const payload = Buffer.from(script);
   const loader = `

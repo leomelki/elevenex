@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, execFile } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -9,6 +9,7 @@ const { PassThrough } = require('node:stream');
 const { EventEmitter } = require('node:events');
 const { promisify } = require('node:util');
 const { gzipSync } = require('node:zlib');
+const { setImmediate } = require('node:timers');
 const { setTimeout: delay } = require('node:timers/promises');
 const { connectRemote } = require('../dist/remote/bootstrap');
 const { EngineFiles } = require('../dist/remote/engine-files');
@@ -17,7 +18,7 @@ const { engineFile, engineId, releasedEngines } = require('../dist/remote/releas
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const host = { id: 'x', name: 'x', host: 'x' };
-const nonce = 'c'.repeat(32), namespace = 'd'.repeat(32);
+const nonce = 'c'.repeat(32), namespace = randomBytes(16).toString('hex');
 async function temporary(t) {
   const root = await mkdtemp(join(tmpdir(), 'ex-install-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
@@ -89,15 +90,12 @@ for (const way of ['upload', 'download', 'damaged']) test(`a server without the 
 test('Windows PowerShell brings the engine and hands the connection over', { skip: process.platform !== 'win32' && 'needs Windows', timeout: 60000 }, async t => {
   const root = await temporary(t), folder = join(process.env.LOCALAPPDATA, 'Elevenex/server-dev', namespace);
   t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
-  // Any program that prints what it is told will do. This one belongs to Windows.
-  const { readFile: read } = require('node:fs/promises');
-  const source = await read(join(process.env.SystemRoot, 'System32/whoami.exe'));
-  const packed = gzipSync(source), path = join(root, 'engine.gz');
-  await writeFile(path, packed);
-  const file = { digest: sha(source), packed: sha(packed), bytes: packed.length, built: 1790000000, path };
   const { command, payload } = windowsInstaller(nonce, 'bridge', namespace);
-  const run = async upload => {
-    const child = spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
+  const run = async (source, damage = false) => {
+    const packed = gzipSync(source, { level: 1 });
+    const file = { digest: sha(source), packed: sha(packed), bytes: packed.length, built: 1790000000 };
+    const child = spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
+    t.after(() => child.kill());
     let heard = '';
     child.stdin.on('error', () => undefined);
     child.stdin.write(payload);
@@ -105,17 +103,67 @@ test('Windows PowerShell brings the engine and hands the connection over', { ski
       const before = heard; heard += text;
       const said = word => !before.includes(word) && heard.includes(word);
       if (said(':platform:')) child.stdin.write(`${engineId(file)} ${file.packed} ${file.digest} ${file.bytes} -\n`);
-      if (said(':upload')) child.stdin.write(upload);
+      if (said(':upload')) child.stdin.write(damage ? Buffer.alloc(packed.length) : packed);
+      if (said(':ready')) child.stdin.end(Buffer.from([0, 255, 10]));
     });
     child.stderr.on('data', text => { heard += text; });
     await new Promise(resolve => child.once('close', resolve));
     return heard;
   };
-  assert.match(await run(Buffer.alloc(packed.length)), /failed:damaged/);
+  const whoami = await readFile(join(process.env.SystemRoot, 'System32/whoami.exe'));
+  assert.match(await run(whoami, true), /failed:damaged/);
   assert.deepEqual(await readdir(join(folder, 'engines')), []);
-  // whoami does not know the word `version`, which is how a program that cannot run looks as well.
-  assert.match(await run(packed), /install[^]*failed:run/);
+  // Distinguish an executable that exits with an error from a native launch failure.
+  assert.match(await run(whoami), /install[^]*failed:run\s/);
+  assert.match(await run(Buffer.from('invalid executable')), /install[^]*failed:run:[1-9]\d*/);
   assert.deepEqual(await readdir(join(folder, 'engines')), []);
+  // Use Node as the engine, with scripts named after the two subcommands.
+  await writeFile(join(root, 'version'), 'console.log("version probe")');
+  await writeFile(join(root, 'bridge'), 'process.stdin.once("data", bytes => console.log(bytes.toString("hex")))');
+  const node = await readFile(process.execPath);
+  const installed = await run(node);
+  assert.match(installed, /:install[^]*:ready\s+00ff0a/);
+  assert.doesNotMatch(installed, /version probe/);
+  const cached = await run(node);
+  assert.match(cached, /:ready\s+00ff0a/);
+  assert.doesNotMatch(cached, /:upload|:install/);
+});
+
+test('Windows launch errors identify policy blocks on new and cached engines without leaking stderr', async () => {
+  const failed = (word, cached = false, platform = 'windows-x64') => connectRemote({
+    host, helper: '', remoteShell: platform.startsWith('windows') ? 'windows' : 'posix',
+    signal: AbortSignal.timeout(5000), interactive: false, ask: async () => null, progress: () => undefined,
+    engines: async () => ({ digest: 'a'.repeat(64), packed: 'b'.repeat(64), bytes: 42, built: 1 }),
+    files: { path: async () => '' },
+    spawn: async () => {
+      const child = { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: 1 };
+      let diagnostics = 'private account path\n';
+      const exited = new Promise(resolve => {
+        child.stdin.once('data', payload => {
+          const mark = /ELX:[a-f0-9]{32}:/.exec(payload.toString())[0];
+          setImmediate(() => {
+            child.stdout.write(`${mark}platform:${platform}\n`);
+            if (cached) diagnostics += mark + word + '\r\n';
+            child.stdout.end(mark + (cached ? 'ready' : word) + '\n');
+            setImmediate(resolve);
+          });
+        });
+      });
+      return { child, exited, diagnostics: () => diagnostics, stop: async () => undefined };
+    },
+  });
+  for (const [code, cached] of [[4551, false], [4580, true]]) {
+    await assert.rejects(failed(`failed:run:${code}`, cached), error => {
+      assert.equal(error.failure.transient, false);
+      assert.ok(error.message.includes(String(code)));
+      assert.match(error.message, /Smart App Control.*signed Elevenex/);
+      assert.doesNotMatch(error.message, /noexec|private account/);
+      return true;
+    });
+  }
+  await assert.rejects(failed('failed:run:193'), /Windows could not run.*193/);
+  await assert.rejects(failed('failed:run'), /Windows could not run/);
+  await assert.rejects(failed('failed:run', false, 'linux-arm64'), /noexec/);
 });
 
 test('Windows PowerShell accepts the whole installer', { skip: process.platform !== 'win32' && 'needs Windows' }, async () => {

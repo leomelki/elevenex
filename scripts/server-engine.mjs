@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -22,6 +22,11 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
  * there. Returns what the desktop has to know, `EngineFile` in `apps/desktop/src/remote/release.ts`.
  */
 export async function buildServerEngine(root, target, { release = false, directory = join(root, 'apps/desktop/.stage/server-engines') } = {}) {
+  const program = await compileServerEngine(root, target, release, directory);
+  return pack(root, target, program, release, directory);
+}
+
+async function compileServerEngine(root, target, release, directory) {
   const [platform, arch] = serverTargets[target] ?? [];
   if (!platform) throw new Error(`There are no engines for ${target}. Use ${Object.keys(serverTargets).join(', ')}.`);
   let options = {};
@@ -33,7 +38,10 @@ export async function buildServerEngine(root, target, { release = false, directo
   else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);
   else if (arch !== process.arch) options = { triple: triples[platform][arch] };
   if (release) options.env = { ...options.env, ...await browserHost(directory) };
-  const program = await compileEngine(root, { release, ...options });
+  return compileEngine(root, { release, ...options });
+}
+
+async function pack(root, target, program, release, directory) {
   const bytes = await readFile(program), packed = await promisify(gzip)(bytes, { level: release ? 9 : 1 });
   const path = join(resolve(directory), `elevenex-engine-${target}.gz`);
   await mkdir(directory, { recursive: true });
@@ -72,15 +80,24 @@ export async function releasedEngines(directory, tag) {
   return engines;
 }
 
-// `node scripts/server-engine.mjs <target> [--release <folder>]`. The last line of
-// the output describes the engine; the folder also gets it as `<target>.json`.
+// --release builds and packs in one go. Windows releases split these steps
+// across Linux and Windows so the hashes cover the final Authenticode signature.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../', import.meta.url)), [target, option, directory] = process.argv.slice(2);
-  if (option !== undefined && (option !== '--release' || !directory)) throw new Error('Use: server-engine.mjs <target> [--release <folder>]');
-  const file = await buildServerEngine(root, target, option ? { release: true, directory } : {});
-  if (option) {
-    await writeFile(join(directory, `${target}.json`), JSON.stringify(file));
+  if (!option) {
+    console.log(JSON.stringify(await buildServerEngine(root, target)));
+  } else if (directory && option === '--stage-windows' && serverTargets[target]?.[0] === 'win32') {
+    const program = await compileServerEngine(root, target, true, directory);
+    await mkdir(directory, { recursive: true });
+    await copyFile(program, join(directory, 'elevenex-engine.exe'));
+  } else if (directory && (option === '--release' || option === '--pack-windows' && serverTargets[target]?.[0] === 'win32')) {
+    const file = option === '--release' ? await buildServerEngine(root, target, { release: true, directory })
+      : await pack(root, target, join(directory, 'elevenex-engine.exe'), true, directory);
+    // Desktops on POSIX also read metadata written on Windows.
+    await writeFile(join(directory, `${target}.json`), JSON.stringify({ ...file, path: basename(file.path) }));
     await writeFile(file.path + '.sha256', `${file.packed}  ${basename(file.path)}\n`);
+    console.log(JSON.stringify(file));
+  } else {
+    throw new Error('Use: server-engine.mjs <target> [--release|--stage-windows|--pack-windows <folder>]');
   }
-  console.log(JSON.stringify(file));
 }
