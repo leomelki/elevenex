@@ -95,24 +95,23 @@ function Test-Sum([string]$path,[string]$sum) { (Test-Path -LiteralPath $path) -
 function Test-SmartAppBlock([string]$path,[datetime]$since) {
   # 4551 alone also covers enterprise policies. Match this launch in Code Integrity
   # without sending event data, account paths or localized messages over SSH.
-  try {
-    $filter=@{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077; StartTime=$since}
-    # Event Log can publish the block just after CreateProcess returns.
-    $events=Get-WinEvent -FilterHashtable $filter -MaxEvents 8 -ErrorAction SilentlyContinue
-    if (!$events) {
-      Start-Sleep -Milliseconds 150
-      $events=Get-WinEvent -FilterHashtable $filter -MaxEvents 8 -ErrorAction SilentlyContinue
-    }
-    foreach ($record in $events) {
-      $fields=@{}
-      foreach ($field in ([xml]$record.ToXml()).Event.EventData.Data) { $fields[$field.Name]=$field.InnerText }
-      # Windows records an NT device path instead of a drive letter.
-      $file=$fields['File Name'] -replace '^\\Device\\HarddiskVolume\d+',''
-      if ($file -ne $path.Substring(2) -and $file -ne $path) { continue }
-      return $fields.PolicyName -eq 'VerifiedAndReputableDesktop' -and $fields.Status -eq '0xc0e90002'
-    }
-  } catch { } # The SSH account may not have permission to read the log.
-  return $false
+  $filter=@{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077; StartTime=$since}
+  # Event Log can publish the block some time after CreateProcess returns.
+  foreach ($wait in 0,150,300,600) {
+    Start-Sleep -Milliseconds $wait
+    try {
+      foreach ($record in (Get-WinEvent -FilterHashtable $filter -MaxEvents 8 -ErrorAction Stop)) {
+        $fields=@{}
+        foreach ($field in ([xml]$record.ToXml()).Event.EventData.Data) { $fields[$field.Name]=$field.InnerText }
+        # Windows records an NT device path instead of a drive letter.
+        $file=$fields['File Name'] -replace '^\\Device\\HarddiskVolume\d+',''
+        if ($file -ne $path.Substring(2) -and $file -ne $path) { continue }
+        return $fields.PolicyName -eq 'VerifiedAndReputableDesktop' -and $fields.Status -eq '0xc0e90002'
+      }
+    } catch { } # Nothing yet, or this account may not read the log.
+  }
+  # Then its state decides. Windows does not combine it with the policies of an organization.
+  try { return (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction Stop).VerifiedAndReputablePolicyState -eq 1 } catch { return $false }
 }
 function Start-Engine([string]$path,[string]$arguments) {
   # A PowerShell pipeline would turn the connection into text and hide the Win32 error.

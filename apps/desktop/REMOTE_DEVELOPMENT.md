@@ -113,13 +113,17 @@ Smart App Control and other Windows application policies can block an unsigned
 Operational** for event 3077 naming that executable. Use a release signed by a publisher
 the server trusts. The installer reports the Windows error number when available.
 
-On error 4551, the Windows installer checks up to eight Code Integrity block
-events since the launch attempt. Only a matching engine path and Smart App Control
-policy violation offer **Review** on the machine card. The event data stays on
-the server. If the log is unavailable or another policy blocked the launch,
-Elevenex keeps the general Windows diagnostic.
+On error 4551, the Windows installer looks for about a second for the Code Integrity
+block event of this launch. If it names Smart App Control, or if there is none to read
+and Smart App Control is on, the app opens a dialog that says so. The event data stays
+on the server. If another policy blocked the launch, Elevenex keeps the general Windows
+diagnostic.
 
-**Review** offers a signed release as the preferred fix. An administrator can
+Smart App Control asks Microsoft about every unsigned build. A new one is usually
+unknown and blocked, and can be allowed a few hours later with nothing changed on the
+server. So one version can work there while the next does not. Only a signature is reliable.
+
+The dialog suggests trying again later. An administrator can
 also reveal and copy the [Windows policy change](https://learn.microsoft.com/windows/security/threat-protection/windows-defender-application-control/windows-defender-application-control)
 for an interactive PowerShell session over SSH. Check the computer name before
 confirming. Turning off Smart App Control affects every app on the server and

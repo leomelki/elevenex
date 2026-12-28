@@ -18,6 +18,10 @@ export class MachineLauncherService {
   readonly workspaceGeneration = signal(0);
   private readonly preparedWorkspaceId = signal<string | null>(null);
   readonly error = signal('');
+  /** A machine that somebody just asked for and Smart App Control kept out. One that is
+   * lost in the background is only announced: it must not interrupt anybody's writing. */
+  readonly blocked = signal<{ readonly id: string } | null>(null);
+  private readonly retrying = signal<string | null>(null);
   private readonly openedHere = signal(false);
   private readonly selecting = signal(false);
   private readonly request = signal(0);
@@ -119,8 +123,14 @@ export class MachineLauncherService {
         untracked(() => this.pendingId.set(null)); return;
       }
       if (machine?.conn === 'fail' || (id !== 'local' && this.connection.state()?.environment.connection?.phase === 'paused')) {
-        untracked(() => { this.pendingId.set(null); if (!machine?.error) this.error.set(machine?.last ?? 'The connection paused. Open the machine to try again.'); });
+        untracked(() => { this.pendingId.set(null); if (machine?.error?.smartAppControl) this.blocked.set({ id }); if (!machine?.error) this.error.set(machine?.last ?? 'The connection paused. Open the machine to try again.'); });
       }
+    });
+    effect(() => {
+      const id = this.retrying(), phase = this.connection.state()?.environment.connection?.phase;
+      if (!id || this.selectedId() === id && phase !== 'ready' && phase !== 'paused' && phase !== 'disconnected') return;
+      const blocked = this.current()?.id === id && this.current()?.error?.smartAppControl;
+      untracked(() => { this.retrying.set(null); if (blocked) this.blocked.set({ id }); });
     });
     this.destroy.onDestroy(() => this.request.update(value => value + 1));
   }
@@ -164,6 +174,14 @@ export class MachineLauncherService {
     } catch {
       if (!this.destroy.destroyed && request === this.request()) { this.pendingId.set(null); this.error.set('This machine could not be opened. Check its connection and try again.'); }
     } finally { if (!this.destroy.destroyed && request === this.request()) this.selecting.set(false); }
+  }
+
+  /** Try the machine of the open workspace again. */
+  async retry(): Promise<void> {
+    const id = this.currentId();
+    this.retrying.set(null);
+    await this.connection.retry();
+    if (!this.destroy.destroyed && this.currentId() === id) this.retrying.set(id);
   }
 
   workspacePrepared(id: string, generation: number): void {

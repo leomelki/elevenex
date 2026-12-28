@@ -11,7 +11,7 @@ export function notifyRecovery(remote: RemoteManager): () => void {
     const hostId = snapshot.selection.hostId;
     if (snapshot.connection?.phase === 'ready') { seen.delete(hostId); notices.get(hostId)?.close(); return; }
     const action = snapshot.connection?.phase === 'paused' ? snapshot.connection.failure?.action : undefined;
-    const identity = (snapshot.challenge ? `${snapshot.challenge.id}:${windowId}` : null) ?? (action === 'authenticate' || action === 'allow-local-network' ? action : null);
+    const identity = (snapshot.challenge ? `${snapshot.challenge.id}:${windowId}` : null) ?? (action === 'authenticate' || action === 'allow-local-network' || action === 'review-smart-app-control' ? action : null);
     if (!identity || seen.get(hostId) === identity) return;
     const window = BrowserWindow.getAllWindows().find(window => window.webContents.id === windowId);
     if (!window || window.isDestroyed() || window.isFocused() || !Notification.isSupported()) return;
@@ -19,8 +19,9 @@ export function notifyRecovery(remote: RemoteManager): () => void {
     if (seen.size > 100) { const oldest = seen.keys().next().value!; seen.delete(oldest); notices.get(oldest)?.close(); }
     notices.get(hostId)?.close();
     const name = remote.hosts().find(host => host.id === hostId)?.name ?? 'Machine';
-    const body = identity === 'allow-local-network' ? 'Allow Elevenex Desktop in Local Network settings to connect.' : 'Open Elevenex to continue the SSH connection.';
-    const notice = new Notification({ title: `${name} needs you to reconnect`, body, icon: applicationIcon });
+    const blocked = identity === 'review-smart-app-control';
+    const body = blocked ? 'Open Elevenex to see what you can do.' : identity === 'allow-local-network' ? 'Allow Elevenex Desktop in Local Network settings to connect.' : 'Open Elevenex to continue the SSH connection.';
+    const notice = new Notification({ title: blocked ? `Windows blocked Elevenex on ${name}` : `${name} needs you to reconnect`, body, icon: applicationIcon });
     const closed = () => { window.removeListener('closed', close); notice.removeAllListeners(); notices.delete(hostId); };
     const close = () => { notice.close(); closed(); };
     notices.set(hostId, { close });

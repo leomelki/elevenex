@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import type { ToastNotice } from '../../ui';
 import type { Machine, MachineEditPatch, MachineMenuAction, MachineMenuEvent, MachineOpenEvent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
@@ -35,6 +35,13 @@ export class MachineActionsService {
   private readonly restoring = new Set<string>();
   private nextDraft = 0;
 
+  constructor() {
+    effect(() => {
+      const blocked = this.launcher.blocked();
+      if (blocked) untracked(() => { this.launcher.blocked.set(null); this.showDetails(blocked.id); });
+    });
+  }
+
   openCard(event: MachineOpenEvent): void {
     if (!event.newWindow && event.machine.error?.smartAppControl) this.showDetails(event.machine.id);
     else void this.launcher.openMachine(event);
@@ -54,7 +61,7 @@ export class MachineActionsService {
     this.detailsOpen.set(false);
     if (this.launcher.open()) {
       if (this.launcher.currentId() === host.id && this.launcher.selectedId() === host.id) {
-        void this.connection.retry().catch(() => this.launcher.error.set('The connection could not be retried.'));
+        void this.launcher.retry().catch(() => this.launcher.error.set('The connection could not be retried.'));
       }
     } else void this.launcher.choose(host.id);
   }

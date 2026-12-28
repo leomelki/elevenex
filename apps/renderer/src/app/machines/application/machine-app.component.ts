@@ -244,7 +244,7 @@ export class MachineAppComponent {
     catch { this.launcher.error.set('System Settings could not be opened. Open Privacy & Security › Local Network there and turn on Elevenex Desktop.'); }
   }
   async retry(): Promise<void> {
-    try { await this.connection.retry(); }
+    try { await this.launcher.retry(); }
     catch { if (!this.destroy.destroyed) this.launcher.error.set('The connection could not be retried. Try opening the machine again.'); }
   }
   requestDesktopSession(): void {

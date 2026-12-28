@@ -356,6 +356,10 @@ describe('Production machine application', () => {
     expect(machine.error?.action).toBe('Review');
     expect(machineHomeStatus(actions.machines())?.icon).toBe('shield');
     const retry = vi.spyOn(platform, 'retryRemote');
+    // Whoever asked for the machine sees it at once, and again from its card.
+    expect(actions.detailsOpen()).toBe(true);
+    actions.detailsOpen.set(false); await flush();
+    expect(actions.detailsOpen()).toBe(false);
     actions.openCard({ machine, newWindow: false });
     expect(actions.detailsOpen()).toBe(true);
     expect(actions.details()?.blocked?.address).toBe('win');
@@ -368,6 +372,30 @@ describe('Production machine application', () => {
     actions.showDetails(host.id);
     actions.retryBlocked(); await flush();
     expect(retry).toHaveBeenCalledOnce();
+    expect(actions.detailsOpen()).toBe(false);
+    for (let step = 0; step < 4; step++) await flush();
+    platform.blockSmartAppControl(); await flush();
+    expect(actions.detailsOpen()).toBe(true);
+  });
+
+  it('interrupts nobody when Smart App Control blocks a lost machine, but answers a retry from its workspace', async () => {
+    const { platform, launcher, connection } = setup(), actions = TestBed.inject(MachineActionsService);
+    await flush();
+    const host = await connection.addHost({ name: 'Builder', host: 'win' });
+    await launcher.choose(host.id);
+    launcher.pendingId.set(null); launcher.currentId.set(host.id); launcher.open.set(true);
+    platform.ready(); await flush();
+    platform.blockSmartAppControl(); await flush();
+    expect(launcher.current()?.error?.smartAppControl).toBe(true);
+    expect(actions.detailsOpen()).toBe(false);
+    await launcher.retry(); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+    platform.blockSmartAppControl(); await flush();
+    expect(actions.detailsOpen()).toBe(true);
+    // Another problem has its own words.
+    actions.detailsOpen.set(false); await launcher.retry(); await flush();
+    platform.ready(); await flush();
+    platform.blockSmartAppControl(); await flush();
     expect(actions.detailsOpen()).toBe(false);
   });
 

@@ -20,6 +20,12 @@ export default async function* (capture) {
   const dialog = 'ex-smart-app-control-dialog';
   await capture.waitFor(selector => document.querySelector(selector)?.getAttribute('aria-label')?.includes('Review'), card);
   await capture.motion.finish();
+  // It opens by itself for whoever just asked for the machine, and later from the card.
+  await capture.waitFor(selector => document.querySelector(selector), dialog);
+  await capture.motion.finish();
+  await capture.press('Escape');
+  await capture.waitFor(selector => !document.querySelector(selector), dialog);
+  await capture.motion.finish();
   yield { name: 'windows-block', inspect: [card] };
   await capture.click(card);
   await capture.waitFor(selector => document.querySelector(selector), dialog);
