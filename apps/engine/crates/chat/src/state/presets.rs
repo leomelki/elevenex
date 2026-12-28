@@ -1,6 +1,5 @@
 //! Saved starting settings, as the contract spells them.
 
-use base::{Error, Result};
 use harness::{Catalog, Harness};
 use serde::Serialize;
 use session::Presets;
@@ -70,31 +69,10 @@ pub fn defaults(presets: &Presets, revision: i64) -> PresetDefault {
         id: harness.and_then(|harness| presets.defaults.get(harness)).cloned(),
         provider: harness.unwrap_or(LAST_USED).to_owned(),
         default_ids: presets.defaults.values().cloned().collect(),
-        revision: Revision(revision).to_string(),
+        revision: format!("{revision:064x}"),
     }
 }
 
 pub fn default_harness(provider: &str) -> Option<String> {
     (provider != LAST_USED).then(|| provider.to_owned())
-}
-
-/// The contract writes revisions as 64 hex digits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Revision(pub i64);
-impl std::fmt::Display for Revision {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:064x}", self.0)
-    }
-}
-impl std::str::FromStr for Revision {
-    type Err = Error;
-    fn from_str(text: &str) -> Result<Self> {
-        let valid = text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
-        let number = valid.then(|| i64::from_str_radix(text, 16).ok()).flatten();
-        // Not one of ours, so whatever it was read with is gone.
-        number.map(Self).ok_or_else(|| {
-            Error::conflict("The saved presets changed. Review them and try again.")
-                .code("stale-settings")
-        })
-    }
 }

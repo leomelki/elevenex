@@ -211,58 +211,38 @@ impl Chat {
             );
         }
         let change = SettingsChange::default();
-        let change = match command.action {
+        let configure = async |change| sessions.configure(session, change, None).await.map(drop);
+        match command.action {
             Action::Send { text, queue, session_ids } => {
                 let mode = if queue { Mode::Queue } else { Mode::Auto };
                 let note = command.artefact_theme.filter(|_| !is_slash_command(&text));
-                let draft = self
-                    .draft(session, &now, command.delivery_id, text, mode, session_ids, note)
-                    .await?;
+                let draft =
+                    self.draft(&now, command.delivery_id, text, mode, session_ids, note).await?;
                 self.send(session, draft).await?;
-                return Ok(Reply::default());
             }
             Action::EditPrompt { item_id, revision, text } => {
                 let note = command.artefact_theme;
                 self.edit(task, session, item_id, revision, text, note).await?;
-                return Ok(Reply::default());
             }
-            Action::Stop => {
-                sessions.interrupt(session, By::Person).await?;
-                return Ok(Reply::default());
-            }
+            Action::Stop => sessions.interrupt(session, By::Person).await?,
             Action::StopBackground { id } => {
                 let work = now.work.iter().find(|work| work_id(work) == id);
                 let work = work.ok_or_else(over)?;
                 sessions.stop_work(session, &work.id).await?;
-                return Ok(Reply::default());
             }
             Action::BackgroundAgent { id } => {
                 let is_agent = |kind: &WorkKind| matches!(kind, WorkKind::Agent { agent_id, .. } if **agent_id == *id);
                 let work = now.work.iter().find(|work| is_agent(&work.kind)).ok_or_else(over)?;
                 sessions.background(session, &work.id).await?;
-                return Ok(Reply::default());
             }
-            Action::CancelQueued { id } => {
-                sessions.discard(session, &id).await?;
-                return Ok(Reply::default());
-            }
-            Action::SteerQueued { id } => {
-                sessions.promote(session, &id).await?;
-                return Ok(Reply::default());
-            }
+            Action::CancelQueued { id } => sessions.discard(session, &id).await?,
+            Action::SteerQueued { id } => sessions.promote(session, &id).await?,
             Action::ReorderQueue { ids } => {
                 let ids = ids.into_iter().map(Arc::from).collect();
                 sessions.reorder(session, ids).await?;
-                return Ok(Reply::default());
             }
-            Action::ResumeQueue => {
-                sessions.resume(session).await?;
-                return Ok(Reply::default());
-            }
-            Action::SendAgain { id } => {
-                sessions.retry(session, &id, true).await?;
-                return Ok(Reply::default());
-            }
+            Action::ResumeQueue => sessions.resume(session).await?,
+            Action::SendAgain { id } => sessions.retry(session, &id, true).await?,
             Action::Permission { id, decision } => {
                 let decision = match decision {
                     Verdict::Approved => Decision::Approve { always: false },
@@ -279,44 +259,45 @@ impl Chat {
                     }
                 }
                 sessions.decide(session, &id, decision).await?;
-                return Ok(Reply::default());
             }
             Action::Answer { id, answers, decline } => {
                 let decision = answer(&now, &id, answers, decline)?;
                 sessions.decide(session, &id, decision).await?;
-                return Ok(Reply::default());
             }
-            Action::Model { model } => SettingsChange { model: Some(model), ..change },
-            Action::Reasoning { effort } => SettingsChange { effort: Some(effort), ..change },
-            Action::Fast { enabled } => SettingsChange { fast: Some(enabled), ..change },
-            Action::Plan { enabled } => SettingsChange { plan: Some(enabled), ..change },
+            Action::Model { model } => {
+                configure(SettingsChange { model: Some(model), ..change }).await?
+            }
+            Action::Reasoning { effort } => {
+                configure(SettingsChange { effort: Some(effort), ..change }).await?
+            }
+            Action::Fast { enabled } => {
+                configure(SettingsChange { fast: Some(enabled), ..change }).await?
+            }
+            Action::Plan { enabled } => {
+                configure(SettingsChange { plan: Some(enabled), ..change }).await?
+            }
             Action::PermissionMode { mode } => {
-                SettingsChange { permission_mode: Some(mode), ..change }
+                configure(SettingsChange { permission_mode: Some(mode), ..change }).await?
             }
             Action::Provider { provider, expected_provider } => {
                 expect_harness(&now, &expected_provider)?;
                 if *now.harness != *provider {
                     sessions.choose_harness(session, &provider, None).await?;
                 }
-                return Ok(Reply::default());
             }
             Action::MarkSeen { completion_at } => {
                 let at = Millis::parse(&completion_at);
                 let at = at.ok_or_else(|| Error::invalid("Invalid completion time."))?;
                 sessions.mark_seen(session, at).await?;
-                return Ok(Reply::default());
             }
             action => return self.preset(session, &now, action).await,
-        };
-        sessions.configure(session, change, None).await?;
+        }
         Ok(Reply::default())
     }
 
     /// Put a message together with everything it brings along.
-    #[expect(clippy::too_many_arguments, reason = "the parts of one message")]
     async fn draft(
         &self,
-        session: SessionId,
         now: &Snapshot,
         id: Option<String>,
         text: String,
@@ -334,8 +315,8 @@ impl Chat {
             return Err(Error::invalid("Invalid conversation delivery ID."));
         }
         let can = self.context().harness(&now.harness)?.info().can;
-        let images = if can.images { self.uploaded(session, &text).await? } else { vec![] };
-        let mentions = self.mentions(session, mentioned).await?;
+        let images = if can.images { self.uploaded(now.session, &text).await? } else { vec![] };
+        let mentions = self.mentions(now.session, mentioned).await?;
         Ok(Draft {
             id: id.unwrap_or_else(base::uuid).into(),
             envelope: Envelope {
@@ -417,18 +398,12 @@ impl Chat {
             let held = now.paused || now.turn.phase != Phase::Idle || !now.asks.is_empty();
             return Ok(if held { PromptState::Queued } else { PromptState::Pending });
         }
-        if now.sent.iter().any(|prompt| prompt.id == *id) {
-            // The agent may confirm it long before it shows it.
-            let receipt = self.context().sessions.receipt(id).await?;
-            let state = receipt.map_or(PromptState::Pending, |receipt| receipt.state);
-            return Ok(if state.settled() { state } else { PromptState::Pending });
-        }
+        // The snapshot can lag a receipt, even while the prompt is in flight.
         let receipt = self.context().sessions.receipt(id).await?;
-        Ok(match receipt.map(|receipt| receipt.state) {
-            // The snapshot is from a moment before.
-            Some(PromptState::Queued | PromptState::Pending) | None => PromptState::Pending,
-            Some(state) => state,
-        })
+        Ok(receipt
+            .map(|receipt| receipt.state)
+            .filter(|state| state.settled())
+            .unwrap_or(PromptState::Pending))
     }
 
     /// What became of a message the reader is not sure about.
@@ -499,7 +474,6 @@ fn answer(
     }
 }
 
-/// Messages that did not reach the agent and wait to be sent again.
 fn expect_harness(now: &Snapshot, expected: &str) -> Result<()> {
     if *now.harness == *expected {
         return Ok(());
@@ -525,8 +499,7 @@ pub(crate) fn check_length(text: &str) -> Result<()> {
 fn is_slash_command(text: &str) -> bool {
     let name = text.trim_start().strip_prefix(['/', '$']).unwrap_or_default();
     let name = name.split(char::is_whitespace).next().unwrap_or_default();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "_.:-".contains(c);
-    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && name.chars().all(plain)
+    crate::lists::is_command_name(name)
 }
 
 /// A random UUID in the one spelling the contract accepts.

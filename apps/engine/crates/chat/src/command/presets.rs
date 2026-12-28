@@ -4,7 +4,7 @@
 use super::{Action, DefaultChange, Reply, expect_harness};
 use crate::{
     chat::Chat,
-    state::{Revision, default_harness, defaults},
+    state::{default_harness, defaults},
 };
 use base::{Error, Result, SessionId};
 use harness::Selection;
@@ -73,9 +73,9 @@ impl Chat {
         let saved = sessions.presets().await?;
         let (mut presets, revision) = (saved.value, saved.revision);
         let before = defaults(&presets, revision);
-        let current = |expected: &str| match expected.parse::<Revision>() {
-            Ok(Revision(expected)) if expected == revision => Ok(()),
-            _ => Err(stale()),
+        // The desktop echoes the 64 hex digits we sent, in either case.
+        let current = |expected: &str| {
+            if before.revision.eq_ignore_ascii_case(expected) { Ok(()) } else { Err(stale()) }
         };
         let mut reply = Reply::default();
         match action {
@@ -160,7 +160,7 @@ impl Chat {
                 presets.presets.remove(position);
                 presets.defaults.retain(|_, default| *default != id);
                 let saved = sessions.save_presets(presets, revision).await?;
-                let revision = Revision(saved.revision).to_string();
+                let revision = format!("{:064x}", saved.revision);
                 reply.preset_removal = Some(Removal { position, revision });
                 return Ok(reply);
             }

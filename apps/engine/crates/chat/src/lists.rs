@@ -56,7 +56,10 @@ impl Chat {
                 kind => kind,
             };
             let label = format!("/{}", command.name);
-            if !is_token(&command.name) || !seen.insert(command.name.clone()) {
+            if command.name.len() > 160
+                || !is_command_name(&command.name)
+                || !seen.insert(command.name)
+            {
                 continue;
             }
             items.push(CommandRef {
@@ -83,10 +86,8 @@ impl Chat {
     }
 }
 
-/// `[\w][\w.:-]{0,159}`
-fn is_token(name: &str) -> bool {
+/// Slash commands and skills use the same alphabet.
+pub(crate) fn is_command_name(name: &str) -> bool {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    (1..=160).contains(&name.len())
-        && name.starts_with(word)
-        && name.chars().all(|c| word(c) || matches!(c, '.' | ':' | '-'))
+    name.starts_with(word) && name.chars().all(|c| word(c) || matches!(c, '.' | ':' | '-'))
 }

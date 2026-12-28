@@ -8,11 +8,11 @@ mod work;
 
 pub use catalog::{CatalogReply, catalog};
 pub use delegates::{Family, Progress};
-pub use presets::{PresetDefault, Revision, default_harness, defaults};
+pub use presets::{PresetDefault, default_harness, defaults};
 pub use work::{Agents, Signal, signals, status as work_status, work_id};
 
 use crate::{
-    project::{Fields, Prompt, Shown},
+    project::{Prompt, Shown},
     text::{cut, short_json},
     wire::{MediaRef, MentionRef, ROW_TEXT, Sender},
 };
@@ -418,9 +418,9 @@ fn permission(ask: &Ask) -> Option<Permission> {
             id,
             title: cut(title, 1000),
             description: cut(description, 4000),
-            input: match Fields::of(input.as_str()).is_empty() {
-                true if input.as_str() == "null" => String::new(),
-                _ => short_json(input.as_str(), 16_000).0,
+            input: match input.as_str() {
+                "null" => String::new(),
+                json => short_json(json, 16_000).0,
             },
             allow_always: *can_always,
         }),

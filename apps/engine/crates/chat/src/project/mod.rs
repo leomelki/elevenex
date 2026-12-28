@@ -11,7 +11,6 @@ mod outcome;
 mod sender;
 
 pub use agents::Index as AgentIndex;
-pub use input::Fields;
 pub use media::{Shown, Source, file_link, is_upload};
 pub use outcome::item_failed;
 pub use sender::{Prompt, reference, starts};
