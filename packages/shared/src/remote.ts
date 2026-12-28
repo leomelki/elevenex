@@ -52,7 +52,7 @@ export interface RemoteFailure {
    * allow-local-network: macOS Local Network privacy blocks this app from the server's address;
    * the connection resumes by itself once the person allows it in System Settings.
    */
-  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'allow-local-network';
+  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'allow-local-network' | 'review-smart-app-control';
   readonly transient: boolean;
 }
 export interface RemoteChallenge {

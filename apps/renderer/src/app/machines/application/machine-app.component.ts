@@ -15,6 +15,7 @@ import { FRESH_PROMPT_MS, LONG_OUTAGE_MS, machineReach } from './machine-reach';
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
+import { SmartAppControlDialogComponent } from './smart-app-control-dialog.component';
 import { ConnectAccountComponent } from './connect-account.component';
 
 interface WaitingUpdate { readonly hostId: string; readonly name: string; readonly usage: ReturnType<typeof describeUsage> }
@@ -24,7 +25,7 @@ interface ServerChoice { readonly hostId: string; readonly name: string }
 @Component({
   selector: 'ex-machine-app',
   providers: [MachineConnectionService, MachineLauncherService, SshSetupService, MachineActionsService],
-  imports: [ConnectAccountComponent, DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
+  imports: [ConnectAccountComponent, DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent, SmartAppControlDialogComponent],
   templateUrl: './machine-app.component.html',
   styleUrl: './machine-app.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -107,6 +108,7 @@ export class MachineAppComponent {
   });
   readonly recoveryAction = computed(() => {
     const challenge = this.challenge();
+    if (this.launcher.current()?.error?.smartAppControl) return 'Review';
     if (this.connection.state()?.environment.connection?.failure?.code === 'host-trust' || challenge?.kind === 'trust') return 'Check';
     if (!challenge) return 'Try now';
     if (challenge.kind !== 'credential') return 'Show';
@@ -224,7 +226,19 @@ export class MachineAppComponent {
       if (!this.destroy.destroyed && this.challenge()?.id === event.id) this.challengeError.set('The sign-in response could not be sent. Cancel and try again.');
     } finally { if (!this.destroy.destroyed && this.challenge()?.id === event.id) this.challengeBusy.set(false); }
   }
-  reconnect(): void { this.panelOpen.set(true); if (!this.challenge()) void this.retry(); }
+  reconnect(): void {
+    const machine = this.launcher.current();
+    if (machine?.error?.smartAppControl) {
+      if (!this.panelOpen()) this.actions.showDetails(machine.id);
+      else {
+        this.panelOpen.set(false);
+        afterNextRender(() => this.actions.showDetails(machine.id), { injector: this.injector });
+      }
+      return;
+    }
+    this.panelOpen.set(true);
+    if (!this.challenge()) void this.retry();
+  }
   async openLocalNetworkSettings(): Promise<void> {
     try { await this.connection.openLocalNetworkSettings(); }
     catch { this.launcher.error.set('System Settings could not be opened. Open Privacy & Security › Local Network there and turn on Elevenex Desktop.'); }

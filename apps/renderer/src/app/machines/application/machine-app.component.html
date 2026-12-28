@@ -22,7 +22,8 @@
             } @else {
               @if (connection.state()?.environment.connection?.failure?.code === 'host-trust') { <p>Check the fingerprint with your administrator and repair your OpenSSH known_hosts file. Elevenex cannot safely accept a replacement key here.</p> }
               @if (connection.state()?.environment.connection?.failure?.action === 'allow-local-network') { <button exButton size="sm" variant="primary" (click)="openLocalNetworkSettings()">Open Local Network settings</button> }
-              <button exButton size="sm" [disabled]="connection.state()?.environment.connection?.phase === 'awaiting-input'" (click)="retry()">{{ connection.state()?.environment.connection?.phase === 'paused' ? 'Try again' : 'Try now' }}</button>
+              @if (machine.error?.smartAppControl) { <button exButton size="sm" (click)="reconnect()">Review options</button> }
+              @else { <button exButton size="sm" [disabled]="connection.state()?.environment.connection?.phase === 'awaiting-input'" (click)="retry()">{{ connection.state()?.environment.connection?.phase === 'paused' ? 'Try again' : 'Try now' }}</button> }
             }
           </div>
         }
@@ -34,7 +35,7 @@
       <ex-machine-launch [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)">
+          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (actionRequested)="actions.openCard($event)" (addServer)="ssh.begin($event)">
             <div machineAccount>
               @if (account.trigger(); as trigger) {
                 <button exButton class="connect" [variant]="trigger.primary ? 'primary' : 'secondary'" aria-haspopup="dialog"
@@ -74,7 +75,13 @@
  </div>
 <ex-machine-menu-popup [request]="actions.menu()" (closed)="actions.menu.set(null)" (action)="menuAction($event.event, $event.action)" />
 <ex-modal-layer [open]="actions.detailsOpen()" [from]="actions.details()?.from ?? null" (closeRequested)="actions.detailsOpen.set(false)">
-  @if (actions.details(); as details) { <ex-machine-error-dialog [name]="details.name" [message]="details.message" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" /> }
+  @for (details of actions.details() ? [actions.details()!] : []; track details.id) {
+    @if (details.blocked; as machine) {
+      <ex-smart-app-control-dialog [address]="machine.address ?? machine.name" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" (retry)="actions.retryBlocked()" />
+    } @else {
+      <ex-machine-error-dialog [name]="details.name" [message]="details.message" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" />
+    }
+  }
 </ex-modal-layer>
 <ex-toast-stack [notices]="actions.notices()" (actionSelected)="actions.undo($event)" (dismissed)="actions.dismiss($event)" />
 <ex-modal-layer [open]="actions.editOpen()" [from]="actions.draft()?.from ?? null" (closeRequested)="actions.cancel()">

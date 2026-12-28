@@ -10,6 +10,7 @@ import { machineHomeStatus } from '../machine-home-status';
 import { describeUsage, machineCards, presentMachines, remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
+import { SmartAppControlDialogComponent } from './smart-app-control-dialog.component';
 
 async function flush(): Promise<void> { await Promise.resolve(); await Promise.resolve(); TestBed.tick(); }
 function setup() {
@@ -343,6 +344,58 @@ describe('Production machine application', () => {
     await launcher.choose(host.id); await flush();
     expect(platform.localNetworkSettingsOpened).toBe(1); expect(retry).toHaveBeenCalledOnce();
     expect(launcher.error()).toBe('');
+  });
+
+  it('reviews Smart App Control before retrying and retires the command when the server recovers', async () => {
+    const { platform, launcher, connection } = setup(), actions = TestBed.inject(MachineActionsService);
+    await flush();
+    const host = await connection.addHost({ name: 'Builder', host: 'win' });
+    await launcher.choose(host.id);
+    platform.blockSmartAppControl(); await flush();
+    const machine = actions.machines().find(item => item.id === host.id)!;
+    expect(machine.error?.action).toBe('Review');
+    expect(machineHomeStatus(actions.machines())?.icon).toBe('shield');
+    const retry = vi.spyOn(platform, 'retryRemote');
+    actions.openCard({ machine, newWindow: false });
+    expect(actions.detailsOpen()).toBe(true);
+    expect(actions.details()?.blocked?.address).toBe('win');
+    expect(retry).not.toHaveBeenCalled();
+    platform.ready(); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+    actions.retryBlocked();
+    expect(retry).not.toHaveBeenCalled();
+    platform.blockSmartAppControl(); await flush();
+    actions.showDetails(host.id);
+    actions.retryBlocked(); await flush();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(actions.detailsOpen()).toBe(false);
+  });
+
+  it('copies only the reviewed command, keeps SSH data out and recovers from clipboard errors', async () => {
+    const { platform } = setup();
+    const copy = vi.spyOn(platform, 'writeClipboardText').mockRejectedValueOnce(new Error('Busy')).mockResolvedValue(undefined);
+    const fixture = TestBed.createComponent(SmartAppControlDialogComponent);
+    fixture.componentRef.setInput('address', 'untrusted-host');
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
+    const dialog: HTMLElement = fixture.nativeElement;
+    expect(dialog.querySelector('details')?.open).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+    dialog.querySelector('summary')!.click();
+    const button = dialog.querySelector('button')!;
+    button.click(); await flush();
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('manually');
+    button.click(); await flush();
+    expect(button.textContent).toContain('Copied');
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+    const text = copy.mock.calls[1]![0];
+    expect(text).toBe(dialog.querySelector('pre')?.textContent);
+    expect(text).not.toContain('untrusted-host');
+    expect(text).toContain('SSH_CONNECTION');
+    expect(text).toContain('Read-Host');
+    fixture.componentRef.setInput('active', false); fixture.detectChanges();
+    button.click();
+    expect(copy).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a failed server actionable after another machine is selected, until it retries', async () => {

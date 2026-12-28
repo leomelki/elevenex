@@ -26,6 +26,9 @@ export function remotePresentation(connection: RemoteConnectionStatus, connect?:
   if (connection.phase === 'ready') return connection.windowsSession === 'background'
     ? { conn: 'live', status: 'Ready · no Windows sign-in', backgroundSession: true } : { conn: 'live', status: 'Ready to work' };
   if (connection.updateWaiting) return { conn: 'idle', busy: { step: 'Waiting to update the engine' } };
+  if (!connect && (connection.phase === 'paused' || connection.phase === 'disconnected') && connection.failure?.action === 'review-smart-app-control') {
+    return { conn: 'fail', last: connection.failure.message, error: { step: 'Blocked by Smart App Control', tone: 'warn', action: 'Review', smartAppControl: true } };
+  }
   if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: failureAction(connection.failure.action) } : undefined };
   const labels: Record<RemoteConnectionStatus['stage'], string> = {
     authentication: connect ? 'Connecting securely' : connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',

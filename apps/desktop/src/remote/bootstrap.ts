@@ -89,8 +89,9 @@ async function connectShell(options: ConnectOptions, remoteShell: RemoteShell): 
   const ended = ssh.exited.then(async () => {
     const stderr = ssh.diagnostics();
     if (remoteShell === 'windows' && setup.stage === 'runtime') {
-      const launch = new RegExp(`^ELX:${nonce}:failed:run:(\\d{1,10})$`, 'm').exec(stderr);
-      if (launch) throw windowsLaunchFailure(Number(launch[1]));
+      const marker = new RegExp(`^ELX:${nonce}:(failed:run[^\\r\\n]{0,20})$`, 'm').exec(stderr);
+      const launch = marker?.[1] && windowsLaunchFailure(marker[1]);
+      if (launch) throw launch;
     }
     if (setup.stage === 'authentication') {
       if (hasOtherShell(remoteShell, ssh.child.exitCode, stderr) || setup.isWindows) throw new OtherShell();

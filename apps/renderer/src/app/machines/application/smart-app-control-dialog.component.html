@@ -1,0 +1,24 @@
+<header>
+  <ex-icon name="shield" [size]="21" />
+  <h2 id="smart-app-title">Smart App Control blocked Elevenex</h2>
+</header>
+<p id="smart-app-reason">Windows couldn’t verify the engine on <strong>{{ address() }}</strong>. Use a signed Elevenex release to keep protection on.</p>
+<details>
+  <summary cdkFocusInitial tabindex="0"><ex-icon name="chevron-right" [size]="14" />How to turn it off over SSH</summary>
+  <p>This lowers protection for <strong>all apps</strong> on {{ address() }}. Older Windows versions may need a reset to turn it back on.</p>
+  <div class="command">
+    <div class="toolbar">
+      <span>PowerShell over SSH · Admin</span>
+      <button exButton size="sm" variant="ghost" type="button" [disabled]="!active() || copyState() === 'copying'" (click)="copy()">
+        <ex-icon [name]="copyState() === 'copied' ? 'check' : 'copy'" [size]="14" />
+        <span aria-live="polite">{{ copyState() === 'copied' ? 'Copied' : 'Copy' }}</span>
+      </button>
+    </div>
+    <pre tabindex="0" aria-label="PowerShell command">{{ command }}</pre>
+  </div>
+  @if (copyState() === 'failed') { <p role="alert">Couldn’t copy. Select the command manually.</p> }
+</details>
+<footer>
+  <button exButton type="button" [disabled]="!active()" (click)="closed.emit()">Close</button>
+  <button exButton type="button" variant="primary" [disabled]="!active()" (click)="retry.emit()">Try again</button>
+</footer>

@@ -225,6 +225,13 @@ export class MachineStartupFixture {
     if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', failure: { stage: 'authentication', code: safety ? 'host-trust' : 'authentication', message: safety ? 'The host key changed. Check it before connecting.' : 'Sign-in was refused. Check your SSH key and try again.', action: safety ? 'verify-host' : 'authenticate', transient: false } } } });
     else this.setLocal({ phase: 'failed', version: null, message: 'The engine download was interrupted. Open this machine to try again.' });
   }
+  blockSmartAppControl(): void {
+    const environment = this.state.environment;
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: {
+      ...environment.connection, phase: 'paused', stage: 'installation', retryAt: null, authenticated: true,
+      failure: { stage: 'installation', code: 'compatibility', message: 'Smart App Control blocked Elevenex. Windows couldn’t verify elevenex-engine.exe (error 4551).', action: 'review-smart-app-control', transient: false },
+    } } });
+  }
   /** A macOS connect blocked by Local Network privacy; production resumes once access is allowed. */
   blockLocalNetwork(): void {
     const environment = this.state.environment;

@@ -155,9 +155,19 @@ test('Windows launch errors identify policy blocks on new and cached engines wit
   for (const [code, cached] of [[4551, false], [4580, true]]) {
     await assert.rejects(failed(`failed:run:${code}`, cached), error => {
       assert.equal(error.failure.transient, false);
+      assert.equal(error.failure.action, 'install-prerequisites');
       assert.ok(error.message.includes(String(code)));
       assert.match(error.message, /Smart App Control.*signed Elevenex/);
       assert.doesNotMatch(error.message, /noexec|private account/);
+      return true;
+    });
+  }
+  for (const cached of [false, true]) {
+    await assert.rejects(failed('failed:run:4551:sac', cached), error => {
+      assert.equal(error.failure.action, 'review-smart-app-control');
+      assert.equal(error.failure.transient, false);
+      assert.match(error.message, /Smart App Control blocked Elevenex.*4551/);
+      assert.doesNotMatch(error.message, /private account/);
       return true;
     });
   }

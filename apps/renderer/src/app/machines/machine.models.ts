@@ -30,7 +30,7 @@ export interface Machine {
   readonly linkedOnline?: boolean;
   readonly windows?: number;
   readonly update?: string;
-  readonly error?: { readonly step: string; readonly tone?: 'warn' | 'danger'; readonly progress?: number; readonly action?: string };
+  readonly error?: { readonly step: string; readonly tone?: 'warn' | 'danger'; readonly progress?: number; readonly action?: string; readonly smartAppControl?: true };
   readonly busy?: { readonly step: string; readonly progress?: number; readonly meta?: string };
   /** A Windows engine running without the desktop session; apps stay off until it moves there. */
   readonly backgroundSession?: true;
