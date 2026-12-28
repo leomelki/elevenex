@@ -134,6 +134,8 @@ struct State {
     messages: Vec<Value>,
     questions: Vec<Value>,
     streams: Vec<mpsc::UnboundedSender<String>>,
+    /// What happens now is before anybody connects again, however quick they are.
+    unheard: bool,
     leash: Vec<TcpStream>,
     log: Vec<String>,
     clock: i64,
@@ -150,6 +152,7 @@ impl Fake {
                 messages: vec![],
                 questions: vec![],
                 streams: vec![],
+                unheard: false,
                 leash: vec![],
                 log: vec![],
                 clock: 1000,
@@ -263,7 +266,10 @@ impl Fake {
         properties["sessionID"] = "ses_1".into();
         let event = json!({ "payload": { "type": kind, "properties": properties } });
         let event = format!("data: {event}\n\n");
-        self.state.lock().streams.retain(|stream| stream.send(event.clone()).is_ok());
+        let mut state = self.state.lock();
+        if !state.unheard {
+            state.streams.retain(|stream| stream.send(event.clone()).is_ok());
+        }
     }
     fn status(&self, kind: &str) {
         self.state.lock().busy = kind != "idle";
@@ -581,12 +587,17 @@ async fn a_broken_stream_costs_nothing_but_time() {
         recorder
             .until(LIMIT, |event| matches!(event, Event::Item(item) if item.id.starts_with(id)))
             .await;
-        fake.state.lock().streams.clear();
+        {
+            let mut state = fake.state.lock();
+            state.streams.clear();
+            state.unheard = true;
+        }
         fake.say(id, "lo ");
         if ends_meanwhile {
             fake.end_reply(id, &parent, "Hello world");
             fake.status("idle");
         }
+        fake.state.lock().unheard = false;
         fake.until_asked("GET /session/ses_1/message").await;
         if !ends_meanwhile {
             fake.say(id, "world");

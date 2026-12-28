@@ -153,7 +153,7 @@ async fn dying_mid_turn_is_a_loss_and_leaving_idle_is_not() {
 
 #[tokio::test]
 async fn idle_exit_with_an_unanswered_stats_request_loses_no_work() {
-    let mut script = script(json!([{ "pause": 100 }, { "exit": 0 }]));
+    let mut script = script(json!([{ "pause": 1500 }, { "exit": 0 }]));
     script["replies"][1]["send"] = json!([]);
     let fake = Fake::new(&[script]);
     let (_pi, mut events) = fake.open(launch(fake.path())).await;
