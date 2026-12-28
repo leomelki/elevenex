@@ -207,7 +207,14 @@ async fn a_transcript_is_read_in_parts_and_searched() {
         world.person_says(world.me, &format!("Turn {turn} {}", "word ".repeat(60))).await;
     }
     let last = json!({ "sessionId": world.me, "maxChars": 1000 });
-    let page = world.call("read_session", last).await;
+    // While it counts as running, the last row is given again: it may still grow.
+    let page = loop {
+        let page = world.call("read_session", last.clone()).await;
+        if page.get("running").is_none() {
+            break page;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
     assert!(text(&page["text"]).contains("Turn 6") && !text(&page["text"]).contains("Turn 4"));
     assert!(text(&page["text"]).contains("(1 step)"), "{page}");
     // Back to the beginning, without a gap and without anything twice.
