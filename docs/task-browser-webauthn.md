@@ -166,7 +166,7 @@ The standalone Rust manifest and lockfile live in `apps/desktop/phone-auth`.
 Use `node scripts/desktop-phone.mjs --test` for the protocol tests and
 `node scripts/desktop-phone.mjs` to stage the executable. Mac and Linux
 development and packaging do this automatically. Linux builds require
-pkg-config, OpenSSL development headers and a C compiler. Linux runtime
+pkg-config, Perl, Make and a C compiler. Cargo builds the locked OpenSSL and D-Bus sources. Linux runtime
 requires a working BlueZ system service. macOS requires the app's Bluetooth
 usage description. Windows keeps its native picker and ships no helper.
 The build uses a private Cargo path override for the locked WebAuthn library.

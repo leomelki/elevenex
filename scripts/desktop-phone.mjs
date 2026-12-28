@@ -34,8 +34,10 @@ export async function buildPhoneHelper(test = false) {
     await writeFile(stamp, fingerprint);
   }
   const config = 'paths = [' + JSON.stringify(override) + ']';
+  // Share the release dependency build between CI tests and packaging.
   const args = ['--locked', '--config', config];
-  const result = await cargo(test ? ['test', ...args] : ['build', '--release', ...args]);
+  if (!test || process.env.CI) args.push('--release');
+  const result = await cargo([test ? 'test' : 'build', ...args]);
   if (test) { process.stdout.write(result.stdout); return; }
   const stage = join(root, '.stage', 'phone-auth');
   await mkdir(stage, { recursive: true });
