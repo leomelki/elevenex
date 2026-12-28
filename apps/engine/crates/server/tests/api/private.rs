@@ -3,9 +3,10 @@
 
 use crate::{
     agent::Echo,
-    world::{KEY, config},
+    world::{KEY, World, config},
 };
 use remote::{Key, Place};
+use serde_json::json;
 use server::Engine;
 use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -65,5 +66,55 @@ async fn a_request_with_the_key_can_become_such_a_connection() {
     let projects = ("GET /api/desktop-workspace/projects", "");
     let statuses = ask(&place, &Key::new(KEY).unwrap(), &[projects, projects]).await;
     assert_eq!(statuses, ["200", "200"]);
+    assert!(engine.close().await);
+}
+
+/// Agents' tools need an address, and on a server other people reach that too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_port_for_tools_of_agents_has_nothing_else() {
+    let mut world = World::new().await;
+    let (_, repo) = world.project("Shared").await;
+    let task = world.task(repo, "Shared").await;
+    let session = world.session(task).await;
+    world.close().await;
+
+    let mut config = config(&world.folder.path().join("data"), &world.agent);
+    config.listen = private(world.folder.path());
+    let place = config.listen.clone();
+    let engine = Engine::start(config).await.unwrap();
+    let key = Key::new(KEY).unwrap();
+    let chat = format!("POST /api/desktop-workspace/tasks/{task}/sessions/{session}/chat");
+    let say =
+        json!({ "type": "send", "text": "hi", "queue": false, "deliveryId": crate::chat::uuid() });
+    let say = say.to_string();
+    let body =
+        format!("content-type: application/json\r\ncontent-length: {}\r\n\r\n{say}", say.len());
+    assert_eq!(ask(&place, &key, &[(&chat, &body)]).await, ["200"]);
+    let mcp = world.agent.launches().last().unwrap().mcp.clone().unwrap();
+    let address = mcp.url.strip_prefix("http://").unwrap().strip_suffix("/api/mcp").unwrap();
+
+    let with_key = format!("x-elevenex-key: {KEY}\r\n");
+    let as_window = format!("origin: {}\r\n", crate::world::ORIGIN);
+    let as_agent = format!(
+        "authorization: Bearer {}\r\ncontent-type: application/json\r\ncontent-length: 40\r\n\r\n{}",
+        mcp.token, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+    );
+    for (what, headers, status) in [
+        ("GET /health", "", "404"),
+        ("GET /api/info", "", "404"),
+        ("GET /api/desktop-workspace/projects", &*with_key, "404"),
+        ("GET /api/server/connection", &*with_key, "404"),
+        ("GET /api/client/v1/desktop-workspace/projects", &*as_window, "404"),
+        ("POST /api/mcp", &*with_key, "401"),
+        ("POST /api/mcp", &*as_agent, "200"),
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request =
+            format!("{what} HTTP/1.1\r\nhost: engine\r\nconnection: close\r\n{headers}\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        assert_eq!(&reply[9..12], status, "{what} {headers}");
+    }
     assert!(engine.close().await);
 }

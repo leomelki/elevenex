@@ -1,6 +1,9 @@
 //! Connections, however they arrive.
 
-use crate::{app::App, web};
+use crate::{
+    app::App,
+    web::{self, Way},
+};
 use base::{Error, Result};
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -144,35 +147,44 @@ impl Door {
         }
     }
 
-    async fn accept(&mut self) -> io::Result<Arrival> {
+    async fn accept(&mut self) -> io::Result<Box<dyn Stream>> {
         Ok(match self {
             Self::Tcp(listener) => {
                 let (stream, _) = listener.accept().await?;
                 // Frames are small and somebody waits for each of them.
                 stream.set_nodelay(true)?;
-                Arrival { stream: Box::new(stream), greets: false }
+                Box::new(stream)
             }
             #[cfg(unix)]
-            Self::Unix(socket) => {
-                Arrival { stream: Box::new(socket.accept().await?), greets: true }
-            }
+            Self::Unix(socket) => Box::new(socket.accept().await?),
             #[cfg(windows)]
-            Self::Pipe(pipe) => Arrival { stream: Box::new(pipe.accept().await?), greets: true },
+            Self::Pipe(pipe) => Box::new(pipe.accept().await?),
         })
     }
 
     /// Answer until the app's life ends.
-    pub fn serve(mut self, app: Arc<App>) {
+    pub fn serve(self, app: Arc<App>) {
+        // Whoever comes in over a socket or a pipe greets first.
+        let way = if matches!(self, Self::Tcp(_)) { Way::Open } else { Way::Greeted };
+        self.serve_as(way, app);
+    }
+
+    /// The same for the port of a server where agents have their tools.
+    pub fn serve_tools(self, app: Arc<App>) {
+        self.serve_as(Way::Tools, app);
+    }
+
+    fn serve_as(mut self, way: Way, app: Arc<App>) {
         let life = app.life.clone();
         life.clone().spawn(async move {
             let room = Arc::new(Semaphore::new(CONNECTIONS));
             loop {
                 let Ok(place) = room.clone().acquire_owned().await else { return };
                 match self.accept().await {
-                    Ok(arrival) => {
+                    Ok(stream) => {
                         let app = app.clone();
                         life.spawn_graceful(async move {
-                            welcome(app, arrival).await;
+                            welcome(app, stream, way).await;
                             drop(place);
                         });
                     }
@@ -187,13 +199,8 @@ impl Door {
     }
 }
 
-struct Arrival {
-    stream: Box<dyn Stream>,
-    greets: bool,
-}
-
-async fn welcome(app: Arc<App>, Arrival { mut stream, greets }: Arrival) {
-    if greets {
+async fn welcome(app: Arc<App>, mut stream: Box<dyn Stream>, way: Way) {
+    if way == Way::Greeted {
         let agreed = tokio::select! {
             agreed = remote::receive(&mut stream, &app.key) => agreed,
             () = app.life.until_end() => return,
@@ -203,16 +210,15 @@ async fn welcome(app: Arc<App>, Arrival { mut stream, greets }: Arrival) {
             return;
         }
     }
-    converse(app, stream, greets).await;
+    converse(app, stream, way).await;
 }
 
-/// Answer requests until one side has enough. `greeted` if the other end has
-/// proved that it is the desktop.
-pub async fn converse(app: Arc<App>, stream: impl Stream + 'static, greeted: bool) {
+/// Answer requests until one side has enough.
+pub async fn converse(app: Arc<App>, stream: impl Stream + 'static, way: Way) {
     let life = app.life.clone();
     let service = service_fn(move |request| {
         let app = app.clone();
-        async move { Ok::<_, Infallible>(web::entry::answer(app, greeted, request).await) }
+        async move { Ok::<_, Infallible>(web::entry::answer(app, way, request).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())

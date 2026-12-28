@@ -7,7 +7,7 @@ use crate::{
     app::App,
     glue::{Desktop, changed, usage},
     listen,
-    web::{Access, Answer, Body as Takes, Call, Route, Within, reply::with_status, sse},
+    web::{Access, Answer, Body as Takes, Call, Route, Way, Within, reply::with_status, sse},
 };
 use axum::body::Body;
 use base::{Error, Result};
@@ -86,7 +86,7 @@ async fn connection(app: Arc<App>, mut call: Call) -> Result<Answer> {
     };
     app.life.clone().spawn_graceful(async move {
         match upgrade.await {
-            Ok(stream) => listen::converse(app, TokioIo::new(stream), true).await,
+            Ok(stream) => listen::converse(app, TokioIo::new(stream), Way::Greeted).await,
             Err(error) => tracing::debug!(%error, "a connection was given up"),
         }
     });

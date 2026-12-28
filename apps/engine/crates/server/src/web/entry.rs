@@ -1,7 +1,7 @@
 //! The only way in: who, what, may they, and how long.
 
 use super::{
-    Access, Answer, Body as Takes, Call, Principal, Route,
+    Access, Answer, Body as Takes, Call, Principal, Route, Way,
     reply::{refuse, refuse_with, with_status},
     route::Params,
 };
@@ -30,18 +30,17 @@ const QUERY: usize = 64 * 1024;
 const UPLOAD: Duration = Duration::from_secs(60);
 const READ_ANYWAY: usize = 8 << 20;
 
-/// `greeted` says that the connection began with a proof of the key.
-pub async fn answer<B>(app: Arc<App>, greeted: bool, request: http::Request<B>) -> Response<Body>
+pub async fn answer<B>(app: Arc<App>, way: Way, request: http::Request<B>) -> Response<Body>
 where
     B: HttpBody<Data = Bytes> + Send + 'static,
     B::Error: std::error::Error + Send + Sync + 'static,
 {
     let (parts, body) = request.into_parts();
     let body = Body::new(body);
-    let mut response = if parts.uri.path().starts_with(WINDOW_ROUTES) {
+    let mut response = if parts.uri.path().starts_with(WINDOW_ROUTES) && way != Way::Tools {
         from_window(app, parts, body).await
     } else {
-        from_machine(app, greeted, parts, body).await
+        from_machine(app, way, parts, body).await
     };
     let headers = response.headers_mut();
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
@@ -51,9 +50,11 @@ where
 
 /// The desktop's main process, an agent, or somebody who wants to know whether
 /// the engine is up.
-async fn from_machine(app: Arc<App>, greeted: bool, parts: Parts, body: Body) -> Response<Body> {
-    let mut who = Principal::of_machine(&app.key, greeted, &parts.headers);
-    let Some((route, params)) = app.table.find(&parts.method, parts.uri.path()) else {
+async fn from_machine(app: Arc<App>, way: Way, parts: Parts, body: Body) -> Response<Body> {
+    let mut who = Principal::of_machine(&app.key, way, &parts.headers);
+    let found = app.table.find(&parts.method, parts.uri.path());
+    let found = found.filter(|(route, _)| way != Way::Tools || route.access == Access::Agent);
+    let Some((route, params)) = found else {
         return refuse_with(StatusCode::NOT_FOUND, None, &who);
     };
     if route.access == Access::Agent {

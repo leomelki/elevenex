@@ -11,6 +11,6 @@ pub mod reply;
 pub mod route;
 pub mod sse;
 
-pub use principal::Principal;
+pub use principal::{Principal, Way};
 pub use reply::Answer;
 pub use route::{Access, Body, Call, Route, Table, Within};

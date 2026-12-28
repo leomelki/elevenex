@@ -77,7 +77,7 @@ impl Engine {
         let address = door.address();
         door.serve(app.clone());
         if let Some(door) = agents_door {
-            door.serve(app.clone());
+            door.serve_tools(app.clone());
         }
         tracing::info!(version = %app.version, ?address, "the engine is ready");
         Ok(Self { app, life, address, unused: config.engine.map(|_| UNUSED), _lock: lock })
