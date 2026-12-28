@@ -5,6 +5,81 @@ use crate::{
 use http::{Method, StatusCode};
 use serde_json::json;
 use server::Engine;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+
+/// Wait for authentication before ending the credential, without racing a sleep.
+async fn begin(world: &World, route: &str, headers: &str, body: &str) -> TcpStream {
+    let address = world.engine.as_ref().unwrap().address().unwrap();
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "{route} HTTP/1.1\r\nHost: {address}\r\n{headers}\r\nExpect: 100-continue\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    let mut ready = [0; 25];
+    tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_exact(&mut ready))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&ready, b"HTTP/1.1 100 Continue\r\n\r\n");
+    stream
+}
+
+async fn finish(mut stream: TcpStream, body: &str) -> String {
+    stream.write_all(body.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_to_string(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    response
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoking_a_window_during_upload_prevents_the_change() {
+    let mut world = World::new().await;
+    let (project, _) = world.project("Original").await;
+    let path = format!("PATCH /api/client/v1/desktop-workspace/projects/{project}");
+    let headers = format!(
+        "Origin: {ORIGIN}\r\nX-Elevenex-Client-Scope: {SCOPE}\r\nX-Elevenex-Client-Token: {}",
+        world.token
+    );
+    let body = r#"{"name":"Changed"}"#;
+    let stream = begin(&world, &path, &headers, body).await;
+    let mut end = world.native_request(Method::DELETE, "/api/desktop-client/sessions", None);
+    end.headers_mut().insert("x-elevenex-client-token", world.token.parse().unwrap());
+    assert_eq!(world.receive(end).await.status, 204);
+    let response = finish(stream, body).await;
+    world.restart().await;
+    let saved = world.get(format!("/api/desktop-workspace/projects/{project}")).await.ok();
+    assert_eq!(saved["project"]["name"], "Original");
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_an_agent_during_upload_prevents_the_call() {
+    let mut world = World::new().await;
+    let (_, repo) = world.project("Upload").await;
+    let task = world.task(repo, "Task").await;
+    let session = world.session(task).await;
+    let path = format!("/api/desktop-workspace/tasks/{task}/sessions/{session}");
+    let send =
+        json!({"type":"send", "text":"wait", "queue":false, "deliveryId": crate::chat::uuid()});
+    world.post(format!("{path}/chat"), send).await.ok();
+    let token = world.agent.launches()[0].mcp.clone().unwrap().token;
+    let headers = format!("Authorization: Bearer {token}");
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let stream = begin(&world, "POST /api/mcp", &headers, body).await;
+    world.post(format!("{path}/archive"), json!({"confirmStop":true})).await.ok();
+    let response = finish(stream, body).await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    world.close().await;
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn says_that_it_is_there_and_more_to_those_it_knows() {
