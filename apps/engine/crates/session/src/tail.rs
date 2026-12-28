@@ -127,6 +127,8 @@ struct Inner {
     at: u64,
     slots: Vec<Slot>,
     index: FxHashMap<ItemId, usize>,
+    /// Pi and Antigravity can announce a prompt just before its item.
+    prompts: FxHashMap<ItemId, Arc<str>>,
     /// Applied to `slots`, not yet in the log. Deltas of one item merge here.
     fresh: Vec<Change>,
     log: VecDeque<Change>,
@@ -212,6 +214,8 @@ impl Tail {
             let slot = &mut inner.slots[at];
             slot.entry.prompt = Some(prompt.clone());
             slot.changed = position;
+        } else {
+            inner.prompts.insert(item.clone(), prompt.clone());
         }
     }
 
@@ -221,7 +225,9 @@ impl Tail {
         inner.running = true;
     }
     pub fn end_turn(&self) {
-        self.0.lock().running = false;
+        let mut inner = self.0.lock();
+        inner.running = false;
+        inner.prompts.clear();
     }
 
     /// History was rewritten. Nothing from before applies any more.
@@ -306,6 +312,7 @@ impl Inner {
             at: 0,
             slots: Vec::new(),
             index: FxHashMap::default(),
+            prompts: FxHashMap::default(),
             fresh: Vec::new(),
             log: VecDeque::new(),
             log_weight: 0,
@@ -338,7 +345,7 @@ impl Inner {
             }
             None => Entry {
                 anchor: self.last.clone().map_or(Anchor::End, Anchor::After),
-                prompt: None,
+                prompt: self.prompts.remove(&item.id),
                 item,
             },
         };
@@ -378,6 +385,9 @@ impl Inner {
 
     /// Ids that may leave, with how much of `saved` was searched before.
     fn releasable(&mut self, saved: &Timeline, from: Cursor) -> FxHashMap<ItemId, usize> {
+        if from.life != self.life {
+            return FxHashMap::default();
+        }
         let rewritten = self.epoch != saved.epoch;
         self.epoch = saved.epoch;
         if rewritten {

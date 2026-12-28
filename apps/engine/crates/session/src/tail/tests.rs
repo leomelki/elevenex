@@ -180,6 +180,24 @@ fn later_items_follow_what_was_saved_before_the_agent_started() {
 }
 
 #[test]
+fn prompt_links_survive_when_the_prompt_is_seen_before_the_item() {
+    let live = Tail::default();
+    live.prompt(&"prompt".into(), &"item".into());
+    live.item(item("item", Body::User(Default::default())));
+    assert_eq!(tail(&live)[0].prompt.as_deref(), Some("prompt"));
+}
+
+#[test]
+fn a_stale_history_read_cannot_anchor_a_new_tail_after_an_edit() {
+    let live = Tail::default();
+    let before = live.flush();
+    live.reset();
+    live.release(&history(&[said("old", "x")]), before, false);
+    live.item(notice("n"));
+    assert_eq!(tail(&live)[0].anchor, Anchor::End);
+}
+
+#[test]
 fn news_does_not_follow_an_old_item_that_is_reported_again() {
     let live = Tail::default();
     live.item(result("a", "1"));
