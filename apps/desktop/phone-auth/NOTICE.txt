@@ -1,0 +1,5 @@
+Elevenex Phone Auth uses webauthn-authenticator-rs 0.6.3 under MPL 2.0.
+https://mozilla.org/MPL/2.0/
+Upstream source: https://crates.io/crates/webauthn-authenticator-rs/0.6.3
+The addition to src/ctap2/ctap20.rs is provided in phone-command.rs beside
+this notice. The library's Bluetooth, encryption and tunnel code is unchanged.

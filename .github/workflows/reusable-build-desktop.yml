@@ -140,7 +140,7 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
           missing=()
-          for package in fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
+          for package in libssl-dev pkg-config fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
             if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
               missing+=("$package")
             fi
@@ -187,9 +187,13 @@ jobs:
           }
 
       - uses: ./.github/actions/setup-rust
-        if: inputs.release-tag == '' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         with:
           cache: quick-${{ matrix.target }}
+
+      - name: Test the client phone authenticator
+        if: runner.os != 'Windows'
+        run: node scripts/desktop-phone.mjs --test
 
       # For releases these run with the macos-arm64 server build.
       - name: Verify the helper that shows apps on a Mac
@@ -325,6 +329,19 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile" "$RUNNER_TEMP/elevenex-desktop.provisionprofile"
           security delete-keychain "$RUNNER_TEMP/elevenex-agent-signing.keychain-db" || true
+
+      - name: Check packaged phone authenticator without opening Bluetooth
+        if: runner.os != 'Windows'
+        env:
+          EXECUTABLE: apps/desktop/release/${{ matrix.executable }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            helper="$(dirname "$EXECUTABLE")/../Resources/phone-auth/elevenex-phone-auth"
+            codesign --verify --strict "$helper"
+          else
+            helper="$(dirname "$EXECUTABLE")/resources/phone-auth/elevenex-phone-auth"
+          fi
+          test "$(printf '{}\n' | "$helper")" = '{"error":"Security"}'
 
       - name: Launch packaged desktop
         # Smart App Control can block locally built executables on a persistent Windows host.

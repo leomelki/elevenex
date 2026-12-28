@@ -80,9 +80,9 @@ message boxes and the unstyled waiting window.
   that document) and drives it with JSON views from `webauthn-prompt-view.ts`.
   Strings, including authenticator account names, are written with
   `textContent` and bounded. Choices come back as allow-listed strings.
-- Before consent the sheet names the viewer’s available provider. Windows opens
-  Windows Security, while a Mac without Touch ID provisioning and Linux offer
-  a security key. Registration that requires a platform authenticator on a
+- Before consent the sheet names the viewer’s available providers. Windows opens
+  Windows Security. Mac and Linux viewers offer **Use phone** and a separate
+  security key option. Provisioned Macs also support Touch ID. Registration that requires a platform authenticator on a
   key-only client shows an explanation and Close. Credential transport hints
   never exclude a method by themselves.
 - Nothing calls `navigator.credentials` before approval. Proceeding choices are
@@ -120,11 +120,15 @@ The OS decides which authenticators to offer.
 | Viewing desktop | Available choices |
 | --- | --- |
 | Windows | Windows Hello (face, fingerprint or PIN), security keys and Windows-supported providers. [Windows 11 23H2 and later](https://learn.microsoft.com/en-us/windows/apps/develop/security/reference) support OS-level cross-device authentication. Choose a phone in Windows, scan its QR code when asked and verify on the phone. Keep Bluetooth and internet enabled on the PC and phone. |
-| macOS | Device-bound Touch ID in a provisioned build on a compatible Mac, plus supported roaming keys. |
-| Linux | Roaming security keys exposed by Chromium and available to the OS user. |
+| macOS | Phone QR, supported roaming keys and device-bound Touch ID in a provisioned build on a compatible Mac. |
+| Linux | Phone QR with BlueZ and supported roaming keys accessible to the OS user. |
 
-Electron 45 has no built-in cross-device QR picker on macOS or Linux.
-Its Chromium security-key path lacks PIN entry. Windows manages its own
+For a streamed page, **Use phone** opens a one-time QR code on the viewing
+Mac or Linux desktop. Enable Bluetooth and internet on both devices, grant
+Elevenex Bluetooth access on the viewer, scan with the phone's camera, then
+confirm the site and approve on the phone. For example, when a Mac views a
+Linux server, only the Mac needs a local Bluetooth adapter. A USB key remains
+a separate choice. Electron's Chromium security-key path lacks PIN entry. Windows manages its own
 native prompts. Conditional autofill, payment ceremonies and cross-origin
 iframe requests are outside the forwarding contract.
 
@@ -134,6 +138,41 @@ and the streamed browser uses the viewing computer's dedicated broker profile.
 For discoverable credentials, the main process only presents account names
 for a visible, human-controlled local main frame in a focused window. It
 cancels selection on navigation, loss of ownership or disposal.
+
+### Phone sign-in for streamed pages
+
+The viewing desktop spawns `phone-auth/elevenex-phone-auth` only after a
+human chooses **Use phone** for the displayed origin. An on-device-only
+registration cannot select this route. Local Electron tabs continue to use
+Electron's platform integrations. The helper uses
+[WebAuthn hybrid transport](https://docs.rs/webauthn-authenticator-rs/latest/webauthn_authenticator_rs/cable/)
+for one registration or assertion, with a new QR code per attempt. It keeps
+Bluetooth discovery, the encrypted tunnel and the QR bitmap local. There is
+no remembered pairing, raw Bluetooth forwarding or phone PIN input. The QR
+is cleared as soon as the nearby advertisement is matched. Cancel, navigation,
+viewer loss and timeout terminate the helper. Closing the desktop also ends
+the stdin lease. No QR or helper diagnostics go into logs or agent APIs.
+
+The helper verifies HTTPS (or HTTP localhost), exact serialized origin,
+domain boundaries including private public suffixes, credential lists, RP hash,
+presence and user verification. It requests a discoverable credential on
+creation and strips identifying attestation. ES256, Ed25519 and RS256 are
+supported for registration. Advanced extensions such as PRF and largeBlob,
+enterprise attestation and payment requests are outside this provider.
+The phone supplies its own user verification. This does not enable Touch ID
+on the viewing Mac or import existing iCloud credentials into Electron.
+
+The standalone Rust manifest and lockfile live in `apps/desktop/phone-auth`.
+Use `node scripts/desktop-phone.mjs --test` for the protocol tests and
+`node scripts/desktop-phone.mjs` to stage the executable. Mac and Linux
+development and packaging do this automatically. Linux builds require
+pkg-config, OpenSSL development headers and a C compiler. Linux runtime
+requires a working BlueZ system service. macOS requires the app's Bluetooth
+usage description. Windows keeps its native picker and ships no helper.
+The build uses a private Cargo path override for the locked WebAuthn library.
+Its two typed CTAP calls preserve the user handle and credential ID omitted
+by the upstream high-level API. The source addition and MPL notice ship
+beside the helper. No registry source or server engine is modified.
 
 ### Signing a Touch ID build
 

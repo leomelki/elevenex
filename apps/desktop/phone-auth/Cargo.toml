@@ -1,0 +1,25 @@
+[package]
+name = "elevenex-phone-auth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "CC-BY-NC-4.0"
+
+[dependencies]
+base64 = "0.23"
+psl = "2.1.284"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+# Use the same CBOR codec as webauthn-authenticator-rs for CTAP responses.
+serde_cbor_2 = "0.13"
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+webauthn-authenticator-rs = { version = "=0.6.3", features = ["cable"] }
+
+# Enable the bundled build of btleplug's existing Linux D-Bus dependency.
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", features = ["vendored"] }
+
+[profile.release]
+strip = true

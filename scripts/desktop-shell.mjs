@@ -1,3 +1,4 @@
+import { buildPhoneHelper } from './desktop-phone.mjs';
 import { desktopWebAuthnSigning } from './desktop-webauthn.mjs';
 import { stageCodeAssets } from './desktop-code-assets.mjs';
 import { spawn } from 'node:child_process';
@@ -108,7 +109,8 @@ function serverNamespace(args) {
 async function dev(args) {
   const namespace = serverNamespace(args);
   const compile = async () => { await compileMain(); await stageBrowserHost(root, developmentBrowserHost(root)); };
-  let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens()]);
+  let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens(),
+    process.platform === 'win32' ? undefined : buildPhoneHelper()]);
   const nested = Boolean(process.env['ELEVENEX_TASK_APP_RUNTIME_DIR']);
   const port = nested ? 0 : Number(process.env['ELEVENEX_DESKTOP_PORT'] ?? 4300);
   if (!nested && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('Invalid ELEVENEX_DESKTOP_PORT');
@@ -234,7 +236,8 @@ try {
     case 'package':
       // They are drawn by an Electron window, which may not even open beside a compiler that uses every core.
       await generateDesktopIcons(root);
-      await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args)]);
+      await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args),
+        process.platform === 'win32' ? undefined : buildPhoneHelper()]);
       await run(desktopRequire.resolve('electron-builder/cli.js'), ['--config', 'electron-builder.json', '--publish', 'never', ...args, ...await desktopWebAuthnSigning(desktop)], desktop);
       break;
     case 'test':
@@ -251,7 +254,7 @@ try {
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
         '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
-        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/desktop-webauthn.mjs', 'scripts/desktop-webauthn.test.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
+        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/desktop-phone.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/desktop-webauthn.mjs', 'scripts/desktop-webauthn.test.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;
     default: throw new Error('Use dev, preview, build, package, test or lint');

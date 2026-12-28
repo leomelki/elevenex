@@ -216,3 +216,54 @@ test('only the window presenting the origin can answer, including detached tabs'
   assert.equal(writes, 0);
   assert.equal(reads, 1);
 });
+
+test('only eligible viewers can offer a phone, with a separate native fallback', () => {
+  const request = pending();
+  for (const platform of ['mac', 'touchID', 'other']) {
+    const view = prompt.confirmView(request, platform, undefined, true);
+    assert.equal(view.primary.choice, 'phone');
+    assert.match(view.alternative, /key/);
+    assert.notEqual(prompt.confirmView(request, platform, 'platform', true).primary?.choice, 'phone');
+  }
+  assert.equal(prompt.confirmView(request, 'win32', undefined, true).primary.choice, 'continue');
+  assert.equal(prompt.phoneView(request, { status: 'verify' }).qr, undefined);
+  assert.match(prompt.phoneFailureView(request, 'PhoneBluetooth').detail, /Bluetooth/);
+});
+
+test('phone subprocess starts only for a live request, bounds QR output and stops on cancel', async context => {
+  const { phoneProvider } = require('../dist/browser/webauthn-phone');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const children = [];
+  context.mock.method(require('node:child_process'), 'spawn', (file, args, settings) => {
+    assert.equal(file, '/private/phone');
+    assert.deepEqual(args, []);
+    assert.equal(settings.stdio[2], 'ignore');
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(), stdin: new PassThrough(), exitCode: null,
+      kill() { this.killed = true; this.stdout.end(); },
+    });
+    children.push(child);
+    return child;
+  });
+  const call = phoneProvider('/private/phone');
+  const request = pending();
+  const valid = webAuthnOptions(options(request), request);
+  const controller = new AbortController(), seen = [];
+  const result = call(valid, controller.signal, async event => { seen.push(event); controller.abort(); });
+  const qr = '1'.repeat(41 * 41);
+  children[0].stdout.write('{"qr":"');
+  children[0].stdout.write(qr + '"}\n{"status":"connecting"}\n');
+  assert.equal((await result).name, 'AbortError');
+  assert.deepEqual(seen, [{ qr }]);
+  assert.ok(children[0].killed);
+  await assert.rejects(call(valid, controller.signal, async () => {}));
+  assert.equal(children.length, 1);
+  for (const invalid of ['{"qr":"111"}\n', '{"status":"verify"}\n', 'x'.repeat(100000)]) {
+    const failed = call(valid, new AbortController().signal, async event => seen.push(event));
+    children.at(-1).stdout.write(invalid);
+    assert.equal((await failed).name, 'PhoneConnection');
+    assert.ok(children.at(-1).killed);
+  }
+  assert.equal(seen.length, 1);
+});

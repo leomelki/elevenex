@@ -1,15 +1,22 @@
-import { BrowserWindow, nativeTheme, session, type Session } from 'electron';
+import { app, BrowserWindow, nativeTheme, session, type Session } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserWebAuthnOptions, BrowserWebAuthnRequest, BrowserWebAuthnResult } from '@elevenex/shared';
 import { PROMPT_WIDTH, promptBackground, promptDocument, type PromptAssets } from './webauthn-prompt-document';
 import { PlatformAvailability } from './webauthn-platform';
+import { phoneProvider, type PhoneProvider } from './webauthn-phone';
 import { WebAuthnPrompt } from './webauthn-prompt';
-import { accountsView, attachmentFor, confirmView, failedView, promptPlatform, waitingView, type PromptPlatform, type PromptView } from './webauthn-prompt-view';
+import { accountsView, attachmentFor, confirmView, failedView, phoneFailureView, phoneView, promptPlatform, waitingView, type PromptPlatform, type PromptView } from './webauthn-prompt-view';
 
 const brokerPath = '/.elevenex-webauthn';
 const CEREMONY_TIMEOUT_MS = 120000;
+
+function localPhone(): PhoneProvider | undefined {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return;
+  const resources = app.isPackaged ? process.resourcesPath : join(__dirname, '../../.stage');
+  return phoneProvider(join(resources, 'phone-auth', 'elevenex-phone-auth'));
+}
 
 /** Staged by the desktop build (`dist/browser/tokens.css`) and the renderer's
  * bundled font. Either may be missing in a partial development build. */
@@ -38,6 +45,7 @@ export class WebAuthnBroker {
     private readonly platform: PromptPlatform = promptPlatform(process.platform),
     private readonly profile: Session = session.fromPartition('persist:elevenex-device-authenticator', { cache: false }),
     private readonly loadAssets: () => Promise<PromptAssets> = loadPromptAssets,
+    private readonly phone: PhoneProvider | undefined = localPhone(),
   ) {
     this.profile.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     this.profile.setPermissionCheckHandler(() => false);
@@ -70,9 +78,21 @@ export class WebAuthnBroker {
       // Consent comes first and nothing touches the authenticator before it.
       prompt.onCancel(active.abort);
       const attachment = attachmentFor(request);
-      const consent = confirmView(request, this.platform, attachment);
-      await prompt.render(consent);
-      if (await prompt.choice() !== 'continue' || !consent.primary || lifetime.aborted) return denied;
+      const consent = confirmView(request, this.platform, attachment, !!this.phone);
+      for (;;) {
+        await prompt.render(consent);
+        const choice = await prompt.choice();
+        if (!consent.primary || lifetime.aborted) return denied;
+        if (choice === 'continue' && (consent.primary.choice === 'continue' || consent.alternative)) break;
+        if (choice !== 'phone' || consent.primary.choice !== 'phone' || !this.phone) return denied;
+        await prompt.render(phoneView(request));
+        if (lifetime.aborted) return denied;
+        const result = await this.phone(request, lifetime, update => prompt.render(phoneView(request, update)));
+        if (lifetime.aborted) return denied;
+        if ('json' in result) return result.json.length > 65536 ? denied : { responseJson: result.json };
+        await prompt.render(phoneFailureView(request, result.name));
+        if (await prompt.choice() !== 'retry' || lifetime.aborted) return denied;
+      }
       active.prompt = prompt;
       active.waiting = waitingView(request, this.platform, attachment);
       for (;;) {
@@ -146,6 +166,7 @@ export class WebAuthnBroker {
       clearTimeout(timer);
       signal.removeEventListener('abort', active.abort);
       parent.removeListener('closed', active.abort);
+      controller.abort();
       active.window?.removeListener('closed', active.abort);
       abortWindow();
       if (this.active === active) this.active = undefined;
