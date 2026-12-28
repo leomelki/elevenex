@@ -159,7 +159,16 @@ async fn a_machine_without_the_program_gets_it_when_it_is_needed() {
         .status();
     assert!(packed.unwrap().success());
     let packed = std::fs::read(folder.path().join("host.tar.gz")).unwrap();
-    let digest = base::digest_hex([&*packed]);
+    // Not the engine's own function: the script that publishes it has another one.
+    let sum =
+        "require('crypto').createHash('sha256').update(require('fs').readFileSync('host.tar.gz'))";
+    let sum = std::process::Command::new("node")
+        .args(["-p", &format!("{sum}.digest('hex')")])
+        .current_dir(folder.path())
+        .output()
+        .unwrap();
+    let digest = String::from_utf8(sum.stdout).unwrap().trim().to_owned();
+    assert_eq!(digest.len(), 64, "{}", String::from_utf8_lossy(&sum.stderr));
     let url = serve(packed).await;
     let place = folder.path().join("engine/browser-host");
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();

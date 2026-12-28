@@ -3,6 +3,7 @@
 
 use base::{Context, Error, Kind, Result};
 use proc::{Environment, Spec, run};
+use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path, sync::Arc, time::Duration};
 
 /// A `.tar.gz` with `main.cjs` and its packages, exactly this one.
@@ -81,7 +82,9 @@ async fn download(source: &Source, folder: &Path, environment: &Arc<Environment>
     let (packed, digest) = (folder.join(PACKED), source.digest.clone());
     // A few megabytes.
     let is_right = tokio::task::spawn_blocking(move || {
-        Ok::<_, io::Error>(base::digest_hex([&*fs::read(packed)?]) == digest)
+        let found = Sha256::digest(fs::read(packed)?);
+        let found: String = found.iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok::<_, io::Error>(found == digest)
     });
     let is_right = is_right.await.context(Kind::Internal, "The download could not be checked.")?;
     match is_right.context(Kind::Unavailable, "The download could not be read.")? {
