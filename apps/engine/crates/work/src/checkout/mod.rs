@@ -148,12 +148,16 @@ impl Work {
             (Some(path), State::Failed) if folder_problem => path,
             _ => return Ok(Look::There),
         };
-        let look = look(path).await;
+        // A replacement repository and a junction to another checkout both
+        // have a .git marker. Check the physical root and common directory.
+        let look = match self.find_checkout(path, &row.common_dir).await {
+            Found::Ours(_) => Look::There,
+            Found::Changed => Look::Changed,
+            Found::Missing => Look::Missing,
+            Found::Unclear(error) => Look::Unclear(error),
+        };
         let issue = match (&look, row.state) {
-            (Look::There, State::Failed) => match self.find_checkout(path, &row.common_dir).await {
-                Found::Ours(_) => None,
-                _ => return Ok(look),
-            },
+            (Look::There, State::Failed) => None,
             (Look::Missing, State::Ready) => Some(Issue::FolderMissing),
             (Look::Changed, State::Ready) => {
                 Some(Issue::FolderChanged { path: path.display().to_string() })

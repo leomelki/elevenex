@@ -122,6 +122,7 @@ async fn a_folder_that_became_something_else_is_never_touched() {
     assert_eq!(world.branch(&folder), "bare");
 
     for id in [replaced.id, linked.id] {
+        assert_eq!(issue(id).await.workspace_recovery, Some(WorkspaceRecovery::NewWorkspace));
         assert_eq!(world.finish(id).await.kept_workspace, None);
     }
     assert!(bare_folder.join("mine.txt").exists());
