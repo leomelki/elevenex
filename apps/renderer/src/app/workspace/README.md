@@ -16,6 +16,7 @@ header, their dialogs, and the state behind them. What the engine sends and when
 | `WorkspacePanelNavigation` | Which task and tool the side panel shows |
 | `WorkspaceToolAccess` | Binds a request of a tool to the scope, task and conversation it came from |
 | `WorkspaceResume` | Saves the layout through main and gives it back |
+| `ImportNoticeComponent` | Says once per machine what came over from the earlier version. Goes with the engine's `import` crate |
 | `WorkspaceSessionCreation`, `WorkspaceTaskOutbox`, `WorkspaceSessionOutbox`, `WorkspaceWritingJournal` | What was asked for and is not certain yet |
 
 `MachineWorkspaceComponent` provides one store for its machine and calls

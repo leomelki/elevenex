@@ -1,3 +1,4 @@
+<ex-import-notice />
 @if (store.sessionArchiveUndo(); as undo) { @for (id of [undo.session.id]; track id) { <div class="toast"><ex-toast [title]="'Archived “' + undo.session.name + '”' + (undo.group ? ' and its subsessions' : '')" [action]="undo.group ? 'Restore parent' : 'Undo'" [busy]="store.busy()" [dismissOnAction]="false" (actionSelected)="store.undoSessionArchive()" (dismissed)="store.sessionArchiveUndo.set(null)" /></div> } }
 @if (store.closeUndo(); as undo) { @for (id of [undo.task.id]; track id) { <div class="toast"><ex-toast [title]="'Closed ' + undo.task.name" action="Undo" (actionSelected)="store.undoClose()" (dismissed)="store.closeUndo.set(null)" /></div> } }
 <ex-workspace-project-settings />

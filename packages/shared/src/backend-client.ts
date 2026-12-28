@@ -29,6 +29,22 @@ export interface BackendClientState {
 
 export interface BackendInfo {
   readonly backendSha: string;
+  /** What this engine took over at its first start, on machines that had the earlier version. */
+  readonly imported?: ImportedData;
+}
+
+/** Counts, and the reason if nothing came over. */
+export interface ImportedData {
+  /** The folder of the earlier version, which was not changed. */
+  readonly from: string;
+  /** When, in milliseconds. Tells one attempt from the next. */
+  readonly at: number;
+  readonly failed?: string;
+  readonly projects: number;
+  readonly openTasks: number;
+  readonly closedTasks: number;
+  readonly conversations: number;
+  readonly left: readonly { readonly what: string; readonly count: number }[];
 }
 
 export interface BackendClientError {
