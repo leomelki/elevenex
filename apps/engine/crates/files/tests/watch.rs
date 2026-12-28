@@ -188,7 +188,13 @@ async fn ends_when_the_folder_is_deleted_or_released() {
     let mut again = watches.watch(&place.root, Depth::Checkout).await.unwrap();
     place.put("src/main.rs", "again");
     until(&mut again, &["src/main.rs"]).await;
-    fs::remove_dir_all(place.task()).unwrap();
+    // An antivirus may still be reading what was just written.
+    for _ in 0..100 {
+        if fs::remove_dir_all(place.task()).is_ok() || !place.task().exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let ended = async { while again.next().await.is_some() {} };
     tokio::time::timeout(Duration::from_secs(10), ended)
         .await

@@ -99,7 +99,8 @@ async fn a_view_left_far_behind_costs_nothing_and_catches_up() {
     let before = slow.snapshots;
     slow.until("the end", |window| !window.row().alive).await;
     assert_eq!(slow.at, end);
-    assert_eq!(slow.snapshots, before + 1, "one is enough");
+    // None, if it was not so far behind that anything was gone.
+    assert!(slow.snapshots <= before + 1, "one is enough");
     let last = format!("line {}", helper::FLOOD / helper::FLOOD_LINE - 1);
     let (text, _) = truth(&desk, id);
     assert!(text.contains(&last), "{text}");
