@@ -30,7 +30,7 @@ pub fn named(prefix: &str) -> io::Result<TempDir> {
     let root = match ROOT.get() {
         Some(root) => root,
         None => {
-            let all = std::env::temp_dir().join("elevenex-tests");
+            let all = std::env::temp_dir().join(shared_name());
             fs::create_dir_all(&all)?;
             sweep(&all);
             let own = own_root(&all)?;
@@ -49,6 +49,13 @@ pub fn named(prefix: &str) -> io::Result<TempDir> {
 pub fn put_program(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     let (from, to) = (from.as_ref(), to.as_ref());
     fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(drop))
+}
+
+/// Everyone on a Linux computer has the same folder for temporary files, and
+/// nobody can write in what someone else created there.
+fn shared_name() -> String {
+    let user = if cfg!(target_os = "linux") { std::env::var("USER").ok() } else { None };
+    user.map_or_else(|| "elevenex-tests".into(), |user| format!("elevenex-tests-{user}"))
 }
 
 /// A new root, locked for as long as this process lives.
