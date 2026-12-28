@@ -140,6 +140,9 @@ async fn names_respect_folder_patterns_and_limit() {
     let base = || NameQuery { text: "f".into(), limit: 20, ..Default::default() };
     let first = ask(base()).await;
     assert_eq!((first.paths.len(), first.more), (20, true));
+    let walked = ask(NameQuery { ignored: true, exclude: vec!["c".into()], ..base() }).await;
+    assert_eq!(walked.paths, first.paths, "equal scores keep the same order on disk");
+    assert!(walked.more);
     let below = ask(NameQuery { folder: at("b"), ..base() }).await;
     assert_eq!((below.paths.len(), below.more), (2, false));
     let scripts = ask(NameQuery { include: vec!["*.js".into()], ..base() }).await;

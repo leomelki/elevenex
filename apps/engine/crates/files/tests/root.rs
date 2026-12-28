@@ -544,6 +544,17 @@ async fn uploads_appear_complete_or_not_at_all() {
     assert!(short.has_code("upload-incomplete"));
     let long = staging.receive(pieces(vec![Ok(b"abc")]), None, 2).await.unwrap_err();
     assert!(long.has_code("file-too-large"));
+
+    // Cancel once the first chunk was written and the receiver wants the next.
+    let (ready, waiting) = tokio::sync::oneshot::channel();
+    let stalled = pieces(vec![Ok(b"abc")]).chain(futures_util::stream::once(async move {
+        ready.send(()).unwrap();
+        std::future::pending().await
+    }));
+    tokio::select! {
+        result = staging.receive(stalled, None, 100) => panic!("unexpected end: {result:?}"),
+        ready = waiting => ready.unwrap(),
+    }
     assert_eq!(fs::read_dir(place.dir.path().join("uploads")).unwrap().count(), 0);
 }
 
