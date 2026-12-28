@@ -226,7 +226,7 @@ pub(crate) fn settle(
     knows: Option<SessionId>,
 ) -> Outcome<Vec<SessionId>> {
     let mut statement = db.prepare_cached(
-        "UPDATE delegation SET state = ?2, ask_id = NULL, settled_at = ?5,
+        "UPDATE delegation SET state = ?2, ask_id = NULL, reported_in = NULL, settled_at = ?5,
                 result_item = coalesce(?3, result_item), result = coalesce(?4, result),
                 reported_at = CASE WHEN caller_id = ?6 THEN ?5 END
          WHERE child_id = ?1 AND state IN ('running', 'waiting') RETURNING caller_id",
@@ -296,8 +296,10 @@ pub(crate) fn news(
     for (mut update, ask) in found {
         let (id, now) = (update.assignment, Millis::now().0);
         if update.outcome == Told::Decision {
-            db.prepare_cached("UPDATE delegation SET ask_told = ?2 WHERE id = ?1")?
-                .execute(params![id, ask])?;
+            db.prepare_cached(
+                "UPDATE delegation SET ask_told = ?2, reported_in = ?3 WHERE id = ?1",
+            )?
+            .execute(params![id, ask, prompt])?;
         } else {
             db.prepare_cached(
                 "UPDATE delegation SET reported_at = ?2, reported_in = ?3 WHERE id = ?1",
@@ -315,7 +317,7 @@ pub(crate) fn news(
 /// The message with the news was refused. It is owed again.
 pub(crate) fn give_back(db: &Transaction<'_>, caller: SessionId, prompt: &str) -> Outcome<()> {
     db.prepare_cached(
-        "UPDATE delegation SET reported_at = NULL, reported_in = NULL
+        "UPDATE delegation SET reported_at = NULL, reported_in = NULL, ask_told = NULL
          WHERE caller_id = ?1 AND reported_in = ?2",
     )?
     .execute(params![caller.get(), prompt])?;
@@ -327,7 +329,7 @@ pub(crate) fn give_back(db: &Transaction<'_>, caller: SessionId, prompt: &str) -
 /// The caller has learned of this outcome from a tool's reply.
 pub(crate) fn collect(db: &Transaction<'_>, id: i64) -> Outcome<()> {
     db.prepare_cached(
-        "UPDATE delegation SET reported_at = ?2 WHERE id = ?1 AND settled_at IS NOT NULL
+        "UPDATE delegation SET reported_at = ?2, reported_in = NULL WHERE id = ?1 AND settled_at IS NOT NULL
            AND reported_at IS NULL",
     )?
     .execute([id, Millis::now().0])?;
@@ -340,7 +342,8 @@ pub(crate) fn collect_ask(
     ask: &str,
 ) -> Outcome<()> {
     db.prepare_cached(
-        "UPDATE delegation SET ask_told = ?3 WHERE caller_id = ?1 AND child_id = ?2 AND ask_id = ?3",
+        "UPDATE delegation SET ask_told = ?3, reported_in = NULL
+         WHERE caller_id = ?1 AND child_id = ?2 AND ask_id = ?3",
     )?
     .execute(params![caller.get(), child.get(), ask])?;
     Ok(())

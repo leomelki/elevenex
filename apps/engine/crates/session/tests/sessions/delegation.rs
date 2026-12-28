@@ -169,6 +169,23 @@ async fn a_decision_is_told_once_and_the_result_still_follows() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_refused_decision_notification_is_still_owed() {
+    let world = World::new().await;
+    let mut p = pair(&world).await;
+    p.boss.ends().await;
+    world.idle(p.caller).await;
+    p.worker.emit(question("plan-1")).await;
+    let Call::Send(_, reply) = p.boss.next().await else { panic!() };
+    reply.send(Err(harness::SendError::Refused(base::Error::unavailable("Signed out.")))).unwrap();
+    world.until(p.caller, |now| now.error.is_some()).await;
+    world.send(p.caller, "Signed in").await;
+    p.boss.turn("Ready").await;
+    settle().await;
+    let Call::Send(prompt, _) = p.boss.calls.try_recv().unwrap() else { panic!() };
+    assert_eq!(news(&prompt.text)[0].outcome, Outcome::Decision);
+}
+
+#[tokio::test(start_paused = true)]
 async fn failure_and_a_stop_by_a_person_are_reported() {
     let world = World::new().await;
     let mut p = pair(&world).await;
