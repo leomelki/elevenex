@@ -15,14 +15,7 @@ use proc::{Child, Lines, StderrTail};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json, value::RawValue};
-use std::{
-    borrow::Cow,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::{borrow::Cow, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     sync::{OwnedSemaphorePermit, mpsc, oneshot, watch},
@@ -96,6 +89,7 @@ struct Waiting {
 
 #[derive(Default)]
 struct State {
+    next: u64,
     down: bool,
     waiting: FxHashMap<u64, Waiting>,
     /// Which conversation a thread belongs to. Subagents share their parent's.
@@ -105,7 +99,6 @@ struct State {
 pub struct Link {
     outbox: mpsc::Sender<Vec<u8>>,
     state: Mutex<State>,
-    next: AtomicU64,
     pub users: watch::Sender<usize>,
     account: Arc<Account>,
     end: CancellationToken,
@@ -117,19 +110,6 @@ pub struct Pipes {
     pub writer: Box<dyn AsyncWrite + Send + Unpin>,
     pub process: Option<Child>,
     pub stderr: StderrTail,
-}
-impl Pipes {
-    pub fn of(mut child: Child, stderr: StderrTail) -> Self {
-        let reader = child.stdout.take().map_or_else(
-            || Box::new(tokio::io::empty()) as Box<dyn AsyncRead + Send + Unpin>,
-            |stdout| Box::new(stdout),
-        );
-        let writer = child.stdin.take().map_or_else(
-            || Box::new(tokio::io::sink()) as Box<dyn AsyncWrite + Send + Unpin>,
-            |stdin| Box::new(stdin),
-        );
-        Self { reader, writer, process: Some(child), stderr }
-    }
 }
 
 #[derive(Deserialize)]
@@ -172,7 +152,6 @@ impl Link {
         let link = Arc::new(Self {
             outbox,
             state: Mutex::default(),
-            next: AtomicU64::new(1),
             users: watch::Sender::new(0),
             account,
             end: life.token().child_token(),
@@ -281,15 +260,17 @@ impl Link {
         hook: &Hook,
         limit: Duration,
     ) -> Result<Bytes, Failure> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = oneshot::channel();
-        {
+        let id = {
             let mut state = self.state.lock();
             if state.down {
                 return Err(Failure::Call(CallError::Offline(stopped())));
             }
+            state.next += 1;
+            let id = state.next;
             state.waiting.insert(id, Waiting { reply, hook: hook.clone() });
-        }
+            id
+        };
         let _listed = Listed { link: self, id };
         let work = async {
             let sent = self.send(&json!({ "id": id, "method": method, "params": params })).await;

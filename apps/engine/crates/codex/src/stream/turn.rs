@@ -206,16 +206,8 @@ impl Stream {
             self.events.send(Event::PromptSeen { prompt, item }).await;
         }
         let phase = translate::phase(&item);
-        self.open.insert(
-            item.id,
-            Open {
-                turn: turn.to_owned(),
-                kind: item.kind,
-                phase,
-                at,
-                shown,
-            },
-        );
+        self.open
+            .insert(item.id, Open { turn: turn.to_owned(), kind: item.kind, phase, at, shown });
     }
 
     async fn delta(&mut self, id: &str, text: String) {

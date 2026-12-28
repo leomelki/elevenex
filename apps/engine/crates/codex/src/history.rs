@@ -22,6 +22,8 @@ use harness::{AgentPage, Body, Item, Json, Saved, Timeline, WorkStatus};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::{Duration, SystemTime},
@@ -80,15 +82,10 @@ struct TurnPart {
     id: String,
     /// It is over, so it will not change by itself.
     over: bool,
-    parts: Vec<Part>,
+    parts: Vec<Arc<Item>>,
     /// Results of commands that outlived the turn.
-    later: Vec<Part>,
+    later: Vec<Arc<Item>>,
     ending: Option<Arc<Item>>,
-}
-#[derive(Clone, Debug)]
-struct Part {
-    at: i64,
-    item: Arc<Item>,
 }
 
 pub async fn read(
@@ -134,8 +131,7 @@ pub async fn read(
         index(&lease, &saved.native_id).await?;
         turns = self::turns(&lease, &saved.native_id, &[], &[]).await?;
     }
-    let running = live.as_deref().map(running).unwrap_or_default();
-    let items = merge(&turns, &memory, &running);
+    let items = merge(&turns, &memory, live.as_deref());
 
     let (epoch, revision) = match &previous {
         Some(previous) if previous.items == items => (previous.epoch, previous.revision),
@@ -269,10 +265,10 @@ fn part(turn: &Turn) -> TurnPart {
         let place = Place { turn: &turn.id, first, live: false };
         first &= translate::is_housekeeping(item.kind);
         if let Some(opening) = translate::opening(item, place, Millis(*start)) {
-            parts.push(Part { at: *start, item: Arc::new(opening) });
+            parts.push(Arc::new(opening));
         }
         if let Some(outcome) = translate::outcome(item, place, Millis(*end)) {
-            let part = Part { at: *end, item: Arc::new(outcome) };
+            let part = Arc::new(outcome);
             let outlived = over_at.is_some_and(|over| *end > over);
             if outlived { later.push(part) } else { parts.push(part) }
         }
@@ -287,22 +283,26 @@ fn part(turn: &Turn) -> TurnPart {
     }
 }
 
-/// Calls that have not finished, by turn. Codex saves a command when it ends,
-/// but someone looking at the conversation should see that it runs.
-fn running(live: &Live) -> Vec<(String, Part)> {
-    let calls = live.running.lock();
-    calls
-        .values()
-        .filter_map(|item| {
-            let (turn, _) = translate::split_id(&item.id)?;
-            Some((turn.to_owned(), Part { at: item.at.0, item: Arc::new(item.clone()) }))
-        })
-        .collect()
-}
+fn merge(turns: &[Arc<TurnPart>], memory: &Memory, live: Option<&Live>) -> Vec<Arc<Item>> {
+    // Only the few turns with unsaved items need copying and sorting.
+    let mut extra: FxHashMap<String, Vec<Arc<Item>>> = FxHashMap::default();
+    for saved in &memory.extras {
+        extra
+            .entry(saved.turn.clone())
+            .or_default()
+            .extend(saved.items().into_iter().map(Arc::new));
+    }
+    // Codex only saves a command when it ends.
+    if let Some(live) = live {
+        for item in live.running.lock().values() {
+            if let Some((turn, _)) = translate::split_id(&item.id) {
+                extra.entry(turn.to_owned()).or_default().push(Arc::new(item.clone()));
+            }
+        }
+    }
 
-fn merge(turns: &[Arc<TurnPart>], memory: &Memory, running: &[(String, Part)]) -> Vec<Arc<Item>> {
     let mut items: Vec<Arc<Item>> = Vec::new();
-    let mut later: Vec<Part> = Vec::new();
+    let mut later: VecDeque<Arc<Item>> = VecDeque::new();
     // Where each agent was started, to note there how it ended.
     let mut started: FxHashMap<Arc<str>, usize> = FxHashMap::default();
     let mut add = |items: &mut Vec<Arc<Item>>, item: Arc<Item>| {
@@ -324,33 +324,32 @@ fn merge(turns: &[Arc<TurnPart>], memory: &Memory, running: &[(String, Part)]) -
         items.push(item);
     };
     for turn in turns {
-        let extras = memory.extras.iter().filter(|extra| extra.turn == turn.id);
-        let extras = extras.flat_map(crate::memory::Extra::items);
-        let extras = extras.map(|item| Part { at: item.at.0, item: Arc::new(item) });
-        let calls = running.iter().filter(|(of, _)| *of == turn.id).map(|(_, part)| part.clone());
-        // Codex may well save more one day.
-        let saved = |part: &Part| turn.parts.iter().any(|one| one.item.id == part.item.id);
-        let added: Vec<Part> = extras.chain(calls).filter(|part| !saved(part)).collect();
-
-        let mut parts = turn.parts.clone();
-        if !added.is_empty() {
-            parts.extend(added);
-            parts.sort_by_key(|part| part.at);
-        }
-        for part in parts {
-            while later.first().is_some_and(|late| late.at <= part.at) {
-                add(&mut items, later.remove(0).item);
+        let mut parts = Cow::Borrowed(&turn.parts);
+        if let Some(mut added) = extra.remove(&turn.id) {
+            // Codex may well save more one day.
+            added.retain(|item| !turn.parts.iter().any(|saved| saved.id == item.id));
+            if !added.is_empty() {
+                let parts = parts.to_mut();
+                parts.extend(added);
+                parts.sort_by_key(|item| item.at);
             }
-            add(&mut items, part.item);
+        }
+        for item in parts.iter() {
+            while let Some(ready) = later.pop_front_if(|late| late.at <= item.at) {
+                add(&mut items, ready);
+            }
+            add(&mut items, item.clone());
         }
         if let Some(ending) = &turn.ending {
             add(&mut items, ending.clone());
         }
-        later.extend(turn.later.iter().cloned());
-        later.sort_by_key(|part| part.at);
+        if !turn.later.is_empty() {
+            later.extend(turn.later.iter().cloned());
+            later.make_contiguous().sort_by_key(|item| item.at);
+        }
     }
-    for part in later {
-        add(&mut items, part.item);
+    for item in later {
+        add(&mut items, item);
     }
     items
 }
@@ -427,7 +426,7 @@ pub async fn agent(
         });
     }
     let parts: Vec<_> = turns.iter().map(|turn| Arc::new(part(turn))).collect();
-    let items = merge(&parts, &Memory::default(), &[]);
+    let items = merge(&parts, &Memory::default(), None);
 
     let status = match (child.status.name.as_str(), &last) {
         ("active", _) if !child.status.active_flags.is_empty() => WorkStatus::Waiting,

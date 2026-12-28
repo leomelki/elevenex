@@ -9,7 +9,7 @@ use crate::{
     install::{self, Install},
     link::{Link, Pipes},
 };
-use base::{Life, Result};
+use base::{Error, Life, Result};
 use harness::Later;
 use parking_lot::Mutex;
 use proc::{Environments, Spec, StderrTail};
@@ -164,12 +164,13 @@ impl Transport for Installed {
             let cwd = environment.home().unwrap_or_else(std::env::temp_dir);
             let mut child =
                 Spec::new(&install.program, cwd, environment).arg("app-server").spawn()?;
-            *self.started.lock() = Some(install);
+            let missing = || Error::internal("Codex started without its pipes.");
+            let reader = Box::new(child.stdout.take().ok_or_else(missing)?);
+            let writer = Box::new(child.stdin.take().ok_or_else(missing)?);
             let stderr = StderrTail::default();
-            if let Some(source) = child.stderr.take() {
-                life.spawn(stderr.drain(source));
-            }
-            Ok(Pipes::of(child, stderr))
+            life.spawn(stderr.drain(child.stderr.take().ok_or_else(missing)?));
+            *self.started.lock() = Some(install);
+            Ok(Pipes { reader, writer, process: Some(child), stderr })
         })
     }
 
