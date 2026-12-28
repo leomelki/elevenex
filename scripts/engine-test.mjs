@@ -45,7 +45,7 @@ function run({ path, folder, name }) {
 }
 
 const programs = await build(), results = [], began = performance.now();
-const lanes = Math.max(2, Math.ceil(availableParallelism() / 3));
+const lanes = Math.max(3, Math.ceil(availableParallelism() / 3));
 console.log(`\n${programs.length} test programs, ${lanes} at a time`);
 await Promise.all(Array.from({ length: lanes }, async () => {
   for (let next = programs.shift(); next; next = programs.shift()) results.push(await run(next));

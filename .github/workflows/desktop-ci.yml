@@ -64,6 +64,8 @@ jobs:
         env:
           # Debug information doubles the time to link 69 programs.
           CARGO_PROFILE_DEV_DEBUG: '0'
+          # Of Rust itself, and quicker than Microsoft's.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
 
   server-engines:
     name: Build engines for servers
