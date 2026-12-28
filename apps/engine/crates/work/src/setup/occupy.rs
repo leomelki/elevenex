@@ -81,10 +81,17 @@ impl<'a> Attempt<'a> {
             && let Found::Ours(worktree) =
                 self.work.find_checkout(&slot.path, &self.row.common_dir).await
         {
-            if self.work.is_complete(&worktree, &slot).await? {
+            if worktree.status().await?.is_clean() {
                 return Ok(Some(slot.path));
             }
-            self.work.scrap(slot, self.repository, &self.turn).await?;
+            // After a restart no timestamp distinguishes a restored file from
+            // one Git failed to replace. Leave both the files and branch alone.
+            return Err(Error::conflict(format!(
+                "The interrupted checkout at {} has changes. Inspect them before retrying.",
+                slot.path.display()
+            ))
+            .code("checkout-incomplete")
+            .into());
         } else {
             self.work.give_up(&slot, self.repository, &self.turn).await?;
         }
@@ -228,13 +235,7 @@ impl<'a> Attempt<'a> {
             let switched = worktree.switch(&self.turn, self.target().await?).await;
             self.work.0.reach("switched").await;
             match switched {
-                Ok(_) if self.work.is_complete(&worktree, &slot).await? => {
-                    return Ok(Some(slot.path));
-                }
-                Ok(_) => {
-                    tracing::warn!(path = ?slot.path, "Git could not replace every file");
-                    self.work.scrap(slot, self.repository, &self.turn).await?;
-                }
+                Ok(_) => return Ok(Some(slot.path)),
                 Err(error) => {
                     // Somebody edited it, or a program has a file open. Another
                     // one will do.

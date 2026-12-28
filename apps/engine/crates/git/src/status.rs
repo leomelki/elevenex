@@ -193,14 +193,21 @@ impl Worktree {
     /// Let Git save what a scan learns in the checkout's own index, so that
     /// later scans are fast. This takes the index lock: only for a checkout
     /// nobody is working in.
-    pub(crate) async fn warm_index(&self) -> Result<()> {
-        let args = ["status", "--porcelain", "--untracked-files=no", "--no-ahead-behind"];
+    /// Returns whether the checkout is clean, including files Git failed to unlink.
+    pub(crate) async fn warm_index(&self) -> Result<bool> {
+        let args = [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=dirty",
+            "--no-ahead-behind",
+        ];
         whole_folders(self.read(args))
             .config("core.fsmonitor=false")
             .env("GIT_OPTIONAL_LOCKS", "1")
             .bytes("The worktree could not be prepared.")
             .await
-            .map(drop)
+            .map(|changes| changes.is_empty())
     }
 }
 

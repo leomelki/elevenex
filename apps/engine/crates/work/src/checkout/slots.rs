@@ -8,10 +8,7 @@ use crate::{
 };
 use base::{Error, Millis, Result, WorktreeId, digest_hex};
 use git::{Exclusive, Oid, Registered, Repository, Status, Target, Worktree};
-use std::{
-    path::{Path, PathBuf},
-    time::UNIX_EPOCH,
-};
+use std::path::{Path, PathBuf};
 use store::params;
 
 /// Keeps paths short on Windows, where many tools stop at 260 characters.
@@ -85,50 +82,6 @@ impl Work {
             }
         }
         Ok(free)
-    }
-
-    /// Whether the files are those of the commit a task's checkout was just put
-    /// on. Git reports success even if it could not replace some of them, for
-    /// example because a program has one open on Windows, and the task would
-    /// begin with another task's file. Files somebody edited since the checkout
-    /// was reserved are not leftovers, but theirs, and stay.
-    pub(crate) async fn is_complete(&self, worktree: &Worktree, slot: &Slot) -> Result<bool> {
-        let status = worktree.status().await?;
-        if status.is_clean() {
-            return Ok(true);
-        }
-        if slot.building {
-            return Ok(false);
-        }
-        let (root, reserved) = (worktree.root().to_path_buf(), slot.used_at);
-        let looked = tokio::task::spawn_blocking(move || {
-            status.changes.iter().any(|change| {
-                let file = change.path.within(&root);
-                let found = file.and_then(|file| std::fs::symlink_metadata(file).ok());
-                let changed = found.and_then(|found| found.modified().ok());
-                let changed = changed.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-                changed.is_some_and(|at| at.as_millis() > u128::from(reserved.0.unsigned_abs()))
-            })
-        });
-        looked
-            .await
-            .map_err(|error| Error::internal("A look at files stopped.").source_error(error))
-    }
-
-    /// What is in this checkout is only what Git could not replace.
-    pub(crate) async fn scrap(
-        &self,
-        slot: Slot,
-        repository: &Repository,
-        turn: &Exclusive,
-    ) -> Result<()> {
-        let id = slot.id;
-        let write = self.0.store.write(move |db| {
-            db.execute("UPDATE worktree SET building = 1 WHERE id = ?1", [id.get()])?;
-            Ok(())
-        });
-        write.await?;
-        self.give_up(&Slot { building: true, ..slot }, repository, turn).await
     }
 
     /// A task does not need this checkout after all, or no task ever did. It

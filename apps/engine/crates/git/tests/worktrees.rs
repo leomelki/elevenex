@@ -77,6 +77,23 @@ async fn cleanup_does_not_claim_a_sibling_by_its_name() {
     assert_eq!(read(&sibling, "notes"), "mine");
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn moving_head_does_not_prove_git_replaced_an_open_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let first = sandbox.id(&root, "HEAD");
+    write(&root, "a.txt", "second\n");
+    sandbox.commit_all(&root, "second");
+    let worktree = sandbox.worktree(&root).await;
+    let turn = turn(worktree.repository()).await;
+    let _held = std::fs::File::options().read(true).share_mode(1).open(root.join("a.txt")).unwrap();
+    let error = worktree.switch(&turn, Target::Commit(first)).await.unwrap_err();
+    assert!(error.has_code("checkout-incomplete"), "{error:?}");
+    assert_eq!(read(&root, "a.txt"), "second\n");
+}
+
 #[tokio::test]
 async fn follows_a_remote_branch() {
     let sandbox = Sandbox::new();

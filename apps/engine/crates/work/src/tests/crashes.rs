@@ -82,6 +82,32 @@ async fn a_checkout_git_did_not_finish_is_made_again() {
 }
 
 #[tokio::test]
+async fn recovery_keeps_edits_even_when_their_timestamps_predate_reservation() {
+    let mut world = World::new().await;
+    let (repo, _) = world.repo().await;
+    let old = world.task(repo, "First").await;
+    world.finish(old.id).await;
+    world.stop_at("switched");
+    let task = world.work.create_task(new_task(repo, "Second")).await.unwrap();
+    world.reached().await;
+    let path = reserved_path(&world).await;
+    world.die().await;
+    // Restoring a backup keeps the original modification times.
+    write(&path, "notes.txt", "precious");
+    let notes = path.join("notes.txt");
+    std::fs::File::options()
+        .write(true)
+        .open(&notes)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    world.restart().await;
+    let recovered = world.settled(task.id).await;
+    assert_eq!(std::fs::read_to_string(notes).unwrap(), "precious");
+    assert_eq!(recovered.state, State::Failed);
+}
+
+#[tokio::test]
 async fn a_checkout_half_way_between_two_tasks_is_left_alone() {
     let mut world = World::new().await;
     let (repo, _) = world.repo().await;

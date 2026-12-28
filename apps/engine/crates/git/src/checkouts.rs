@@ -359,7 +359,7 @@ impl Worktree {
         let (worktree, turn, call) = (self.clone(), turn.clone(), call.arg("--"));
         let work = |cancel| async move {
             let _turn = turn;
-            worktree.switch_now(call, &target, &cancel).await
+            worktree.switch_now(call, &target, status.head.branch.is_none(), &cancel).await
         };
         self.repo().host.finish(work).await
     }
@@ -368,6 +368,7 @@ impl Worktree {
         &self,
         call: Call,
         target: &Target,
+        was_detached: bool,
         cancel: &CancellationToken,
     ) -> Result<Head> {
         let (ended, _) = call.settle(cancel).await?;
@@ -384,13 +385,26 @@ impl Worktree {
             | Target::NewBranch { name, .. }
             | Target::Tracking { name, .. } => head.branch.as_ref() == Some(name),
         };
-        // HEAD moves last. A failing `post-checkout` hook comes after that and
-        // does not undo anything.
+        // Git can move HEAD and exit successfully despite failing to replace
+        // an open file on Windows. The index refresh already checks the files.
         if arrived && ended.stopped.is_none() {
-            if let Err(error) = self.warm_index().await {
-                tracing::debug!(?error, "the switched worktree starts with slow scans");
+            if self.warm_index().await? {
+                return Ok(head);
             }
-            return Ok(head);
+            // A pooled checkout must not tie up the requested branch. Detach
+            // at its current tip without touching the index or any files.
+            if was_detached
+                && head.branch.is_some()
+                && let Some(commit) = head.commit
+            {
+                let id = commit.to_string();
+                self.change(["update-ref", "--no-deref", "HEAD", &id, &id], SHORT)
+                    .await?
+                    .bytes("The incomplete checkout could not release its branch.")
+                    .await?;
+            }
+            return Err(Error::conflict("Some files do not match the requested checkout.")
+                .code("checkout-incomplete"));
         }
         let error = match failed {
             Err(error) => error,
