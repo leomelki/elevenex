@@ -372,6 +372,16 @@ async fn a_turn_without_a_result_ends_when_claude_code_is_idle() {
 }
 
 #[tokio::test]
+async fn an_error_result_without_the_optional_flag_is_still_a_failure() {
+    let result = say(json!({ "type": "result", "subtype": "error_during_execution",
+                            "errors": ["Session expired."] }));
+    let fake = Fake::new(steps([turn("$prompt1").to_vec(), vec![result]]));
+    let mut talk = Talk::new(&fake).await;
+    talk.conversation.send(prompt("Hi.")).await.unwrap();
+    assert_eq!(talk.outcome().await, Outcome::Failed { message: "Session expired.".into() });
+}
+
+#[tokio::test]
 async fn failures_are_told_in_the_words_of_the_report() {
     let failed = |fields: Value| {
         let mut result = json!({ "type": "result", "is_error": true });

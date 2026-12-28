@@ -365,7 +365,7 @@ impl Pump {
                     self.work_changed();
                 }
             }
-            "result" => self.result(&fields),
+            "result" => self.result(head.subtype, &fields),
             "rate_limit_event" => {
                 let info = fields.rate_limit_info.map(Json::from_raw);
                 let metered = self.shared.state.lock().metered;
@@ -504,19 +504,21 @@ impl Pump {
         }
     }
 
-    fn result(&mut self, fields: &Fields<'_>) {
+    fn result(&mut self, subtype: Option<&str>, fields: &Fields<'_>) {
         let errors = fields.errors.as_deref().unwrap_or_default().join("\n");
+        let failed =
+            fields.is_error == Some(true) || subtype.is_some_and(|kind| kind.starts_with("error_"));
         if self.turn.is_none() {
             // It could not start and says why before leaving.
             let mut state = self.shared.state.lock();
-            if fields.is_error == Some(true) && !state.started {
+            if failed && !state.started {
                 state.last_words = errors;
             }
             return;
         }
         let outcome = match fields.terminal_reason {
             Some("aborted_streaming" | "aborted_tools") => Outcome::Interrupted,
-            _ if fields.is_error != Some(true) => Outcome::Done,
+            _ if !failed => Outcome::Done,
             _ => {
                 let text = fields.result.as_deref().filter(|_| errors.is_empty());
                 let text = text.unwrap_or(&errors).trim();
