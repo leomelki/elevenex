@@ -196,6 +196,13 @@ impl Stream {
                 for message in std::mem::take(&mut self.held) {
                     self.handle(message).await;
                 }
+                // A successful reply already identifies the running turn. Its
+                // notification can arrive later, or be lost with the process.
+                if self.turn.is_none()
+                    && let Some((id, _)) = &self.ours
+                {
+                    self.turn_started(id.clone()).await;
+                }
             }
             // Codex starts turns by itself too. Which one this is only the
             // reply to our request can tell, and it is on its way.

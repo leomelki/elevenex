@@ -94,7 +94,10 @@ impl Stream {
         }
     }
 
-    async fn turn_started(&mut self, id: String) {
+    pub(super) async fn turn_started(&mut self, id: String) {
+        if self.turn.as_ref().is_some_and(|current| current.id == id) {
+            return;
+        }
         // Only now does Codex save the conversation.
         if std::mem::take(&mut self.memory.fresh) {
             self.bound().await;
@@ -112,6 +115,9 @@ impl Stream {
     }
 
     async fn turn_completed(&mut self, turn: &Turn) {
+        if self.turn.as_ref().is_none_or(|current| current.id != turn.id) {
+            return;
+        }
         self.recovered().await;
         self.flush().await;
         self.withdraw_from(&self.live.thread.clone()).await;
@@ -151,7 +157,8 @@ impl Stream {
         let outcome = match turn.status.as_str() {
             "interrupted" => Outcome::Interrupted,
             "failed" => Outcome::Failed { message: translate::failure(turn) },
-            _ => Outcome::Done,
+            "completed" => Outcome::Done,
+            _ => Outcome::Failed { message: "Codex did not confirm how the turn ended.".into() },
         };
         self.events.send(Event::TurnEnded { outcome }).await;
         // Another model only stood in for this turn.
@@ -252,7 +259,7 @@ impl Stream {
         }
         let now = Millis::now();
         let end = item.completed_at_ms.map_or(now, Millis);
-        let start = item.started_at_ms.map_or(end, Millis);
+        let start = item.started_at_ms.map_or_else(|| open.as_ref().map_or(end, |o| o.at), Millis);
         if item.is("declined") {
             self.live.crew.lock().command_ended(&self.live.thread, &item.id);
             return self.keep(Extra::declined(turn, &item, start, end)).await;

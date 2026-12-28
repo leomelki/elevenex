@@ -35,7 +35,10 @@ async fn a_turn_from_prompt_to_answer() {
 
     fake.item("item/started", "t1", "turn1", user("u", "p1", "$tidy up"));
     fake.item("item/completed", "t1", "turn1", user("u", "p1", "$tidy up"));
-    fake.item("item/started", "t1", "turn1", message("m", ""));
+    // The final event can lack timestamps. Keep the start of the streamed row.
+    let mut started = message("m", "");
+    started["startedAtMs"] = 1000.into();
+    fake.item("item/started", "t1", "turn1", started);
     for part in ["Hel", "lo"] {
         let delta = json!({ "threadId": "t1", "turnId": "turn1", "itemId": "m", "delta": part });
         fake.say("item/agentMessage/delta", delta);
@@ -102,6 +105,49 @@ async fn a_turn_codex_started_itself_is_not_taken_for_ours() {
         })
         .collect();
     assert_eq!(turns, [None, Some("end"), Some("p1")]);
+}
+
+#[tokio::test]
+async fn only_the_current_turn_can_finish_and_success_needs_confirmation() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let mut talk = Talk::start(&fake.codex(&life), launch()).await;
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    fake.end("t1", "previous", "completed");
+    fake.item("item/completed", "t1", "turn1", message("m", "Still here"));
+    fake.end("t1", "turn1", "failed");
+    talk.turn_ends().await;
+    assert_eq!(talk.ids(), ["turn1/m", "turn1/error"]);
+    assert!(matches!(
+        talk.events.seen.last(),
+        Some(Event::TurnEnded { outcome: Outcome::Failed { .. } })
+    ));
+
+    talk.conversation.send(prompt("p2", "again")).await.unwrap();
+    talk.turn_starts().await;
+    fake.end("t1", "turn1", "unknown");
+    talk.turn_ends().await;
+    assert!(matches!(
+        talk.events.seen.last(),
+        Some(Event::TurnEnded { outcome: Outcome::Failed { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn a_turn_reply_alone_identifies_the_turn_before_a_crash() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let mut talk = Talk::start(&fake.codex(&life), launch()).await;
+    fake.on("turn/start", |_| vec![Do::Reply(json!({ "turn": { "id": "ours" } })), Do::Crash]);
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.until(|event| matches!(event, Event::Closed(_))).await;
+    let [.., Event::TurnStarted { prompt }, Event::TurnEnded { outcome }, Event::Closed(closed)] =
+        talk.events.seen.as_slice()
+    else {
+        panic!("{:?}", talk.events.seen)
+    };
+    assert_eq!(prompt.as_deref(), Some("p1"));
+    assert!(matches!(outcome, Outcome::Failed { .. }));
+    assert!(closed.is_err());
 }
 
 #[tokio::test]
