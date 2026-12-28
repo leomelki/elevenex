@@ -100,7 +100,7 @@ async fn a_silent_agent_leaves_a_prompt_unconfirmed() {
     let id = world.session().await;
     let receipt = world.send(id, "Hello?").await;
     let mut agent = world.fake.next().await;
-    let Call::Send(_, _reply) = agent.next().await else { panic!() };
+    let Call::Send(_, late) = agent.next().await else { panic!() };
     crate::world::pass(world.limits.send + Duration::from_millis(1)).await;
     let now = world.idle(id).await;
     assert_eq!(now.undelivered[0].prompt.id, receipt.id);
@@ -108,7 +108,15 @@ async fn a_silent_agent_leaves_a_prompt_unconfirmed() {
 
     // A person looked, and decides that it did not arrive.
     world.sessions.retry(id, &receipt.id, true).await.unwrap();
-    assert_eq!(agent.turn("Hello!").await.id, receipt.id);
+    let Call::Send(retry, reply) = agent.next().await else { panic!() };
+    assert_eq!(retry.id, receipt.id);
+    // The first attempt's answer cannot settle the retry, even with the same id.
+    let _ = late.send(Err(SendError::Refused(Error::conflict("Too late."))));
+    settle().await;
+    assert_eq!(world.state(&receipt).await, "pending");
+    reply.send(Ok(())).unwrap();
+    agent.starts(&retry).await;
+    agent.ends().await;
     assert!(world.idle(id).await.undelivered.is_empty());
     assert_eq!(world.state(&receipt).await, "accepted");
 }

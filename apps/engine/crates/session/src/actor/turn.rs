@@ -12,7 +12,7 @@ use crate::{
 };
 use base::{Error, Millis, Result, SessionId};
 use harness::{AskKind, Conversation, Decision, Event, ItemId, Outcome, Prompt, SendError};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use store::{Transaction, params};
 use tokio::time::{Instant, timeout};
 
@@ -33,8 +33,6 @@ pub(super) struct Sending {
     pub prompt: Arc<Queued>,
     pub stage: Stage,
     pub since: Millis,
-    /// While handing over: when to stop waiting for an answer.
-    pub until: Option<Instant>,
     /// Processes started for it.
     pub starts: u8,
     /// Turns before it was handed over.
@@ -45,11 +43,11 @@ pub(super) struct Sending {
 impl Sending {
     pub fn new(prompt: Arc<Queued>) -> Self {
         let since = Millis::now();
-        Self { prompt, stage: Stage::Agent, since, until: None, starts: 0, turns: 0, item: None }
+        Self { prompt, stage: Stage::Agent, since, starts: 0, turns: 0, item: None }
     }
     /// Wait for the next process, which has seen nothing of it.
     pub fn again(self) -> Self {
-        Self { stage: Stage::Agent, until: None, turns: 0, item: None, ..self }
+        Self { stage: Stage::Agent, turns: 0, item: None, ..self }
     }
 }
 
@@ -207,19 +205,16 @@ impl Actor {
         }
         if let Some(sending) = &mut self.sending {
             sending.stage = Stage::Handing;
-            sending.until = Some(Instant::now() + self.hub.limits.send);
             sending.turns = self.turns;
         }
+        let limit = self.hub.limits.send;
         self.calls.spawn(async move {
             let id = prompt.id.clone();
             let send = async {
                 let prompt = outgoing(&prompt).await.map_err(SendError::Refused)?;
                 talk.send(prompt).await
             };
-            Done::Sent(
-                id,
-                guarded(send).await.unwrap_or_else(|panic| Err(SendError::Unknown(panic))),
-            )
+            Done::Sent(id, hand_over(limit, send).await)
         });
     }
 
@@ -236,7 +231,6 @@ impl Actor {
                     return;
                 }
                 sending.stage = Stage::Taken;
-                sending.until = None;
                 self.sending = Some(sending);
             }
             // The agent began a turn by itself in the meantime.
@@ -251,13 +245,6 @@ impl Actor {
                 self.unconfirmed(sending.prompt, error.message()).await;
                 self.stopped();
             }
-        }
-    }
-
-    pub(super) async fn send_overdue(&mut self) {
-        if let Some(sending) = self.sending.take_if(|sending| sending.stage == Stage::Handing) {
-            self.unconfirmed(sending.prompt, "The agent did not confirm this message.").await;
-            self.stopped();
         }
     }
 
@@ -369,7 +356,6 @@ impl Actor {
             // Seen before its turn was announced.
             sending.item = Some(item.clone());
             sending.stage = Stage::Taken;
-            sending.until = None;
             let prompt = sending.prompt.clone();
             self.accepted(&prompt, Some(&item)).await;
         } else if let Some((prompt, _)) = self.known(id) {
@@ -718,6 +704,21 @@ fn fits(kind: &AskKind, decision: &Decision) -> bool {
             answers.iter().all(|answer| questions.iter().any(|q| q.id == answer.question))
         }
         _ => false,
+    }
+}
+
+/// Time out the call itself. A later explicit retry reuses this prompt id and
+/// must never receive the first attempt's answer.
+pub(super) async fn hand_over(
+    limit: Duration,
+    call: impl Future<Output = Result<(), SendError>>,
+) -> Result<(), SendError> {
+    match timeout(limit, guarded(call)).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(panic)) => Err(SendError::Unknown(panic)),
+        Err(_) => {
+            Err(SendError::Unknown(Error::timeout("The agent did not confirm this message.")))
+        }
     }
 }
 

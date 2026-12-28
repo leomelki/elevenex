@@ -1,8 +1,8 @@
 //! Prompts that wait: accepting, ordering and choosing the next one.
 
 use super::{
-    Actor, Done, guarded,
-    turn::{Sending, outgoing},
+    Actor, Done,
+    turn::{Sending, hand_over, outgoing},
 };
 use crate::{
     By, Mode, Origin, PromptState, Queued, Receipt,
@@ -17,7 +17,7 @@ use base::{Error, Result, SessionId};
 use harness::SendError;
 use std::sync::Arc;
 use store::{Outcome, Transaction, params};
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 
 pub(super) struct Waiting {
     pub prompt: Arc<Queued>,
@@ -164,17 +164,11 @@ impl Actor {
         let limit = self.hub.limits.send;
         self.calls.spawn(async move {
             let id = prompt.id.clone();
-            let steer = guarded(async {
+            let steer = async {
                 let prompt = outgoing(&prompt).await.map_err(SendError::Refused)?;
                 talk.steer(prompt).await
-            });
-            let late = || Error::timeout("The agent did not confirm this message.");
-            let result = match timeout(limit, steer).await {
-                Ok(Ok(result)) => result,
-                Ok(Err(panic)) => Err(SendError::Unknown(panic)),
-                Err(_) => Err(SendError::Unknown(late())),
             };
-            Done::Steered(id, result)
+            Done::Steered(id, hand_over(limit, steer).await)
         });
     }
 
