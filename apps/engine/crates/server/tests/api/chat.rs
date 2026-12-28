@@ -211,18 +211,18 @@ async fn a_remote_window_gets_large_answers_compressed() {
         seen.push(events.next().await);
     }
     let path = chat(task, session, "?opening=1");
-    // Both answers have to describe the same moment, so nothing may still run.
-    let plain = loop {
+    // Both answers have to describe the same moment, so nothing may happen in between.
+    let (plain, packed) = loop {
         let plain = world.get(&path).await;
-        if String::from_utf8_lossy(&plain.body).contains(r#""phase":"idle""#) {
-            break plain;
+        let mut request = world.window_request(&world.token, Method::GET, &path, None);
+        request.headers_mut().insert("accept-encoding", "gzip".parse().unwrap());
+        let packed = world.receive(request).await;
+        if world.get(&path).await.body == plain.body {
+            break (plain, packed);
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     };
     assert!(plain.headers.get("content-encoding").is_none());
-    let mut request = world.window_request(&world.token, Method::GET, &path, None);
-    request.headers_mut().insert("accept-encoding", "gzip".parse().unwrap());
-    let packed = world.receive(request).await;
     assert_eq!(packed.headers["content-encoding"], "gzip");
     assert!(packed.body.len() * 5 < plain.body.len());
     assert_eq!(crate::world::unpack(&packed.body), plain.body);

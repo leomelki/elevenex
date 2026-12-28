@@ -51,7 +51,9 @@ impl Fake {
     }
     /// Needs `beat` in the script.
     pub async fn is_alive(&self) -> bool {
-        let size = || std::fs::metadata(self.script.with_extension("json.beat")).unwrap().len();
+        // One that ended before its first beat has no file.
+        let beat = self.script.with_extension("json.beat");
+        let size = || std::fs::metadata(&beat).map_or(0, |beat| beat.len());
         let before = size();
         tokio::time::sleep(Duration::from_millis(300)).await;
         size() > before
