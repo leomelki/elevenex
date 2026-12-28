@@ -223,7 +223,7 @@ async fn syncs_the_way_the_user_configured() {
         assert_eq!(worktree.fetch_upstream(SOON).await.unwrap(), first);
         let forward = worktree.integrate(&held, combine).await.unwrap();
         assert_eq!((forward.outcome, forward.after), (Outcome::FastForwarded, first));
-        assert_eq!(short(&*worktree.status().await.unwrap()), [".M dir/b.txt"]);
+        assert_eq!(short(&worktree.status().await.unwrap()), [".M dir/b.txt"]);
 
         write(&root, "ours.txt", "x");
         let ours = sandbox.commit_all(&root, "ours");

@@ -102,7 +102,7 @@ async fn commits_the_staged_part_or_some_edits_of_a_file() {
     assert_eq!(sandbox.run(&root, &["show", "HEAD:a.txt"]), "one\ntwo\nthree\nfour\n5\nfive");
     assert_eq!(sandbox.run(&root, &["show", "HEAD:dir/b.txt"]), "staged");
     assert_eq!(read(&root, "a.txt"), "one\r\n2\r\nthree\r\nfour\r\n5\r\nfive\r\n");
-    assert_eq!(short(&*worktree.status().await.unwrap()), [".M a.txt", ".M dir/b.txt"]);
+    assert_eq!(short(&worktree.status().await.unwrap()), [".M a.txt", ".M dir/b.txt"]);
     // The rest of the file is what remains to commit.
     let left = worktree.snapshot().await.unwrap();
     let head = left.status.head.commit.unwrap();
@@ -110,7 +110,7 @@ async fn commits_the_staged_part_or_some_edits_of_a_file() {
     let change = comparison.file("a.txt").unwrap();
     assert_eq!((change.lines.unwrap().added, change.lines.unwrap().removed), (1, 1));
     commit(&worktree, vec![Pick::reviewed(change)]).await.unwrap();
-    assert_eq!(short(&*worktree.status().await.unwrap()), [".M dir/b.txt"]);
+    assert_eq!(short(&worktree.status().await.unwrap()), [".M dir/b.txt"]);
 }
 
 #[tokio::test]
@@ -212,7 +212,7 @@ async fn hooks_can_refuse_and_change_a_commit() {
         sandbox.run(&root, &["log", "-1", "--format=%B"]).trim_end(),
         "chosen\n#12 from hook"
     );
-    assert_eq!(short(&*worktree.status().await.unwrap()), ["M. dir/b.txt"]);
+    assert_eq!(short(&worktree.status().await.unwrap()), ["M. dir/b.txt"]);
 }
 
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn explains_what_the_person_has_to_set_up() {
     std::fs::write(sandbox.path("gitconfig"), signing).unwrap();
     let error = commit(&worktree, vec![file("a.txt")]).await.unwrap_err();
     assert!(error.has_code("signing-failed"), "{error:?}");
-    assert_eq!(short(&*worktree.status().await.unwrap()), [".M a.txt"]);
+    assert_eq!(short(&worktree.status().await.unwrap()), [".M a.txt"]);
 }
 
 #[tokio::test]
@@ -305,5 +305,5 @@ async fn makes_the_first_commit_of_a_repository() {
     write(worktree.root(), "a.txt", "a\n");
     write(worktree.root(), "b.txt", "b\n");
     commit(&worktree, vec![file("a.txt")]).await.unwrap();
-    assert_eq!(short(&*worktree.status().await.unwrap()), ["?? b.txt"]);
+    assert_eq!(short(&worktree.status().await.unwrap()), ["?? b.txt"]);
 }

@@ -44,7 +44,7 @@ impl Worktree {
         if head.commit.is_none() {
             return Err(Error::conflict("The branch has no commits yet.").code("no-commits"));
         }
-        let place = self.push_place(&branch).await?;
+        let place = Box::pin(self.push_place(&branch)).await?;
         let lead = format!("“{branch}” was not pushed.");
         let refspec = format!("{HEADS}{branch}:{HEADS}{}", place.branch);
         let call = self
