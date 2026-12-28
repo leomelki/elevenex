@@ -54,11 +54,14 @@ impl Git {
         })
         .await?;
         let lead = "The repository could not be cloned.";
+        // The destination may be filled by another caller while the network
+        // is busy. Only our unique staging folder is ours to clean up.
+        let stage = parent.join(format!(".elevenex-clone-{}", base::hex_token(12)));
         let call = Call::change(self.toolchain().await?, &parent, LONGEST)
             .silence(SILENCE)
             .progress(progress)
             .args(["clone", "--progress", "--", url])
-            .arg(folder);
+            .arg(&stage);
         let (call, folder) = (unattended_outside(call), folder.to_path_buf());
         let (git, to) = (self.clone(), folder.clone());
         let work = |cancel: tokio_util::sync::CancellationToken| async move {
@@ -66,14 +69,24 @@ impl Git {
             let _connection = waited.and_then(std::result::Result::ok).ok_or_else(|| {
                 Error::conflict("The clone was cancelled before it began.").code("cancelled")
             })?;
-            let cloned = call.settle_ok(&cancel, lead).await;
-            if cloned.is_err() {
-                discard_folder(to.clone()).await;
+            tokio::fs::create_dir(&stage).await.context(Kind::Conflict, lead)?;
+            let publish = async {
+                call.settle_ok(&cancel, lead).await?;
+                if existed {
+                    // Windows cannot rename over an empty directory. Removing
+                    // just the directory fails if anything has appeared in it.
+                    tokio::fs::remove_dir(&to).await.context(Kind::Conflict, lead)?;
+                }
+                tokio::fs::rename(&stage, &to).await.context(Kind::Conflict, lead)
+            };
+            let result = publish.await;
+            if result.is_err() {
+                discard_folder(stage).await;
                 if existed {
                     let _ = tokio::fs::create_dir(&to).await;
                 }
             }
-            cloned.map(drop)
+            result
         };
         self.host().attend(work).await?;
         self.open(folder).await
@@ -84,7 +97,9 @@ impl Git {
 fn prepare(folder: &Path) -> Result<(bool, PathBuf)> {
     let existed = match std::fs::read_dir(folder) {
         Err(error) if missing(&error) => Some(false),
-        Ok(mut entries) => entries.next().is_none().then_some(true),
+        Ok(mut entries) => (entries.next().is_none()
+            && std::fs::symlink_metadata(folder)?.is_dir())
+        .then_some(true),
         Err(_) => None,
     };
     let existed = existed.ok_or_else(|| {

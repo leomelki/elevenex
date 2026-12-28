@@ -298,6 +298,29 @@ async fn tells_a_rebase_from_new_work() {
 }
 
 #[tokio::test]
+async fn cancelling_a_clone_never_deletes_files_created_at_the_destination() {
+    let (sandbox, tools) = with_ssh();
+    let (origin, _) = sandbox.cloned();
+    let path = origin.to_str().unwrap().replace('\\', "/");
+    let url = format!("ssh://server/{}", path.trim_start_matches('/'));
+    let target = sandbox.path("destination");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(tools.path().join("hold"), "").unwrap();
+    let connected = async {
+        while connections(tools.path()) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        write(&target, "notes", "mine");
+    };
+    tokio::select! {
+        result = sandbox.git.clone_repository(&url, &target, None) => panic!("{result:?}"),
+        result = tokio::time::timeout(SOON, connected) => result.unwrap(),
+    }
+    assert!(sandbox.life.close(SOON).await);
+    assert_eq!(read(&target, "notes"), "mine");
+}
+
+#[tokio::test]
 async fn clones_with_progress_and_cleans_up_when_cancelled() {
     let (sandbox, tools) = with_ssh();
     let (origin, _) = sandbox.cloned();
