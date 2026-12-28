@@ -60,11 +60,55 @@ test('a device reaches the engine and its servers, and never sees the key', time
   assert.equal(listeners.size, 0, 'the bridge has ended');
 });
 
-test('a Connect server waits for explicit update approval and reports a startup failure', timeout, async t => {
-  const [near, far] = wires();
-  t.mock.method(ConnectAccount.prototype, 'link', async () => near);
+function viewer(t, link) {
+  t.mock.method(ConnectAccount.prototype, 'link', link);
   const desktop = new ConnectDesktop({}, {}, {}, () => ['unused'], 'unused', async () => {}, async () => false);
   t.after(() => desktop.dispose());
+  return desktop;
+}
+
+test('only an offline listing prompts the viewer to wait for the computer to come online', timeout, async t => {
+  const desktop = viewer(t, async () => { throw new Error('private relay details'); });
+  for (const online of [false, true]) {
+    t.mock.method(ConnectAccount.prototype, 'snapshot', () => ({ phase: 'online', devices: [{ id: 'desktop', online }] }));
+    await assert.rejects(desktop.connect({ host: { id: 'desktop' }, signal: AbortSignal.timeout(5000) }), error => {
+      assert.equal(error.failure.transient, true);
+      assert.equal(error.failure.stage, 'transport');
+      assert.match(error.message, online ? /secure connection/ : /come online/);
+      assert.doesNotMatch(error.message, /private relay details/);
+      return true;
+    });
+  }
+});
+
+test('a pre-engine desktop greeting stops retries and explains the incompatible build', timeout, async t => {
+  const [near, far] = wires();
+  const desktop = viewer(t, async () => near);
+  const opening = desktop.connect({ host: { id: 'desktop' }, signal: AbortSignal.timeout(5000), progress: () => undefined });
+  // The earlier desktop sends newline-delimited JSON. TLS can split its first header.
+  far.write('{"ty');
+  far.write('pe":"hello","version":"' + 'a'.repeat(40) + '","ready":true}\n');
+  await assert.rejects(opening, error => {
+    assert.equal(error.failure.stage, 'runtime');
+    assert.equal(error.failure.code, 'compatibility');
+    assert.equal(error.failure.transient, false);
+    assert.match(error.message, /same build on both computers/);
+    return true;
+  });
+  assert.ok(near.destroyed);
+});
+
+test('losing an authenticated stream during startup stays retryable', timeout, async t => {
+  const [near, far] = wires();
+  const desktop = viewer(t, async () => near);
+  const opening = desktop.connect({ host: { id: 'desktop' }, signal: AbortSignal.timeout(5000), progress: () => undefined });
+  far.end();
+  await assert.rejects(opening, error => error.failure.stage === 'runtime' && error.failure.transient && !error.message.includes('come online'));
+});
+
+test('a Connect server waits for explicit update approval and reports a startup failure', timeout, async t => {
+  const [near, far] = wires();
+  const desktop = viewer(t, async () => near);
   const orders = [];
   const other = bridge(far, far, () => undefined, (kind, _id, body) => {
     if (kind !== ORDER) return;

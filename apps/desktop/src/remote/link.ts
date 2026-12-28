@@ -33,6 +33,7 @@ export class Link {
   private heardBytes = 0;
   private sequence = 0;
   private isOpen = true;
+  private legacyGreeting = false;
   private receivedTime = 0;
   private readonly owed = { arrived: 0, last: 0, used: new Map<number, number>() };
   private linger?: ReturnType<typeof setTimeout>;
@@ -46,6 +47,9 @@ export class Link {
 
   /** When something arrived last. */
   get receivedAt(): number { return this.receivedTime; }
+
+  /** The earlier Node bridge sent a JSON line instead of a binary frame. */
+  get receivedLegacyGreeting(): boolean { return this.legacyGreeting; }
 
   /** `engine`, `local 127.0.0.1:3000` or `web example.com:443`. Emits `connect` once it leads somewhere. */
   open(target: string): Duplex {
@@ -144,7 +148,12 @@ export class Link {
     try {
       while (this.heardBytes >= HEAD) {
         const head = this.take(HEAD), length = head.readUInt32BE(5);
-        if (length > LONGEST) throw new Error('Unknown frame');
+        if (length > LONGEST) {
+          // The entire nine-byte prefix is available even across fragmented reads.
+          this.legacyGreeting = head.toString('latin1') === '{"type":"';
+          this.close();
+          return;
+        }
         if (this.heardBytes < length) { this.heard.unshift(head); this.heardBytes += HEAD; break; }
         const kind: number = head.readUInt8(0);
         if (kind === Kind.Data) { this.owed.arrived += length; this.owed.last = performance.now(); }

@@ -2,7 +2,7 @@ import { hostname } from 'node:os';
 import type { ConnectAction, ConnectState, RemoteHost } from '@elevenex/shared';
 import type { BackendManager } from '../backend/manager';
 import type { ConnectOptions } from '../remote/bootstrap';
-import { failure, RemoteError } from '../remote/failure';
+import { failure } from '../remote/failure';
 import type { RemoteManager, RemoteManagerOptions } from '../remote/manager';
 import { id, object, text } from '../remote/validation';
 import { ConnectAccount } from './account';
@@ -74,14 +74,15 @@ export class ConnectDesktop {
   }
 
   async connect({ host, signal, progress, waiting }: ConnectOptions) {
-    try {
-      const stream = await this.account.link(host.id, signal);
-      progress('runtime');
-      return await openDesktop(stream, signal, waiting);
-    } catch (error) {
-      if (error instanceof RemoteError) throw error;
-      throw failure('transport', 'unavailable', 'Waiting for this computer to come online.', 'retry', true);
-    }
+    const stream = await this.account.link(host.id, signal).catch(() => {
+      signal.throwIfAborted();
+      const online = this.account.snapshot().devices.some(device => device.id === host.id && device.online);
+      throw failure('transport', 'unavailable', online
+        ? 'Elevenex could not establish a secure connection to the other computer. Retrying automatically.'
+        : 'Waiting for this computer to come online.', 'retry', true);
+    });
+    progress('runtime');
+    return openDesktop(stream, signal, waiting);
   }
 
   async action(input: ConnectAction, windowId: number): Promise<void> {

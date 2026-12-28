@@ -3,6 +3,7 @@ import type { Duplex } from 'node:stream';
 import type { BackendManager } from '../backend/manager';
 import type { ConnectOptions } from '../remote/bootstrap';
 import { followBridge } from '../remote/bridge';
+import { failure, RemoteError } from '../remote/failure';
 import { Link } from '../remote/link';
 import { remoteTransport, type RemoteTransport } from '../remote/transport';
 
@@ -39,9 +40,16 @@ export async function openDesktop(stream: Duplex, signal: AbortSignal, waiting?:
   const stop = () => { link.close(); stream.destroy(); };
   signal.addEventListener('abort', stop, { once: true });
   void link.closed.then(() => { signal.removeEventListener('abort', stop); stream.destroy(); });
-  if (signal.aborted) stop();
+  if (signal.aborted || stream.destroyed) stop();
   try {
     const { version, background, signedOut } = await ready;
     return remoteTransport({ link, version, background, signedOut, stop: async () => { stream.destroy(); } });
-  } catch (error) { stop(); throw signal.aborted ? signal.reason : error; }
+  } catch (error) {
+    stop();
+    signal.throwIfAborted();
+    if (error instanceof RemoteError) throw error;
+    if (link.receivedLegacyGreeting) throw failure('runtime', 'compatibility',
+      'The other computer is running an older, incompatible version of Elevenex. Install the same build on both computers, then retry.', 'retry');
+    throw failure('runtime', 'unavailable', 'The connection closed before the remote workspace was ready. Retrying automatically.', 'retry', true);
+  }
 }
