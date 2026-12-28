@@ -35,6 +35,7 @@ macro_rules! tests {
     ($($name:ident),+ $(,)?) => { &[$((stringify!($name), || Box::pin($name()))),+] };
 }
 const TESTS: &[(&str, Test)] = tests![
+    servers_share_only_equal_checkout_environments,
     a_lost_reply_is_looked_up,
     a_prompt_that_may_not_have_arrived_is_never_repeated,
     a_refusal_is_a_refusal_however_it_arrives,
@@ -51,6 +52,12 @@ const TESTS: &[(&str, Test)] = tests![
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments == ["export", "json"] {
+        // The fake direnv authorizes only this test's own fixture.
+        let address = std::fs::read_to_string("allowed").unwrap();
+        println!("{}", json!({ "FAKE_OPENCODE": address, "DIRENV_DIFF": base::uuid() }));
+        return;
+    }
     if arguments.first().is_some_and(|first| first == "serve") {
         return relay(arguments.last().unwrap());
     }
@@ -80,7 +87,8 @@ fn main() {
 
 /// Stand in for the server process. It lives as long as its leash.
 fn relay(port: &str) {
-    let script = std::env::var("FAKE_OPENCODE").unwrap();
+    let script = std::env::var("FAKE_OPENCODE")
+        .unwrap_or_else(|_| std::fs::read_to_string("default-address").unwrap());
     let mut leash = std::net::TcpStream::connect(&script).unwrap();
     leash.write_all(b"LEASH / HTTP/1.1\r\n\r\n").unwrap();
     std::thread::spawn(move || {
@@ -370,9 +378,12 @@ impl World {
         Self { fake, harness: Arc::new(harness), folder }
     }
     fn launch(&self) -> Launch {
+        Self::at(self.folder.path().to_owned())
+    }
+    fn at(cwd: std::path::PathBuf) -> Launch {
         Launch {
             session: SessionId::new(1).unwrap(),
-            cwd: self.folder.path().into(),
+            cwd,
             saved: None,
             selection: Selection::default(),
             permission_mode: None,
@@ -421,6 +432,95 @@ fn said(recorder: &Recorder) -> Vec<String> {
         }
     }
     items.into_iter().map(|(_, text)| text).collect()
+}
+
+async fn servers_share_only_equal_checkout_environments() {
+    // Use a separate process to supply a real login PATH without changing
+    // this runner's environment or using the person's installed CLI.
+    if std::env::var_os("FAKE_CHECKOUT_TEST").is_none() {
+        let home = testkit::folder().unwrap();
+        let executable = std::env::current_exe().unwrap();
+        for name in ["opencode", "direnv"] {
+            let path = home.path().join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            testkit::put_program(&executable, path).unwrap();
+        }
+        let spec = proc::Spec::new(executable, home.path(), Arc::new(Environment::current()))
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("SHELL", home.path().join("no-login-profile"))
+            .env("PATH", home.path())
+            .without_env("FAKE_OPENCODE")
+            .env("FAKE_CHECKOUT_TEST", "1")
+            .arg("servers_share_only_equal_checkout_environments");
+        let done = proc::run(&spec, 65536, Duration::from_secs(50)).await.unwrap();
+        assert!(done.exit.success(), "{}", done.stderr);
+        return;
+    }
+
+    let root = std::env::current_dir().unwrap();
+    let (plain, address) = Fake::new().await;
+    let (red, a) = Fake::new().await;
+    let (blue, b) = Fake::new().await;
+    // The test agent uses its inherited address to reach exactly one fake.
+    let folder = |name: &str, address: Option<&str>| {
+        let cwd = root.join(name);
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::write(cwd.join(".git"), "").unwrap();
+        if let Some(address) = address {
+            std::fs::write(cwd.join(".envrc"), "").unwrap();
+            std::fs::write(cwd.join("allowed"), address).unwrap();
+        }
+        cwd
+    };
+    let life = Life::new();
+    let agent = OpenCode::new(Environments::new(), &life);
+    let first = folder("first", None);
+    let second = folder("second", None);
+    let red_path = folder("red", Some(&a));
+    let blue_path = folder("blue", Some(&b));
+    std::fs::write(root.join("default-address"), address).unwrap();
+    for cwd in
+        [first.clone(), second, red_path.clone(), blue_path.clone(), folder("also-red", Some(&a))]
+    {
+        agent.commands(cwd).await.unwrap();
+    }
+    for (server, calls) in [(&plain, 2), (&red, 2), (&blue, 1)] {
+        assert_eq!(server.count("GET /command"), calls);
+        assert_eq!(server.count("GET /global/health"), 1);
+    }
+    // Three active servers must survive a fourth environment. Once its
+    // request ends, only that fourth server is eligible for eviction.
+    let mut live = vec![];
+    for cwd in [first, red_path.clone(), blue_path] {
+        let (events, recorder) = Recorder::new();
+        let conversation = agent.start(World::at(cwd), events).await.unwrap();
+        live.push((conversation, recorder));
+    }
+    let (extra, other) = Fake::new().await;
+    let overflow = folder("overflow", Some(&other));
+    agent.commands(overflow.clone()).await.unwrap();
+    agent.commands(overflow).await.unwrap();
+    assert_eq!(extra.count("GET /global/health"), 2);
+    std::fs::write(red_path.join("allowed"), b).unwrap();
+    agent.catalog(true).await.unwrap();
+    agent.commands(red_path.clone()).await.unwrap();
+    assert_eq!(blue.count("GET /command"), 2, "refresh invalidates checkout snapshots");
+    let (red_session, recorder) = &mut live[1];
+    red_session.send(prompt("still red")).await.unwrap();
+    let parent = red.last_prompt();
+    red.begin_reply("msg_z", &parent);
+    red.end_reply("msg_z", &parent, "Hello");
+    red.status("idle");
+    assert_eq!(ended(recorder).await, Outcome::Done);
+    assert_eq!(red.count("POST /session/ses_1/prompt_async"), 1);
+    assert_eq!(blue.count("POST /session/ses_1/prompt_async"), 0);
+    let saved = harness::Saved { native_id: "ses_1".into(), cwd: red_path, state: None };
+    let history = agent.history(saved, None).await.unwrap();
+    assert!(!history.items.is_empty());
+    for (session, _) in live {
+        session.close().await;
+    }
+    agent.shutdown().await;
 }
 
 async fn a_lost_reply_is_looked_up() {

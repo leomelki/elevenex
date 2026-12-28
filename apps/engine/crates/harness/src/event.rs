@@ -67,16 +67,30 @@ pub enum Event {
 
 /// The adapter's end of the event stream. Sending waits when the session is
 /// behind, which in turn slows reading from the agent: memory stays bounded.
-#[derive(Clone, Debug)]
-pub struct Events(mpsc::Sender<Event>);
+#[derive(Clone)]
+pub struct Events(mpsc::Sender<Event>, Option<Arc<crate::servers::Lease>>);
+
+impl std::fmt::Debug for Events {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Events").field(&self.0).finish()
+    }
+}
 
 impl Events {
     pub fn channel() -> (Self, mpsc::Receiver<Event>) {
         let (sender, receiver) = mpsc::channel(256);
-        (Self(sender), receiver)
+        (Self(sender, None), receiver)
+    }
+    /// Keep a shared server in use until the driver stops producing events.
+    pub(crate) fn holding(mut self, lease: Arc<crate::servers::Lease>) -> Self {
+        self.1 = Some(lease);
+        self
     }
     /// False when nobody is listening any more; the adapter should shut down.
     pub async fn send(&self, event: Event) -> bool {
+        if let (Some(lease), Event::Bound { native_id, .. }) = (&self.1, &event) {
+            lease.bound(native_id);
+        }
         self.0.send(event).await.is_ok()
     }
     pub async fn item(&self, item: Item) -> bool {

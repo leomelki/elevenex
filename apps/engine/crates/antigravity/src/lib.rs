@@ -39,7 +39,23 @@ pub(crate) const INSTALL: &str =
 /// Announced right after a session opens.
 const COMMANDS_LIMIT: Duration = Duration::from_secs(3);
 
-pub struct Antigravity {
+pub struct Antigravity(harness::ServerPool);
+
+impl harness::SharedServers for Antigravity {
+    fn servers(&self) -> &harness::ServerPool {
+        &self.0
+    }
+}
+
+impl Antigravity {
+    pub fn new(environments: Environments, life: &Life) -> Self {
+        Self(harness::ServerPool::new("agy", environments, life, |life, env| {
+            Arc::new(Runtime::new(env, life))
+        }))
+    }
+}
+
+struct Runtime {
     info: Info,
     servers: Arc<Servers>,
     life: Life,
@@ -48,8 +64,8 @@ pub struct Antigravity {
     catalogs: Flight<(), Arc<Catalog>>,
 }
 
-impl Antigravity {
-    pub fn new(environments: Environments, life: &Life) -> Self {
+impl Runtime {
+    fn new(environments: Environments, life: &Life) -> Self {
         let life = life.child();
         Self {
             info: Info {
@@ -286,7 +302,7 @@ async fn blocking<T: Send + 'static>(
     })
 }
 
-impl Harness for Antigravity {
+impl Harness for Runtime {
     fn info(&self) -> &Info {
         &self.info
     }

@@ -211,7 +211,7 @@ impl Drop for Driver {
     }
 }
 
-impl crate::Antigravity {
+impl crate::Runtime {
     pub(super) async fn open(
         &self,
         launch: Launch,

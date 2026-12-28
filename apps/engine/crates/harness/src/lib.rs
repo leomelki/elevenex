@@ -11,6 +11,7 @@ mod event;
 mod item;
 mod json;
 mod run;
+mod servers;
 pub mod shell;
 pub mod testing;
 pub mod tool;
@@ -28,6 +29,7 @@ pub use run::{
     AgentPage, Capabilities, Catalog, Command, Conversation, Cut, Fork, Harness, Info, Launch, Mcp,
     Model, OneShot, Prompt, PromptImage, Saved, Selection, SendError, Timeline, UNRESTRICTED,
 };
+pub use servers::{ServerPool, SharedServers};
 pub use tool::ToolKind;
 
 /// A boxed future, so the traits work behind `dyn`.

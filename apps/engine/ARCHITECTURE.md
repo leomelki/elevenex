@@ -28,6 +28,7 @@ This document is the contract between the crates. Read it before changing one.
  │        └── session ──┐          │          │         │          │              │
  │             │        └──── work ┴──────────┴─────────┴──────────┘              │
  │          harness ◄── claude / codex / opencode / pi / antigravity              │
+ │             └───────────────▼                                                  │
  │             git            proc             store             base             │
  └────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -199,6 +200,21 @@ own process group. Nothing else supervises the engine.
 Two features need JavaScript because the agent's code is JavaScript: Playwright
 scripts and the Pi extension. The browser host is a Node program started on
 first use and stopped when idle. The engine itself never needs Node.
+
+`proc::Environments` captures the login environment on demand. A missing
+program or an explicit catalog refresh replaces that snapshot for future
+launches. Windows supplements the inherited search path with machine and user
+Path entries. On Unix the login shell supplies the environment.
+
+The first launch in a directory checks for tool configuration up to the
+repository root. With no markers it reuses the login environment. Otherwise
+the installed mise and direnv can each supply a JSON export, in that order.
+The tools decide trust. The engine never sources project files or grants
+approval. Up to 64 directory snapshots live until eviction or refresh.
+`harness::ServerPool` shares a CLI only across equal environments. The live
+driver's event sender pins its server through shutdown. At most three server
+profiles per agent stay resident unless all are busy. Codex still assumes a
+single CODEX_HOME for locating saved conversations.
 
 Showing the windows of an app needs the system's own interfaces, which are C++, Python
 or Objective-C. Each app of a task has one small helper for that, `app-host/`, which

@@ -67,10 +67,14 @@ impl Transport for Fake {
 
 impl Fake {
     pub fn codex(&self, life: &Life) -> Codex {
-        Codex::over(life, Box::new(self.clone()), Duration::from_secs(60))
+        self.codex_with_idle(life, Duration::from_secs(60))
     }
     pub fn codex_with_idle(&self, life: &Life, idle: Duration) -> Codex {
-        Codex::over(life, Box::new(self.clone()), idle)
+        let fake = self.clone();
+        let env = proc::Environments::fixed(proc::Environment::default());
+        Codex(harness::ServerPool::new("codex", env, life, move |life, _| {
+            Arc::new(crate::Runtime::over(life, Box::new(fake.clone()), idle))
+        }))
     }
 
     async fn serve(self, pipe: tokio::io::DuplexStream) {

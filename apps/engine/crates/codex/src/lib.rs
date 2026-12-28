@@ -43,7 +43,23 @@ use std::{
     time::Duration,
 };
 
-pub struct Codex {
+pub struct Codex(harness::ServerPool);
+
+impl harness::SharedServers for Codex {
+    fn servers(&self) -> &harness::ServerPool {
+        &self.0
+    }
+}
+
+impl Codex {
+    pub fn new(life: &Life, environments: Environments) -> Self {
+        Self(harness::ServerPool::new("codex", environments, life, |life, environment| {
+            Arc::new(Runtime::over(life, Box::new(Installed::new(environment)), server::IDLE))
+        }))
+    }
+}
+
+struct Runtime {
     info: Info,
     life: Life,
     server: Server,
@@ -52,12 +68,7 @@ pub struct Codex {
     open: Mutex<FxHashMap<String, Weak<Live>>>,
 }
 
-impl Codex {
-    /// Nothing starts until it is needed. Everything ends with `life`.
-    pub fn new(life: &Life, environments: Environments) -> Self {
-        Self::over(life, Box::new(Installed::new(environments)), server::IDLE)
-    }
-
+impl Runtime {
     fn over(life: &Life, transport: Box<dyn Transport>, idle: Duration) -> Self {
         let account = Arc::new(Account::default());
         let can = Capabilities {
@@ -89,7 +100,7 @@ impl Codex {
     }
 }
 
-impl Harness for Codex {
+impl Harness for Runtime {
     fn info(&self) -> &Info {
         &self.info
     }

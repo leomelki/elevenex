@@ -37,10 +37,12 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 /// a server twice.
 const LINGER: Duration = Duration::from_secs(60);
 
-pub struct OpenCode {
-    info: Info,
-    hub: Arc<Hub>,
-    catalog: Mutex<Option<Arc<Catalog>>>,
+pub struct OpenCode(harness::ServerPool);
+
+impl harness::SharedServers for OpenCode {
+    fn servers(&self) -> &harness::ServerPool {
+        &self.0
+    }
 }
 
 impl OpenCode {
@@ -50,6 +52,20 @@ impl OpenCode {
 
     /// How long an unused server stays is a matter of taste, and of tests.
     pub fn lingering(environments: Environments, life: &Life, linger: Duration) -> Self {
+        Self(harness::ServerPool::new("opencode", environments, life, move |life, env| {
+            Arc::new(Runtime::new(env, life, linger))
+        }))
+    }
+}
+
+struct Runtime {
+    info: Info,
+    hub: Arc<Hub>,
+    catalog: Mutex<Option<Arc<Catalog>>>,
+}
+
+impl Runtime {
+    fn new(environments: Environments, life: &Life, linger: Duration) -> Self {
         Self {
             info: Info {
                 id: "opencode",
@@ -180,7 +196,7 @@ impl OpenCode {
     }
 }
 
-impl Harness for OpenCode {
+impl Harness for Runtime {
     fn info(&self) -> &Info {
         &self.info
     }
