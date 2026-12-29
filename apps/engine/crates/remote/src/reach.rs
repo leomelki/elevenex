@@ -38,6 +38,10 @@ pub struct About {
     /// The commit it was built from.
     pub version: String,
     pub protocol: u32,
+    /// Desk reads the leads API as soon as the workspace opens. Early protocol 1
+    /// engines do not advertise it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leads: bool,
     /// The name of its folder, if it was installed for other computers.
     pub engine: Option<String>,
     /// On Windows: started while nobody was signed in, so apps have no screen.

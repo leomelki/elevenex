@@ -344,9 +344,12 @@ crash could leave wrong.
 
 **What every version keeps.** Desktops and engines of different versions meet here, so
 these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
-`GET /api/server` with who uses the engine, and `POST /api/server/stop`. `PROTOCOL` in
-`remote/src/lib.rs` goes up when an older desktop could not work with a newer engine, or
-the other way round. It is the same number as `ENGINE_PROTOCOL` in the desktop.
+`GET /api/server` with who uses the engine, and `POST /api/server/stop`. New capabilities
+can be advertised as optional fields in the server event. For example, the SSH bridge
+requires `leads: true` because Desk reads the leads API on workspace open. An omitted
+field means the capability is unavailable. Older bridges ignore fields they do not
+need. Incompatible protocol changes raise `PROTOCOL` in `remote/src/lib.rs` and
+`ENGINE_PROTOCOL` in the desktop together.
 
 What a server lacks is brought when it is needed: the browser host is fetched when an agent
 first wants a browser (`browser/src/delivery.rs`), and the app helper for Linux is part of
