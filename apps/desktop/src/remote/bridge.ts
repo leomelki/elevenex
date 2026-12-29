@@ -17,9 +17,12 @@ function usage(value: unknown, earlier: unknown): EngineUsage {
   return { desktops: count('desktops'), agents: count('agents'), terminals: count('terminals'), apps: count('apps'), ...(earlier === true ? { earlier } : {}) };
 }
 
+/** Only a compatible bridge can offer a non-disruptive connection instead of waiting. */
+export type UpdateWaiting = (usage: EngineUsage, update: () => void, join?: () => void) => void;
+
 /** Follow the other end of a link until its engine can be used. */
 export function followBridge(connect: (news: (news: unknown) => void) => Link, options: {
-  readonly waiting?: (usage: EngineUsage, update: () => void) => void;
+  readonly waiting?: UpdateWaiting;
   /** Why the connection ended, if that is known better elsewhere. */
   readonly gone?: () => Promise<never>;
 }): { readonly link: Link; readonly ready: Promise<Ready> } {
@@ -30,7 +33,12 @@ export function followBridge(connect: (news: (news: unknown) => void) => Link, o
   const link = connect(input => {
     const news = (input ?? {}) as Record<string, unknown>;
     switch (news['news']) {
-      case 'waiting': options.waiting?.(usage(news['usage'], news['earlier']), () => link.order('update')); return;
+      case 'waiting': {
+        const active = usage(news['usage'], news['earlier']);
+        const join = news['canJoin'] === true && !active.earlier ? () => link.order('join') : undefined;
+        options.waiting?.(active, () => link.order('update'), join);
+        return;
+      }
       case 'ready': {
         const { version, protocol } = news;
         if (protocol !== ENGINE_PROTOCOL) { reject(failure('runtime', 'compatibility', 'Update Elevenex on both computers to the same version.', 'retry')); return; }

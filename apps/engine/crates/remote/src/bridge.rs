@@ -30,12 +30,15 @@ use tokio::{
 #[derive(Serialize)]
 #[serde(tag = "news", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum News<'a> {
-    /// Somebody uses an engine that is too old for this desktop.
+    /// Somebody is using the engine that the desktop wants to replace.
     Waiting {
         usage: Usage,
         /// It is the one of before, which cannot say who uses it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         earlier: bool,
+        /// A compatible engine can still be used to finish the work holding up the update.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        can_join: bool,
     },
     Ready {
         protocol: u32,
@@ -56,15 +59,27 @@ enum News<'a> {
 enum Order {
     /// Do not wait for whoever uses the old engine.
     Update,
+    /// Use the compatible engine for this connection only.
+    Join,
     /// On Windows: start the engine again where it has a screen.
     ToScreen,
 }
 
+/// How a desktop wants to share the server with other versions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UpgradePolicy {
+    /// Older callers join a busy, compatible engine without a prompt.
+    Share,
+    /// Wait as an observer by default. The user can opt into sharing instead.
+    PreferUpdate,
+    /// Development builds require their own engine.
+    Exact,
+}
+
 /// Which engine is wanted.
 pub enum Wanted {
-    /// The one of a home. `exact` is for development, where the engine that was
-    /// just built is wanted and not one that would do.
-    Home { home: Home, own: Version, exact: bool },
+    /// One of the engines installed on the server.
+    Home { home: Home, own: Version, policy: UpgradePolicy },
     /// One that runs already: a desktop shares its own.
     Running { place: Place, key: Key },
 }
@@ -125,10 +140,10 @@ async fn work(
             let found = Following::begin(stream, As::Desktop).await?;
             (place, key, found)
         }
-        Wanted::Home { home, own, exact } => {
+        Wanted::Home { home, own, policy } => {
             let key = home.prepare()?;
             let place = home.place(&key)?;
-            let search = Search { home: &home, own: &own, exact, place: &place, key: &key };
+            let search = Search { home: &home, own: &own, policy, place: &place, key: &key };
             let found = search.find(link, &mut orders).await?;
             let running = found.1.engine.as_deref().and_then(|name| name.parse().ok());
             let keep: Vec<&Version> = std::iter::once(&own).chain(&running).collect();
@@ -155,7 +170,7 @@ async fn work(
                     }
                 }
                 // Too late to matter, or not for this system.
-                Order::ToScreen | Order::Update => {}
+                Order::ToScreen | Order::Update | Order::Join => {}
             }
         }
     }
@@ -214,7 +229,7 @@ fn judge(own: &Version, exact: bool, best: &Version, about: &About) -> Verdict {
 struct Search<'a> {
     home: &'a Home,
     own: &'a Version,
-    exact: bool,
+    policy: UpgradePolicy,
     place: &'a Place,
     key: &'a Key,
 }
@@ -245,14 +260,15 @@ impl Search<'_> {
         link: &Link,
         orders: &mut mpsc::UnboundedReceiver<Bytes>,
     ) -> Result<Option<(Following, About)>> {
-        let best = if self.exact { self.own.clone() } else { self.home.best(self.own) };
+        let exact = self.policy == UpgradePolicy::Exact;
+        let best = if exact { self.own.clone() } else { self.home.best(self.own) };
         let Some(stream) = self.place.connect(self.key).await? else {
             self.outlive_the_earlier(link, orders).await?;
             start(self.home, &best, self.place, self.key).await?;
             return Ok(None);
         };
         let (mut following, mut about) = Following::begin(stream, As::Onlooker).await?;
-        let verdict = judge(self.own, self.exact, &best, &about);
+        let verdict = judge(self.own, exact, &best, &about);
         if verdict == Verdict::Refuse {
             return Err(Error::conflict(
                 "This machine runs a newer version of Elevenex. Update Elevenex on this computer to use it.",
@@ -260,7 +276,11 @@ impl Search<'_> {
             .code("too-old"));
         }
         let mut anyway = false;
-        while verdict != Verdict::Join && !(verdict == Verdict::Refresh && !about.usage.is_none()) {
+        let can_join = verdict == Verdict::Refresh;
+        // A desktop lease would itself keep the old engine in use. Observe usage
+        // until the last real user leaves, then let the server recheck it at stop.
+        let share_busy = can_join && self.policy == UpgradePolicy::Share;
+        while verdict != Verdict::Join && (!share_busy || about.usage.is_none()) {
             if anyway || about.usage.is_none() {
                 let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
                 if reach::stop(stream, anyway).await? {
@@ -277,18 +297,28 @@ impl Search<'_> {
                     return Ok(None);
                 }
             }
-            link.news(&News::Waiting { usage: about.usage, earlier: false })?;
+            link.news(&News::Waiting { usage: about.usage, earlier: false, can_join })?;
             tokio::select! {
                 changed = following.next() => match changed? {
                     Some(changed) => about = changed,
                     None => return Ok(None),
                 },
-                order = next(orders) => anyway |= order == Order::Update,
+                order = next(orders) => match order {
+                    Order::Join if can_join => break,
+                    Order::Update => anyway = true,
+                    Order::Join | Order::ToScreen => {}
+                }
             }
         }
         drop(following);
         let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
-        Following::begin(stream, As::Desktop).await.map(Some)
+        let joined = Following::begin(stream, As::Desktop).await?;
+        // The socket may now belong to another version. Do not carry a decision
+        // to use the previous engine across a restart.
+        if joined.1.engine != about.engine || joined.1.protocol != about.protocol {
+            return Ok(None);
+        }
+        Ok(Some(joined))
     }
 
     /// Agents may be at work in it, so a person decides.
@@ -307,7 +337,11 @@ impl Search<'_> {
                 .code("engine-failed"));
             }
             if asked.is_none() {
-                link.news(&News::Waiting { usage: Usage::default(), earlier: true })?;
+                link.news(&News::Waiting {
+                    usage: Usage::default(),
+                    earlier: true,
+                    can_join: false,
+                })?;
                 asked = Some(owner);
             }
             tokio::select! {
@@ -440,7 +474,13 @@ mod tests {
             scripted(vec![Ok(about(&old)), Err(409), Ok(about(&own)), Ok(about(&own))]).await;
         let folder = testkit::folder().unwrap();
         let (home, key) = (Home::at(folder.path().to_owned()), Key::random());
-        let search = Search { home: &home, own: &own, exact: true, place: &place, key: &key };
+        let search = Search {
+            home: &home,
+            own: &own,
+            policy: UpgradePolicy::Exact,
+            place: &place,
+            key: &key,
+        };
         let (_told, mut orders) = mpsc::unbounded_channel();
         let link = Link::default();
         let found = timeout(Duration::from_secs(5), search.find(&link, &mut orders)).await;

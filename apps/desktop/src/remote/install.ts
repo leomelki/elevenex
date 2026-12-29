@@ -19,8 +19,10 @@ function check(nonce: string, namespace: Namespace): void {
   if (!/^[a-f0-9]{32}$/.test(nonce) || namespace !== undefined && !/^[a-f0-9]{32}$/.test(namespace)) throw new Error('Invalid name for an installation');
 }
 
-/** In development only the engine that was just built will do. */
-const command = (purpose: Purpose, namespace: Namespace) => purpose === 'bridge' && namespace ? 'bridge --exact' : purpose;
+/** Only this desktop's matching SSH bridge gets the new option. Shared desktops
+ * and older Connect services keep their existing version negotiation. */
+const command = (purpose: Purpose, namespace: Namespace) =>
+  purpose !== 'bridge' ? purpose : namespace ? 'bridge --exact' : 'bridge --prefer-update';
 
 /** What the engine does once it is there: connect the desktop, or join the machine to an account. */
 export type Purpose = 'bridge' | 'connect enroll --from-desktop';

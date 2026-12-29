@@ -107,7 +107,7 @@ export class RemoteConnection {
   private remoteShell?: 'posix' | 'windows';
   private transport: RemoteTransport | undefined;
   private engine: Awaited<ReturnType<RemoteTransport['engine']>> | undefined;
-  private updateNow: (() => void) | undefined;
+  private updateChoice: { update: () => void; join?: () => void } | undefined;
 
   constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); this.remoteShell = options.remoteShell; }
   snapshot(): RemoteConnectionStatus { return structuredClone(this.status); }
@@ -157,11 +157,11 @@ export class RemoteConnection {
     this.status = { ...this.status, retryStoppedAt: undefined };
     this.acquire(windowId, true); this.wakeup?.abort();
   }
-  /** Do not wait for whoever uses the older engine there. */
-  forceUpdate(windowId: number): void {
-    if (!this.owners.has(windowId) || !this.status.updateWaiting || !this.updateNow) throw new Error('This remote update is no longer waiting.');
-    this.updateNow();
-    this.updateNow = undefined;
+  resolveUpdate(windowId: number, choice: 'update' | 'join'): void {
+    const act = this.updateChoice?.[choice];
+    if (!this.owners.has(windowId) || !this.status.updateWaiting || !act) throw new Error('This remote update is no longer waiting.');
+    act();
+    this.updateChoice = undefined;
     this.publish({ ...this.status, updateWaiting: undefined });
   }
   async useDesktopSession(windowId: number): Promise<'switching' | 'signed-out'> {
@@ -297,18 +297,22 @@ export class RemoteConnection {
             this.publish({ ...this.status, phase: next === 'discovery' ? 'connecting' : 'setting-up', stage: next,
               authenticated: true, progress: value ?? null, application: next === 'runtime' ? 'starting' : 'unknown' });
           },
-          waiting: (usage, update) => {
+          waiting: (usage, update, join) => {
             if (setupSignal.aborted) return;
             // It may take hours. Only the person or the other users end this.
             if (timer) { clearTimeout(timer); timer = undefined; }
-            this.updateNow = () => { resetDeadline('runtime'); update(); };
-            this.publish({ ...this.status, updateWaiting: usage });
+            this.updateChoice = {
+              update: () => { resetDeadline('runtime'); update(); },
+              join: join && (() => { resetDeadline('runtime'); join(); }),
+            };
+            this.publish({ ...this.status, updateWaiting: join ? { ...usage, canJoin: true } : usage });
           },
         });
         if (signal.aborted) { await transport.close(); signal.throwIfAborted(); }
         if (transport.remoteShell && transport.remoteShell !== this.remoteShell) this.options.shellDetected?.(transport.remoteShell);
         this.remoteShell = transport.remoteShell;
         this.transport = transport;
+        this.updateChoice = undefined;
         this.engine = await transport.engine();
         if (timer) { clearTimeout(timer); timer = undefined; }
         this.interactiveOwner = undefined;
@@ -393,7 +397,7 @@ export class RemoteConnection {
         if (timer) clearTimeout(timer);
         if (stallTimer) clearTimeout(stallTimer);
         signIn.finish();
-        this.updateNow = undefined;
+        this.updateChoice = undefined;
         this.wakeup?.abort();
         deadline.abort();
         this.challenge?.resolve(null); this.challenge = undefined;

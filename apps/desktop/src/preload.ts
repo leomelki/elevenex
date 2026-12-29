@@ -120,6 +120,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   saveEnvironmentContext: (context, expected) => invoke('environment:context', context, expected),
   retryRemote: () => invoke('remote:retry'),
   forceRemoteUpdate: hostId => invoke('remote:force-update', hostId),
+  joinRunningRemote: hostId => invoke('remote:join-running', hostId),
   useRemoteDesktopSession: hostId => invoke('remote:use-desktop-session', hostId),
   pauseRemoteRecovery: () => invoke('remote:pause'),
   disconnectRemote: () => invoke('remote:disconnect'),

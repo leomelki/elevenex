@@ -18,7 +18,12 @@ import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 import { SmartAppControlDialogComponent } from './smart-app-control-dialog.component';
 import { ConnectAccountComponent } from './connect-account.component';
 
-interface WaitingUpdate { readonly hostId: string; readonly name: string; readonly usage: ReturnType<typeof describeUsage> }
+interface WaitingUpdate {
+  readonly hostId: string;
+  readonly name: string;
+  readonly canJoin: boolean;
+  readonly usage: ReturnType<typeof describeUsage>;
+}
 interface ServerChoice { readonly hostId: string; readonly name: string }
 
 /** Production composition. Presentational families remain supplied-data APIs. */
@@ -56,7 +61,7 @@ export class MachineAppComponent {
     const update = environment.connection?.updateWaiting;
     if (!update) return null;
     const hostId = environment.selection.hostId;
-    return { usage: describeUsage(update), hostId, name: this.launcher.machines().find(machine => machine.id === hostId)?.name ?? 'this server' };
+    return { ...this.serverChoice(hostId), usage: describeUsage(update), canJoin: update.canJoin === true && !update.earlier };
   });
   readonly retainedUpdate = linkedSignal<WaitingUpdate | null, WaitingUpdate | null>({
     source: this.waitingUpdate, computation: (update, previous) => update ?? previous?.value ?? null,
@@ -276,13 +281,14 @@ export class MachineAppComponent {
   private serverChoice(hostId: string): ServerChoice {
     return { hostId, name: this.launcher.machines().find(machine => machine.id === hostId)?.name ?? 'this server' };
   }
-  async respondToUpdate(force: boolean): Promise<void> {
+  async respondToUpdate(choice: 'cancel' | 'join' | 'update'): Promise<void> {
     const update = this.waitingUpdate();
-    if (!update || this.updateActionBusy()) return;
+    if (!update || this.updateActionBusy() || (choice === 'join' && !update.canJoin)) return;
     this.updateActionBusy.set(true);
     this.updateActionError.set('');
     try {
-      if (force) await this.connection.forceUpdate(update.hostId);
+      if (choice === 'join') await this.connection.joinRunning(update.hostId);
+      else if (choice === 'update') await this.connection.forceUpdate(update.hostId);
       else await this.connection.disconnect();
     } catch {
       if (!this.destroy.destroyed && this.waitingUpdate()?.hostId === update.hostId) this.updateActionError.set('The request could not be sent. Try again.');

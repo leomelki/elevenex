@@ -4,6 +4,8 @@ Open **Inbox** in the connected workspace and choose **New goal**. Select a proj
 
 The first goal in a project establishes its lead. The project heading reaches that lead. **Ask** sends a question, **Steer** changes an instruction, and a decision can be answered with a choice or free text. Check the recipient and scope before sending. A project change can affect several goals. An answer to a product question grants no permission to ship.
 
+Inbox appears above **Search tasks and tools** when the selected machine reports support. If an SSH server is still on an older version, leave the update dialog open. The desktop updates and connects automatically as soon as the server is free. **Connect for now** lets you finish existing work on a compatible older version. Reconnect afterwards to update. See [server updates](../apps/desktop/REMOTE_DEVELOPMENT.md#which-engine-runs).
+
 **Main** is a private, read-only contact on this machine. It can summarize recent project results and suggest a destination. Its input includes up to 40 project and top-level goal summaries, current result references, reported gaps and the presence of open decisions. It does not get peer messages, private questions or full project transcripts. Main needs a ready task to host its session and uses none of that task's files. Choose a destination explicitly to start or change work. A result link from Main uses the corresponding result in the current Inbox pages.
 
 ## What counts as a result

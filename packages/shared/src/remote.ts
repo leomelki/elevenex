@@ -91,8 +91,9 @@ export interface RemoteConnectionStatus {
    * also be a slow server check, so present it as a possibility, not a request.
    */
   readonly slowSignIn?: true;
-  /** This app cannot talk to the engine there, and waits until nobody uses that. */
-  readonly updateWaiting?: EngineUsage;
+  /** The bridge will update automatically when the server is free. Only a
+   * compatible engine can be joined without interrupting the work on it. */
+  readonly updateWaiting?: EngineUsage & { readonly canJoin?: true };
   /**
    * Windows hosts only. The engine was started while nobody was signed in to
    * Windows; it cannot run apps until it is started again on a desktop.

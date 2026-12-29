@@ -174,6 +174,7 @@ export interface InvokeContracts {
   'environment:context': { args: [context: EnvironmentContext, expectedEnvironment: EnvironmentSelection]; result: EnvironmentSnapshot };
   'remote:retry': { args: []; result: EnvironmentSnapshot };
   'remote:force-update': { args: [hostId: string]; result: void };
+  'remote:join-running': { args: [hostId: string]; result: void };
   /** Restarts a background Windows runtime in the signed-in desktop session, interrupting its work. */
   'remote:use-desktop-session': { args: [hostId: string]; result: 'switching' | 'signed-out' };
   'remote:pause': { args: []; result: EnvironmentSnapshot };
@@ -328,6 +329,7 @@ export interface ElevenexBridge {
   saveEnvironmentContext(context: EnvironmentContext, expectedEnvironment: EnvironmentSelection): Promise<EnvironmentSnapshot>;
   retryRemote(): Promise<EnvironmentSnapshot>;
   forceRemoteUpdate(hostId: string): Promise<void>;
+  joinRunningRemote(hostId: string): Promise<void>;
   useRemoteDesktopSession(hostId: string): Promise<'switching' | 'signed-out'>;
   pauseRemoteRecovery(): Promise<EnvironmentSnapshot>;
   disconnectRemote(): Promise<EnvironmentSnapshot>;

@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { EngineUsage, RemoteHost, RemoteStage } from '@elevenex/shared';
+import type { RemoteHost, RemoteStage } from '@elevenex/shared';
 import type { DownloadProgress } from '../backend/download';
 import type { Ask } from './askpass';
-import { followBridge } from './bridge';
+import { followBridge, type UpdateWaiting } from './bridge';
 import type { EngineFiles } from './engine-files';
 import { LocalNetworkBlocked, RemoteError, failure, sshFailure } from './failure';
 import { posixInstaller, windowsInstaller } from './install';
@@ -33,8 +33,7 @@ export interface ConnectOptions {
   readonly progress: (stage: RemoteStage, progress?: DownloadProgress) => void;
   /** OpenSSH login progress before the remote shell reports its platform. */
   readonly authentication?: (state: SshAuthentication) => void;
-  /** Somebody uses an engine this app cannot talk to. `update` does not wait for them. */
-  readonly waiting?: (usage: EngineUsage, update: () => void) => void;
+  readonly waiting?: UpdateWaiting;
   /** The local environment for OpenSSH and the config commands it runs; defaults to process.env. */
   readonly environment?: (signal: AbortSignal) => Promise<NodeJS.ProcessEnv>;
   /** Bypass shared SSH masters for this attempt. */

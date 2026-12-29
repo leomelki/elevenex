@@ -170,6 +170,12 @@ export class MachineStartupFixture {
     if (connection?.hostId !== hostId || !connection.updateWaiting) throw new Error('Stale remote update');
     this.waitForOthers(undefined);
   };
+  joinRunningRemote = async (hostId: string) => {
+    const connection = this.state.environment.connection;
+    if (connection?.hostId !== hostId || !connection.updateWaiting?.canJoin) throw new Error('No compatible engine');
+    this.waitForOthers(undefined);
+    this.ready();
+  };
   /** Preview only: `desktopSignedIn` decides whether the switch succeeds. */
   desktopSignedIn = false;
   useRemoteDesktopSession = async (hostId: string): Promise<'switching' | 'signed-out'> => {
@@ -200,7 +206,7 @@ export class MachineStartupFixture {
     if (!environment.connection || environment.connection.phase !== 'ready') throw new Error('Connect SSH first');
     this.publish({ environment: { ...environment, connection: { ...environment.connection, connectEnrollment: true } } });
   }
-  waitForOthers(usage: EngineUsage | undefined): void {
+  waitForOthers(usage: (EngineUsage & { readonly canJoin?: true }) | undefined): void {
     const environment = this.state.environment;
     if (!environment.connection) throw new Error('Select a remote server first');
     this.publish({ environment: { ...environment, connection: { ...environment.connection, phase: 'setting-up', stage: 'runtime', authenticated: true,
