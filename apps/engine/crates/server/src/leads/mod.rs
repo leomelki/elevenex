@@ -29,7 +29,15 @@ pub struct Leads {
 enum Delivery {
     None,
     User(String, Mode),
-    Assignment { session: SessionId, ticket: String, text: String, mode: Mode, resume: bool },
+    /// What the person looked at while writing. The agent reads it, the bubble does not repeat it.
+    About(String, String, Mode),
+    Assignment {
+        session: SessionId,
+        ticket: String,
+        text: String,
+        mode: Mode,
+        resume: bool,
+    },
 }
 
 impl Leads {
@@ -113,6 +121,7 @@ impl Leads {
             proof: None,
             candidate,
             changes: vec![],
+            dated: vec![],
             undo: None,
         })
     }
@@ -162,7 +171,9 @@ impl Leads {
                 }
             }
             goal.revision += 1;
-            if !matches!(command, Command::Undo) {
+            // The lead acts on an answer within seconds. That does not take the
+            // person's way back; their own next change does.
+            if caller.is_none() && !matches!(command, Command::Undo) {
                 goal.undo = None;
             }
             match command {
@@ -320,7 +331,7 @@ impl Leads {
                     let mut context = String::new();
                     if let Some(id) = question {
                         context = format!(
-                            "About the open question “{}” (no option selected):\n",
+                            "This is about the open question “{}”. No option is chosen yet.",
                             goal.asking(&id)?.choice.title
                         );
                     }
@@ -328,10 +339,14 @@ impl Leads {
                         if goal.proof.as_ref().is_none_or(|p| p.candidate != tip) {
                             return Err(stale());
                         }
-                        context.push_str(&format!("Feedback on candidate {tip}:\n"));
+                        context.push_str(&format!("This is feedback on candidate {tip}."));
                     }
                     goal.log(format!("You · {text}"));
-                    send = Delivery::User(format!("{context}{text}"), mode);
+                    send = if context.is_empty() {
+                        Delivery::User(text, mode)
+                    } else {
+                        Delivery::About(context, text, mode)
+                    };
                 }
             }
         } else {
@@ -342,6 +357,7 @@ impl Leads {
             goal = self.start(task, session, brief, limits).await?;
             send = Delivery::User(goal.brief.clone(), Mode::Auto);
         }
+        goal.settle_undo();
         self.record(&goal, key.into()).await?;
         if let Some(worker) =
             goal.workers.iter().find(|w| Some(w.session) == caller && w.state != State::Assigned)
@@ -353,6 +369,12 @@ impl Leads {
         }
         let receipt = match send {
             Delivery::None => None,
+            Delivery::About(note, text, mode) => {
+                let mut draft = Draft::text(text);
+                draft.mode = mode;
+                draft.envelope.note = Some(note);
+                Some(self.sessions.send_recorded(goal.session, draft).await?)
+            }
             Delivery::User(text, mode) => {
                 let mut draft = Draft::text(text);
                 draft.mode = mode;

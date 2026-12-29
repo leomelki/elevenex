@@ -1,6 +1,7 @@
 @let selectedTask = store.selectedTask();
 @for (task of selectedTask ? [selectedTask] : []; track task.id) {
   <ex-task-header
+    [class.nested]="!!leads?.worker()"
     [unreachable]="store.offline() ? store.machine()?.name : undefined"
     [title]="task.name"
     [repo]="repo()"
@@ -14,6 +15,8 @@
     [disabled]="controlsDisabled()"
     [canRenameBranch]="!branchLocked() && git.summary()?.taskId === task.id && !git.uncertain()"
     [canKeepOpen]="!!task.temporary && task.state !== 'finishing'"
+    [canGive]="canGive()"
+    (giveRequested)="leads?.extra?.set('promote')"
     [canLink]="false"
     [git]="!commitOpen() && git.error() ? undefined : git.state()"
     [gitAllowedActions]="['commit','commit-push','push']"
@@ -27,6 +30,12 @@
     (gitAction)="gitAction($event)"
     (gitActionIntent)="git.prepareCommit()"
     (changesRequested)="changesRequested.emit()">
+    @if (leads?.worker() ? leads!.goal() : null; as goal) {
+      <span taskPath class="path">
+        <button type="button" [exTooltip]="'Back to ' + goal.title" (click)="leads!.open(goal)"><ex-icon name="back" [size]="14" /><span>{{ goal.title }}</span></button>
+        <i aria-hidden="true">/</i>
+      </span>
+    }
     <ng-container gitStatus>
       @if (git.pullError(); as error) {
         <div class="git-status pull-failure">

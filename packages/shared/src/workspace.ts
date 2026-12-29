@@ -326,6 +326,13 @@ export interface WorkspaceChange {
   /** The checkout of the task that the window shows. */
   readonly git?: WorkspaceGitSummary;
   readonly gitFailed: boolean;
+  /** What the agents of the goal that the window shows are doing now. Replaces
+   * what was told before; an agent that is not named is not working. */
+  readonly doing?: readonly WorkspaceDoing[];
+}
+export interface WorkspaceDoing {
+  readonly session: number;
+  readonly detail: string;
 }
 export interface WorkspaceOpenedTerminal {
   readonly runId: string;

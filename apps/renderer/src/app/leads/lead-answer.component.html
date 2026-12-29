@@ -1,0 +1,34 @@
+@let writing = field() && this.writing();
+<div class="bar" [class.with-field]="field()">
+  @if (field()) {
+    <div class="line">
+      <textarea #editor rows="1" maxlength="4000" [attr.aria-label]="'Write to the lead of ' + (leads.goal()?.title ?? 'this goal')" placeholder="Ask something, add a condition, or answer in your own words"
+        [disabled]="!!leads.goal()?.paused" [value]="text()" (input)="write(editor.value)" (keydown)="keyed($event)"></textarea>
+      @if (!text()) { <ex-kbd aria-hidden="true">/</ex-kbd> }
+    </div>
+  } @else {
+    <ex-fold [open]="own()">
+      <div class="line"><textarea #editor rows="2" maxlength="4000" aria-label="Your own answer" placeholder="What should happen instead?" [value]="text()" (input)="write(editor.value)" (keydown)="keyed($event)"></textarea></div>
+    </ex-fold>
+  }
+  <div class="acts">
+    @if (writing) {
+      <button exButton variant="ghost" [disabled]="disabled()" (click)="answer({ kind: 'custom', text: text().trim() })">Use as my answer</button>
+    } @else if (own()) {
+      <button exButton variant="ghost" (click)="toggleOwn()">Cancel</button>
+    } @else {
+      <button exButton variant="ghost" [disabled]="disabled()" (click)="later()">{{ question().deferred ? 'Bring back' : 'Not now' }}<ex-kbd>L</ex-kbd></button>
+      @if (choice().delegable) { <button exButton variant="ghost" [disabled]="disabled()" (click)="answer({ kind: 'delegate' })">You decide<ex-kbd>Y</ex-kbd></button> }
+      @if (!field()) { <button exButton variant="ghost" [disabled]="disabled()" (click)="toggleOwn()">Other answer</button> }
+    }
+    <span class="note">{{ writing || own() ? '' : 'You can undo this' }}</span>
+    <span class="answers">
+      @if (writing && option(); as picked) {
+        <button exButton class="with" [disabled]="disabled()" [attr.aria-label]="picked.title + ', with this condition'" (click)="take(text().trim())"><span class="kept"><span>{{ picked.title }}</span>, with this</span><ex-kbd>{{ alt }}↵</ex-kbd></button>
+      }
+      <button exButton class="main" variant="primary" [disabled]="disabled() || own() && !this.writing()" [attr.aria-busy]="leads.busy()" (click)="main()">
+        <ex-ease-swap [value]="label()" /><ex-kbd>↵</ex-kbd>
+      </button>
+    </span>
+  </div>
+</div>

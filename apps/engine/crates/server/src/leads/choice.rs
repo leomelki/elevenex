@@ -15,6 +15,14 @@ impl Goal {
         if !(2..=4).contains(&choice.options.len()) || choice.recommend >= choice.options.len() {
             return Err(Error::invalid("Offer 2–4 options and a valid recommendation."));
         }
+        let known = -1..choice.options.len() as i32;
+        if !(choice.better.is_empty() || choice.better.len() == choice.measures.len())
+            || choice.better.iter().any(|index| !known.contains(index))
+        {
+            return Err(Error::invalid(
+                "Name the better option for every measure in order, or -1 where none is.",
+            ));
+        }
         for option in &choice.options {
             check(&option.title, 140)?;
             check(&option.risk, 500)?;
@@ -70,11 +78,19 @@ impl Leads {
         let question = goal.asking(&id)?.clone();
         let choice = &question.choice;
         let selected = match answer {
-            Answer::Option { index } => {
+            Answer::Option { index, note } => {
                 let option = choice.options.get(index).ok_or_else(stale)?;
+                if !note.is_empty() {
+                    check(&note, 4000)?;
+                }
                 let previous = self.revise(goal, &option.impacts).await?;
-                goal.undo = Some(Undo { question: question.clone(), previous });
-                option.title.clone()
+                let chosen = option.title.clone();
+                goal.undo = Some(Undo { question: question.clone(), previous, chosen });
+                if note.trim().is_empty() {
+                    option.title.clone()
+                } else {
+                    format!("{}\n\n{}", option.title, note.trim())
+                }
             }
             Answer::Custom { text } => {
                 check(&text, 4000)?;
@@ -87,7 +103,7 @@ impl Leads {
         };
         let message = format!("{}\n\n{selected}", choice.title);
         goal.question = None;
-        goal.log(format!("Chose {selected}"));
+        goal.log(format!("Chose {}", selected.replace("\n\n", ". ")));
         Ok(message)
     }
 

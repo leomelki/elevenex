@@ -8,12 +8,12 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_plan",
         "plan",
-        "Set the current status, next observable milestone and 1–8 measurable acceptance criteria. Reconcile a moved clean lead tip.",
+        "Set where the goal stands, the next observable milestone and 1–8 measurable acceptance criteria. The person reads summary and next side by side: one short plain sentence each, without repeating one in the other. Keep criteria under 60 characters. Reconcile a moved clean lead tip.",
     ),
     (
         "lead_task",
         "add",
-        "Create a planned task in an isolated checkout. No dispatch yet. Specify relative file or directory boundaries and actual prerequisite IDs. A verifier gets an exact detached snapshot.",
+        "Create a planned task in an isolated checkout. No dispatch yet. Name it by its outcome in 2–5 words, group by part of the product. Specify relative file or directory boundaries and actual prerequisite IDs. A verifier gets an exact detached snapshot.",
     ),
     (
         "lead_dispatch",
@@ -38,7 +38,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_question",
         "question",
-        "Ask one preference, never a permission. Compare like measures in order, cite observations, name risks, cost of delay and unaffected work. recommend is zero based. impacts replace the named briefs only on human selection.",
+        "Ask one preference, never a permission. Each option title is what its button says: a short action under 40 characters. Compare like measures in order with values under 40 characters, cite observations, name risks, cost of delay and unaffected work in one short sentence each. recommend is zero based. better names the option that wins each measure, -1 for a tie. impacts replace the named briefs only on human selection.",
     ),
     (
         "worker_report",
@@ -75,7 +75,7 @@ fn schema(action: &str) -> Value {
         "integrate" => json!({"child":n,"tip":s,"candidate":s}),
         "result" => json!({"candidate":s,"id":s,"version":n}),
         "question" => {
-            json!({"choice":object(json!({"title":s,"reason":s,"evidence":s,"measures":array(&s),"options":array(&option),"recommend":n,"waiting":s,"continues":s,"urgent":b,"delegable":b}),&["title","reason","evidence","measures","options","recommend","waiting","continues","urgent","delegable"])})
+            json!({"choice":object(json!({"title":s,"reason":s,"evidence":s,"measures":array(&s),"options":array(&option),"better":array(&n),"recommend":n,"waiting":s,"continues":s,"urgent":b,"delegable":b}),&["title","reason","evidence","measures","options","recommend","waiting","continues","urgent","delegable"])})
         }
         _ => {
             json!({"ticket":s,"status":{"type":"string","enum":["progress","blocked","ready","checked"]},"note":s,"files":array(&s),

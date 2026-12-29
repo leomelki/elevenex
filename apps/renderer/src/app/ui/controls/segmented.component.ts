@@ -13,17 +13,21 @@ import {
   viewChildren,
 } from "@angular/core";
 import { IconComponent } from "../icon/icon.component";
+import { StatusGlyphComponent } from "../status/status-glyph.component";
+import type { Status } from "../status/status.models";
 
 export interface SegmentOption {
   readonly id: string;
   readonly label: string;
   readonly icon?: string;
+  /** Something behind this choice wants to be seen. */
+  readonly status?: Status;
   readonly title?: string;
   readonly disabled?: boolean;
 }
 @Component({
   selector: "ex-segmented",
-  imports: [IconComponent],
+  imports: [IconComponent, StatusGlyphComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./segmented.component.html",
   styleUrl: "./segmented.component.css",

@@ -56,7 +56,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];
   readonly rows = new WorkspaceRowsFixture();
-  readonly leads = new LeadFixture(this.rows);
+  readonly leads = new LeadFixture(this.rows, this.chat);
   workspaceLeads = this.leads.page;
   workspaceLead = this.leads.detail;
   workspaceChangeLead = this.leads.change;

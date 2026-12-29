@@ -1,6 +1,7 @@
 <div
   class="composer"
   [class.dropping]="dropping()"
+  [class.slim]="slim()"
   [class.disabled]="disabled()"
   cdkOverlayOrigin
   #origin="cdkOverlayOrigin"
@@ -75,7 +76,7 @@
         aria-autocomplete="list"
         [attr.aria-controls]="slashMenu()?.listId || mentions()?.listId() || null"
         [attr.aria-activedescendant]="slashMenu()?.activeOptionId() || mentions()?.activeOptionId() || null"
-        rows="2"
+        [attr.rows]="slim() ? 1 : 2"
         [disabled]="disabled()"
         [placeholder]="placeholder()"
         [value]="draft()"

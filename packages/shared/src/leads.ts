@@ -33,6 +33,8 @@ export interface LeadPage {
   readonly items: readonly LeadCard[];
   /** Active decisions outside this page, and the selected task's lead. */
   readonly pinned?: readonly LeadCard[];
+  /** Conversations at work anywhere in the workspace, to count those of a lead. */
+  readonly running?: readonly number[];
   readonly more: boolean;
 }
 export interface LeadLimits {
@@ -72,6 +74,8 @@ export interface LeadQuestion {
     readonly evidence: string;
     readonly measures: readonly string[];
     readonly options: readonly LeadOption[];
+    /** For each measure, the option that does better on it, or -1. */
+    readonly better?: readonly number[];
     readonly recommend: number;
     readonly waiting: string;
     readonly continues: string;
@@ -101,14 +105,26 @@ export interface LeadGoal extends LeadIdentity {
   readonly question: LeadQuestion | null;
   readonly proof: LeadProof | null;
   readonly changes: readonly string[];
+  /** When each of `changes` happened. Shorter where that is not known. */
+  readonly dated?: readonly number[];
   readonly canUndo: boolean;
+  /** The option that `canUndo` would take back. */
+  readonly chosen?: string;
+}
+export interface LeadLive {
+  readonly session: number;
+  readonly status: string;
+  readonly agent: string;
+  readonly harness?: string;
+  /** What it is doing now, in a few words. */
+  readonly doing?: string | null;
 }
 export interface LeadDetail {
   readonly goal: LeadGoal;
-  readonly live: readonly { readonly session: number; readonly status: string; readonly agent: string }[];
+  readonly live: readonly LeadLive[];
   readonly problem: string | null;
 }
-export type LeadAnswer = { readonly kind: 'option'; readonly index: number } | { readonly kind: 'custom'; readonly text: string } | { readonly kind: 'delegate' };
+export type LeadAnswer = { readonly kind: 'option'; readonly index: number; readonly note?: string } | { readonly kind: 'custom'; readonly text: string } | { readonly kind: 'delegate' };
 export type LeadCommand =
   | { readonly action: 'start'; readonly session: number; readonly brief: string; readonly limits: LeadLimits }
   | { readonly action: 'limits'; readonly limits: LeadLimits }

@@ -1,37 +1,46 @@
 @let q = choice();
-<h1>{{ q.title }}</h1>
-<p>{{ q.reason }}</p>
-<div class="comparison" [style.--count]="q.options.length" [style.--rows]="q.measures.length + 2" role="group" aria-label="Compare options">
-  <div class="measures"><span></span>@for (measure of q.measures; track $index) { <span>{{ measure }}</span> }<span>Risk</span></div>
-  @for (item of q.options; track item.title; let i = $index) {
-    <button class="option" type="button" [attr.aria-pressed]="selected() === i"
-      (mouseenter)="leads.preview.set(item)" (mouseleave)="leads.preview.set(null)"
-      (focus)="leads.preview.set(item)" (click)="selected.set(i); leads.preview.set(item); custom.set(false)">
-      <span class="title"><i></i><strong>{{ item.title }} @if (q.recommend === i) { <small>Recommended</small> }</strong></span>
-      @for (value of item.values; track $index) { <span><small>{{ q.measures[$index] }}</small>{{ value }}</span> }
-      <span><small>Risk</small>{{ item.risk }}</span>
+@if (compact()) { <h1>{{ q.title }}</h1> } @else { <h1 exArrive class="ex-text-display">{{ q.title }}</h1> }
+<p class="why">{{ q.reason }}</p>
+<div class="options" role="radiogroup" aria-label="Options" [style.--count]="q.options.length" [style.--rows]="q.measures.length + 1">
+  <div class="labels" aria-hidden="true">
+    <span class="top"></span>
+    @for (measure of q.measures; track $index) { <span>{{ measure }}</span> }
+    <span>Risk</span>
+  </div>
+  @for (option of q.options; track option.title; let i = $index) {
+    <button class="option" type="button" role="radio" [attr.aria-checked]="leads.pick() === i" [attr.tabindex]="leads.pick() === i ? 0 : -1"
+      [class.ranked]="ranked()" (pointerenter)="$event.pointerType !== 'touch' && point(option)" (pointerleave)="point(null)" (click)="take(i)" (keydown)="move($event)">
+      <span class="top">
+        <i class="radio" aria-hidden="true"></i>
+        <span class="name"><strong>{{ option.title }}</strong>@if (q.recommend === i) { <em>Recommended</em> }</span>
+        <ex-kbd aria-hidden="true">{{ i + 1 }}</ex-kbd>
+      </span>
+      @for (value of option.values; track $index) { <span class="cell" [class.win]="wins($index, i)"><small>{{ q.measures[$index] }}</small>{{ value }}</span> }
+      <span class="cell risk"><small>Risk</small>{{ option.risk }}</span>
     </button>
   }
 </div>
-<details><summary>How we know</summary><p>{{ q.evidence }}</p></details>
-<p class="consequence"><b>Waiting</b> {{ q.waiting }} <b>Continues</b> {{ q.continues }}</p>
-@if (option(); as pick) {
-  @if (pick.impacts.length) {
-    <details class="impacts"><summary>Preview {{ pick.impacts.length }} task {{ pick.impacts.length === 1 ? 'change' : 'changes' }}</summary>
-      @for (change of pick.impacts; track change.task) { <p><b>{{ affected(change.task) }}</b> {{ change.brief }}</p> }
-    </details>
+<dl class="waiting">
+  <div><dt><ex-icon name="clock" [size]="13" />Waiting on you</dt><dd>{{ q.waiting }}</dd></div>
+  <div><dt><ex-icon name="play" [size]="13" />Carries on</dt><dd>{{ q.continues }}</dd></div>
+</dl>
+<div class="more">
+  <button type="button" class="disclose" [attr.aria-expanded]="evidence()" (click)="evidence.set(!evidence())">
+    <ex-icon name="chevron-right" [size]="13" />How we know<ex-kbd>E</ex-kbd>
+  </button>
+  @if (!compact() && picked()?.impacts?.length) {
+    <button type="button" class="disclose" [attr.aria-expanded]="changes()" (click)="changes.set(!changes())">
+      <ex-icon name="chevron-right" [size]="13" />What changes · {{ picked()!.impacts.length }} {{ picked()!.impacts.length === 1 ? 'task' : 'tasks' }}
+    </button>
   }
-  <ex-fold [open]="custom()">
-    <textarea #response aria-label="Your answer" placeholder="Give a different direction" rows="3" [value]="draft()" (input)="update(response.value)"></textarea>
-  </ex-fold>
-  <div class="actions">
-    <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="leads.command({ action:'defer', question:question().id })">{{ question().deferred ? 'Bring back' : 'Not now' }}</button>
-    @if (q.delegable) { <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="choose({kind:'delegate'})">You decide</button> }
-    <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="custom.set(!custom())">{{ custom() ? 'Cancel' : 'Other answer' }}</button>
-    @if (custom()) {
-      <button exButton variant="primary" [disabled]="disabled() || !draft().trim()" (click)="choose({kind:'custom', text:draft()})">Use my answer</button>
-    } @else {
-      <button exButton variant="primary" [disabled]="disabled()" (click)="choose({kind:'option', index:selected()})"><ex-icon name="check" [size]="14" />Choose · {{ pick.title }}</button>
-    }
-  </div>
+</div>
+<ex-fold [open]="evidence()"><p class="evidence">{{ q.evidence }}</p></ex-fold>
+<ex-fold [open]="changes() && !compact()">
+  <ul class="changes">
+    @for (change of picked()?.impacts; track change.task) { <li><strong>{{ nameOf(change.task) }}</strong><span>{{ change.brief }}</span></li> }
+  </ul>
+</ex-fold>
+@if (!compact() && asked(); as said) {
+  <ex-lead-reply class="asked" animate.enter="arrive" [text]="said.text" [reply]="said.reply" [harness]="leads.live().get(said.session)?.harness"
+    [doing]="leads.live().get(said.session)?.doing ?? ''" (opened)="leads.open(said)" (dismissed)="leads.dismissAsked(said.question)" />
 }

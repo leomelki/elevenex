@@ -14,12 +14,12 @@ describe('changes of the workspace', () => {
   it('reads what is there and leaves the rest unchanged', () => {
     expect(parseWorkspaceChange(at(3), {})).toEqual(workspaceChange({ at: at(3) }));
     const change = { reset: true, projects: true, tasks: [workspaceTask(1)], sessions: [workspaceSession(2, 1)], gone: [3], terminals: [1], apps: [1], artefacts: [1],
-      activity: { running: 1, attention: 0, projects: { 1: { running: 1, attention: 0 } } }, opened: [{ runId: scope, taskId: 1, sessionId: 2 }], gitFailed: true };
+      activity: { running: 1, attention: 0, projects: { 1: { running: 1, attention: 0 } } }, opened: [{ runId: scope, taskId: 1, sessionId: 2 }], gitFailed: true, doing: [{ session: 2, detail: 'Editing a.ts' }] };
     expect(parseWorkspaceChange(at(4), { ...change, unknown: 1 })).toEqual({ ...change, at: at(4) });
   });
   it('refuses a position or a row that it cannot read', () => {
     expect(() => parseWorkspaceChange('4', {})).toThrow(invalid);
-    for (const change of [{ gone: ['3'] }, { sessions: [{ id: 2 }] }, { opened: [{ runId: 'x', taskId: 1, sessionId: 2 }] }, { git: { taskId: 1 } }])
+    for (const change of [{ gone: ['3'] }, { sessions: [{ id: 2 }] }, { opened: [{ runId: 'x', taskId: 1, sessionId: 2 }] }, { git: { taskId: 1 } }, { doing: [{ session: 2 }] }])
       expect(() => parseWorkspaceChange(at(1), change)).toThrow(invalid);
   });
 

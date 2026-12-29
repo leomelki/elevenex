@@ -18,6 +18,21 @@
     inset 0 0 0 1px var(--line);
   transition: box-shadow var(--dur-fast) var(--ease-out);
 }
+.slim {
+  flex-direction: row;
+  align-items: flex-end;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+.slim .input-height {
+  flex: 1;
+  min-width: 0;
+}
+.slim textarea {
+  min-height: var(--text-body-line);
+  max-height: 160px;
+  margin-block: 4px;
+}
 .input-height {
   display: flex;
   flex-direction: column;

@@ -1,126 +1,107 @@
 @let g = leads.goal();
-@let lead = leads.lead();
 @let worker = leads.worker();
-<div class="layout" [class.with-progress]="lead && g">
-  <div class="page">
-    @if (selection(); as task) {
-      <nav aria-label="Workspace path">
-        <ex-icon-button icon="back" label="Back to Desk" (pressed)="leads.showDesk()" />
-        <button class="crumb" [exTooltip]="task.projectName" (click)="workspace.selectProject('' + task.projectId)">{{ task.projectName }}</button>
-        @if (worker && g) { <span>/</span><button class="crumb" [exTooltip]="g.title" (click)="leads.open(g)">{{ g.title }}</button> }
-        @if (lead) { <span>/</span><strong [exTooltip]="task.name">{{ task.name }}</strong> }
-        @else { <span class="space"></span> }
-        @if (lead && g) {
-          <button exButton size="sm" variant="ghost" [disabled]="leads.disabled()" (click)="leads.extra.set('limits')"><ex-icon name="shield" [size]="13" />Limits</button>
-          <button exButton size="sm" variant="ghost" [disabled]="leads.disabled()" (click)="leads.command({action:'pause', paused:!g.paused})">{{ g.paused ? 'Resume' : 'Pause' }}</button>
-        } @else if (worker?.role === 'builder' && worker && !workspace.closed()) {
-          @if (worker.state === 'held') {
-            <button exButton size="sm" variant="primary" [disabled]="leads.disabled() || !!g?.paused" (click)="handback(worker.task)">Hand back</button>
-          } @else if (worker.state !== 'integrated') {
-            <button exButton size="sm" [disabled]="leads.disabled()" (click)="leads.command({action:'take', child:worker.task})">Take over</button>
-          }
-        } @else if (!g && !leads.current() && task.state === 'ready' && !workspace.closed()) {
-          <button exButton size="sm" variant="ghost" [disabled]="leads.disabled()" (click)="leads.extra.set('promote')">Give to a lead</button>
+<div class="page">
+  @if (leads.lead()) {
+    @if (workspace.selectedTask(); as task) {
+      <header class="path">
+        <nav aria-label="Where you are">
+          <ex-project-mark [size]="20" [name]="project()?.name ?? task.projectName" [hue]="project()?.hue ?? 'steel'" [logo]="project()?.logo" [icon]="project()?.icon" [emoji]="project()?.emoji" [decorative]="true" />
+          <button type="button" class="crumb" [exTooltip]="'Show ' + task.projectName" (click)="workspace.selectProject('' + task.projectId)">{{ task.projectName }}</button>
+          <span class="slash" aria-hidden="true">/</span>
+          <h1 exArrive>@for (id of [task.id]; track id) { <span [exTravelTo]="'lead-' + task.id" [exTooltip]="task.name">{{ task.name }}</span> }</h1>
+        </nav>
+        @if (g) {
+          <ex-icon-button icon="branch" [label]="leads.showBranch() ? 'Hide branch and task actions' : 'Branch and task actions'" [active]="leads.showBranch()" (pressed)="leads.showBranch.set(!leads.showBranch())" />
+          <button exButton variant="ghost" [disabled]="leads.disabled()" [attr.aria-expanded]="leads.extra() === 'limits'" (click)="leads.extra.set(leads.extra() === 'limits' ? null : 'limits')"><ex-icon name="shield" [size]="14" /><span>Limits</span></button>
+          <button exButton [variant]="g.paused ? 'primary' : 'ghost'" [disabled]="leads.disabled()" (click)="leads.command({ action: 'pause', paused: !g.paused })"><ex-icon [name]="g.paused ? 'play' : 'stop'" [size]="14" /><span>{{ g.paused ? 'Resume' : 'Pause' }}</span></button>
+          <ex-icon-button icon="panel" label="Toggle side panel" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
         }
-      </nav>
+      </header>
     }
-    <ng-content select="[taskBar]" />
-    @if (leads.extra(); as form) {
-      <div class="form" animate.enter="arrive"><ex-lead-form [form]="form" [presets]="presets()" /></div>
-    }
-    @if (g && lead) {
-      <div class="intro" animate.enter="arrive">
-        <div class="summary">
-          @if (leadStatus() === 'running') { <ex-status-glyph status="running" /> }
-          <span>{{ g.paused ? 'Paused · ' : '' }}{{ g.summary }} · {{ g.next }}</span>
+  }
+  <ng-content select="[taskBar]" />
+  <ex-fold class="form scroll" [open]="!!leads.extra()">
+    @for (open of form() ? [form()!] : []; track open.id) { <ex-lead-form [form]="open.kind" [presets]="presets()" /> }
+  </ex-fold>
+  @if (g && leads.lead()) {
+    <div class="intro" animate.enter="arrive">
+      <p class="stands">
+        @if (g.paused) { <b>Paused.</b> Nothing runs until you resume. } @else {
+          {{ g.summary }}
+        }
+      </p>
+      @if (!split() && leads.rows().length) {
+        <div class="strip" [class.open]="unfolded()" [class.previewing]="!!leads.looking()">
+          <button type="button" [attr.aria-expanded]="unfolded()" (click)="unfolded.set(!unfolded())">
+            <strong>@if (leads.looking()) { <small>Preview</small> }{{ bar().filter(isDone).length }} of {{ bar().length }} finished</strong>
+            <ex-lead-bar [marks]="bar()" /><ex-icon name="chevron-down" [size]="13" />
+          </button>
+          <ex-fold [open]="unfolded()"><div class="inside"><ex-lead-progress [goal]="g" [folded]="true" /></div></ex-fold>
         </div>
-        <div class="bar">
-          <div class="tabs" role="group" aria-label="Lead view">
-            @for (tab of tabs(); track tab) {
-              <button [attr.aria-pressed]="leads.tab() === tab" (click)="setTab(tab)">
-                @if (tab === 'Question') { <ex-status-glyph status="attention" [size]="12" /> }{{ tab }}
-              </button>
-            }
-          </div>
-          <button class="progress-toggle" exButton size="sm" variant="ghost" [attr.aria-expanded]="compactOpen()" (click)="compactOpen.set(!compactOpen())">Progress · {{ g.workers.length }}</button>
-          <button exButton size="sm" variant="ghost" [disabled]="leads.disabled() || g.paused" (click)="leads.extra.set('subtask')"><ex-icon name="plus" [size]="13" />Subtask</button>
-        </div>
+      }
+      <div class="tabs">
+        <ex-segmented label="What to look at" [options]="tabs()" [value]="leads.tab()" (changed)="show($event)" />
+        <button exButton size="sm" variant="ghost" class="add" [disabled]="leads.disabled() || g.paused" (click)="leads.extra.set('subtask')"><ex-icon name="plus" [size]="13" />Task</button>
       </div>
       @if (g.canUndo) {
-        <div class="message"><span>{{ g.changes[0] }}</span><button exButton size="sm" [disabled]="leads.disabled()" (click)="leads.command({action:'undo'})">Undo</button></div>
+        <div class="undo" animate.enter="arrive"><ex-icon name="check" [size]="14" /><span>You chose <b>{{ g.chosen || 'an option' }}</b></span><button exButton size="sm" [disabled]="leads.disabled()" (click)="leads.command({ action: 'undo' })">Undo</button></div>
       }
-      @if (leads.tab() !== 'Conversation') {
-        <section class="reading" animate.enter="arrive">
-          @if (leads.tab() === 'Question' && g.question) {
-            <ex-lead-question [question]="g.question" />
-          } @else {
-            <div class="result">
-              @if (g.proof; as proof) {
-                <div class="line"><code>{{ proof.candidate.slice(0,12) }}</code>
-                  @if (proof.stale) { <b class="warning">Earlier result · recheck required</b> } @else { <span>Independent check</span> }
-                </div>
-                <h2>{{ g.title }}</h2>
-                @if (proof.result; as result) {
-                  <button class="trial" exButton (click)="trial.emit({ taskId:g.task, id:result.id, revision:result.version })">
-                    <ex-icon name="play" />Open {{ result.title }} · v{{ result.version }}
-                  </button>
-                }
-                <div class="checks">
-                  @for (check of proof.checks; track check.criterion) {
-                    <div class="finding">
-                      <ex-status-glyph [status]="check.verdict === 'passed' ? 'done' : check.verdict === 'failed' ? 'failed' : 'queued'" />
-                      <strong>{{ check.criterion }}</strong><b [class.pass]="check.verdict === 'passed' && !proof.stale">{{ check.verdict }}</b>
-                      <p>{{ check.observation }}</p>
-                    </div>
-                  }
-                </div>
-                <dl>
-                  <div><dt>Checked by</dt><dd><button class="crumb" (click)="leads.open(proof)">{{ proof.checker }} · View session</button></dd></div>
-                  <div><dt>Not checked</dt><dd>{{ proof.gaps }}</dd></div>
-                  <div><dt>Could break</dt><dd>{{ proof.risk }}</dd></div>
-                  <div><dt>How to undo</dt><dd>{{ proof.undo }}</dd></div>
-                </dl>
-                @if (canAccept()) {
-                  @if (proof.accepted) { <p>Accepted locally · Nothing published</p> }
-                  @else { <button exButton variant="primary" [disabled]="leads.disabled() || g.paused" (click)="leads.command({action:'accept',candidate:proof.candidate})">Accept locally</button> }
-                }
-              } @else {
-                <p class="ex-text-overline">Next to try</p><h2>{{ g.next }}</h2>
-                <p>{{ g.brief }}</p>
-                <p>No independent check yet. Review the current checkout at <code>{{ g.candidate.slice(0,10) }}</code>.</p>
-              }
-              <div class="line"><button exButton size="sm" (click)="changes.emit()">Review changes</button><button exButton size="sm" variant="ghost" (click)="browser.emit()">Open browser</button></div>
-              @if (g.changes.length) {
-                <div class="message"><span>{{ g.changes[0] }}</span></div>
-              }
-            </div>
-          }
-        </section>
-      } @else {
-        <details class="record"><summary>Original brief · {{ g.changes.length }} recent changes</summary><p>{{ g.brief }}</p>
-          @for (line of g.changes; track $index) { <p>{{ line }}</p> }
-        </details>
+    </div>
+    @if (leads.tab() !== 'Conversation') {
+      @for (tab of [leads.tab()]; track tab) {
+        <section class="reading scroll" animate.enter="arrive"><div class="sheet">
+          @if (tab === 'Question' && g.question) { <ex-lead-question [question]="g.question" [compact]="true" /> }
+          @else { <ex-lead-result [goal]="g" (trial)="trial.emit($event)" (changes)="changes.emit()" (browser)="browser.emit()" /> }
+        </div></section>
       }
-      @if (leadStatus() === 'waiting' && leads.tab() !== 'Conversation') {
-        <button exButton size="sm" (click)="setTab('Conversation')">The lead needs you · Open conversation</button>
+      @if (leadLive()?.status === 'waiting') {
+        <div class="asks"><ex-status-glyph status="attention" [size]="14" /><span>The lead asks something in its conversation</span><button exButton size="sm" (click)="show('Conversation')">Open</button></div>
       }
-    } @else if (worker && g) {
-      <div class="brief" animate.enter="arrive">
-        <div class="bar"><b>{{ worker.state === 'held' ? 'Yours' : worker.agent }}</b><code [exTooltip]="g.branch">{{ worker.branch || 'Snapshot' }} → {{ g.branch }}</code>
-          <button exButton size="sm" variant="ghost" [disabled]="leads.disabled() || g.paused" (click)="leads.extra.set('subtask')">+ Subtask</button>
-        </div>
-        <p>{{ worker.brief }}</p>
-        @if (worker.state === 'held') {
-          @if (workspace.shownGit()?.summary; as git) {
-            <p class="diff">{{ git.files }} changed files · +{{ git.additions }} −{{ git.deletions }}</p>
-          }
-          <label>Handback note<textarea #draft rows="2" placeholder="What changed? What should the worker do next?" [value]="note()" (input)="update(draft.value)"></textarea></label>
-        }
+      @if (leads.tab() === 'Question' && g.question) {
+        <ex-lead-answer class="decide" [question]="g.question" animate.enter="arrive" />
+      } @else if (canAccept()) {
+        <div class="decide accept" animate.enter="arrive"><span>Accepting keeps this on <code>{{ g.branch }}</code>. Nothing is published.</span><button exButton variant="primary" [disabled]="leads.disabled() || g.paused" (click)="leads.command({ action: 'accept', candidate: g.proof!.candidate })"><ex-icon name="check" [size]="14" />Accept the result</button></div>
+      } @else if (g.proof?.accepted && !g.proof.stale) {
+        <div class="decide accept"><ex-status-glyph status="done" [size]="14" /><span>You accepted this result. It is on <code>{{ g.branch }}</code>, ready to push from Branch and task actions.</span></div>
+      }
+    } @else {
+      <div class="record">
+        <button type="button" class="disclose" [attr.aria-expanded]="record()" (click)="record.set(!record())"><ex-icon name="chevron-right" [size]="13" />{{ recent().length ? 'Brief and ' + recent().length + ' recent ' + (recent().length === 1 ? 'change' : 'changes') : 'Brief' }}</button>
+        <ex-fold [open]="record()"><div class="lines">
+          <p>{{ g.brief }}</p>
+          <ul>@for (line of recent(); track $index) { <li><span>{{ line.text }}</span>@if (line.when) { <time>{{ line.when }}</time> }</li> }</ul>
+        </div></ex-fold>
       </div>
     }
-    <ng-content />
-  </div>
-  @if (g && lead) {
-    <aside [class.expanded]="compactOpen()" aria-label="Progress"><ex-lead-progress [goal]="g" /></aside>
+  } @else if (g && worker) {
+    <div class="assignment">
+      <button type="button" class="disclose" [attr.aria-expanded]="briefOpen()" (click)="briefOpen.set(!briefOpen())">
+        <ex-icon name="chevron-right" [size]="13" /><b>Brief</b><span>{{ worker.brief }}</span>
+      </button>
+      @if (leads.canTake() || worker.state === 'held') {
+        <button exButton size="sm" class="take" [disabled]="worker.state === 'held' || leads.disabled()" exTooltip="Stop the agent and continue here yourself (H)" tooltipSide="bottom" (click)="leads.command({ action: 'take', child: worker.task })"><ex-icon name="hand" [size]="13" />{{ worker.state === 'held' ? 'Yours' : 'Take over' }}</button>
+      }
+      <ex-fold [open]="briefOpen()"><div class="lines">
+        <p>{{ worker.brief }}</p>
+        <dl>
+          <div><dt>Joins</dt><dd><code>{{ g.branch }}</code></dd></div>
+          <div><dt>Works in</dt><dd>@if (worker.scope.length === 1 && worker.scope[0] === '.') { The whole checkout } @else { @for (path of worker.scope; track path) { <code>{{ path }}</code> } }</dd></div>
+          @if (row()?.mark === 'waiting' || row()?.mark === 'you') { <div><dt>Waits</dt><dd>{{ row()!.line }}</dd></div> }
+        </dl>
+      </div></ex-fold>
+    </div>
+  }
+  <ng-content />
+  @if (g && worker && worker.state === 'held') {
+    <form class="yours" animate.enter="arrive" (submit)="$event.preventDefault()">
+      <div class="line"><textarea #field rows="1" maxlength="4000" [attr.aria-label]="'Note for ' + worker.agent" placeholder="What did you change, and what should the agent do next?" [value]="note()" (input)="write(field.value)" (keydown)="handing($event, worker.task)"></textarea>@if (!note()) { <ex-kbd aria-hidden="true">H</ex-kbd> }</div>
+      <div class="acts">
+        <span><b>This is yours.</b> The agent has stopped and the lead plans around you.@if (workspace.shownGit()?.summary; as git) { @if (git.files) { <em>{{ git.files }} {{ git.files === 1 ? 'file' : 'files' }} changed</em> } }</span>
+        <button exButton variant="primary" [disabled]="leads.disabled() || g.paused" (click)="handback(worker.task)">Hand back<ex-kbd>↵</ex-kbd></button>
+      </div>
+    </form>
   }
 </div>
+@if (split() && g) {
+  <aside aria-label="Progress"><ex-lead-progress [goal]="g" /></aside>
+}

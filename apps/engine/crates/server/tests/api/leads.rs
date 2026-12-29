@@ -264,3 +264,73 @@ async fn one_answer_across_windows_and_safe_handback() {
     assert_eq!(first, w.post(API, back).await.ok());
     w.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_choice_stays_reversible_while_the_lead_acts_on_it() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let child = add(&w, &lead, 2, "builder").await;
+    let choice = json!({"title":"Which platform?","reason":"Choose coverage","measures":["Systems","Time"],"options":[
+        {"title":"Cover both","values":["2","A day"],"risk":"Time","impacts":[{"task":child,"brief":"Check two systems"}]},
+        {"title":"Cover one","values":["1","An hour"],"risk":"Coverage","impacts":[]}],"better":[0,1],"recommend":0,"waiting":"Tests blocked","continues":"Design","evidence":"CI coverage","urgent":false,"delegable":false});
+    let mut uneven = choice.clone();
+    uneven["better"] = json!([0, 7]);
+    let ask = |key: &str, choice: &Value| json!({"revision":3,"requestId":key,"choice":choice});
+    assert!(lead.call(&w, "lead_question", ask("uneven", &uneven)).await.is_err());
+    lead.call(&w, "lead_question", ask("ask", &choice)).await.unwrap();
+    let url = format!("{API}/{task}");
+    let question = w.get(&url).await.ok()["goal"]["question"].clone();
+    assert_eq!(question["choice"]["better"], json!([0, 1]));
+    let answer = json!({"revision":4,"requestId":"take","task":task,"command":{"action":"decide","question":question["id"],"answer":{"kind":"option","index":0,"note":"Linux first"}}});
+    w.post(API, answer).await.ok();
+    let goal = w.get(&url).await.ok()["goal"].clone();
+    assert_eq!(goal["changes"][0], "Chose Cover both. Linux first");
+    assert_eq!(goal["dated"].as_array().map(Vec::len), goal["changes"].as_array().map(Vec::len));
+
+    // The lead reacts at once, and the person can still change their mind.
+    let plan = json!({"revision":5,"requestId":"react","summary":"Two systems","next":"Linux run","criteria":["Build passes"]});
+    lead.call(&w, "lead_plan", plan).await.unwrap();
+    assert_eq!(w.get(&url).await.ok()["goal"]["undo"]["chosen"], "Cover both");
+    w.post(API, json!({"task":task,"revision":6,"requestId":"undo","command":{"action":"undo"}}))
+        .await
+        .ok();
+    let goal = w.get(&url).await.ok()["goal"].clone();
+    assert_eq!(goal["question"]["id"], question["id"]);
+    assert_eq!(goal["workers"][0]["brief"], "Check the example");
+    assert_eq!(goal["undo"], Value::Null);
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_window_on_a_plan_hears_what_its_agents_do() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let child = add(&w, &lead, 2, "builder").await;
+    let session = w.session(child).await;
+    let mut plan = w.changes(None, &format!("?task={task}")).await;
+    let mut other = w.changes(None, "").await;
+    let go = json!({"revision":3,"requestId":"go","child":child,"instruction":"Say something, then wait"});
+    lead.call(&w, "lead_dispatch", go).await.unwrap();
+    // Whether a change that says what the agents do names this one.
+    let said = |change: &Value| {
+        let rows = change["doing"].as_array()?;
+        let row = rows.iter().find(|row| row["session"] == session);
+        Some(row.is_some_and(|row| row["detail"].as_str().unwrap().starts_with("Echo:")))
+    };
+    while said(&plan.next().await) != Some(true) {}
+    let detail = w.get(format!("{API}/{task}")).await.ok();
+    let live = detail["live"].as_array().unwrap().iter().find(|live| live["session"] == session);
+    assert_eq!(live.unwrap()["harness"], "claude");
+    let running = w.get(API).await.ok()["running"].clone();
+    assert!(running.as_array().unwrap().contains(&json!(session)), "{running}");
+    w.agent.go_on();
+    // An agent that is not named any more has stopped.
+    while said(&plan.next().await) != Some(false) {}
+    // A window that shows no plan is not told.
+    while let Ok(change) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), other.next()).await
+    {
+        assert_eq!(change["doing"], Value::Null);
+    }
+    w.close().await;
+}
