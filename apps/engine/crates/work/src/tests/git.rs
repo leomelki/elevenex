@@ -2,6 +2,7 @@ use super::world::{World, write};
 use crate::{BranchSearch, Moved, Phase, StartWith, Watched};
 use base::{Topic, WorktreeId};
 use git::Combine;
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_followed_checkout_is_scanned_only_after_a_change() {
@@ -48,6 +49,27 @@ async fn a_followed_checkout_is_scanned_only_after_a_change() {
     assert_eq!(world.play.watched.lock().len(), 1);
     drop(follow);
     assert!(world.play.watched.lock().is_empty());
+}
+
+/// In a large checkout it takes seconds until every folder is watched.
+#[tokio::test]
+async fn a_checkout_is_shown_before_it_is_watched() {
+    let limits = crate::Limits { watch: Duration::from_millis(10), ..World::limits() };
+    let world = World::with(limits).await;
+    let (repo, _) = world.repo().await;
+    let task = world.task(repo, "Watch").await;
+    let folder = world.root(task.id).await;
+    let slow = world.play.watching.lock().await;
+    let _follow = world.work.follow(task.id).await;
+    let mut feed = world.bus.subscribe();
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 0);
+    // Nobody can report this one, so it is found by looking again.
+    write(&folder, "a.txt", "changed\n");
+    drop(slow);
+    assert!(feed.wait(|topic| topic == Topic::Git(task.id)).await.is_some());
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 1);
+    write(&folder, "b.txt", "unreported\n");
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 1, "it is watched");
 }
 
 /// Comparisons are kept under this name, so it may never stand for two states.

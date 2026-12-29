@@ -22,7 +22,7 @@ use std::{
 /// How this checkout is best scanned. Settled once per engine run.
 pub(crate) struct Plan {
     monitor: Monitor,
-    /// Only probe folder times when actually preparing a private index.
+    /// Only probe folder times when a scan would rely on them.
     untracked_cache: Option<tokio::sync::OnceCell<bool>>,
 }
 
@@ -40,7 +40,7 @@ enum Monitor {
 pub(crate) struct Copied(Mutex<(Option<Stamp>, Option<Stamp>)>);
 
 /// About ten thousand files. Below, a scan is as fast as starting Git.
-const LARGE_INDEX: u64 = 1024 * 1024;
+pub(crate) const LARGE_INDEX: u64 = 1024 * 1024;
 
 impl Worktree {
     /// Prepare a `status` call. The second value says that it uses the copy.
@@ -77,19 +77,7 @@ impl Worktree {
             }
             self.own.copied.0.lock().1 = Some(stamp);
         }
-        let cache = match &plan.untracked_cache {
-            Some(allowed) => {
-                *allowed
-                    .get_or_init(|| async {
-                        let root = self.root.clone();
-                        blocking(move || Ok(has_reliable_folder_times(&root, &folder)))
-                            .await
-                            .unwrap_or(false)
-                    })
-                    .await
-            }
-            None => false,
-        };
+        let cache = self.trusts_folder_times().await?;
         let call = call
             .config(format!("core.untrackedCache={cache}"))
             // The cache serves `--untracked-files=all` only when that is the default.
@@ -98,6 +86,19 @@ impl Worktree {
             .env("GIT_INDEX_FILE", copy)
             .env("GIT_OPTIONAL_LOCKS", "1");
         Ok((call, true))
+    }
+
+    /// Whether the time of a folder says that something in it came or went. Not if the person has
+    /// told Git otherwise.
+    pub(crate) async fn trusts_folder_times(&self) -> Result<bool> {
+        let Some(allowed) = &self.plan().await?.untracked_cache else { return Ok(false) };
+        let probe = || async {
+            let folder = self.private_folder().await?;
+            let root = self.root.clone();
+            blocking(move || Ok(has_reliable_folder_times(&root, &folder))).await
+        };
+        // Not remembered if there is no room for our folder just now.
+        Ok(allowed.get_or_try_init(probe).await.copied().unwrap_or(false))
     }
 
     /// The copy did not work out. Scan without it until the index has settled

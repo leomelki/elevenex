@@ -88,11 +88,9 @@ impl Repository {
             .history
             .finding
             .run(pair, move || async move {
-                let call = repository.read(["merge-base".to_owned(), a.to_string(), b.to_string()]);
-                let (ended, stdout) = call.output(1024).await?;
-                if ended.exit.code != Some(1) {
-                    ended.check("The common history of two commits could not be found.")?;
-                }
+                let args = ["merge-base".to_owned(), a.to_string(), b.to_string()];
+                let lead = "The common history of two commits could not be found.";
+                let (_, stdout) = repository.walk(&args, &[a, b], lead).await?;
                 let base = Oid::from_hex(line(&stdout));
                 keep(&repository.repo.history.bases, pair, base);
                 Ok(base)
@@ -220,7 +218,9 @@ impl Repository {
     async fn rev_count(&self, ours: Oid, theirs: Oid) -> Result<Divergence> {
         let lead = "The commits could not be compared.";
         let range = format!("{ours}...{theirs}");
-        let text = self.read(["rev-list", "--left-right", "--count", &range]).text(lead).await?;
+        let args = ["rev-list", "--left-right", "--count", &range].map(str::to_owned);
+        let (_, text) = self.walk(&args, &[ours, theirs], lead).await?;
+        let text = String::from_utf8_lossy(&text);
         let mut counts = text.split_ascii_whitespace().map(str::parse);
         let (Some(Ok(ahead)), Some(Ok(behind))) = (counts.next(), counts.next()) else {
             return Err(Error::internal(lead));
@@ -230,11 +230,11 @@ impl Repository {
 
     /// How many commits of `commit` no remote branch has, counted up to `limit`.
     pub async fn unpushed(&self, commit: Oid, limit: usize) -> Result<usize> {
-        let (commit, limit) = (commit.to_string(), format!("--max-count={limit}"));
-        let args = ["rev-list", "--count", &limit, &commit, "--not", "--remotes"];
+        let (id, limit) = (commit.to_string(), format!("--max-count={limit}"));
+        let args = ["rev-list", "--count", &limit, &id, "--not", "--remotes"].map(str::to_owned);
         let lead = "Unpushed commits could not be counted.";
-        let count = self.read(args).text(lead).await?;
-        count.parse().map_err(|_| Error::internal(lead))
+        let (_, count) = self.walk(&args, &[commit], lead).await?;
+        String::from_utf8_lossy(&count).trim().parse().map_err(|_| Error::internal(lead))
     }
 
     /// `None` if the commit does not exist here.

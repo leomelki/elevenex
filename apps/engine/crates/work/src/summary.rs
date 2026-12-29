@@ -1,7 +1,8 @@
 //! What the task bar shows of a checkout.
 
 use crate::{
-    Changed, Checkout, CheckoutWatcher, Moved, Phase, Watched, Work, checkout::pool, task::Row,
+    Changed, Checkout, CheckoutWatcher, Later, Moved, Phase, Watched, Work, checkout::pool,
+    task::Row,
 };
 use base::{Error, Result, TaskId, Topic};
 use git::{Fingerprint, Oid, Status, Upstream, Worktree};
@@ -15,6 +16,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
+use tokio::sync::oneshot;
 
 /// `WorkspaceGitSummary` in `packages/shared`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -286,17 +288,37 @@ impl Work {
 
     /// Watch a task's checkout for as long as the returned value lives. A task
     /// that has none yet is watched once it is ready.
+    ///
+    /// A large checkout may not be watched yet when this returns. Once it is,
+    /// that is published like a change, because nobody saw the ones before.
     pub async fn follow(&self, id: TaskId) -> Follow {
         let followed = self.0.follows.get_or_insert(id);
-        self.watch(id, &followed).await;
+        self.start_watch(id, followed.clone()).await;
         Follow { _followed: followed }
     }
 
     /// Something else is in place now.
     pub(crate) async fn refollow(&self, id: TaskId) {
         if let Some(followed) = self.0.follows.find(id) {
-            self.watch(id, &followed).await;
+            self.start_watch(id, followed).await;
         }
+    }
+
+    /// Boxed because looking for the checkout can lead back here.
+    fn start_watch(&self, id: TaskId, followed: Arc<Followed>) -> Later<'_, ()> {
+        let (begun, begins) = oneshot::channel();
+        let work = self.clone();
+        self.0.life.spawn(async move {
+            work.watch(id, &followed).await;
+            let watching = followed.watching.load(Ordering::Acquire);
+            // The caller decides when the watch ends.
+            drop(followed);
+            if begun.send(()).is_err() && watching {
+                work.0.bus.publish(Topic::Git(id));
+            }
+        });
+        let patience = self.0.limits.watch;
+        Box::pin(async move { drop(tokio::time::timeout(patience, begins).await) })
     }
 
     /// Let go of the folder: on Windows a watch keeps it from being moved.

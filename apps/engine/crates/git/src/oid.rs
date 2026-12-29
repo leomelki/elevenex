@@ -28,6 +28,18 @@ impl Oid {
         Some(Self { bytes, len: (hex.len() / 2) as u8 })
     }
 
+    /// As Git stores it inside other objects.
+    pub(crate) fn from_bytes(raw: &[u8]) -> Option<Self> {
+        let mut bytes = [0; 32];
+        let len = u8::try_from(raw.len()).ok().filter(|len| matches!(len, 20 | 32))?;
+        bytes[..raw.len()].copy_from_slice(raw);
+        Some(Self { bytes, len })
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+
     /// Git writes an all-zero name where there is no object.
     pub fn is_zero(&self) -> bool {
         self.bytes == [0; 32]
@@ -56,7 +68,7 @@ impl Oid {
 
 impl fmt::Display for Oid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.bytes[..usize::from(self.len)].iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        self.bytes().iter().try_for_each(|byte| write!(f, "{byte:02x}"))
     }
 }
 impl fmt::Debug for Oid {

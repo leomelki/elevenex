@@ -160,7 +160,7 @@ impl Live {
         let watch = Arc::new(Mutex::new(watch));
         let (shared, ended) = (self.shared.clone(), self.life.token().clone());
         if shared.one_by_one() {
-            system::cover(&watch, &shared, vec![String::new()]).await?;
+            system::cover_all(&watch, &shared).await?;
         }
         self.life.spawn(async move {
             shared.relay(watch).await;
@@ -297,9 +297,7 @@ impl Shared {
         pile: &Pile,
     ) -> Result<()> {
         if !pile.is_complete() {
-            let mut folders = self.ignored.shown();
-            folders.push(String::new());
-            return system::cover(watch, self, folders).await;
+            return system::cover_all(watch, self).await;
         }
         let entries: Vec<String> = pile
             .touched

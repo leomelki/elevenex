@@ -174,8 +174,25 @@ Mutations take a per-repository lock. Reads never do, and always run with
 `GIT_OPTIONAL_LOCKS=0`. A global limiter keeps many repositories from
 saturating the machine and lets interactive reads pass background ones.
 
-A checkout that somebody follows is watched. `Work::checkout_state` names the state it is in:
-the watch, how often it reported something, and a fingerprint of HEAD, the index and the refs that
+A checkout with an index of 1 MiB or more, about ten thousand files, is treated differently,
+because whatever goes through all of its files is slow:
+
+- **New files** (`rescan.rs`, `folders.rs`). `git status` only checks the tracked files. New ones
+  can only be where a folder's time has changed, so we remember the time of every folder and ask
+  Git about those places. `.gitignore`, `info/exclude` or a setting that changes means starting
+  over. Where folder times cannot be trusted, `git status` does it all.
+- **Snapshots** (`overlay.rs`) are the last commit's tree with the changed files put in, instead of
+  a tree written from a copy of the whole index.
+- **Long histories in shallow clones** (`graph.rs`). Git uses no commit graph there. After a slow
+  walk we have it write one of our own to `elevenex/graphs` in the Git directory, end it at the
+  boundary, and count and find merge bases with that.
+
+All of these have to give the answer Git gives. `tests/large_checkout.rs` compares them after every
+kind of change. `tests/existing.rs` in `git` and `files` measures them in a real repository.
+
+A checkout that somebody follows is watched. In a large one that takes seconds to begin, so nobody
+waits for it: `Work::follow` returns, and publishes a change once the watch is there.
+`Work::checkout_state` names the state it is in: the watch, how often it reported something, and a fingerprint of HEAD, the index and the refs that
 matter. `review` keeps its last comparison under that name, so asking again costs no scan. Nobody
 else may rely on it: without a watcher there is no name, and a commit always looks again.
 
