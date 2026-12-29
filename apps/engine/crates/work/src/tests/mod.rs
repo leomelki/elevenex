@@ -7,6 +7,7 @@ mod finishing;
 mod folders;
 mod git;
 mod lists;
+mod managed;
 mod pool;
 mod projects;
 mod recovery;

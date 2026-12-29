@@ -1,0 +1,257 @@
+<ex-inbox-sidebar (workspaceRequested)="closed.emit()" (selected)="selected()" />
+<main [class.ex-offline]="!store.scope()" aria-label="Inbox">
+  @let detail = store.detail();
+  @let row = store.active();
+  @let projectMark = project();
+  @let isMain = store.place()?.kind === 'main' || row?.role === 'main';
+  <header class="bar">
+    <ex-icon-button class="compact" icon="sidebar" label="Show Inbox" (pressed)="list()" />
+    @if (projectMark) {
+      <button class="crumb" type="button" [disabled]="!row || projectView()" [exTooltip]="projectMark.name"
+        (click)="store.showProject(+projectMark.id); selected()">
+        <ex-inbox-mark [project]="projectMark" /><span class="crop">{{ projectMark.name }}</span>
+      </button>
+      <span class="muted">/</span>
+      <strong class="crop">{{ newProject() ? 'New goal' : projectView() ? 'Project' : (store.summary()?.title | inboxLine) }}</strong>
+    } @else {
+      <ex-icon [name]="isMain ? 'chat' : 'inbox'" /><strong>{{ isMain ? 'Main' : 'Inbox' }}</strong>
+    }
+    <span class="spacer"></span>
+    @if (row) {
+      <button class="history" exButton size="sm" variant="ghost" [attr.aria-pressed]="activity()" (click)="activity.set(!activity()); paper.scrollTop = 0">
+        <ex-icon [name]="activity() ? 'back' : 'clock'" [size]="14" />{{ activity() ? 'Overview' : 'Activity' }}
+      </button>
+    }
+    @if (queue().length > 1) {
+      <div class="pager">
+        @if (position() !== -1) { <span class="ex-text-mono-meta">{{ position() + 1 }} of {{ queue().length }}</span> }
+        <ex-icon-button icon="chevron-up" label="Previous item (K)" (pressed)="move(-1)" />
+        <ex-icon-button icon="chevron-down" label="Next item (J)" (pressed)="move(1)" />
+      </div>
+    }
+    <ex-icon-button icon="x" label="Back to tasks" (pressed)="closed.emit()" />
+  </header>
+
+  @if (!store.scope()) { <p class="notice" role="status">Offline · Your writing stays on this device.</p> }
+  @if (issue(); as error) {
+    <div class="notice" role="alert"><span>{{ error }}</span><button exButton size="sm" [disabled]="!store.scope() || store.reading()" (click)="store.refresh()">Try again</button></div>
+  }
+  <div class="paper" #paper tabindex="-1" [attr.aria-busy]="store.reading()">
+    <article>
+      @if (newProject(); as projectId) {
+        <h1 class="ex-text-display">What should change?</h1>
+        <p class="lead">Describe the result you want and any limits to keep. Decisions and results will come back here.</p>
+        <div class="fields">
+          <div>Project<ex-dropdown label="Project" [value]="'' + projectId" [options]="projectOptions()" (changed)="store.newGoal(+$event)" /></div>
+          @if (repoOptions().length > 1) {
+            <div>Repository<ex-dropdown label="Repository" [value]="'' + store.repositoryId()" [options]="repoOptions()" (changed)="changeRepository(+$event)" /></div>
+          }
+          <button exButton variant="ghost" [disabled]="!store.scope() || store.workspace.busy()" (click)="store.workspace.openNewProject()"><ex-icon name="plus" />New project</button>
+        </div>
+        <p class="hint"><ex-icon name="workspace" [size]="15" />This starts separate work in {{ projectMark?.name }}.</p>
+      } @else if (activity() && row) {
+        <ex-inbox-activity (source)="sourceRequested.emit($event)" (result)="viewResult($event)" />
+      } @else if (isMain && !detail && !store.reading() && !issue()) {
+        <div class="empty">
+          <div class="seal"><ex-icon [name]="queue().length ? 'inbox' : 'check'" [size]="24" /></div>
+          <h1 class="ex-text-display">{{ !store.mainReady() ? 'Start a goal' : queue().length ? 'Ask Main' : 'You’re caught up' }}</h1>
+          <p class="lead">{{ !store.mainReady() ? 'Main needs a ready task. Starting a goal creates one for you.' : 'Ask Main about work across projects, or start a goal in one of them.' }}</p>
+          <div class="start">
+            @if (store.projects().length) {
+              <button exButton [variant]="store.mainReady() ? 'secondary' : 'primary'" (click)="store.newGoal(); selected()"><ex-icon name="plus" />New goal</button>
+            }
+            <button exButton variant="ghost" [disabled]="!store.scope() || store.workspace.busy()" (click)="store.workspace.openNewProject()">New project</button>
+          </div>
+        </div>
+        @if (store.work().items.length) {
+          <section class="summary">
+            <h2 class="ex-text-overline">Recent goals</h2>
+            @for (goal of store.work().items.slice(0, 5); track goal.id) {
+              @if (goal.role !== 'main') {
+                <button type="button" class="summary-row" (click)="store.showOutcome(goal.id); selected()">
+                  <span><strong>{{ goal.title | inboxLine:goal.title }}</strong><small>{{ goal.project }} · {{ goal.headline | inboxLine }}</small></span>
+                  <ex-inbox-status [row]="goal" />
+                </button>
+              }
+            }
+          </section>
+        }
+      } @else if (row && detail) {
+        <div class="author">
+          <svg class="orb" viewBox="-20 -20 40 40" fill="none" stroke="currentColor" stroke-width=".8" aria-hidden="true">
+            @for (angle of angles; track angle) { <ellipse cx="1" rx="7" ry="15" [attr.transform]="angle" /> }
+          </svg>
+          <strong class="crop">{{ row.role === 'main' ? 'Main' : ownerLabel(row) }}</strong>
+          @if (row.owner !== 'Project lead' && !row.owner.startsWith('Owner ·')) {
+            <span class="role muted">{{ row.role === 'lead' ? 'Project lead' : row.role === 'main' ? 'Across projects' : 'Goal owner' }}</span>
+          }
+          <span class="spacer"></span>
+          @if (row.priority) { <ex-icon name="bolt" exTooltip="Prioritized" /> }
+          <ex-inbox-status [row]="row" />
+        </div>
+        @if (row.state === 'recovery') {
+          <section class="recovery">
+            <h1 class="ex-text-display">Work was interrupted</h1>
+            <p class="lead">{{ row.headline }}</p>
+            <p>Check what was saved before resuming. Opening this goal won’t resend an instruction.</p>
+            <div class="actions">
+              <button exButton variant="primary" [disabled]="actions.disabled()" (click)="resume(row)">Resume work</button>
+              <button exButton variant="ghost" (click)="activity.set(true)">Review activity</button>
+              @if (row.role === 'main') { <ex-inbox-controls [row]="row" /> }
+            </div>
+          </section>
+        } @else if (!projectView() && decision(); as question) {
+          @if (detail.decisions.length > 1) {
+            <div class="decision-index">
+              @for (item of detail.decisions; track item.id; let i = $index) {
+                <button exButton size="sm" [variant]="item === question ? 'secondary' : 'ghost'" [attr.aria-pressed]="item === question"
+                  (click)="selectDecision(item.id)">Decision {{ i + 1 }}</button>
+              }
+            </div>
+          }
+          <h1 class="ex-text-display">{{ question.question }}</h1>
+          @if (question.recommendation) { <p class="lead">{{ question.recommendation }}</p> }
+          @if (question.affected) {
+            <div class="impact"><ex-icon name="layers" /><div><strong>What changes</strong><p>{{ question.affected }}</p></div></div>
+          }
+          <div class="actions choices">
+            @for (choice of question.choices; track $index) {
+              <button exButton [variant]="choice === question.recommendation ? 'primary' : 'secondary'"
+                [disabled]="actions.disabled() || row.state === 'stopped' || row.state === 'paused'"
+                (click)="answer(row, question, choice)">{{ choice }}</button>
+            }
+            <button exButton variant="ghost" (click)="write('decision')"><ex-icon name="pencil" [size]="14" />Write an answer</button>
+          </div>
+        } @else if (!result() || projectView()) {
+          <h1 class="ex-text-display">{{ projectView() ? row.project : row.role === 'main' ? 'Across your projects' : row.title }}</h1>
+          @if (row.role !== 'main') { <p class="lead">{{ detail.brief || detail.goal }}</p> }
+          @if (!messages().length && row.headline && row.headline !== detail.brief && row.headline !== detail.goal) {
+            <p class="hint">{{ row.headline }}</p>
+          }
+        }
+        @if (result(); as output) {
+          <section class="delivery" [class.secondary]="!!decision() || projectView() || row.state === 'recovery'">
+            <div class="result-meta">
+              <ex-icon name="layers" [size]="15" />Result #{{ output.id }}
+              <span class="spacer"></span>
+              <time class="ex-text-mono-meta">{{ output.at | date:'MMM d, HH:mm' }}</time>
+            </div>
+            @if (!decision() && !projectView() && row.state !== 'recovery') { <h1 class="ex-text-display">{{ row.title }}</h1> }
+            @if (older()) {
+              <div class="notice" role="status">This version is out of date.
+                @if (detail.result && detail.result.id !== output.id) {
+                  <button exButton size="sm" (click)="viewResult(detail.result)">Latest result</button>
+                }
+              </div>
+            }
+            <ex-inbox-prose [text]="output.text" (source)="sourceRequested.emit($event)" />
+            <div class="actions">
+              @if (!older() && row.state === 'ready' && !row.decisions) {
+                <button exButton variant="primary" [disabled]="actions.disabled() || row.running" (click)="accept(row, output)">Accept result</button>
+              }
+              @if (row.state !== 'stopped') {
+                <button exButton [disabled]="older()" (click)="write('result', true)">Request change</button>
+              }
+              @if (output.candidate; as snapshot) {
+                <div class="snapshot">
+                  <button exButton variant="ghost" [disabled]="!store.scope()" (click)="sourceRequested.emit({kind: 'changes'})"
+                    exTooltip="Open the current files and changes in this task"><ex-icon name="changes" [size]="14" />View current changes</button>
+                  <details><summary>Snapshot <code>{{ snapshot.slice(0, 10) }}…</code></summary><code>{{ snapshot }}</code></details>
+                </div>
+              }
+              @if (row.state === 'accepted' && !older()) { <span class="hint">Accepted · No release authorized</span> }
+            </div>
+            @if (output.evidence || output.gaps) {
+              <div class="proof">
+                @if (output.evidence; as evidence) {
+                  <details [open]="evidence.length <= 180">
+                    <summary>Reported checks</summary>
+                    <ex-inbox-prose [text]="evidence" (source)="sourceRequested.emit($event)" />
+                  </details>
+                }
+                @if (output.gaps) { <div><h2>Still unverified</h2><p>{{ output.gaps }}</p></div> }
+              </div>
+            }
+          </section>
+        }
+        @if (projectView() && projectRows().length) {
+          <section class="summary">
+            <h2 class="ex-text-overline">Goals in {{ row.project }}</h2>
+            @for (goal of projectRows(); track goal.id) {
+              <button type="button" class="summary-row" (click)="store.showOutcome(goal.id); selected()">
+                <span><strong>{{ goal.title | inboxLine:goal.title }}</strong><small>{{ goal.headline | inboxLine }}</small></span>
+                <ex-inbox-status [row]="goal" />
+              </button>
+            }
+            <button exButton variant="ghost" size="sm" (click)="store.newGoal(); selected()"><ex-icon name="plus" [size]="14" />Add parallel work</button>
+          </section>
+        }
+        @if (messages().length) {
+          <section class="messages">
+            @for (message of messages().slice(0, expanded() ? messages().length : 4); track message.id) {
+              <div class="message">
+                <div class="meta"><strong>{{ message.kind === 'reply' ? (message.authorId === row.ownerId ? ownerLabel(row) : 'Agent') : 'You' }}</strong>
+                  @if (message.kind === 'correction') { <span>Change requested</span> }
+                  @if (message.kind === 'answer') { <span>Answer recorded</span> }
+                  <time class="ex-text-mono-meta">{{ message.at | date:'HH:mm' }}</time>
+                </div>
+                @if (message.sourceId && sources().get(message.sourceId); as source) {
+                  @if (message.kind === 'answer') { <blockquote>{{ source.text }}</blockquote> }
+                  @else if (message.kind === 'reply') {
+                    <details class="reference"><summary>In reply to {{ source.kind === 'goal' ? 'your goal' : source.kind === 'answer' ? 'your answer' : 'your message' }}</summary><blockquote>{{ source.text }}</blockquote></details>
+                  }
+                }
+                @if (message.kind === 'reply') { <ex-inbox-prose [text]="message.text" (source)="sourceRequested.emit($event)" /> }
+                @else { <p>{{ message.text }}</p> }
+              </div>
+            }
+          </section>
+          @if (messages().length > 4 && !expanded()) {
+            <button exButton size="sm" variant="ghost" (click)="expanded.set(true)">Earlier messages</button>
+          }
+        }
+        @if (row.role !== 'main') {
+          <section class="context">
+            <div class="section-title">
+              <button exButton size="sm" variant="ghost" [attr.aria-expanded]="original()" (click)="original.set(!original())">
+                <ex-icon name="plan" [size]="14" />Your brief<ex-icon [name]="original() ? 'chevron-up' : 'chevron-down'" [size]="13" />
+              </button>
+              <ex-inbox-controls [row]="row" [project]="projectView()" />
+            </div>
+            <ex-fold [open]="original()">
+              <div class="brief">
+                <p>{{ detail.goal }}</p>
+                @for (correction of corrections(); track correction.id) {
+                  <div class="meta">Your change · {{ correction.at | date:'MMM d, HH:mm' }}</div>
+                  <p>{{ correction.text }}</p>
+                }
+                <button exButton size="sm" variant="ghost" (click)="write(projectView() ? 'project' : 'outcome', true)"><ex-icon name="pencil" [size]="13" />Correct the brief</button>
+              </div>
+            </ex-fold>
+            <div class="section-title">
+              <button exButton size="sm" variant="ghost" (click)="write('agent')"><ex-icon name="at" [size]="14" /><span class="crop">Message {{ ownerLabel(row) }}</span></button>
+              <button exButton size="sm" variant="ghost" [disabled]="!store.scope()" (click)="sourceRequested.emit({kind:'session'})">Open session<ex-icon name="forward" [size]="13" /></button>
+            </div>
+          </section>
+        }
+      } @else if (!issue()) {
+        <ex-skeleton variant="message" [count]="4" /><p class="hint" role="status">{{ store.summary() ? 'Loading goal…' : 'Loading Inbox…' }}</p>
+      }
+    </article>
+  </div>
+
+  <div class="bottom">
+    @if (actions.unknown()) {
+      <div class="notice" role="status"><span>Delivery is unconfirmed. Nothing will be resent.</span>
+        <button exButton size="sm" [disabled]="!store.scope() || actions.busy()" (click)="actions.check()">Check receipt</button>
+      </div>
+    }
+    @if (actions.error(); as error) {
+      <div class="notice" role="alert"><span>{{ error }}</span><ex-icon-button icon="x" label="Dismiss error" (pressed)="actions.error.set('')" /></div>
+    }
+    @if (actions.receipt(); as receipt) {
+      <ex-toast [title]="receipt.title" [action]="receipt.id === row?.id ? '' : 'View goal'" (actionSelected)="store.showOutcome(receipt.id); selected()" (dismissed)="actions.receipt.set(null)" />
+    }
+    <ex-inbox-composer [decision]="decision()" [result]="result()" (navigated)="selected(true)" />
+  </div>
+</main>

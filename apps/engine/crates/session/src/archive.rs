@@ -63,6 +63,11 @@ impl Sessions {
                         group.push(SessionId::from_row(child?));
                     }
                 }
+                if by != ArchivedBy::Task {
+                    for &session in &group {
+                        crate::managed::ordinary(db, session)?;
+                    }
+                }
                 Ok((TaskId::from_row(task), group))
             })
             .await?;
@@ -147,6 +152,7 @@ impl Sessions {
     /// be archived: the agent keeps its history, and so do we.
     pub async fn delete(&self, id: SessionId) -> Result<()> {
         let hub = &self.0;
+        hub.store.read(move |db| crate::managed::ordinary(db, id)).await?;
         let alive = hub.close_sessions(&[id])?;
         let _closing = Closing(hub, vec![id]);
         for session in &alive {
@@ -245,6 +251,7 @@ impl TaskResource for Sessions {
 
     fn stop(&self, task: TaskId) -> Pin<Box<dyn Future<Output = Result<()>> + Send + '_>> {
         Box::pin(async move {
+            self.retire_inbox_task(task).await?;
             // Idle agents run in the checkout as well, so all of them go.
             let actors = self.0.close_task(task);
             self.leave(&actors, Then::Stay).await

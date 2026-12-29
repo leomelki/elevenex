@@ -11,6 +11,7 @@ mod chat;
 mod code;
 mod commits;
 mod events;
+mod inbox;
 mod info;
 mod mcp;
 mod projects;
@@ -27,6 +28,7 @@ pub fn table() -> Table {
         info::routes(),
         server::routes(),
         events::routes(),
+        inbox::routes(),
         projects::routes(),
         branches::routes(),
         tasks::routes(),

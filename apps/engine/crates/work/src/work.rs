@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 use store::Store;
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
+use tokio::sync::{OnceCell, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
 
 /// The service. Clones share it.
 #[derive(Clone)]
@@ -62,6 +62,8 @@ pub(crate) struct Inner {
     pub fresh: Freshness,
     pub follows: Follows,
     pub phases: Phases,
+    /// First new allocation must wait for the same recovery as startup.
+    pub recovered_allocations: OnceCell<()>,
     #[cfg(test)]
     pub stops: crate::tests::Stops,
 }
@@ -70,6 +72,7 @@ pub(crate) struct Inner {
 /// Git actions of a person or an agent share it.
 pub(crate) struct Turn {
     gate: Arc<RwLock<()>>,
+    pub candidates: Arc<tokio::sync::Mutex<()>>,
     /// How many are waiting to finish the task. Preparing gives way to them.
     pub called_off: watch::Sender<usize>,
 }
@@ -108,6 +111,7 @@ impl Work {
             fresh: Freshness::default(),
             follows: Follows::default(),
             phases: Phases::default(),
+            recovered_allocations: OnceCell::new(),
             #[cfg(test)]
             stops: crate::tests::Stops::default(),
         }))
@@ -159,7 +163,11 @@ impl Inner {
             return turn;
         }
         turns.retain(|_, turn| turn.strong_count() > 0);
-        let turn = Arc::new(Turn { gate: Arc::default(), called_off: watch::Sender::new(0) });
+        let turn = Arc::new(Turn {
+            gate: Arc::default(),
+            candidates: Arc::default(),
+            called_off: watch::Sender::new(0),
+        });
         turns.insert(task, Arc::downgrade(&turn));
         turn
     }

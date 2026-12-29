@@ -34,6 +34,7 @@ pub fn routes() -> Vec<Route> {
 /// `WorkspaceProjectPage` in `packages/shared`.
 #[derive(Serialize)]
 struct List {
+    inbox: bool,
     #[serde(flatten)]
     page: Page<Project>,
     earlier: bool,
@@ -61,7 +62,7 @@ async fn list(app: Arc<App>, call: Call) -> Result<Answer> {
             (page, earlier) = (from, true);
         }
     }
-    Answer::json(&List { page, earlier, activity, changes })
+    Answer::json(&List { page, earlier, activity, changes, inbox: true })
 }
 
 async fn is_free(app: Arc<App>, call: Call) -> Result<Answer> {

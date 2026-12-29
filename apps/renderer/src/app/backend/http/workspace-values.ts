@@ -86,7 +86,7 @@ export function appearance(value: unknown): WorkspaceAppearance {
 }
 
 /** One of these words. */
-function word<const T extends string>(value: unknown, words: readonly T[]): T {
+export function word<const T extends string>(value: unknown, words: readonly T[]): T {
   const found = words.find(word => word === value);
   if (found === undefined) throw invalidResponse();
   return found;
@@ -141,7 +141,8 @@ export function activity(value: unknown): WorkspaceActivity {
 
 export function parseWorkspaceProjectPage(value: unknown): WorkspaceProjectPage {
   const raw = object(value);
-  return { ...parseWorkspacePage(raw, project), earlier: boolean(raw['earlier']), activity: activity(raw['activity']), changes: workspacePosition(raw['changes']) };
+  return { ...parseWorkspacePage(raw, project), ...optional(raw, 'inbox', boolean),
+    earlier: boolean(raw['earlier']), activity: activity(raw['activity']), changes: workspacePosition(raw['changes']) };
 }
 
 function repository(value: unknown): WorkspaceRepository {
@@ -275,6 +276,7 @@ export function session(value: unknown): WorkspaceSession {
   return {
     id: sessionId,
     taskId: id(raw['taskId']),
+    ...optional(raw, 'inboxOutcomeId', id),
     name: text(raw['name'], 160),
     status: word(raw['status'], ['queued', 'running', 'attention', 'failed', 'review', 'done', 'archived']),
     provider: text(raw['provider'], 64),

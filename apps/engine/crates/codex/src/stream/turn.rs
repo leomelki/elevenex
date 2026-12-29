@@ -169,6 +169,10 @@ impl Stream {
             "completed" => Outcome::Done,
             _ => Outcome::Failed { message: "Codex did not confirm how the turn ended.".into() },
         };
+        if self.live.wanted.lock().managed == Some(harness::ManagedAccess::Workspace) {
+            self.live.end_managed(outcome);
+            return;
+        }
         self.events.send(Event::TurnEnded { outcome }).await;
         // Another model only stood in for this turn.
         self.settings(None).await;

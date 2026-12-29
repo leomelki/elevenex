@@ -5,7 +5,7 @@
 //! earlier mode, such as plan mode's read-only sandbox.
 
 use base::{Error, Result};
-use harness::Selection;
+use harness::{ManagedAccess, Selection};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -58,7 +58,7 @@ pub struct Defaults {
     pub effort: Option<String>,
     pub model_context_window: Option<u64>,
     sandbox_workspace_write: Option<Workspace>,
-    mcp_servers: Option<serde_json::Map<String, Value>>,
+    pub mcp_servers: Option<serde_json::Map<String, Value>>,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -88,6 +88,7 @@ impl Defaults {
 #[derive(Clone, Debug)]
 pub struct Wanted {
     pub cwd: PathBuf,
+    pub managed: Option<ManagedAccess>,
     pub extra_dirs: Vec<PathBuf>,
     pub selection: Selection,
     pub mode: Mode,
@@ -119,6 +120,11 @@ impl Wanted {
         if self.selection.fast { "fast" } else { "default" }
     }
     pub fn access(&self) -> Access {
+        match self.managed {
+            Some(ManagedAccess::Workspace) => return Access::WorkspaceOnly,
+            Some(ManagedAccess::Synthesis) => return Access::ReadOnly,
+            None => {}
+        }
         match self.mode {
             _ if self.plan => Access::ReadOnly,
             Mode::AcceptEdits => Access::WorkspaceOnly,
@@ -130,14 +136,27 @@ impl Wanted {
         if self.access() == Access::Reviewable { "on-request" } else { "never" }
     }
     pub fn reviewer(&self) -> &'static str {
-        if self.mode == Mode::Auto && !self.plan { "auto_review" } else { "user" }
+        if self.managed.is_none() && self.mode == Mode::Auto && !self.plan {
+            "auto_review"
+        } else {
+            "user"
+        }
     }
-    fn sandbox(&self) -> Value {
+    pub fn sandbox(&self) -> Value {
         if self.access() == Access::ReadOnly {
             return json!({ "type": "readOnly", "networkAccess": false });
         }
         if self.access() == Access::Unrestricted {
             return json!({ "type": "dangerFullAccess" });
+        }
+        if self.managed.is_some() {
+            return json!({
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": false,
+                "excludeTmpdirEnvVar": true,
+                "excludeSlashTmp": true,
+            });
         }
         let own = self.defaults.sandbox_workspace_write.clone().unwrap_or_default();
         // The working directory itself is always included by Codex.
@@ -153,7 +172,7 @@ impl Wanted {
 
     /// The part `turn/start` and `thread/settings/update` have in common.
     pub fn turn(&self, thread: &str) -> Value {
-        json!({
+        let mut params = json!({
             "threadId": thread,
             "cwd": self.cwd,
             "approvalPolicy": self.approvals(),
@@ -172,7 +191,9 @@ impl Wanted {
                     "developer_instructions": null,
                 },
             },
-        })
+        });
+        self.confine(&mut params);
+        params
     }
 
     /// For `thread/start` and `thread/resume`.
@@ -182,13 +203,15 @@ impl Wanted {
             Access::Unrestricted => "danger-full-access",
             _ => "workspace-write",
         };
-        json!({
+        let mut params = json!({
             "cwd": self.cwd,
             "approvalPolicy": self.approvals(),
             "approvalsReviewer": self.reviewer(),
             "sandbox": sandbox,
             "model": self.selection.model,
             "serviceTier": self.tier(),
-        })
+        });
+        self.confine(&mut params);
+        params
     }
 }

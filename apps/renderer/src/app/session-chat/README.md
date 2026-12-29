@@ -32,6 +32,11 @@ discovery responses. Engines that predate discovery can still send typed invocat
 
 ## Agent work
 
+For a managed session the workspace supplies `inboxOutcomeId`. The transcript
+still streams. **Open in Inbox** replaces the ordinary composer and emits
+`inboxRequested` for the durable outcome so a handoff reaches its current owner.
+The engine also rejects ordinary writes and permission changes on these sessions.
+
 Session tool calls and native launches carry bounded operation metadata alongside
 their ordinary evidence references. The transcript adapter preserves launch
 identity across retries, places quoted replies at their receipt positions and

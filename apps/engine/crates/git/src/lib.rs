@@ -34,6 +34,7 @@ mod inventory;
 mod latest;
 mod limit;
 mod listing;
+mod managed;
 mod names;
 mod oid;
 mod path;

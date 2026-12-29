@@ -33,6 +33,8 @@ pub enum Call {
 pub struct Fake {
     info: Info,
     pub starts: Mutex<Vec<Launch>>,
+    pub managed: Mutex<Vec<harness::ManagedAccess>>,
+    pub hold_managed: Mutex<Option<oneshot::Receiver<()>>>,
     /// How the next starts end instead of succeeding. `None` never returns.
     pub refuse: Mutex<VecDeque<Option<Error>>>,
     talks: mpsc::UnboundedSender<Talk>,
@@ -57,7 +59,6 @@ pub struct Talk {
     /// Also held by the engine's end. Gone when the process is.
     events: std::sync::Weak<Events>,
     pub closed: oneshot::Receiver<()>,
-    items: u64,
 }
 
 /// The engine's end. Dropping it ends the process.
@@ -98,6 +99,8 @@ impl Fake {
                 permission_modes: vec!["ask", "auto", harness::UNRESTRICTED],
             },
             starts: Mutex::default(),
+            managed: Mutex::default(),
+            hold_managed: Mutex::default(),
             refuse: Mutex::default(),
             talks,
             started: tokio::sync::Mutex::new(started),
@@ -159,7 +162,6 @@ impl Harness for Fake {
                 calls: receiver,
                 events: Arc::downgrade(&events),
                 closed: was_closed,
-                items: 0,
             };
             let line = Line { calls, events, closed: Mutex::new(Some(closed)) };
             let stubborn = self.stubborn.load(Ordering::SeqCst);
@@ -167,6 +169,22 @@ impl Harness for Fake {
                 if stubborn { Arc::new(Stubborn(line)) } else { Arc::new(line) };
             self.talks.send(talk).ok();
             Ok(line)
+        })
+    }
+    fn start_managed(
+        &self,
+        launch: Launch,
+        events: Events,
+        access: harness::ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        self.managed.lock().push(access);
+        let wait = self.hold_managed.lock().take();
+        Box::pin(async move {
+            let talk = self.start(launch, events).await?;
+            if let Some(wait) = wait {
+                let _ = wait.await;
+            }
+            Ok(talk)
         })
     }
     fn history(
@@ -351,8 +369,8 @@ impl Talk {
         id
     }
     pub async fn item(&mut self, body: Body) -> ItemId {
-        self.items += 1;
-        let id: ItemId = format!("{}/{}", self.native_id, self.items).into();
+        // A resumed native thread continues its transcript across launches.
+        let id: ItemId = base::uuid().into();
         self.emit(Event::Item(Arc::new(Item { id: id.clone(), at: Millis::now(), body }))).await;
         id
     }

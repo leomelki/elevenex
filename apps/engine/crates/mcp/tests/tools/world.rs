@@ -2,7 +2,7 @@
 //! folder with real Git, and a scripted agent.
 
 use crate::fake::Fake;
-use base::{Bus, Life, Result, SessionId, TaskId};
+use base::{Bus, Life, ProjectId, RepoId, Result, SessionId, TaskId};
 use chat::{
     ChangeSummary, Changes, ChangesPage, ChangesRead, Chat, Edit, Exchange, MediaFile, MediaFiles,
     TurnChange,
@@ -56,6 +56,33 @@ impl Workplace for Checkouts {
             Ok(Place { cwd: checkout.path, instructions: None, extra_dirs: vec![] })
         })
     }
+
+    fn managed_task(
+        &self,
+        project: ProjectId,
+        repo: Option<RepoId>,
+        parent: Option<TaskId>,
+        name: String,
+        operation: String,
+    ) -> Later<'_, Result<TaskId>> {
+        Box::pin(async move {
+            let work = self.0.lock().unwrap().clone().expect("the test goes on");
+            Ok(work.managed_task(project, repo, parent, &name, &operation).await?.task.id)
+        })
+    }
+
+    fn candidate(&self, task: TaskId) -> Later<'_, Result<session::inbox::Candidate>> {
+        Box::pin(async move {
+            let work = self.0.lock().unwrap().clone().expect("the test goes on");
+            let (base, snapshot) = work.managed_candidate(task).await?;
+            Ok(session::inbox::Candidate {
+                base: base.to_string(),
+                tree: snapshot.tree.to_string(),
+                changed: !snapshot.status.is_clean()
+                    || snapshot.status.head.commit.as_ref() != Some(&base),
+            })
+        })
+    }
 }
 
 struct Talks(Sessions);
@@ -105,6 +132,14 @@ impl World {
     }
 
     pub async fn with(more: Vec<Arc<dyn mcp::ToolSet>>) -> Self {
+        Self::setup(more, false).await
+    }
+
+    pub async fn managed(more: Vec<Arc<dyn mcp::ToolSet>>) -> Self {
+        Self::setup(more, true).await
+    }
+
+    async fn setup(more: Vec<Arc<dyn mcp::ToolSet>>, managed: bool) -> Self {
         let dir = testkit::named(PREFIX).unwrap().keep();
         let dir = git::canonical(&dir).unwrap();
         let global = dir.join("gitconfig");
@@ -132,8 +167,11 @@ impl World {
             limits: work::Limits::default(),
         });
         let fake = Fake::new("fake");
-        let harnesses: Vec<Arc<dyn Harness>> =
+        let mut harnesses: Vec<Arc<dyn Harness>> =
             vec![fake.clone(), Fake::new("other"), Fake::with("free", vec![])];
+        if managed {
+            harnesses.push(Fake::with("codex", vec!["acceptEdits"]));
+        }
         let checkouts = Checkouts(Arc::new(Mutex::new(Some(work.clone()))));
         let workplace: Arc<dyn Workplace> = Arc::new(checkouts.clone());
         let sessions = Sessions::open(session::Options {
@@ -144,7 +182,7 @@ impl World {
             workplace: workplace.clone(),
             observer: None,
             data: dir.join("data"),
-            mcp_url: None,
+            mcp_url: managed.then(|| "http://127.0.0.1:1/api/mcp".into()),
             guidance: mcp::guidance(),
             limits: session::Limits {
                 publish: Duration::from_millis(1),

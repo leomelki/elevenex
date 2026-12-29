@@ -15,6 +15,10 @@ impl Work {
     /// Go on with what an earlier run did not finish. Tasks accepted while this
     /// runs take care of themselves; beginning one twice does nothing.
     pub(crate) async fn recover(&self) {
+        if let Err(error) = self.recover_allocations().await {
+            tracing::error!(?error, "unclaimed checkouts could not be reconciled");
+            return;
+        }
         let read = self.0.store.read(|db| {
             let mut select = db.prepare(
                 "SELECT id, state, finish_request FROM task

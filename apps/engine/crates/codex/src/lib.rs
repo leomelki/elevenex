@@ -14,6 +14,7 @@ mod inbox;
 mod install;
 mod link;
 mod live;
+mod managed;
 mod memory;
 mod oneshot;
 mod open;
@@ -30,7 +31,7 @@ use base::{Life, Result};
 use catalog::Catalogs;
 use harness::{
     AgentPage, Capabilities, Catalog, Command, Conversation, Events, Fork, Harness, Info, ItemId,
-    Later, Launch, OneShot, Saved, Timeline,
+    Later, Launch, ManagedAccess, OneShot, Saved, Timeline,
 };
 use live::{Handle, Live};
 use parking_lot::Mutex;
@@ -48,6 +49,10 @@ pub struct Codex(harness::ServerPool);
 impl harness::SharedServers for Codex {
     fn servers(&self) -> &harness::ServerPool {
         &self.0
+    }
+
+    fn saved_uses_login(&self, saved: &Saved) -> bool {
+        memory::Memory::read(saved.state.as_ref()).managed
     }
 }
 
@@ -98,6 +103,20 @@ impl Runtime {
         let live = self.open.lock().get(thread)?.upgrade()?;
         (!live.ended.is_cancelled()).then_some(live)
     }
+
+    async fn launch(
+        &self,
+        launch: Launch,
+        events: Events,
+        access: Option<ManagedAccess>,
+    ) -> Result<Arc<dyn Conversation>> {
+        let live =
+            open::start(&self.server, &self.life, &self.catalogs, launch, events, access).await?;
+        let mut open = self.open.lock();
+        open.retain(|_, live| live.strong_count() > 0);
+        open.insert(live.thread.clone(), Arc::downgrade(&live));
+        Ok(Arc::new(Handle::new(live)))
+    }
 }
 
 impl Harness for Runtime {
@@ -114,16 +133,16 @@ impl Harness for Runtime {
     }
 
     fn start(&self, launch: Launch, events: Events) -> Later<'_, Result<Arc<dyn Conversation>>> {
-        Box::pin(async move {
-            let live =
-                open::start(&self.server, &self.life, &self.catalogs, launch, events).await?;
-            {
-                let mut open = self.open.lock();
-                open.retain(|_, live| live.strong_count() > 0);
-                open.insert(live.thread.clone(), Arc::downgrade(&live));
-            }
-            Ok(Arc::new(Handle::new(live)) as Arc<dyn Conversation>)
-        })
+        Box::pin(self.launch(launch, events, None))
+    }
+
+    fn start_managed(
+        &self,
+        launch: Launch,
+        events: Events,
+        access: ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        Box::pin(self.launch(launch, events, Some(access)))
     }
 
     fn history(

@@ -24,6 +24,7 @@
 
 mod actions;
 mod branches;
+mod candidate;
 mod checkout;
 mod finish;
 mod hooks;
@@ -38,6 +39,7 @@ mod work;
 
 pub use actions::{Hold, Phase, Working};
 pub use branches::{BranchChoice, BranchSearch};
+pub use candidate::CandidateReader;
 pub use checkout::{Checkout, PoolEntry, PoolState, Pooled};
 pub use finish::{ClosePreview, Consent, Kept};
 pub use hooks::{Changed, CheckoutWatcher, Conversations, Hooks, Later, Moved, Watched};

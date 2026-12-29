@@ -5,7 +5,8 @@ import {
 import type { SessionAgentSender } from '@elevenex/shared';
 import { AutoHeightDirective, IconButtonComponent, IconComponent, StatusGlyphComponent, type Status } from '../../ui';
 import { AgentMarkComponent } from '../composer/agent-mark.component';
-import { parseMarkdown, type MarkdownBlock, type MarkdownInline } from '../markdown/markdown-parser';
+import { parseMarkdown } from '../markdown/markdown-parser';
+import { markdownPreview } from '../markdown/markdown-preview';
 import { AgentWorkReplyComponent } from './agent-work-reply.component';
 import { sessionAgentTitle, type AgentWorkIntent, type AgentWorkReply } from './agent-work.models';
 
@@ -15,27 +16,6 @@ const outcomes = {
   failed: { verb: 'failed', status: 'failed' },
   decision: { verb: 'needs you', status: 'attention' },
 } as const;
-
-function inlineText(nodes: readonly MarkdownInline[]): string {
-  return nodes.map(node => 'children' in node ? inlineText(node.children) : node.text).join('');
-}
-
-function previewText(blocks: readonly MarkdownBlock[]): string {
-  return blocks.map(block => {
-    switch (block.kind) {
-      case 'paragraph':
-      case 'heading': return inlineText(block.content);
-      case 'code': return '';
-      case 'quote': return previewText(block.blocks);
-      case 'list': return block.items.map((item, index) =>
-        (block.ordered ? (block.start + index) + '. ' : '') + previewText(item.blocks)).join(' ');
-      case 'table': return block.headers.map(inlineText).join(' ');
-      case 'embed': return block.caption;
-      case 'embeds': return block.items.map(item => item.caption).join(' ');
-      case 'rule': return '';
-    }
-  }).join(' ').replace(/\s+/g, ' ').trim();
-}
 
 @Component({
   selector: 'ex-agent-wake',
@@ -84,7 +64,7 @@ export class AgentWakeMessageComponent {
   private readonly previewSource = computed(() => this.replies()[0]?.text || this.text());
   private readonly blocks = computed(() => parseMarkdown(this.previewSource().slice(0, PREVIEW_LIMIT)));
   protected readonly preview = computed(() => {
-    const text = previewText(this.blocks());
+    const text = markdownPreview(this.blocks());
     return (text || 'View message') + (this.previewSource().length > PREVIEW_LIMIT ? '…' : '');
   });
   private readonly overflows = signal(false);

@@ -3,7 +3,9 @@
 use super::{Actor, Called, Done, Reply, guarded, turn::Stage, within};
 use crate::{Place, Settings, token};
 use base::{Error, Result, SessionId, Topic};
-use harness::{Conversation, Event, Events, Harness, Json, Launch, Mcp, Outcome, Saved};
+use harness::{
+    Conversation, Event, Events, Harness, Json, Launch, ManagedAccess, Mcp, Outcome, Saved,
+};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use store::params;
 use tokio::{
@@ -96,9 +98,25 @@ impl Actor {
     pub(super) fn start_agent(&mut self) {
         let settings = self.facts.settings.clone();
         self.agent = Agent::Starting { events: None, cwd: PathBuf::new(), with: settings };
-        let (hub, task) = (self.hub.clone(), self.facts.task);
+        let (hub, task, id) = (self.hub.clone(), self.facts.task, self.id);
+        let access = self.facts.managed;
+        let prompt = self.sending.as_ref().map(|sending| sending.prompt.id.clone());
         self.calls.spawn(async move {
-            let place = guarded(async { hub.place(task).await });
+            let place = guarded(async {
+                hub.store
+                    .read(move |db| crate::managed::guard(db, id, task, access, prompt.as_deref()))
+                    .await?;
+                if access == Some(ManagedAccess::Synthesis) {
+                    hub.check_task(task)?;
+                    tokio::fs::create_dir_all(&hub.synthesis_dir).await?;
+                    return Ok(Place {
+                        cwd: hub.synthesis_dir.clone(),
+                        instructions: None,
+                        extra_dirs: vec![],
+                    });
+                }
+                hub.place(task).await
+            });
             Done::Placed(within(hub.limits.start, place).await)
         });
         self.publish();
@@ -115,11 +133,13 @@ impl Actor {
         *cwd = place.cwd.clone();
         *with = self.facts.settings.clone();
         let settings = with.clone();
+        let access = self.facts.managed;
+        let synthesis = access == Some(ManagedAccess::Synthesis);
         let launch = Launch {
             session: self.id,
             cwd: place.cwd,
             // Agents cannot resume a conversation in which nothing was said.
-            saved: self.facts.saved().filter(|_| self.facts.started),
+            saved: self.facts.saved().filter(|_| self.facts.started && !synthesis),
             selection: settings.selection,
             permission_mode: settings.permission_mode,
             plan: settings.plan,
@@ -127,12 +147,15 @@ impl Actor {
                 .hub
                 .mcp_url
                 .as_ref()
+                .filter(|_| !synthesis)
                 .map(|url| Mcp { url: url.clone(), token: token::mint(&self.hub, self.id) }),
             instructions: place.instructions,
-            extra_dirs: place.extra_dirs,
+            extra_dirs: if access.is_some() { vec![] } else { place.extra_dirs },
         };
         let (hub, harness) = (self.hub.clone(), self.harness.clone());
-        self.calls.spawn(async move { Done::Started(start(&hub, harness, launch, sender).await) });
+        self.calls.spawn(async move {
+            Done::Started(start(&hub, harness, launch, sender, access).await)
+        });
     }
 
     pub(super) async fn started(&mut self, talk: Result<Arc<dyn Conversation>>) {
@@ -184,6 +207,9 @@ impl Actor {
 
     /// Ask the agent to save and exit. Does nothing if it is not running.
     pub(super) fn close_agent(&mut self) {
+        if self.facts.managed.is_some() {
+            token::revoke(&self.hub, self.id);
+        }
         self.agent = match std::mem::replace(&mut self.agent, Agent::Off) {
             // Dropping the call to start it ends whatever was started.
             Agent::Starting { .. } => {
@@ -202,7 +228,11 @@ impl Actor {
             }
             other => other,
         };
-        self.publish();
+        // A managed turn's receipt is settled by the enclosing actor step.
+        // Publishing Idle sooner could make an immediate correction race it.
+        if self.facts.managed.is_none() {
+            self.publish();
+        }
     }
 
     /// End the process without asking. The turn is over once it is gone.
@@ -373,17 +403,25 @@ async fn start(
     harness: Arc<dyn Harness>,
     mut launch: Launch,
     events: Events,
+    managed: Option<ManagedAccess>,
 ) -> Result<Arc<dyn Conversation>> {
     let _permit = hub.starting.acquire().await;
     let start = async |launch: Launch| {
-        let started = guarded(async { harness.start(launch, events.clone()).await });
+        let started = guarded(async {
+            match managed {
+                Some(access) => harness.start_managed(launch, events.clone(), access).await,
+                None => harness.start(launch, events.clone()).await,
+            }
+        });
         let late = || Error::timeout("The agent took too long to start.").code("start-timeout");
         timeout(hub.limits.start, started).await.map_err(|_| late())?.flatten()
     };
     match (start(launch.clone()).await, launch.saved.take()) {
         // It was named but never saved anything, so nothing is lost by
         // beginning anew. Otherwise the conversation could never be used again.
-        (Err(error), Some(saved)) if is_blank(harness.as_ref(), &saved).await => {
+        (Err(error), Some(saved))
+            if managed.is_none() && is_blank(harness.as_ref(), &saved).await =>
+        {
             tracing::info!(session = %launch.session, ?error, "starting over: nothing was saved");
             start(launch).await
         }

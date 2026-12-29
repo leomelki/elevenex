@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isSessionChatDeliveryId, SESSION_CHAT_RETAINED_SEND_LIMIT } from '@elevenex/shared';
-import type { SessionChatDraftEdit, SessionChatDraftTarget, SessionChatDraftText } from '@elevenex/shared';
+import type { ComposerDraftTarget, SessionChatDraftEdit, SessionChatDraftText } from '@elevenex/shared';
 import { AtomicJsonFile } from '../atomic-json-file';
 import { object } from './validation';
 
@@ -16,7 +16,7 @@ interface DraftScope {
 }
 
 interface SavedDraft extends DraftScope {
-  readonly target: SessionChatDraftTarget;
+  readonly target: ComposerDraftTarget;
   readonly draft: SessionChatDraftText;
 }
 
@@ -25,7 +25,14 @@ function resourceId(value: unknown): number {
   return value;
 }
 
-export function draftTarget(value: unknown): SessionChatDraftTarget {
+export function draftTarget(value: unknown): ComposerDraftTarget {
+  if (typeof value === 'object' && value !== null && 'kind' in value) {
+    const { kind, address } = object(value, ['kind', 'address']);
+    if (kind !== 'inbox' || typeof address !== 'string' || !/^[A-Za-z0-9._:-]{1,240}$/.test(address)) {
+      throw new Error('Invalid Inbox draft target.');
+    }
+    return { kind, address };
+  }
   const { taskId, sessionId } = object(value, ['taskId', 'sessionId']);
   return { taskId: resourceId(taskId), sessionId: sessionId === null ? null : resourceId(sessionId) };
 }
@@ -66,11 +73,13 @@ function draftText(value: unknown): SessionChatDraftText {
 export function draftEdit(value: unknown): SessionChatDraftEdit {
   const { target, draft, fromCreation } = object(value, ['target', 'draft', 'fromCreation']);
   const parsed = draftTarget(target);
-  if (fromCreation !== undefined && (fromCreation !== true || parsed.sessionId === null)) throw new Error('Invalid chat draft move.');
+  if (fromCreation !== undefined && (fromCreation !== true || 'kind' in parsed || parsed.sessionId === null)) throw new Error('Invalid chat draft move.');
   return { target: parsed, draft: draftText(draft), ...(fromCreation === true ? { fromCreation } : {}) };
 }
 
-function key({ slot, identity }: DraftScope, { taskId, sessionId }: SessionChatDraftTarget): string {
+function key({ slot, identity }: DraftScope, target: ComposerDraftTarget): string {
+  if ('kind' in target) return `${slot}/${identity}/inbox/${target.address}`;
+  const { taskId, sessionId } = target;
   return `${slot}/${identity}/${taskId}/${sessionId}`;
 }
 
@@ -113,7 +122,7 @@ export class ChatDraftStore {
     }
   }
 
-  async read(scope: DraftScope, target: SessionChatDraftTarget): Promise<SessionChatDraftText> {
+  async read(scope: DraftScope, target: ComposerDraftTarget): Promise<SessionChatDraftText> {
     await (this.loaded ??= this.load());
     this.assertAvailable();
     return this.records.get(key(scope, target))?.draft ?? empty;
@@ -123,7 +132,7 @@ export class ChatDraftStore {
     await (this.loaded ??= this.load());
     this.assertAvailable();
     const id = key(scope, target);
-    const source = fromCreation ? key(scope, { taskId: target.taskId, sessionId: null }) : undefined;
+    const source = fromCreation && 'taskId' in target ? key(scope, { taskId: target.taskId, sessionId: null }) : undefined;
     const previous = this.records.get(id);
     const moved = source ? this.records.get(source) : undefined;
     const next = draft.text || draft.pending || draft.retained?.length ? this.record({ ...scope, target, draft }) : undefined;

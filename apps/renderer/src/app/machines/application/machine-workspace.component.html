@@ -1,7 +1,10 @@
-<div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
+@if (inbox.visible() && !onboarding()) {
+  <ex-inbox (closed)="closeInbox()" (sourceRequested)="inboxSource($event)" />
+}
+<div class="workspace-frame" [hidden]="inbox.visible() && !onboarding()" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="(onboarding() && launch() !== 'flying') || inbox.visible() ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
   <ex-app-shell #shell [titleBar]="false" [toolRail]="true" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
     <ex-workspace-project-rail shellRail />
-    <ex-workspace-navigation shellSidebar [toolSearch]="true" (searchRequested)="palette.set('all')" />
+    <ex-workspace-navigation shellSidebar [toolSearch]="true" [inboxCount]="store.inboxAvailable() ? inbox.count() : null" (inboxRequested)="inbox.open.set(true)" (searchRequested)="palette.set('all')" />
     <div shellMain class="main-content">
       @if (writingJournal.error()) { <div class="waiting-task" role="alert">{{ writingJournal.error() }}<button exButton size="sm" (click)="writingJournal.retry()">Try again</button></div> }
       <ex-fold class="waiting-region" [open]="store.waitingSessions().length + store.waitingTasks().length > 0"><div class="waiting-creations"><div exAutoHeight><div>
@@ -24,8 +27,9 @@
             }
           </div>
         }
-        <ex-session-chat [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
+        <ex-session-chat [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="showingTasks()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
           [sessionTitle]="store.selectedSession()?.name ?? ''" [agentFocus]="agentFocus()"
+          [inboxOutcomeId]="store.selectedSession()?.inboxOutcomeId" (inboxRequested)="inbox.open.set(true); inbox.showOutcome($event)"
           (artefactRequested)="openChatArtefact($event)"
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
@@ -95,7 +99,7 @@
         }
       </ng-container>
       <ex-code-panel workspaceCode #workspaceCode [target]="codeTarget()" [file]="presentedFile()" [taskName]="panelTask()?.name ?? ''" [branch]="panelTask()?.branchName ?? ''"
-        [active]="nav.open() && panel() === 'code' && !overview() && active()" [retained]="shell.panelPresent() && panel() === 'code' && !overview() && active()"
+        [active]="nav.open() && panel() === 'code' && !overview() && showingTasks()" [retained]="shell.panelPresent() && panel() === 'code' && !overview() && showingTasks()"
         [panelResizing]="shell.panelResizing()" [connected]="!store.offline()" [wide]="shell.panelWide()" (wideChange)="nav.setWide($event)" />
       <ng-container workspaceTerminal #workspaceTerminal>
         @defer (when terminalVisible()) {
@@ -104,7 +108,7 @@
       </ng-container>
       <div workspaceChanges #workspaceChanges class="review-content">
         @if (selectedReview(); as target) {
-          @if (shell.panelPresent() && panel() === 'changes' && active()) {
+          @if (shell.panelPresent() && panel() === 'changes' && showingTasks()) {
             <ex-session-chat-review [initialComparison]="access.detail().comparison" [initialPath]="access.detail().path" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="panelTask()?.state === 'ready'" [taskName]="panelTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()" (wideChange)="nav.setWide($event)" (exitRequested)="nav.setWide(false)" />
           }
         } @else {
@@ -112,7 +116,7 @@
         }
       </div>
       <div workspaceArtefacts #workspaceArtefacts class="review-content">
-        @if (shell.panelPresent() && panel() === 'artefacts' && active() && !store.offline()) {
+        @if (shell.panelPresent() && panel() === 'artefacts' && showingTasks() && !store.offline()) {
         <ex-artefacts [items]="artefacts.items()" [selected]="artefacts.selected()" [document]="artefacts.document()"
           [loading]="artefacts.loading()" [error]="artefacts.error()" [more]="artefacts.more()" [olderWindow]="artefacts.olderWindow()"
           [versions]="artefacts.versions()" [versionsLoading]="artefacts.versionsLoading()" [versionsMore]="artefacts.versionsMore()" [versionsError]="artefacts.versionsError()"
@@ -123,9 +127,9 @@
         }
       </div>
       <div workspaceApps #workspaceApps class="review-content">
-        <ex-task-apps [changes]="store.appChanges" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" (linkHandled)="access.consumeApp($event)" [monitor]="active() && nav.open() && !overview()" [viewerVisible]="active() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
+        <ex-task-apps [changes]="store.appChanges" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" (linkHandled)="access.consumeApp($event)" [monitor]="showingTasks() && nav.open() && !overview()" [viewerVisible]="showingTasks() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
       </div>
-      <ex-task-browser [tabLink]="access.tabLink()" (tabLinkHandled)="access.consumeTab()" [windowContext]="browserWindowContext()" workspaceBrowser #workspaceBrowser [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [sessionId]="panelSession()?.sessionId ?? null" [active]="active() && nav.open() && panel() === 'browser' && !store.offline()" (attentionRequested)="browserAttention()" (contextRequested)="browserContext($event)" />
+      <ex-task-browser [tabLink]="access.tabLink()" (tabLinkHandled)="access.consumeTab()" [windowContext]="browserWindowContext()" workspaceBrowser #workspaceBrowser [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [sessionId]="panelSession()?.sessionId ?? null" [active]="showingTasks() && nav.open() && panel() === 'browser' && !store.offline()" (attentionRequested)="browserAttention()" (contextRequested)="browserContext($event)" />
     </ex-workspace-panels>
   </ex-app-shell>
 </div>

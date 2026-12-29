@@ -29,6 +29,43 @@ their repository (`Exclusive`), shared by all of its worktrees.
 HEAD and refs are read from the disk, because a process costs 20 to 40 ms on Windows.
 Repositories with `reftable` are read through Git instead. Object ids may be SHA-256.
 
+### Inbox checkouts
+
+Managed work needs Git 2.37 or newer for command-scoped isolation, including the
+Boolean file-monitor setting. An Inbox writer gets a new branch and a fresh
+checkout. It cannot inherit ignored files from the ordinary checkout pool or
+override the repository's checkout limit. A new goal starts at a locally
+available base. A delegated writer starts at the parent's committed HEAD.
+Uncommitted edits stay in the original checkout. Neither operation refreshes
+the remote.
+
+Managed Git commands disable transports, lazy fetching, hooks, file monitors,
+system and global Git configuration and system attributes for that invocation.
+Repository-local filter programs, configured hooks and configuration includes
+make unattended setup or capture unavailable. Use an ordinary task if these
+programs are required. No settings are written to the user's repository.
+Managed capture and comparison use separate scan and object-reader state so
+ordinary filters and credentials cannot cross that boundary.
+
+A result names its task's starting commit and a frozen tree. The engine packs
+the changed objects, including staged files and changed directory trees, in
+private application data under `inbox-candidates/<task>/<tree>`. No candidate
+refs, Git settings or packs are installed in the user's repository. This data
+survives an engine restart and the ordinary three-day review cache expiry.
+Each task retains up to eight distinct captures, oldest first on eviction.
+Each pack can contain up to 32,768 Git objects and 16 MiB of compressed data,
+plus its index. One temporary capture per task is removed on completion or
+reconciled on the next capture or close after an interruption. Checking a
+user's acceptance compares the current tree without retaining a new version
+or evicting an earlier submission.
+
+Oversized or incomplete captures fail explicitly. Inspection of an expired
+version reports that it is unavailable and never substitutes today's working
+files. Closing a task waits for readers, clears its private versions and only
+then releases the checkout. If cleanup fails, the task stays out of the pool
+and reports the failure. Setup interrupted before an owner was registered
+keeps its files and waits for an explicit retry as an ordinary task.
+
 ## Busy repositories
 
 For a watched task, the checkout fingerprint covers its own HEAD, index and

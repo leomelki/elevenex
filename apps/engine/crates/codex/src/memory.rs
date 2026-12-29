@@ -22,6 +22,10 @@ const MOST_BYTES: usize = 128 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Memory {
+    /// Use the same trusted server profile for history after the turn ends.
+    /// This marker never grants authority to start a turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
     /// Codex saves nothing before the first prompt. Until then a missing
     /// conversation is no loss and is simply started again.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

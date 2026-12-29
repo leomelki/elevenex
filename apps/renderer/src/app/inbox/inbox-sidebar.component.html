@@ -1,0 +1,73 @@
+<header>
+  <h1 class="ex-text-title"><ex-icon name="inbox" [size]="21" />Inbox</h1>
+  <button exButton class="new" [disabled]="!store.projects().length" (click)="store.newGoal(); selected.emit()" exTooltip="New goal (N)"><ex-icon name="plus" />New goal</button>
+</header>
+<div class="filters">
+  <ex-dropdown appearance="quiet" icon="layers" label="Filter Inbox" [options]="options()" [value]="'' + (store.projectId() ?? 'all')" (changed)="filter($event)" />
+  @if (store.projectId()) { <button exButton variant="ghost" size="sm" (click)="store.filter()">Show all</button> }
+</div>
+<nav class="scroll" aria-label="Inbox and goals" [attr.aria-busy]="store.loading()">
+  @if (store.loading() && !store.place()) {
+    <ex-skeleton [count]="4" />
+  } @else {
+    @for (queue of queues(); track queue.title) {
+      @if (queue.rows.length) {
+        <div class="section"><h2 class="ex-text-overline">{{ queue.title }}</h2><ex-ticker [value]="queue.count" /></div>
+        @for (row of queue.rows; track row.id) {
+          <button type="button" class="mail" [attr.data-inbox-item]="row.id"
+            [attr.aria-current]="store.selectedId() === row.id && store.place()?.kind === 'outcome' ? 'true' : null"
+            (click)="store.showOutcome(row.id); selected.emit()">
+            <span class="from">
+              <ex-inbox-mark [project]="projects().get(row.projectId ?? 0) ?? {name: row.project}" [size]="18" />
+              <span class="crop">{{ row.project || 'Main' }}</span>
+              <span class="slash">/</span><span class="crop">{{ row.title | inboxLine:row.title }}</span>
+              <time class="ex-text-mono-meta">{{ row.updatedAt | date:'HH:mm' }}</time>
+            </span>
+            <strong>{{ row.headline | inboxLine:row.title }}</strong>
+            <span class="byline"><ex-inbox-status [row]="row" /><span class="crop">· {{ ownerLabel(row) }}</span></span>
+          </button>
+        }
+      }
+    }
+    @if (!store.attention().items.length && !store.error() && !store.attentionBefore()) {
+      <div class="quiet"><ex-icon name="check" />You’re caught up</div>
+    }
+    @if (store.attention().before || store.attentionBefore()) {
+      <div class="pages">
+        @if (store.attentionBefore()) { <button exButton variant="ghost" size="sm" (click)="store.page(true, null)">Latest</button> }
+        @if (store.attention().before; as cursor) { <button exButton variant="ghost" size="sm" (click)="store.page(true, cursor)">More to review<ex-icon name="chevron-right" [size]="13" /></button> }
+      </div>
+    }
+    <div class="section projects"><h2 class="ex-text-overline">Projects</h2></div>
+    @for (group of groups(); track group.project.id) {
+      <button type="button" class="project" [attr.aria-current]="store.place()?.kind === 'project' && store.projectId() === +group.project.id ? 'true' : null"
+        (click)="store.showProject(+group.project.id); selected.emit()">
+        <ex-inbox-mark [project]="group.project" [size]="23" /><strong class="crop">{{ group.project.name }}</strong>
+        <ex-icon name="chevron-right" [size]="13" />
+      </button>
+      <div class="tree">
+        @for (row of group.rows; track row.id) {
+          <button type="button" class="goal" [attr.data-inbox-goal]="row.id"
+            [attr.aria-current]="!pinned() && store.selectedId() === row.id && store.place()?.kind === 'outcome' ? 'true' : null"
+            (click)="store.showOutcome(row.id); selected.emit()">
+            <span class="crop">{{ row.title | inboxLine:row.title }}</span>
+            @if (row.priority) { <ex-icon name="bolt" [size]="13" aria-label="Prioritized" /> }
+            <span class="byline"><span class="crop">{{ ownerLabel(row) }}</span> · <ex-inbox-status [row]="row" /></span>
+          </button>
+        }
+      </div>
+    } @empty {
+      @if (!store.error()) { <p>New goals will appear here.</p> }
+    }
+    @if (store.work().before || store.workBefore()) {
+      <div class="pages">
+        @if (store.workBefore()) { <button exButton variant="ghost" size="sm" (click)="store.page(false, null)">Latest goals</button> }
+        @if (store.work().before; as cursor) { <button exButton variant="ghost" size="sm" (click)="store.page(false, cursor)">More goals<ex-icon name="chevron-right" [size]="13" /></button> }
+      </div>
+    }
+  }
+</nav>
+<footer>
+  <button exButton variant="ghost" size="sm" (click)="store.showMain(); selected.emit()"><ex-icon name="chat" [size]="15" />Message Main</button>
+  <button exButton variant="ghost" size="sm" (click)="workspaceRequested.emit()"><ex-icon name="back" [size]="14" />Tasks<ex-kbd>Esc</ex-kbd></button>
+</footer>

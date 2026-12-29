@@ -1,0 +1,14 @@
+header, .meta { display: flex; align-items: center; gap: var(--space-2); }
+header { justify-content: space-between; margin-bottom: var(--space-6); }
+h1, p { margin: 0; }
+article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0 var(--space-1);
+  padding: 0 0 var(--space-6) var(--space-6); border-left: 1px solid var(--line); }
+article::before { content: ''; position: absolute; top: var(--space-1); left: calc(-1 * var(--space-1) - 0.5px);
+  width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--line-strong); }
+article button { justify-self: start; }
+.meta time { margin-left: auto; }
+time, details { color: var(--ink-muted); }
+.stale { color: var(--attention); font-size: var(--text-caption-size); }
+summary { width: fit-content; cursor: pointer; border-radius: var(--radius-xs); }
+details[open] summary { margin-bottom: var(--space-2); }
+p { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: var(--text-body-weight); line-height: var(--text-body-line); }

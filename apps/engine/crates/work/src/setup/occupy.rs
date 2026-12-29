@@ -54,7 +54,10 @@ impl<'a> Attempt<'a> {
             return self.arrive(&path, true).await;
         }
         self.claim().await?;
-        let path = match self.reuse().await? {
+        // A pooled checkout can still hold ignored files, such as credentials
+        // or a previous owner's local settings. Never inherit these in Inbox.
+        let reused = if self.row.setup.managed { None } else { self.reuse().await? };
+        let path = match reused {
             Some(path) => path,
             None => self.build().await?,
         };
@@ -77,6 +80,24 @@ impl<'a> Attempt<'a> {
                 self.plan.branch.is_some() || entry.head.commit == Some(self.plan.commit);
             on_branch && on_commit && !entry.missing && entry.locked.is_none()
         });
+        if self.row.setup.managed {
+            // A crash mid-checkout leaves an uncertain writer. Do not repair
+            // it with a pooled switch, or run status in another repository.
+            if arrived
+                && let Some(entry) = self.registered(&slot.path)
+                && entry.head.commit == Some(self.plan.commit)
+                && let Found::Ours(_) =
+                    self.work.find_checkout(&slot.path, &self.row.common_dir).await
+                && self.repository.at(entry).managed_snapshot().await?.status.is_clean()
+            {
+                return Ok(Some(slot.path));
+            }
+            return Err(Issue::Interrupted {
+                path: path_text(&slot.path)?,
+                commit: self.plan.commit.to_string(),
+            }
+            .into());
+        }
         if arrived
             && let Found::Ours(worktree) =
                 self.work.find_checkout(&slot.path, &self.row.common_dir).await
@@ -209,6 +230,10 @@ impl<'a> Attempt<'a> {
         let Some(name) = self.plan.branch.clone() else {
             return Ok(Target::Commit(self.plan.commit));
         };
+        // Never adopt a branch created between the reservation and checkout.
+        if self.row.setup.managed && self.plan.how == How::New {
+            return Ok(Target::NewBranch { name, start: self.plan.commit });
+        }
         let exists = self.repository.find_ref(&format!("{HEADS}{name}")).await?.is_some();
         Ok(match &self.plan.how {
             _ if exists => Target::Branch(name),

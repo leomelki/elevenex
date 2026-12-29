@@ -6,6 +6,13 @@
     } @else { <h1>{{ label() }}</h1> }
     <ex-icon-button icon="plus" label="New task" [disabled]="!store.projects().length || store.busy() || !store.scopeId()" (pressed)="store.openNewTask()" />
   </header>
+  @if (inboxCount() !== null) {
+    <button type="button" class="inbox" data-open-inbox (click)="inboxRequested.emit()">
+      <ex-icon name="inbox" /><span>Inbox</span>
+      @if (inboxCount(); as count) { <ex-ticker [value]="count" /> }
+      <ex-icon name="chevron-right" [size]="13" />
+    </button>
+  }
   @if (toolSearch()) {
     <button class="tool-search" type="button" aria-label="Search tasks and tools" aria-haspopup="dialog" (click)="searchRequested.emit()"><ex-icon name="search" [size]="14" /><span>Search tasks and tools</span><ex-kbd>{{ searchShortcut }}</ex-kbd></button>
   }

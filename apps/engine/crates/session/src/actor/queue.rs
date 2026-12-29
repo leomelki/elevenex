@@ -37,13 +37,19 @@ impl Waiting {
 
 impl Actor {
     /// Record a prompt. What happens to it next is decided by `advance`.
-    pub(super) async fn accept_new(&mut self, new: NewPrompt) -> Result<Receipt> {
+    pub(super) async fn accept_new(&mut self, new: NewPrompt, managed: bool) -> Result<Receipt> {
+        let access = self.facts.managed;
+        if managed != access.is_some() {
+            Images::discard(&new.queued.images);
+            return Err(crate::managed::locked());
+        }
         let refusal = self.refusal(&new.queued).err();
         let prompt = Arc::new(new.queued.clone());
         let person = prompt.origin == Origin::Person;
         // With nothing else waiting, sending is resuming.
-        let resumes = person && self.queue.is_empty() && self.facts.paused;
-        let session = self.id;
+        // Managed dispatch has already checked the outcome's pause state.
+        let resumes = (person || managed) && self.queue.is_empty() && self.facts.paused;
+        let (session, task) = (self.id, self.facts.task);
         let earlier = self.hub.store.write(move |db| {
             if let Some(receipt) = new.earlier(db)? {
                 return Ok(Some(receipt));
@@ -51,6 +57,7 @@ impl Actor {
             if let Some(refusal) = refusal {
                 return Err(refusal.into());
             }
+            crate::managed::guard(db, session, task, access, Some(&new.queued.id))?;
             new.insert(db, session)?;
             if resumes {
                 save_pause(db, session, false)?;
@@ -130,7 +137,8 @@ impl Actor {
     }
 
     pub(super) async fn step_steer(&mut self) -> bool {
-        let able = self.harness.info().can.steer
+        let able = self.facts.managed.is_none()
+            && self.harness.info().can.steer
             && self.agent.is_ready()
             && self.steering.is_none()
             && self.stop.is_none();
@@ -155,7 +163,16 @@ impl Actor {
     async fn steer(&mut self, prompt: Arc<Queued>) {
         let Some(talk) = self.agent.talk().cloned() else { return };
         let id = prompt.id.clone();
-        match self.hub.store.write(move |db| prompt::claim(db, &id)).await {
+        let task = self.facts.task;
+        match self
+            .hub
+            .store
+            .write(move |db| {
+                crate::managed::ordinary_writer(db, task)?;
+                prompt::claim(db, &id)
+            })
+            .await
+        {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => return self.failed(prompt, error).await,
@@ -198,6 +215,9 @@ impl Actor {
     /// Turn what is known about delegated work into one message.
     async fn collect_news(&mut self) -> bool {
         self.news = false;
+        if self.facts.managed.is_some() {
+            return false;
+        }
         let (session, id): (_, Arc<str>) = (self.id, base::uuid().into());
         let (except, guidance) = (self.hub.waited_for(session), self.hub.guidance.clone());
         let found = self.write(move |db| {
@@ -271,6 +291,16 @@ impl Actor {
         let callers = callers.await?;
         for prompt in prompts {
             Images::discard(&prompt.images);
+            if self.facts.managed.is_some() {
+                crate::inbox::ended(
+                    &self.hub,
+                    session,
+                    &prompt.id,
+                    None,
+                    Some("Stopped before delivery."),
+                )
+                .await;
+            }
         }
         self.publisher.listed();
         self.tell_callers(Some(callers));

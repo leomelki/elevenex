@@ -157,6 +157,8 @@ export class SessionChatComponent {
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
+  readonly inboxOutcomeId = input<number>();
+  readonly inboxRequested = output<number>();
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -178,7 +180,7 @@ export class SessionChatComponent {
   readonly browserPickRequested = output<ChatSelection & { readonly tabId?: string }>();
   pickBrowserElement(tabId?: string): void {
     const selection = this.selection();
-    if (selection && !this.store.readOnly() && !this.store.busy()) this.browserPickRequested.emit({ ...selection, ...(tabId ? { tabId } : {}) });
+    if (selection && !this.inboxOutcomeId() && !this.store.readOnly() && !this.store.busy()) this.browserPickRequested.emit({ ...selection, ...(tabId ? { tabId } : {}) });
   }
   readonly terminalRequested = output<ChatSelection & { readonly runId: string }>();
   readonly appRequested = output<ChatSelection & { readonly runId: string }>();
@@ -186,7 +188,7 @@ export class SessionChatComponent {
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
-  readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
+  readonly canStageArtefact = computed(() => !this.inboxOutcomeId() && this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy());
 
   stageArtefactReference(reference: string): boolean {
@@ -254,7 +256,7 @@ export class SessionChatComponent {
    * Returns the pin (0 for text-only context), or null when nothing was staged.
    */
   stageBrowserContext(text: string, element?: BrowserElementSnapshot): number | null {
-    if (this.store.readOnly() || this.store.historical() || this.store.busy()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
+    if (this.inboxOutcomeId() || this.store.readOnly() || this.store.historical() || this.store.busy()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
     let marker = 0;
     if (element) {
       if (!this.store.state()?.images) { this.attachments.error.set('This harness cannot be shown pictures of elements. Choose one with image support.'); return null; }
@@ -276,7 +278,7 @@ export class SessionChatComponent {
     const target = this.selection();
     const provider = this.store.state()?.provider;
     return target && provider && typeof this.api.sessionChatSlash === 'function' && this.active() &&
-      !this.archived() && !this.store.offline() && !this.store.readOnly()
+      !this.inboxOutcomeId() && !this.archived() && !this.store.offline() && !this.store.readOnly()
       ? `${target.scopeId}:${target.taskId}:${target.sessionId}:${provider}` : '';
   });
   private readonly slashReply = signal<{ scope: string; items: readonly SessionChatSlashItem[]; status: string } | null>(null);
@@ -418,6 +420,7 @@ export class SessionChatComponent {
       this.store.confirmingLiveState() ||
       !!this.store.busy() ||
       this.store.sending() ||
+      !!this.inboxOutcomeId() ||
       this.archived() ||
       this.workspaceUnavailable() ||
       !this.store.state(),
@@ -461,6 +464,7 @@ export class SessionChatComponent {
   }, { equal: equalViewData });
   readonly showWelcome = computed(
     () =>
+      !this.inboxOutcomeId() &&
       !this.archived() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
@@ -505,6 +509,7 @@ export class SessionChatComponent {
     this.focusPreset();
   }
   protected onKey(event: KeyboardEvent): void {
+    if (this.inboxOutcomeId()) return;
     if (event.key === "Escape" && this.presetEditing() && !this.presetFlow.creatorOpen() &&
       !event.defaultPrevented && !event.isComposing) {
       event.preventDefault();

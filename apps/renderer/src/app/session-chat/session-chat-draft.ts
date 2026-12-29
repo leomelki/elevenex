@@ -1,5 +1,5 @@
 import { computed, signal } from '@angular/core';
-import type { ElevenexBridge, EnvironmentSelection, SessionChatAction, SessionChatDraftTarget, SessionChatRetainedSend } from '@elevenex/shared';
+import type { ComposerDraftTarget, ElevenexBridge, EnvironmentSelection, SessionChatAction, SessionChatDraftTarget, SessionChatRetainedSend } from '@elevenex/shared';
 import type { ConversationAttachment, ConversationMention } from '../conversation';
 
 export interface AttachmentDraft extends ConversationAttachment { readonly file: File }
@@ -8,8 +8,8 @@ interface DraftBinding {
   readonly bridge: Pick<ElevenexBridge, 'sessionChatDraftRead' | 'sessionChatDraftSave'>;
   readonly environment: EnvironmentSelection;
   readonly current: () => boolean;
-  readonly readTarget: SessionChatDraftTarget;
-  target: SessionChatDraftTarget;
+  readonly readTarget: ComposerDraftTarget;
+  target: ComposerDraftTarget;
   identity?: string;
   fromCreation?: true;
 }

@@ -15,6 +15,9 @@ impl Stream {
         at: Millis,
         agent: Option<&str>,
     ) {
+        if self.live.wanted.lock().managed.is_some() {
+            return;
+        }
         let asked = item.questions.as_deref().filter(|asked| !asked.is_empty());
         let (Some("async"), Some(asked)) = (item.delivery.as_deref(), asked) else { return };
         let id: Arc<str> = format!("{}-{turn}/{}", self.ask_prefix, item.id).into();
@@ -27,6 +30,16 @@ impl Stream {
     }
 
     pub(super) async fn asked(&mut self, request: Box<RawValue>, method: &str, params: &[u8]) {
+        if self.live.wanted.lock().managed.is_some() {
+            // No provider permission, link, or implicit follow-up prompt is
+            // authorized by an Inbox product decision. Managed questions use
+            // the host's scoped ask tool.
+            let link = self.live.link().clone();
+            self.live.life.spawn(async move {
+                link.decline(&request, "Inbox does not grant native approvals.").await;
+            });
+            return;
+        }
         let id: Arc<str> = format!("{}-{}", self.ask_prefix, request.get()).into();
         let changes = |item: &str| self.changes.get(item).cloned();
         let Some((mut ask, shape)) = asks::read(id.clone(), method, params, changes) else {

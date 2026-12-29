@@ -42,16 +42,30 @@ fn read(row: &Row<'_>) -> rusqlite::Result<Saved> {
 }
 
 /// Only a conversation of the task may write, and only while the task is in use.
-pub fn check_author(db: &Connection, task: TaskId, session: SessionId) -> Outcome<()> {
-    let state: Option<String> = db
+pub fn check_author(db: &Connection, task: TaskId, session: SessionId) -> Outcome<Option<String>> {
+    let state: Option<(String, bool, Option<String>)> = db
         .prepare_cached(
-            "SELECT t.state FROM session s JOIN task t ON t.id = s.task_id
+            "SELECT t.state, m.session_id IS NOT NULL, d.id
+             FROM session s JOIN task t ON t.id=s.task_id JOIN repo r ON r.id=t.repo_id
+             JOIN project p ON p.id=r.project_id
+             LEFT JOIN inbox_member m ON m.session_id=s.id
+             LEFT JOIN inbox_outcome o ON o.id=m.outcome_id AND o.owner_id=s.id AND m.active=1
+                 AND m.role=o.role AND m.generation=o.generation AND o.project_id=p.id
+                 AND o.task_id=t.id AND o.state IN ('active','ready') AND p.archived_at IS NULL
+             LEFT JOIN inbox_delivery d ON d.session_id=s.id AND d.outcome_id=o.id
+                 AND d.state IN ('sending','accepted') AND d.handoff IS NULL
+                 AND d.generation=o.generation AND d.revision=o.revision
              WHERE s.id = ?1 AND s.task_id = ?2 AND s.archived_at IS NULL",
         )?
-        .query_row([session.get(), task.get()], |row| row.get(0))
+        .query_row([session.get(), task.get()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?;
-    match state.as_deref() {
-        Some("ready") => Ok(()),
+    match state {
+        Some((_, true, None)) => {
+            Err(Error::forbidden("This Inbox delivery has no right to save a preview.")
+                .code("artefact-scope")
+                .into())
+        }
+        Some((state, _, delivery)) if state == "ready" => Ok(delivery),
         Some(_) => Err(Error::conflict("This task is not ready for new artefacts.")
             .code("task-not-ready")
             .into()),
@@ -63,8 +77,9 @@ pub fn check_author(db: &Connection, task: TaskId, session: SessionId) -> Outcom
     }
 }
 
+/// The caller checks the author and original delivery in this same transaction.
 /// Record a revision, or find that it is recorded already. True if it is new.
-pub fn insert(
+pub(super) fn insert(
     db: &Connection,
     task: TaskId,
     session: SessionId,
@@ -73,7 +88,6 @@ pub fn insert(
     files: &[SavedFile],
     digest: &str,
 ) -> Outcome<(Artefact, bool)> {
-    check_author(db, task, session)?;
     if let Some(request) = &draft.request_id {
         let earlier = db
             .prepare_cached(&format!(

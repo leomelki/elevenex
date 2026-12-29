@@ -47,6 +47,7 @@ differences from the supplied component and motion specifications.
 | `src/app/shell` | Four-region layout and native/system theme subscription ownership | `AppShellComponent` |
 | `src/app/workbench` | Supplied-data composition and connected side-view shells | `WorkbenchComponent` |
 | `src/app/workspace` | Connected project/task navigation, creation, settings and task git state | [Workspace ownership](src/app/workspace/README.md) |
+| `src/app/inbox` | Decisions, results, managed goals and their recipient-bound drafts | [Inbox guide](src/app/inbox/README.md) |
 | `preview` | Interactive examples and composition fixtures | Separate development entry |
 
 Feature barrels export components and readonly view models. Import from the

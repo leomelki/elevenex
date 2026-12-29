@@ -39,6 +39,8 @@ pub fn routes() -> Vec<Route> {
 pub struct Shown {
     id: SessionId,
     task_id: TaskId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inbox_outcome_id: Option<i64>,
     name: String,
     /// What the agent does. Detached commands are counted apart.
     status: &'static str,
@@ -142,6 +144,7 @@ impl Shown {
         Self {
             id: row.id,
             task_id: row.task,
+            inbox_outcome_id: row.inbox_outcome_id,
             name: clip_utf16(row.name.as_deref().unwrap_or(UNNAMED), 160).text.to_owned(),
             status: status(row.status),
             command_count: row.commands,

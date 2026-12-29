@@ -1,0 +1,12 @@
+:host { display: flex; gap: var(--space-1); align-items: center; }
+section {
+  width: min(420px, calc(100vw - var(--space-8)));
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-pop);
+  overflow-wrap: anywhere;
+}
+h2 { margin: 0; }
+p { color: var(--ink-muted); margin: var(--space-3) 0 var(--space-6); }
+footer { display: flex; justify-content: flex-end; gap: var(--space-2); }

@@ -27,6 +27,10 @@ Apps shows desktop programs and Android devices that agents started for a task, 
 Artefacts collects agent-published snapshots, charts and documents in a task-owned viewer with revision links and chat references. See [publishing and viewing artefacts](../../docs/task-artefacts.md).
 Code provides a genuine task-confined web workbench; Terminal supplies real task-owned user shells and project scripts. See [Code architecture, distribution and recovery](../renderer/src/app/code/README.md), [terminal ownership and recovery](../renderer/src/app/task-terminal/README.md), [chat ownership](../renderer/src/app/session-chat/README.md)
 and the [workspace guide](../renderer/src/app/workspace/README.md).
+
+On supported engines, open [Inbox](../../docs/inbox.md) in the task sidebar
+to start isolated goals, answer decisions and review results. Managed work
+requires Codex and a locally available Git base.
 The app talks to an engine written in Rust: see [its architecture](../engine/ARCHITECTURE.md).
 For the local machine it is part of the app, and the app brings the same engine to
 servers, see [servers](REMOTE_DEVELOPMENT.md).
@@ -516,7 +520,9 @@ The named `sessionChatDraftRead` and `sessionChatDraftSave` methods target one
 conversation in the sending window's saved slot and verified machine
 configuration. The same store accepts a per-task draft during session creation
 and moves it to the confirmed session atomically. It needs no backend
-connection. Restoring text never submits it.
+connection. Inbox drafts use the same sidecar with an address specific to
+the recipient, intent and referenced decision or result. Restoring text never
+submits it.
 
 The first draft read or edit loads the sidecar. Concurrent accesses share that
 load. Main batches edits for atomic writes and drains the last batch on quit. The

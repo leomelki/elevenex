@@ -120,6 +120,12 @@ machine, the prompt queue, pending decisions and the live tail of items. The
 rules for steering, queueing, pausing after an interruption and confirming a
 delivery therefore exist once, for every agent.
 
+[Inbox](../../docs/inbox.md) adds durable outcomes alongside tasks. The session
+actor executes a managed delivery after checking its grant. The Inbox ledger
+owns the goal, current generation, dependencies and return address. Managed
+Codex turns have a separate restricted launch profile. The permission choices
+below apply to ordinary conversations.
+
 Codex and Claude Code use **Auto** when there is no saved permission choice.
 New conversations remember the last mode used with that agent. Older and
 imported conversations with no mode also use Auto. An explicit **Ask first**

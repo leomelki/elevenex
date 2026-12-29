@@ -72,13 +72,16 @@ pub struct Opened {
 pub struct Repository {
     pub(crate) repo: Arc<Repo>,
     pub(crate) priority: Priority,
+    pub(crate) managed: bool,
+    /// One checkout's private Inbox objects, excluded from pooled readers.
+    pub(crate) candidate_objects: Option<Arc<PathBuf>>,
 }
 
 /// One checkout of a repository. A handle, not a promise: the folder can be
 /// deleted at any time, and calls then fail with `missing-directory`.
 #[derive(Clone)]
 pub struct Worktree {
-    repository: Repository,
+    pub(crate) repository: Repository,
     pub(crate) root: PathBuf,
     pub(crate) git_dir: PathBuf,
     pub(crate) own: Arc<Own>,
@@ -109,6 +112,7 @@ pub(crate) struct Own {
     /// Windows cannot delete a folder a process is working in.
     pub in_use: RwLock<()>,
     pub statuses: Latest<Arc<Status>>,
+    pub managed_statuses: OnceCell<Latest<Arc<Status>>>,
     pub table_head: Mutex<Option<TableHead>>,
     pub plan: OnceCell<Plan>,
     pub copied: Copied,
@@ -165,7 +169,12 @@ impl Git {
             }
         };
         self.0.recent.lock().insert(layout.common.clone(), repo.clone(), 1);
-        let repository = Repository { repo, priority: Priority::Interactive };
+        let repository = Repository {
+            repo,
+            priority: Priority::Interactive,
+            managed: false,
+            candidate_objects: None,
+        };
         let worktree = layout.root.map(|root| repository.worktree(root, layout.git_dir));
         Ok(Opened { repository, worktree })
     }
@@ -256,7 +265,7 @@ impl Repository {
     }
     /// The same repository for work nobody is waiting for.
     pub fn background(&self) -> Self {
-        Self { repo: self.repo.clone(), priority: Priority::Background }
+        Self { priority: Priority::Background, ..self.clone() }
     }
 
     /// Take the repository's turn for changes. `purpose` tells whoever waits
@@ -288,7 +297,7 @@ impl Repository {
     pub(crate) fn read<A: Into<OsString>>(&self, args: impl IntoIterator<Item = A>) -> Call {
         let limiter = self.repo.host.limiter.clone();
         let repo = &self.repo;
-        Call::read(repo.toolchain.clone(), limiter, self.priority, &repo.common)
+        self.restrict(Call::read(repo.toolchain.clone(), limiter, self.priority, &repo.common))
             .global(repo.git_dir_option())
             .args(args)
     }
@@ -299,7 +308,7 @@ impl Repository {
         deadline: Duration,
     ) -> Call {
         let repo = &self.repo;
-        Call::change(repo.toolchain.clone(), &repo.common, deadline)
+        self.restrict(Call::change(repo.toolchain.clone(), &repo.common, deadline))
             .global(repo.git_dir_option())
             .args(args)
     }
@@ -339,7 +348,7 @@ impl Worktree {
         let limiter = repo.host.limiter.clone();
         let call =
             Call::read(repo.toolchain.clone(), limiter, self.repository.priority, &self.root);
-        self.contained(call).args(args)
+        self.repository.restrict(self.contained(call)).args(args)
     }
     pub(crate) async fn change<A: Into<OsString>>(
         &self,
@@ -349,7 +358,7 @@ impl Worktree {
         let worktree = self.clone();
         blocking(move || worktree.verify_location()).await?;
         let call = Call::change(self.repo().toolchain.clone(), &self.root, deadline);
-        self.without_new_monitor(self.contained(call).args(args)).await
+        self.without_new_monitor(self.repository.restrict(self.contained(call)).args(args)).await
     }
 
     /// A handle can outlive the checkout. The ceiling alone cannot stop a

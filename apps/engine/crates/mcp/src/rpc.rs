@@ -14,6 +14,7 @@ use serde_json::{
     Map, Value, json,
     value::{RawValue, to_raw_value},
 };
+use session::inbox::Access;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -109,14 +110,19 @@ impl Tools {
             set.list().iter().for_each(|info| add(info, Place::More(at)));
         }
         let list = json!({ "tools": listed });
+        let managed = tools::inbox::tools();
+        let managed_list = json!({
+            "tools": managed.iter().map(|tool| tool.info.describe()).collect::<Vec<_>>(),
+        });
         Self(Arc::new(Inner {
             engine,
             own,
+            managed,
             more,
             known,
             // Maps with text for keys always serialize.
             list: to_raw_value(&list).unwrap_or_else(|_| RawValue::NULL.to_owned()),
-            instructions: instructions::SERVER.trim().to_owned(),
+            managed_list: to_raw_value(&managed_list).unwrap_or_else(|_| RawValue::NULL.to_owned()),
             running: Mutex::default(),
         }))
     }
@@ -152,15 +158,30 @@ impl Tools {
             return Reply::Accepted;
         };
         match &*method {
-            "initialize" => success(id, &self.hello(params)),
+            "initialize" | "tools/list" => {
+                let Ok(access) = self.0.engine.sessions.mcp_access(caller).await else {
+                    return failure(
+                        Some(id),
+                        -32603,
+                        "This conversation's grant could not be checked.",
+                    );
+                };
+                if method == "initialize" {
+                    return success(id, &self.hello(params, access));
+                }
+                match access {
+                    None => success(id, &self.0.list),
+                    Some(Access::Lead | Access::Worker) => success(id, &self.0.managed_list),
+                    Some(Access::Main | Access::Revoked) => success(id, &json!({ "tools": [] })),
+                }
+            }
             "ping" => success(id, &json!({})),
-            "tools/list" => success(id, &self.0.list),
             "tools/call" => self.call(caller, id, params).await,
             _ => failure(Some(id), NO_SUCH_METHOD, "This server only offers tools."),
         }
     }
 
-    fn hello(&self, params: &str) -> Value {
+    fn hello(&self, params: &str, access: Option<Access>) -> Value {
         #[derive(Default, Deserialize)]
         #[serde(rename_all = "camelCase", default)]
         struct Hello {
@@ -172,7 +193,7 @@ impl Tools {
             "protocolVersion": version.unwrap_or(&VERSIONS[0]),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "elevenex", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": self.0.instructions,
+            "instructions": instructions::for_access(access),
         })
     }
 
@@ -192,6 +213,13 @@ impl Tools {
     }
 
     async fn call(&self, caller: SessionId, id: &RawValue, params: &str) -> Reply {
+        // The large ordinary limit accommodates Base64 artefacts. Inbox has
+        // only bounded text and references, even with JSON Unicode escapes.
+        if params.len() > 192 * 1024
+            && !matches!(self.0.engine.sessions.mcp_access(caller).await, Ok(None))
+        {
+            return failure(Some(id), INVALID_PARAMS, "This Inbox tool request is too large.");
+        }
         let params: CallParams = match serde_json::from_str(params) {
             Ok(params) => params,
             Err(_) => {
@@ -199,10 +227,12 @@ impl Tools {
                 return failure(Some(id), INVALID_PARAMS, expected);
             }
         };
-        let Some((effect, place)) = self.0.known.get(&*params.name).copied() else {
+        if !self.0.known.contains_key(&*params.name)
+            && !self.0.managed.iter().any(|tool| tool.info.name == params.name)
+        {
             let name = base::clip(&params.name, 80).text;
             return failure(Some(id), INVALID_PARAMS, &format!("There is no tool `{name}`."));
-        };
+        }
         let token = params.meta.and_then(|meta| meta.progress_token);
         let (inner, id) = (self.0.clone(), id.to_owned());
         let began = Instant::now();
@@ -210,7 +240,7 @@ impl Tools {
             let running = Running::new(&inner, (caller, id.get().to_owned()));
             let called_off = running.token.clone();
             let arguments = params.arguments.unwrap_or_default();
-            let work = Box::pin(inner.run(caller, effect, place, &params.name, arguments));
+            let work = Box::pin(inner.run(caller, &params.name, arguments));
             let outcome = called_off.run_until_cancelled(work).await?;
             note(caller, &params.name, began, &outcome);
             Some(message(&id, &tool::result(outcome)))
@@ -228,12 +258,26 @@ impl Inner {
     async fn run(
         &self,
         caller: SessionId,
-        effect: Effect,
-        place: Place,
         name: &str,
         arguments: Map<String, Value>,
     ) -> Result<Answer> {
         let me = Me { engine: self.engine.clone(), id: caller };
+        // A client can call an unlisted tool by name. No ordinary handler,
+        // including an extension, may process arguments under a managed grant.
+        match self.engine.sessions.mcp_access(caller).await? {
+            Some(Access::Lead | Access::Worker) => {
+                let tool = self
+                    .managed
+                    .iter()
+                    .find(|tool| tool.info.name == name)
+                    .ok_or_else(tools::inbox::denied)?;
+                return (tool.run)(me, arguments).await;
+            }
+            Some(Access::Revoked | Access::Main) => return Err(tools::inbox::denied()),
+            None => {}
+        }
+        let (effect, place) = self.known.get(name).copied().ok_or_else(tools::inbox::denied)?;
+        me.check_ordinary_targets(name, &arguments).await?;
         if matches!(effect, Effect::Acts | Effect::Ends) && me.authority().await?.planning {
             return Err(Error::conflict(
                 "This conversation is in plan mode. Present the plan, and do this once it is approved.",

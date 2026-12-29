@@ -50,6 +50,7 @@ const IDLE_READERS: usize = 4;
 const ANSWER: Duration = Duration::from_secs(120);
 
 struct Reader {
+    managed: bool,
     stdin: ChildStdin,
     answers: Answers,
     /// Knows `info`, so that a large object can be refused without reading it.
@@ -76,7 +77,10 @@ impl Repository {
         let _permit = self.repo.host.limiter.enter(self.priority).await?;
         timing.start();
         let objects = &self.repo.objects;
-        let mut reader = match objects.take() {
+        // A pooled reader may fetch missing objects with the user's credentials.
+        let private = self.candidate_objects.is_some();
+        let pooled = if private { None } else { objects.take(self.managed) };
+        let mut reader = match pooled {
             Some(reader) => reader,
             None => self.start_reader().await?,
         };
@@ -84,7 +88,9 @@ impl Repository {
         let found = read.unwrap_or_else(|_| {
             Err(Error::timeout("Reading from the repository took too long.").code("git-timeout"))
         })?;
-        objects.give_back(reader, &self.repo.host.life);
+        if !private {
+            objects.give_back(reader, &self.repo.host.life);
+        }
         Ok(found)
     }
 
@@ -102,6 +108,7 @@ impl Repository {
         let errors = StderrTail::default();
         self.repo.host.life.spawn(errors.drain(child.stderr.take().ok_or_else(missing)?));
         Ok(Reader {
+            managed: self.managed,
             stdin: child.stdin.take().ok_or_else(missing)?,
             answers: Answers {
                 stdout: BufReader::with_capacity(
@@ -118,8 +125,10 @@ impl Repository {
 }
 
 impl Objects {
-    fn take(&self) -> Option<Reader> {
-        self.idle.lock().readers.pop().map(|(reader, _)| reader)
+    fn take(&self, managed: bool) -> Option<Reader> {
+        let mut idle = self.idle.lock();
+        let at = idle.readers.iter().rposition(|(reader, _)| reader.managed == managed)?;
+        Some(idle.readers.swap_remove(at).0)
     }
 
     fn give_back(&self, reader: Reader, life: &Life) {

@@ -2,6 +2,7 @@ import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import type { BackendResult, ElevenexBridge, TaskAppAction, TaskAppRun, TaskBrowserState, WorkspaceTask } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
+import { InboxFixture } from '../../../../preview/inbox-fixture';
 import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
@@ -37,10 +38,67 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('keeps task tools out of the Inbox focus order and restores the session, panel and trigger', async () => {
+    TestBed.configureTestingModule({ providers: [InboxFixture, BackendClientService, { provide: BACKEND_API, useExisting: InboxFixture },
+      { provide: ELEVENEX_BRIDGE, useExisting: InboxFixture }] });
+    const { fixture, component, root } = mountWorkspace();
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    component.store.selectPanel('changes');
+    component.store.setPanelOpen(true);
+    await settle(fixture);
+    const entry = root.querySelector<HTMLButtonElement>('[data-open-inbox]')!;
+    entry.click();
+    await settle(fixture);
+    expect(root.querySelector('ex-workspace-panels')?.closest('[inert][hidden]')).toBeTruthy();
+    expect(root.querySelector('ex-session-chat')?.closest('[inert][hidden]')).toBeTruthy();
+    expect(root.querySelector('ex-inbox')?.contains(document.activeElement)).toBe(true);
+    root.querySelector<HTMLButtonElement>('ex-inbox [aria-label="Back to tasks"]')!.click();
+    await settle(fixture);
+    expect(root.querySelector('ex-inbox')).toBeNull();
+    expect(document.activeElement).toBe(entry);
+    expect(component.store.selected()?.sessionId).toBe(101);
+    expect(component.panelOpen()).toBe(true);
+  });
+
+  it('opens a summary preview in the result owner’s task, keeping unknown destinations out of Main’s host', async () => {
+    TestBed.configureTestingModule({ providers: [InboxFixture, BackendClientService, { provide: BACKEND_API, useExisting: InboxFixture },
+      { provide: ELEVENEX_BRIDGE, useExisting: InboxFixture }] });
+    const platform = TestBed.inject(InboxFixture);
+    platform.rows.patchSession(103, { inboxOutcomeId: 4 });
+    const base = platform.details[0]!;
+    platform.details.unshift({ ...base, decisions: [], goal: 'Status?', brief: '',
+      outcome: { ...base.outcome, id: 8, role: 'main', projectId: null, owner: 'Main', decisions: 0, running: false },
+      events: [{ ...base.events[0]!, kind: 'reply', text: '[Missing](elevenex-artefact:99/absent@1) and [Receipt](elevenex-artefact:12/receipt@1)' }] });
+    const { fixture, component, root } = mountWorkspace();
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('[data-open-inbox]')!.click();
+    await settle(fixture);
+    component.inbox.showMain();
+    await settle(fixture);
+    const links = root.querySelectorAll<HTMLButtonElement>('ex-inbox .messages button.artefact');
+    expect(links).toHaveLength(2);
+    links[0]!.click();
+    await settle(fixture);
+    expect(component.inbox.visible()).toBe(true);
+    expect(root.textContent).toContain('Open the original task');
+    links[1]!.click();
+    await settle(fixture);
+    expect(component.inbox.visible()).toBe(false);
+    expect(component.store.selected()?.sessionId).toBe(103);
+    expect(component.panel()).toBe('artefacts');
+    expect(root.querySelector('ex-session-chat ex-composer')).toBeNull();
+    root.querySelector<HTMLButtonElement>('ex-session-chat .inbox-link button')!.click();
+    await settle(fixture);
+    expect(component.inbox.active()?.id).toBe(4);
+    expect(root.querySelector('ex-inbox .delivery')?.textContent).toContain('Guest sales');
+  });
+
   it('mounts Terminal on first opening and retains its owner across panel switches', async () => {
     const { fixture, component, root } = setup();
     await settle(fixture);
     const terminal = () => root.querySelector('#workspace-panel-terminal ex-task-terminal');
+    expect(root.querySelector('[data-open-inbox]')).toBeNull();
     expect(terminal()).toBeNull();
     component.store.selectPanel('terminal'); component.store.setPanelOpen(true);
     await settle(fixture);

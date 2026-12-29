@@ -69,6 +69,9 @@ impl Repository {
     ) -> Result<Worktree> {
         self.repo.turn.check(turn)?;
         let start = self.check_target(&target, None).await?;
+        // A managed allocation can wait for this turn while another client
+        // changes repository filters. Check again before populating files.
+        self.check_managed_config().await?;
         let folder = path.to_path_buf();
         let path = blocking(move || {
             let empty = match std::fs::read_dir(&folder) {

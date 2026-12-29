@@ -49,6 +49,10 @@ pub(crate) enum Start {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Setup {
     pub start: Start,
+    /// Inbox allocates the conversation with its grant. Recovery must not
+    /// accidentally open an ordinary conversation or run project programs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
     /// The new branch was about to be made at this commit. Found there, and
@@ -78,7 +82,7 @@ pub(crate) struct Allowed {
 
 impl Setup {
     pub fn new(start: Start) -> Self {
-        Self { start, plan: None, made: None, consent: Allowed::default() }
+        Self { start, managed: false, plan: None, made: None, consent: Allowed::default() }
     }
     pub fn has_made(&self, tip: Oid) -> bool {
         self.made.as_ref().is_some_and(|made| *made == tip.to_string())

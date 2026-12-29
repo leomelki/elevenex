@@ -92,7 +92,7 @@ async function attemptJson(
     try {
       if (transport.observe) {
         const route = operation.path.split('?', 1)[0]!
-          .replace(/\/delivery\/[^/]+$/, '/delivery/:id')
+          .replace(/\/(delivery|receipts)\/[^/]+$/, '/$1/:id')
           .replace(/\/\d+(?=\/|$)/g, '/:id');
         transport.observe({ id: requestId, method, route, status: response?.status, bytes, outcome, elapsedMs: performance.now() - start });
       }

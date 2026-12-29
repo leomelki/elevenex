@@ -4,8 +4,8 @@ use std::{any::Any, path::PathBuf, sync::Arc};
 
 /// One kind of agent, such as Claude Code. Created once and shared.
 ///
-/// Nothing here starts a conversation except [`Harness::start`]. Reading a
-/// catalog or saved history must not create one either.
+/// Only [`Harness::start`] and [`Harness::start_managed`] start conversations.
+/// Reading a catalog or saved history must not create one either.
 pub trait Harness: Send + Sync + 'static {
     fn info(&self) -> &Info;
 
@@ -21,6 +21,20 @@ pub trait Harness: Send + Sync + 'static {
     /// as soon as that is known to be impossible. Dropping the future kills
     /// whatever was started.
     fn start(&self, launch: Launch, events: Events) -> Later<'_, Result<Arc<dyn Conversation>>>;
+
+    /// Confinement is part of the launch contract. Adapters must opt in and
+    /// enforce it on every turn, including resumes. Never fall back to start().
+    fn start_managed(
+        &self,
+        _launch: Launch,
+        _events: Events,
+        _access: ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        Box::pin(async {
+            Err(Error::unavailable("This agent cannot enforce Inbox permissions.")
+                .code("managed-unsupported"))
+        })
+    }
 
     /// Read saved history. Pass the previous result back to read only what was
     /// added since. Must be cheap when nothing changed.
@@ -195,6 +209,15 @@ pub struct Saved {
     pub state: Option<Json>,
     /// The directory it was started in, which some agents file history under.
     pub cwd: PathBuf,
+}
+
+/// A grant supplied by the host, independent of user-selectable agent modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManagedAccess {
+    /// One checkout, no external effects, only the host's scoped tools.
+    Workspace,
+    /// Only the summaries supplied by the host. No environment or tools.
+    Synthesis,
 }
 
 #[derive(Clone, Debug)]

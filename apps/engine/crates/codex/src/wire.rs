@@ -161,6 +161,7 @@ pub struct Entry {
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
     pub id: String,
+    pub environments: Option<serde_json::Value>,
     pub forked_from_id: Option<String>,
     pub parent_thread_id: Option<String>,
     #[serde(default)]
@@ -195,6 +196,14 @@ pub struct Opened {
     pub thread: Thread,
     pub model: String,
     pub reasoning_effort: Option<String>,
+    // Missing fields are compatible with ordinary sessions. Managed work
+    // requires an affirmative acknowledgement of the requested constraints.
+    pub cwd: Option<std::path::PathBuf>,
+    pub sandbox: Option<serde_json::Value>,
+    pub approval_policy: Option<serde_json::Value>,
+    pub approvals_reviewer: Option<String>,
+    pub runtime_workspace_roots: Option<Vec<std::path::PathBuf>>,
+    pub instruction_sources: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]

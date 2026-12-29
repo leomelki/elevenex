@@ -5,7 +5,7 @@ use crate::world::{KEY, World};
 use std::{path::Path, process::Stdio, time::Duration};
 
 async fn check(remote: bool) {
-    let mut world = World::new().await;
+    let mut world = World::with_inbox().await;
     // The check saves documents as the agent does, once there is one.
     let (agent, token) = (world.agent.clone(), world.folder.path().join("agent-token"));
     tokio::spawn(async move {

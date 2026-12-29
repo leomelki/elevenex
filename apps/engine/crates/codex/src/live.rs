@@ -15,7 +15,7 @@ use crate::{
     wire::{Page, Terminal, Thread, ThreadReply, TurnReply, TurnSettingsUpdate},
 };
 use base::{Error, Life, Millis, Result};
-use harness::{Conversation, Decision, Item, Later, Prompt, Selection, SendError};
+use harness::{Conversation, Decision, Item, Later, Outcome, Prompt, Selection, SendError};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json, value::RawValue};
@@ -49,6 +49,8 @@ pub enum Inner {
         list: Option<Vec<Terminal>>,
     },
     Described(Box<Thread>),
+    /// Only after Codex confirms that no command outlived this managed turn.
+    ManagedEnd(Outcome),
     Finish,
 }
 
@@ -139,6 +141,10 @@ impl Live {
     }
 
     async fn input(&self, prompt: &Prompt) -> Value {
+        if self.wanted.lock().managed.is_some() {
+            // Text in a forwarded message must not invoke a local skill.
+            return json!([{ "type": "text", "text": prompt.text, "text_elements": [] }]);
+        }
         let cwd = self.wanted.lock().cwd.clone();
         let mut input = Vec::new();
         match self.catalogs.skill_in(self.link(), &cwd, &prompt.text).await {
@@ -207,6 +213,9 @@ impl Live {
     }
 
     async fn steer(&self, prompt: Prompt) -> Result<(), SendError> {
+        if self.wanted.lock().managed.is_some() {
+            return Err(SendError::Refused(managed_only()));
+        }
         let gone = || SendError::Refused(Error::conflict("That turn is over.").code("no-turn"));
         let (turn, _) = self.running_turn().await.map_err(SendError::Refused)?.ok_or_else(gone)?;
         let params = json!({
@@ -239,8 +248,10 @@ impl Live {
         // turn waits for is what the person wants to stop. Others were left
         // running on purpose.
         let waited_for: Vec<_> = {
+            let managed = self.wanted.lock().managed.is_some();
             let crew = self.crew.lock();
-            let commands = crew.commands(&self.thread).filter(|command| !command.detached);
+            let commands =
+                crew.commands(&self.thread).filter(|command| managed || !command.detached);
             commands.filter_map(|command| command.process.clone()).collect()
         };
         for process in waited_for {
@@ -282,6 +293,9 @@ impl Live {
     async fn change(&self, edit: impl FnOnce(&mut Wanted) + Send) -> Result<()> {
         let _one = self.changing.lock().await;
         let before = self.wanted.lock().clone();
+        if before.managed.is_some() {
+            return Err(managed_only());
+        }
         let mut next = before.clone();
         edit(&mut next);
         let active =
@@ -318,6 +332,12 @@ impl Live {
     }
 
     async fn decide(&self, id: Arc<str>, decision: Decision) -> Result<()> {
+        if self.wanted.lock().managed.is_some()
+            && !matches!(decision, Decision::Decline | Decision::Deny { reason: None })
+        {
+            // Even a denial with a reason can start another turn via say().
+            return Err(managed_only());
+        }
         let over = || Error::conflict("This request was already answered or withdrawn.");
         let pending = self.asks.lock().remove(&id).ok_or_else(over)?;
         let answered = self.answer(&pending, &decision).await;
@@ -410,6 +430,22 @@ impl Live {
         let params = json!({ "threadId": thread });
         self.link().call::<Value>("thread/backgroundTerminals/clean", params).await?;
         self.confirm(thread, <[Terminal]>::is_empty).await
+    }
+
+    /// The actor may hand the checkout to a new owner after TurnEnded. A
+    /// detached terminal cannot retain the previous owner's write grant.
+    pub fn end_managed(self: &Arc<Self>, outcome: Outcome) {
+        let live = self.clone();
+        self.life.spawn_graceful(async move {
+            let stopped = tokio::time::timeout(CLOSE_LIMIT, live.clean(&live.thread)).await;
+            let outcome = match stopped {
+                Ok(Ok(())) => outcome,
+                _ => Outcome::Failed {
+                    message: "Codex could not confirm that all background commands stopped. Check the checkout before resuming.".into(),
+                },
+            };
+            live.tell(Inner::ManagedEnd(outcome));
+        });
     }
 
     /// Ending a process is only confirmed by its absence from Codex's list.
@@ -509,6 +545,10 @@ fn send_error(error: CallError) -> SendError {
         CallError::Unsure(error) => SendError::Unknown(error),
         refused => SendError::Refused(refused.into()),
     }
+}
+
+fn managed_only() -> Error {
+    Error::forbidden("Manage this conversation through Inbox.").code("managed-session")
 }
 
 /// The caller's end. Dropping it closes the conversation.

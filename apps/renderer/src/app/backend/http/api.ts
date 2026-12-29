@@ -3,12 +3,14 @@ import { HttpClient } from './client';
 import { createSessionChatApi } from './session-chat';
 import { sessionChatStream } from './session-chat-stream';
 import { readImported } from './imported';
+import { createInboxApi } from './inbox';
 import { createWorkspaceApi } from './workspace';
 import { createTaskReviewApi } from './task-review';
 import { invalidResponse, requestBackendJson } from './transport';
 
 export function createBackendApi(client: HttpClient): BackendApi {
   return {
+    ...createInboxApi(client),
     ...createWorkspaceApi(client),
     ...createSessionChatApi(client),
     sessionChatStream: (scope, watch, receive) => sessionChatStream(client, scope, watch, receive),

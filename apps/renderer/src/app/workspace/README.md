@@ -57,6 +57,11 @@ One region scrolls: waiting work, **Needs you** and the tasks. It supplies the m
 When the project changes, tasks that belong to both views stay mounted while the other list is
 read. Rows fold in and out; the empty state is for lists that have been read.
 
+On machines advertising Inbox in the project list, `WorkspaceNavigation.inboxCount`
+shows a machine-wide Inbox entry. The entry emits `inboxRequested`. The workspace owner
+keeps the task selection and tools mounted while the [Inbox](../inbox/README.md) is in view.
+Older machines omit this entry. Inbox changes share the existing workspace stream.
+
 The number of conversations shown per task is a preference of the device
 (`SidebarPreferencesService`). What somebody revealed beyond it is kept per task, for at most 200
 tasks, until **Show fewer** or another scope.

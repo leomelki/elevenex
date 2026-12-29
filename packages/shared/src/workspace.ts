@@ -24,6 +24,7 @@ export interface WorkspaceActivity extends WorkspaceProjectActivity {
   readonly projects: Readonly<Record<string, WorkspaceProjectActivity>>;
 }
 export interface WorkspaceProjectPage extends WorkspacePage<WorkspaceProject> {
+  readonly inbox?: boolean;
   /** There are projects before these. */
   readonly earlier: boolean;
   readonly activity: WorkspaceActivity;
@@ -96,6 +97,8 @@ export type WorkspaceSessionStatus = 'queued' | 'running' | 'attention' | 'faile
 export interface WorkspaceSession {
   readonly id: number;
   readonly taskId: number;
+  /** Managed transcripts have their own address for writing and controls. */
+  readonly inboxOutcomeId?: number;
   readonly name: string;
   /** What the agent does. Detached commands are counted apart. */
   readonly status: WorkspaceSessionStatus;
@@ -303,6 +306,7 @@ export interface WorkspaceMoveSession {
 
 /** What happened in the workspace since the change before it. What is left out has not changed. */
 export interface WorkspaceChange {
+  readonly inbox?: boolean;
   /** Where the stream goes on after this change: the run of the engine, a colon
    * and a number that only grows. */
   readonly at: string;

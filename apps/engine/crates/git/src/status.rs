@@ -135,7 +135,14 @@ impl Worktree {
     /// walk. A review only needs the checkout, even on a long-lived branch.
     pub(crate) async fn local_status(&self) -> Result<Arc<Status>> {
         let worktree = self.clone();
-        let read = self.own.statuses.read(move || async move {
+        // A normal scan can run a user's filters. Do not join that scan or
+        // reuse its file list when capturing an unattended candidate.
+        let scans = if self.repository().managed {
+            self.own.managed_statuses.get_or_init(|| async { Default::default() }).await
+        } else {
+            &self.own.statuses
+        };
+        let read = scans.read(move || async move {
             let _reading = worktree.own.in_use.read().await;
             worktree.read_status(false).await.map(Arc::new)
         });
@@ -176,7 +183,11 @@ impl Worktree {
         ];
         // The private index is owned by the coalesced UI scans. A safety
         // check can run alongside one and must use the real index.
-        let (call, copied) = if submodule_edits {
+        let (call, copied) = if self.repository().managed {
+            // The ordinary scan plan and its optional index copy belong to
+            // the interactive Git configuration.
+            (whole_folders(self.read(args.clone())), false)
+        } else if submodule_edits {
             (self.without_new_monitor(whole_folders(self.read(args.clone()))).await?, false)
         } else {
             self.scan(args.clone()).await?

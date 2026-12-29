@@ -145,9 +145,12 @@ function localDraftBridge() {
   const records = new Map<string, SessionChatDraftText>();
   const key = (taskId: number, sessionId: number | null) => `${taskId}/${sessionId}`;
   return {
-    sessionChatDraftRead: vi.fn<DraftBridge['sessionChatDraftRead']>(async (_environment, target) =>
-      ({ identity: 'test-machine', draft: records.get(key(target.taskId, target.sessionId)) ?? { text: '' } })),
+    sessionChatDraftRead: vi.fn<DraftBridge['sessionChatDraftRead']>(async (_environment, target) => {
+      if ('kind' in target) throw new Error('Expected a session draft.');
+      return { identity: 'test-machine', draft: records.get(key(target.taskId, target.sessionId)) ?? { text: '' } };
+    }),
     sessionChatDraftSave: vi.fn<DraftBridge['sessionChatDraftSave']>(async (_environment, _identity, edit) => {
+      if ('kind' in edit.target) throw new Error('Expected a session draft.');
       if (edit.fromCreation) records.delete(key(edit.target.taskId, null));
       const target = key(edit.target.taskId, edit.target.sessionId);
       if (edit.draft.text || edit.draft.pending || edit.draft.retained?.length) records.set(target, edit.draft);
