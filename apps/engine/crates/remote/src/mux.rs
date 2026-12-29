@@ -65,6 +65,20 @@ impl Link {
         Ok(())
     }
 
+    /// The desktop starts its health checks only after "ready". While somebody
+    /// considers an update, ask for a pong so a live desktop stays connected.
+    pub async fn during_setup<T>(&self, setup: impl Future<Output = T>) -> T {
+        let mut setup = std::pin::pin!(setup);
+        loop {
+            tokio::select! {
+                done = &mut setup => return done,
+                () = tokio::time::sleep(SILENCE / 3) => {
+                    self.say(Frame::new(Kind::Ping, 0, Bytes::new()));
+                }
+            }
+        }
+    }
+
     /// Until every channel has come to its end, which it does soon after the
     /// engine has.
     pub async fn quiet(&self) {
