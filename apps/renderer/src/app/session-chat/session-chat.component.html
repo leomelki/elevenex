@@ -15,6 +15,8 @@
   [promptEditDisabledReason]="store.promptEditDisabledReason()"
   (promptEditRequested)="openPromptEditor($event)"
   [centerComposer]="showWelcome()"
+  [composerOnly]="composerOnly()"
+  [taskId]="selection()?.taskId"
   [actions]="['copy']"
   [historyBefore]="!!store.before()"
   [historyAfter]="!!store.next()"
@@ -382,14 +384,22 @@
         <span><strong>Full auto is still active for this turn.</strong> Codex will use your new permissions starting next turn.</span>
       </div>
     </ex-fold>
+    @if (destination()) {
+      <div class="destination"><strong>{{ destination() }}</strong>
+        @if (reserved()) { · Read only }
+        @else if (store.running()) { · {{ store.steeringEnabled() ? 'Steer now or queue' : 'Queue' }} }
+        @else { · Continue }
+        @if (contextLabel()) { <span [title]="context()">{{ contextLabel() }}</span> }
+      </div>
+    }
     <ex-composer
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
       [draft]="store.draft()"
-      (draftChange)="store.setDraft($event)"
+      (draftChange)="store.setDraft($event, leadContext())"
       [running]="store.running()"
       [steeringEnabled]="store.steeringEnabled()"
-      [disabled]="archived() || workspaceUnavailable()"
+      [disabled]="reserved() || archived() || workspaceUnavailable()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
       [submissionDisabled]="store.submissionBlocked()"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"

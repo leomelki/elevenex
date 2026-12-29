@@ -277,6 +277,13 @@ impl Sessions {
     /// it is sent at most once, and shown until it is delivered or withdrawn.
     /// Repeating a call with the same id returns the receipt as it is now.
     pub async fn send(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
+        let mut new = self.prepare(id, draft).await?;
+        new.direction = true;
+        self.submit(id, new).await
+    }
+
+    /// The goal journal already recorded this human instruction before dispatch.
+    pub async fn send_recorded(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
         let new = self.prepare(id, draft).await?;
         self.submit(id, new).await
     }

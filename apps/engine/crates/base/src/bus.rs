@@ -14,6 +14,8 @@ pub enum Topic {
     /// The project list, a project's settings or its repositories. Also the
     /// order of many tasks at once.
     Projects,
+    /// A lead changed its plan, team or evidence.
+    Lead(TaskId),
     /// A task was added, moved, edited or changed state.
     Task(TaskId),
     /// The row of a conversation: its title, place, archive state or status, or

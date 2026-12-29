@@ -38,6 +38,48 @@ pub struct Synced {
 const LONGEST: Duration = Duration::from_secs(30 * 60);
 
 impl Worktree {
+    /// Integrate one reviewed, immutable tip into a dedicated task branch.
+    /// No implicit fetch, push, autostash, destructive reset or branch deletion.
+    pub async fn combine_candidate(
+        &self,
+        turn: &Exclusive,
+        branch: &str,
+        expected: Oid,
+        candidate: Oid,
+    ) -> Result<Oid> {
+        self.repo().turn.check(turn)?;
+        let status = self.status().await?;
+        if !status.is_clean()
+            || status.operation.is_some()
+            || status.head.branch.as_deref() != Some(branch)
+            || status.head.commit != Some(expected)
+        {
+            return Err(Error::conflict(
+                "The lead checkout changed. Review the current branch and changes first.",
+            )
+            .code("candidate-moved"));
+        }
+        let name = candidate.to_string();
+        let call = self
+            .change(["-c", "merge.autoStash=false", "merge", "--no-edit", &name], LONGEST)
+            .await?;
+        let (tree, turn) = (self.clone(), turn.clone());
+        self.repo()
+            .host
+            .finish(move |cancel: CancellationToken| async move {
+                let _turn = turn;
+                let (ended, _) = call.settle(&cancel).await?;
+                if ended.stopped.is_some() || !ended.exit.success() {
+                    return Err(tree.put_back(&ended, &status, &name).await);
+                }
+                tree.head()
+                    .await?
+                    .commit
+                    .ok_or_else(|| Error::conflict("The merge has no confirmed tip."))
+            })
+            .await
+    }
+
     /// Combine the current branch with the last fetched state of the branch it
     /// follows. Call [`Worktree::fetch_upstream`] first, before taking the turn.
     ///

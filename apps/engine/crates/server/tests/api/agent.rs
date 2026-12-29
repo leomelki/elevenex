@@ -28,6 +28,7 @@ pub struct Echo {
 struct Inner {
     files: Mutex<HashMap<String, Vec<Arc<Item>>>>,
     launches: Mutex<Vec<Launch>>,
+    prompts: Mutex<Vec<String>>,
     ids: AtomicU64,
     go_on: Go,
 }
@@ -56,6 +57,9 @@ impl Echo {
     /// Let one paused answer go on.
     pub fn go_on(&self) {
         self.inner.go_on.0.add_permits(1);
+    }
+    pub fn prompts(&self) -> Vec<String> {
+        self.inner.prompts.lock().clone()
     }
     pub fn launches(&self) -> Vec<Launch> {
         self.inner.launches.lock().clone()
@@ -170,6 +174,8 @@ impl Conversation for Talk {
         let (inner, events, native) =
             (self.inner.clone(), self.events.clone(), self.native_id.clone());
         let text = prompt.text.clone();
+        let body = session::Envelope::decode(&text).text;
+        inner.prompts.lock().push(text.to_string());
         let asked = self.item(Body::User(UserMessage {
             text: text.clone(),
             editable: true,
@@ -205,11 +211,11 @@ impl Conversation for Talk {
             keep(&inner, &native, asked.clone());
             events.send(Event::PromptSeen { prompt: prompt.id, item: asked.id.clone() }).await;
             events.send(Event::Item(first.clone())).await;
-            if text.contains("wait") {
+            if body.contains("wait") {
                 inner.go_on.0.acquire().await.expect("never closed").forget();
             }
             events.send(Event::Append { id: first.id.clone(), text: text.clone() }).await;
-            if text.contains("edit") {
+            if body.contains("edit") {
                 std::fs::write(cwd.join("edited.txt"), "edited\n").unwrap();
                 for item in edit {
                     keep(&inner, &native, item.clone());

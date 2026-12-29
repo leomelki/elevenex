@@ -119,6 +119,16 @@ impl Work {
     pub async fn task(&self, id: TaskId) -> Result<Task> {
         Ok(Task::from(&self.seen(id).await?))
     }
+    /// Only a new branch made for this checkout can be an integration target.
+    /// A task following an existing branch may be on main or another shared ref.
+    pub async fn private_branch(&self, id: TaskId, branch: &str) -> Result<bool> {
+        let row = self.row(id).await?;
+        Ok(
+            matches!(row.setup.start, crate::setup::Start::New { branch: ref created, .. } if created == branch)
+                && !matches!(branch, "main" | "master" | "trunk"),
+        )
+    }
+
     pub async fn task_facts(&self, id: TaskId) -> Result<TaskFacts> {
         Ok(TaskFacts::from(&self.seen(id).await?))
     }

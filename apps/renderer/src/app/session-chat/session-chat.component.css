@@ -7,6 +7,10 @@
   min-width: 0;
   container: session-chat / size;
 }
+:host(.composer-only) { container-type:inline-size; flex:0 1 auto; max-height:50%; overflow:auto; }
+.destination { display:flex; align-items:center; gap:var(--space-1); margin:var(--space-1) var(--space-2); color:var(--ink-muted); font-size:var(--text-caption-size); }
+.destination strong { color:var(--ink); font-weight:var(--text-title-weight); max-width:58%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.destination span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .parent-conversation:not([hidden]), .native-conversation {
   display: flex;
   flex: 1;

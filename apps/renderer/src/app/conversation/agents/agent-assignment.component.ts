@@ -14,6 +14,11 @@ import { agentControl, sessionAgentTitle, type AgentWorkIntent } from './agent-w
 export class AgentAssignmentComponent {
   readonly sender = input.required<SessionAgentSender>();
   readonly time = input('');
+  readonly taskId = input<number>();
+  protected readonly linked = computed(() => {
+    const source = this.sender().session.taskId;
+    return source !== undefined && this.taskId() !== undefined && source !== this.taskId();
+  });
   readonly controlsDisabled = input(false);
   readonly requested = output<AgentWorkIntent>();
   protected readonly title = computed(() => sessionAgentTitle(this.sender().session));

@@ -22,6 +22,7 @@ export function parseWorkspaceChange(at: string, value: unknown): WorkspaceChang
     tasks: some('tasks', parseWorkspaceTask),
     sessions: some('sessions', session),
     gone: some('gone', id),
+    ...(raw['leads'] === undefined ? {} : { leads: some('leads', id) }),
     terminals: some('terminals', id),
     apps: some('apps', id),
     artefacts: some('artefacts', id),

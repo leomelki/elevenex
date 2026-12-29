@@ -31,6 +31,34 @@ first project; the machine container owns its flight into the rail.
 `selectedCreation()` is one that is being created, `taskSelection()` the task of either.
 `selectedTask()`, `selectedSession()` and `selectedProject()` are the rows.
 
+## Desk, leads and linked tasks
+
+**New** opens a brief for one task or a goal. The branch picker and the normal
+New task shortcut remain available. A goal starts a lead in an isolated task.
+**Give to a lead** reuses an existing idle conversation on a clean private branch.
+New workers use the session defaults unless you choose saved presets in Limits.
+The default budget is 24 assignments with three parallel slots. One of the three
+is reserved for verification. The local integration switch never authorizes a push.
+
+The Desk spans the current machine. A question remains selected as new ones
+arrive. **Not now** keeps it under For later. Asking the lead never picks an
+option. Hover or focus an option to preview affected tasks. Undo reopens the
+last reversible decision and restores its briefs before further work changes
+the plan. It does not roll back files.
+
+Lead pages combine the selected conversation with Question, Result and
+Progress. An owner sees all tasks through Progress even when a task lies outside
+the current sidebar window. On smaller screens the Progress button expands it
+in place. **Take over** waits for dispatch to stop. Hand back with a note to
+resume the existing worker. Escape goes up from a child to the lead and then to
+the Desk, unless a focused editor, dialog or tool owns Escape. Alt + Left and
+Right retrace places across projects.
+
+The `leads` folder owns the page components and one `LeadStore` per connected
+workspace. `WorkspaceStore` owns selection and per-project session memory.
+The connected preview and `scripts/desktop-capture/scenarios/desk-leads.mjs`
+exercise these components with the preview-only workspace adapter.
+
 ## Rows and changes
 
 - Opening reads projects and tasks once. After that rows arrive by themselves; **do not poll and do

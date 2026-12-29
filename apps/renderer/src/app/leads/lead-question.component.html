@@ -1,0 +1,37 @@
+@let q = choice();
+<h1>{{ q.title }}</h1>
+<p>{{ q.reason }}</p>
+<div class="comparison" [style.--count]="q.options.length" [style.--rows]="q.measures.length + 2" role="group" aria-label="Compare options">
+  <div class="measures"><span></span>@for (measure of q.measures; track $index) { <span>{{ measure }}</span> }<span>Risk</span></div>
+  @for (item of q.options; track item.title; let i = $index) {
+    <button class="option" type="button" [attr.aria-pressed]="selected() === i"
+      (mouseenter)="leads.preview.set(item)" (mouseleave)="leads.preview.set(null)"
+      (focus)="leads.preview.set(item)" (click)="selected.set(i); leads.preview.set(item); custom.set(false)">
+      <span class="title"><i></i><strong>{{ item.title }} @if (q.recommend === i) { <small>Recommended</small> }</strong></span>
+      @for (value of item.values; track $index) { <span><small>{{ q.measures[$index] }}</small>{{ value }}</span> }
+      <span><small>Risk</small>{{ item.risk }}</span>
+    </button>
+  }
+</div>
+<details><summary>How we know</summary><p>{{ q.evidence }}</p></details>
+<p class="consequence"><b>Waiting</b> {{ q.waiting }} <b>Continues</b> {{ q.continues }}</p>
+@if (option(); as pick) {
+  @if (pick.impacts.length) {
+    <details class="impacts"><summary>Preview {{ pick.impacts.length }} task {{ pick.impacts.length === 1 ? 'change' : 'changes' }}</summary>
+      @for (change of pick.impacts; track change.task) { <p><b>{{ affected(change.task) }}</b> {{ change.brief }}</p> }
+    </details>
+  }
+  <ex-fold [open]="custom()">
+    <textarea #response aria-label="Your answer" placeholder="Give a different direction" rows="3" [value]="draft()" (input)="update(response.value)"></textarea>
+  </ex-fold>
+  <div class="actions">
+    <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="leads.command({ action:'defer', question:question().id })">{{ question().deferred ? 'Bring back' : 'Not now' }}</button>
+    @if (q.delegable) { <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="choose({kind:'delegate'})">You decide</button> }
+    <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="custom.set(!custom())">{{ custom() ? 'Cancel' : 'Other answer' }}</button>
+    @if (custom()) {
+      <button exButton variant="primary" [disabled]="disabled() || !draft().trim()" (click)="choose({kind:'custom', text:draft()})">Use my answer</button>
+    } @else {
+      <button exButton variant="primary" [disabled]="disabled()" (click)="choose({kind:'option', index:selected()})"><ex-icon name="check" [size]="14" />Choose · {{ pick.title }}</button>
+    }
+  </div>
+}

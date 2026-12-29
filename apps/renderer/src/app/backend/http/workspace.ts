@@ -10,6 +10,7 @@ import {
   gitSummary, id, nullable, object, parseWorkspacePage, parseWorkspaceProjectPage,
   parseWorkspaceTask, parseWorkspaceTaskPage, query, required, savedCommitId, session, stage, text,
 } from './workspace-values';
+import { leadDetail, leadPage, leadReceipt } from './leads';
 import { workspaceEvents } from './workspace-events';
 
 const base = '/api/desktop-workspace';
@@ -57,6 +58,16 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
 
   return {
     workspaceEvents: (scope, watch, receive) => workspaceEvents(client, scope, watch, receive),
+
+    workspaceLeads(scope, before, task) {
+      const cursor = queryString({ before: before === undefined ? undefined : id(before), task: task === undefined ? undefined : id(task) });
+      return read(scope, base + '/leads' + (cursor ? '?' + cursor : ''), leadPage, 2 * 1024 * 1024);
+    },
+    workspaceLead: (scope, task) => read(scope, base + '/leads/' + id(task), value => leadDetail(value, task)),
+    workspaceChangeLead(scope, request) {
+      id(request.task); count(request.revision); required(request.requestId, 128);
+      return write(scope, base + '/leads', request, value => leadReceipt(value, request.task), 'POST', 125_000);
+    },
 
     workspaceClosePreview(scope, input) {
       const taskId = id(input);

@@ -34,11 +34,16 @@ import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 
+import { LeadStore } from '../../leads/lead.store';
+import { LeadFormComponent } from '../../leads/lead-form.component';
+import { LeadPlaceComponent } from '../../leads/lead-place.component';
+import { DeskComponent } from '../../leads/desk.component';
+
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  providers: [WorkspaceStore, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  imports: [LeadPlaceComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -56,6 +61,10 @@ export class MachineWorkspaceComponent {
   readonly reconnectRequested = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
+  readonly leads = inject(LeadStore);
+  protected readonly chatPresets = computed(() => this.chat()?.store.state()?.presets ?? []);
+  protected readonly destination = computed(() => this.leads.lead() ? 'Tell the lead · ' + this.leads.current()?.title : this.leads.worker()?.agent ?? '');
+  protected readonly reserved = this.leads.reserved;
   protected readonly access = inject(WorkspaceToolAccess);
   private readonly history = inject(WorkspacePanelHistory);
   private readonly toolPreferences = inject(PanelToolPreferences);
@@ -460,6 +469,11 @@ export class MachineWorkspaceComponent {
   private readonly chat = viewChild(SessionChatComponent);
   protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);
 
+  protected openLeadTrial(address: TaskArtefactAddress): void {
+    const selection = this.store.selected();
+    if (selection && selection.taskId === address.taskId) this.openChatArtefact({ ...selection, address });
+  }
+
   openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {
     const selected = this.store.selected();
     if (!this.active() || this.store.offline() ||
@@ -606,6 +620,9 @@ export class MachineWorkspaceComponent {
     const key = event.key.toLowerCase();
     const modifier = event.metaKey || event.ctrlKey;
     if (event.getModifierState('AltGraph')) return;
+    if (key === 'escape' && !modifier && !event.altKey && !this.nav.wide() &&
+      !(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"],[shellPanel]')) &&
+      this.leads.up()) { event.preventDefault(); return; }
     if (modifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'tab' || key === '\\')) {
       event.preventDefault();
       if (key === '\\') this.togglePanel(); else this.palette.set(key === 'tab' ? 'recent' : 'all');
@@ -630,7 +647,7 @@ export class MachineWorkspaceComponent {
       return;
     }
     if (!modifier) return;
-    if ((key === 'n' || event.code === 'KeyN') && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
+    if ((key === 'n' || event.code === 'KeyN') && !this.leads.current() && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
       event.preventDefault(); void this.store.createSession(String(this.store.selectedTask()!.id));
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {
       event.preventDefault(); void this.store.openNewTask();

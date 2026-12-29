@@ -165,6 +165,10 @@ export class SessionChatComponent {
   readonly reconnectRequested = output<void>();
   readonly mentionItems = input<readonly ConversationMention[]>([]);
   readonly sessionTitle = input('');
+  readonly composerOnly = input(false);
+  readonly destination = input('');
+  readonly leadContext = input('');
+  readonly reserved = input(false);
   readonly agentFocus = input<AgentChatFocus | null>(null);
   readonly agentNavigationBusy = input(false);
   readonly agentNavigationError = input('');
@@ -186,6 +190,13 @@ export class SessionChatComponent {
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
+  readonly context = computed(() => this.store.draft() ? this.store.leadContext() : this.leadContext());
+  readonly contextLabel = computed(() => {
+    const context = this.context();
+    const prefix = 'Feedback on candidate ';
+    if (!context) return '';
+    return context.startsWith(prefix) ? 'Attached · ' + context.slice(prefix.length, prefix.length + 10) : 'Question attached';
+  });
   readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy());
 
@@ -461,7 +472,7 @@ export class SessionChatComponent {
   }, { equal: equalViewData });
   readonly showWelcome = computed(
     () =>
-      !this.archived() &&
+      !this.archived() && !this.destination() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&
@@ -968,8 +979,9 @@ export class SessionChatComponent {
     this.focusComposer();
   }
   submit(submission: ComposerSubmission): void {
-    if (this.presetEditing()) return;
-    void this.store.submit(submission, text => this.composer()?.writeDraft(text));
+    if (this.presetEditing() || this.reserved()) return;
+    const context = this.context();
+    void this.store.submit(context ? { ...submission, text: context + '\n\n' + submission.text } : submission, text => this.composer()?.writeDraft(text));
   }
   queueAction(type: "steer-queued" | "cancel-queued", id: string): void {
     this.focusComposer();
