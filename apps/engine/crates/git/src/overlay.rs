@@ -1,4 +1,4 @@
-//! The tree of a large checkout, from the last commit's tree and what is different.
+//! The tree of a checkout, from the last commit's tree and what is different.
 //!
 //! `git write-tree` needs an index with every file. For 550 000 files that is 90 MB to copy, read
 //! and write for each edit. The trees above a few changed files are a few kilobytes.
@@ -6,9 +6,9 @@
 //! Git still reads the files, through an index with nothing else in it, so line endings, filters
 //! and modes are what a commit would have.
 
-use crate::{Entry, Oid, RepoPath, Repository, Status, Worktree};
+use crate::{Entry, Oid, RepoPath, Repository, Status, Worktree, path::from_git};
 use base::{Error, Result, hex_token};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a file is now, `None` when it is gone.
 pub(crate) type Edits = BTreeMap<RepoPath, Option<Entry>>;
@@ -24,16 +24,40 @@ const FOLDER: u32 = 0o040_000;
 
 impl Worktree {
     /// Whether trees of this checkout are better made from the last commit's. Conflicts have
-    /// several versions of a file, and in a sparse checkout Git takes rules from the index.
+    /// several versions of a file.
     pub(crate) async fn prefers_overlay(&self, status: &Status) -> Result<bool> {
-        let git_dir = self.git_dir.clone();
         let fits = status.conflicts == 0
             && status.total <= MOST_FILES
             && status.total == status.changes.len()
             && status.head.commit.is_some();
-        Ok(fits
-            && self.is_large().await?
-            && !tokio::fs::try_exists(git_dir.join("info/sparse-checkout")).await?)
+        Ok(fits && self.has_many_files().await?)
+    }
+
+    /// Rules for these files that are not on the disk: Git takes them from the index then. Records
+    /// as in `ls-files --stage`.
+    async fn sparse_rules(&self, files: &[(&RepoPath, Option<Entry>)]) -> Result<Vec<u8>> {
+        let sparse = self.git_dir.join("info/sparse-checkout");
+        if !tokio::fs::try_exists(sparse).await? {
+            return Ok(Vec::new());
+        }
+        let mut rules = BTreeSet::new();
+        for (path, _) in files {
+            let mut folder = parent_of(path.bytes());
+            while let Some(above) = folder {
+                let slash: &[u8] = if above.is_empty() { b"" } else { b"/" };
+                let new = rules.insert([above, slash, b".gitattributes"].concat());
+                folder = parent_of(above).filter(|_| new);
+            }
+        }
+        let rules: Vec<_> = rules.into_iter().collect();
+        let mut found = Vec::new();
+        for rules in rules.chunks(256) {
+            let call = self.read(["ls-files", "-z", "--stage", "--"]);
+            let call = call.args(rules.iter().map(|path| from_git(path)));
+            let call = call.global("--literal-pathspecs").config("core.fsmonitor=false");
+            found.extend(call.bytes("The rules for files could not be read.").await?);
+        }
+        Ok(found)
     }
 
     /// How Git would store these files as they are on disk, given what the index has of them.
@@ -48,7 +72,7 @@ impl Worktree {
         let index = self.private_folder().await?.join(format!("few-{}", hex_token(4)));
         let read = async {
             // Whether line endings are converted can depend on those of the last version.
-            let mut known = Vec::new();
+            let mut known = self.sparse_rules(files).await?;
             for (path, entry) in files {
                 if let Some(entry) = entry {
                     known.extend_from_slice(format!("{:o} {}\t", entry.mode, entry.id).as_bytes());
@@ -72,7 +96,11 @@ impl Worktree {
                 let tab = memchr::memchr(b'\t', record).ok_or_else(odd)?;
                 let mut fields = record[..tab].split(|byte| *byte == b' ');
                 let (mode, id) = fields.next().zip(fields.next()).ok_or_else(odd)?;
-                edits.insert(RepoPath::new(&record[tab + 1..]), Entry::parse(mode, id));
+                let path = RepoPath::new(&record[tab + 1..]);
+                // The others are rules.
+                if let Some(edit) = edits.get_mut(&path) {
+                    *edit = Entry::parse(mode, id);
+                }
                 Ok(())
             })
             .await

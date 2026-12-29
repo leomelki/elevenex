@@ -42,11 +42,13 @@ async fn timings_in_a_large_checkout() {
     let Some(root) = std::env::var_os("ELEVENEX_LARGE_REPO").map(PathBuf::from) else { return };
     let root = git::canonical(&root).unwrap();
     let life = Life::new();
-    // Signing asks for a key that may not be there.
+    // Signing asks for a key that may not be there, and hooks do work of their own.
     let vars = [
-        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_COUNT", "2"),
         ("GIT_CONFIG_KEY_0", "commit.gpgsign"),
         ("GIT_CONFIG_VALUE_0", "false"),
+        ("GIT_CONFIG_KEY_1", "core.hooksPath"),
+        ("GIT_CONFIG_VALUE_1", "/dev/null"),
     ];
     let vars = std::env::vars_os().chain(vars.map(|(key, value)| (key.into(), value.into())));
     let git = Git::new(Environments::fixed(Environment::from_vars(vars)), life.clone());
@@ -65,8 +67,12 @@ async fn timings_in_a_large_checkout() {
             let graphs = std::fs::read_dir(&graphs).into_iter().flatten().flatten();
             graphs.into_iter().any(|graph| graph.path().join("ready").is_file())
         };
+        let base = repository.default_base().await.unwrap().unwrap();
+        let theirs = repository.find_ref(&base).await.unwrap().unwrap();
+        let ours = worktree.head().await.unwrap().commit.unwrap();
+        time("merge base", repository.merge_base(ours, theirs)).await.unwrap();
         time("commit graph", async {
-            for _ in 0..600 {
+            for _ in 0..240 {
                 if ready() {
                     break;
                 }

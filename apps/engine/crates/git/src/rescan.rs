@@ -1,4 +1,4 @@
-//! The status of a large checkout.
+//! The status of a checkout, unless it is tiny.
 //!
 //! `git status` does two very different things. Checking every file Git tracks is quick: 0.3 s for
 //! 550 000 files, because the index lists them and all processors help. Finding files it does *not*
@@ -9,7 +9,7 @@
 
 use crate::{
     Change, ChangeKind, Oid, RepoPath, Status, Worktree, folders::Folders, path::from_git,
-    refs::Stamp, repository::blocking, scan::LARGE_INDEX,
+    refs::Stamp, repository::blocking,
 };
 use base::{Error, Result};
 use rustc_hash::FxHashSet;
@@ -35,6 +35,9 @@ pub(crate) struct Known {
 #[derive(Clone, PartialEq, Eq)]
 struct Rules([Option<Stamp>; 3]);
 
+/// Size of an index. What we do instead takes a few more processes, which are slow to start on
+/// Windows.
+const MANY_FILES: u64 = if cfg!(windows) { 1024 * 1024 } else { 16 * 1024 };
 /// Git compares every name it finds with each of these.
 const MOST_PLACES: usize = 64;
 /// More than this left the history: a switch to a distant branch.
@@ -49,7 +52,7 @@ impl Worktree {
         let mut last = self.own.known.lock().await;
         // Put back only when complete.
         let mut known = last.take();
-        if self.is_large().await? && self.trusts_folder_times().await? {
+        if self.has_many_files().await? && self.trusts_folder_times().await? {
             // A second time from the start, if the index was replaced meanwhile.
             for _ in 0..2 {
                 // Boxed, because it holds much that callers would carry around otherwise.
@@ -72,11 +75,11 @@ impl Worktree {
         self.read_status(submodule_edits).await
     }
 
-    /// Whether the checkout has so many files that anything about all of them is slow.
-    pub(crate) async fn is_large(&self) -> Result<bool> {
+    /// Whether it pays not to go through all files. It does from about 200 on.
+    pub(crate) async fn has_many_files(&self) -> Result<bool> {
         let index = self.git_dir.join("index");
         let found = blocking(move || Ok(Stamp::read(&index))).await?;
-        Ok(found.is_some_and(|index| index.size >= LARGE_INDEX))
+        Ok(found.is_some_and(|index| index.size >= MANY_FILES))
     }
 
     async fn has_submodules(&self) -> Result<bool> {

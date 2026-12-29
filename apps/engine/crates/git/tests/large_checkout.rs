@@ -203,6 +203,71 @@ async fn finds_what_git_finds_after_every_kind_of_change() {
     assert_eq!(scans("--untracked-files=all") == 0, cfg!(unix));
 }
 
+/// Git takes rules for line endings from the index when their file is not on the disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_what_git_finds_in_a_sparse_checkout() {
+    let sandbox = Sandbox::new();
+    let root = large(&sandbox);
+    write(&root, "lib/.gitattributes", "*.txt text\n");
+    write(&root, "lib/deep/.gitattributes", "*.bin -text\n");
+    write(&root, "other/one.txt", "1");
+    sandbox.commit_all(&root, "rules");
+    let rules = ["/*", "!/other/", "!/lib/.gitattributes"].map(|line| format!("{line}\n"));
+    sandbox.run(&root, &["config", "core.sparseCheckout", "true"]);
+    write(&root, ".git/info/sparse-checkout", rules.concat());
+    sandbox.run(&root, &["read-tree", "-mu", "HEAD"]);
+    assert!(!root.join("lib/.gitattributes").exists() && !root.join("other").exists());
+
+    let worktree = sandbox.worktree(&root).await;
+    let check = async || {
+        let status = worktree.status().await.unwrap();
+        assert_eq!(found(&status), listed(&sandbox, &root));
+        let edited: Vec<_> = status.changes.iter().map(|change| &change.path).collect();
+        let snapshot = worktree.local_snapshot().await.unwrap();
+        assert_eq!(snapshot.tree.to_string(), tree_with(&root, &edited));
+        snapshot.tree
+    };
+    let clean = check().await;
+    write(&root, "lib/deep/two.txt", "lib/deep/two.txt\r\n".repeat(9));
+    assert_eq!(check().await, clean, "only the line endings are different");
+    write(&root, "lib/new.txt", "a\r\nb\r\n");
+    write(&root, "other/new.txt", "1");
+    check().await;
+}
+
+/// A monitor names the files to check, so nothing else is looked at.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_a_monitor_that_the_person_uses() {
+    let sandbox = Sandbox::new();
+    let root = large(&sandbox);
+    let (hook, asked) = (root.join(".git/monitor"), root.join(".git/asked"));
+    let script = format!(
+        "#!/bin/sh\necho x >> '{}'\nprintf 'token\\0'\ncat '{}/.git/touched'\n",
+        asked.display(),
+        root.display()
+    );
+    write(&root, ".git/monitor", script);
+    executable(&hook);
+    // Everything, for as long as the index does not know better.
+    write(&root, ".git/touched", "/\0");
+    sandbox.run(&root, &["config", "core.fsmonitor", &format!("'{}'", hook.display())]);
+    sandbox.run(&root, &["config", "core.fsmonitorHookVersion", "2"]);
+    // The first one notes that there is a monitor, and the next asks it.
+    sandbox.run(&root, &["status"]);
+    sandbox.run(&root, &["status"]);
+    write(&root, ".git/touched", "a.txt\0");
+    std::fs::remove_file(&asked).unwrap();
+
+    let worktree = sandbox.worktree(&root).await;
+    write(&root, "a.txt", "edited");
+    write(&root, "b.txt", "the monitor has missed this");
+    write(&root, "lib/new.txt", "1");
+    let status = worktree.status().await.unwrap();
+    assert_eq!(found(&status), [" M a.txt", "?? lib/new.txt"]);
+    assert!(asked.exists());
+}
+
 /// Before a checkout is removed or reused, so nothing may be overlooked.
 #[tokio::test(flavor = "multi_thread")]
 async fn finds_what_is_new_in_a_submodule() {

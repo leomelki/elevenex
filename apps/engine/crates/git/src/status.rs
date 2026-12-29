@@ -193,7 +193,8 @@ impl Worktree {
         let (call, copied) = if slow && !submodule_edits {
             self.scan(args.clone()).await?
         } else {
-            (self.read(args.clone()).config("core.fsmonitor=false"), false)
+            // A monitor that already runs knows which files to check.
+            (self.without_new_monitor(self.read(args.clone())).await?, false)
         };
         self.parse_status(args, call, copied).await
     }
@@ -262,7 +263,7 @@ impl Worktree {
     /// Returns whether the checkout is clean, including files Git failed to unlink.
     pub(crate) async fn warm_index(&self) -> Result<bool> {
         // Where we find new files ourselves, Git needs not look for them as well.
-        let ourselves = self.is_large().await? && self.trusts_folder_times().await?;
+        let ourselves = self.has_many_files().await? && self.trusts_folder_times().await?;
         let untracked = if ourselves { "--untracked-files=no" } else { "--untracked-files=normal" };
         let args =
             ["status", "--porcelain", untracked, "--ignore-submodules=none", "--no-ahead-behind"];

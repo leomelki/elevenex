@@ -22,7 +22,7 @@ use std::{
 /// How this checkout is best scanned. Settled once per engine run.
 pub(crate) struct Plan {
     monitor: Monitor,
-    /// Only probe folder times when a scan would rely on them.
+    /// Only probe folder times when a scan would rely on them. Settled where the person says so.
     untracked_cache: Option<tokio::sync::OnceCell<bool>>,
 }
 
@@ -40,7 +40,7 @@ enum Monitor {
 pub(crate) struct Copied(Mutex<(Option<Stamp>, Option<Stamp>)>);
 
 /// About ten thousand files. Below, a scan is as fast as starting Git.
-pub(crate) const LARGE_INDEX: u64 = 1024 * 1024;
+const LARGE_INDEX: u64 = 1024 * 1024;
 
 impl Worktree {
     /// Prepare a `status` call. The second value says that it uses the copy.
@@ -112,7 +112,7 @@ impl Worktree {
     }
 
     async fn make_plan(&self) -> Result<Plan> {
-        let (mut monitor, mut allowed) = (Monitor::Off, true);
+        let (mut monitor, mut allowed, mut sure) = (Monitor::Off, true, false);
         let pattern = r"^core\.(fsmonitor|untrackedcache)$";
         // Nothing set is exit code 1 with no output.
         let (_, found) =
@@ -127,11 +127,15 @@ impl Worktree {
                 "core.fsmonitor" if on => monitor = Monitor::Builtin,
                 "core.fsmonitor" if off => monitor = Monitor::Off,
                 "core.fsmonitor" => monitor = Monitor::Hook,
-                "core.untrackedcache" => allowed = !off,
+                "core.untrackedcache" => (allowed, sure) = (!off, on),
                 _ => {}
             }
         }
-        let untracked_cache = (allowed && cfg!(unix)).then(tokio::sync::OnceCell::new);
+        // `true` is for those who have run `git update-index --test-untracked-cache`. Then a
+        // checkout on another disk than its Git directory, which we cannot probe, is fast as well.
+        let settled = sure.then_some(true);
+        let untracked_cache =
+            (allowed && cfg!(unix)).then(|| tokio::sync::OnceCell::new_with(settled));
         Ok(Plan { monitor, untracked_cache })
     }
 

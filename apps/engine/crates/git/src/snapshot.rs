@@ -11,6 +11,8 @@
 //! 4. Git writes the tree. Its index knows the trees of untouched folders, so
 //!    only the folders above changed files are new.
 //!
+//! With few changes, steps 3 and 4 do without the copy: see [`overlay`](crate::overlay).
+//!
 //! On 300 000 files the scan dominates (about a second on a laptop's disk);
 //! steps 3 and 4 read and write an index of about 35 MB, a few tenths of a
 //! second, and only when something changed.
@@ -64,7 +66,7 @@ pub(crate) struct Shelf {
     overlay: Overlay,
 }
 
-/// Instead of an index, for a large checkout with few changes.
+/// Instead of an index, for few changes among many files.
 #[derive(Default)]
 struct Overlay {
     /// When its oldest object was written.
@@ -132,7 +134,7 @@ impl Worktree {
     pub async fn staged_tree(&self) -> Result<Oid> {
         let _reading = self.own.in_use.read().await;
         if let Some(commit) = self.head().await?.commit
-            && self.is_large().await?
+            && self.has_many_files().await?
         {
             match self.staged_overlay(commit).await {
                 Err(error) if error.has_code("missing-objects") => {}

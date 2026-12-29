@@ -105,7 +105,12 @@ impl Repository {
             let after = repository.find_ref(&name).await?;
             let after = after.ok_or_else(|| Error::internal(lead))?;
             if before != Some(after) {
-                repository.extend_commit_graph(after);
+                let repository = repository.background();
+                repository.repo.host.life.clone().spawn(async move {
+                    if let Err(error) = repository.extend_commit_graph(&[after]).await {
+                        tracing::debug!(?error, "history stays slower to walk");
+                    }
+                });
             }
             Ok(Some(Fetched { before, after }))
         };
@@ -200,29 +205,23 @@ impl Repository {
     /// Record new history in the commit graph, which keeps counting commits and
     /// finding merge bases fast. Git does this during garbage collection; a
     /// repository that is only fetched into would get slower every day.
-    fn extend_commit_graph(&self, tip: Oid) {
-        let repository = self.background();
-        self.repo.host.life.spawn(async move {
-            let pattern = r"^(core\.commitgraph|fetch\.writecommitgraph)$";
-            let args = ["config", "--type=bool", "--get-regexp", pattern];
-            let (_, settings) = repository.read(args).output(4096).await?;
-            let forbidden = String::from_utf8_lossy(&settings).contains("false");
-            let grafted = repository.repo.common.join("shallow");
-            if forbidden || tokio::fs::try_exists(grafted).await? {
-                return Ok(());
-            }
-            let args = ["commit-graph", "write", "--split", "--stdin-commits", "--no-progress"];
-            let written = repository
-                .read(args)
-                .input(format!("{tip}\n"))
-                .deadline(Duration::from_secs(300))
-                .bytes("The commit graph could not be extended.")
-                .await;
-            if let Err(error) = &written {
-                tracing::debug!(?error, "history stays slower to walk");
-            }
-            Ok::<_, Error>(())
-        });
+    /// Does nothing in a shallow repository, where Git has no graph.
+    pub(crate) async fn extend_commit_graph(&self, tips: &[Oid]) -> Result<()> {
+        let pattern = r"^(core\.commitgraph|fetch\.writecommitgraph)$";
+        let args = ["config", "--type=bool", "--get-regexp", pattern];
+        let (_, settings) = self.read(args).output(4096).await?;
+        let forbidden = String::from_utf8_lossy(&settings).contains("false");
+        let grafted = self.repo.common.join("shallow");
+        if forbidden || tokio::fs::try_exists(grafted).await? {
+            return Ok(());
+        }
+        let args = ["commit-graph", "write", "--split", "--stdin-commits", "--no-progress"];
+        self.read(args)
+            .input(tips.iter().map(|tip| format!("{tip}\n")).collect::<String>())
+            .deadline(Duration::from_secs(300))
+            .bytes("The commit graph could not be extended.")
+            .await
+            .map(drop)
     }
 
     /// What is known of a remote branch without asking the server. `None` if

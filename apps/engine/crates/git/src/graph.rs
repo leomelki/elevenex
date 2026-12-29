@@ -5,14 +5,17 @@
 //! would lead past the boundary. Large companies hand out exactly such clones: shallow, but with a
 //! million commits.
 //!
-//! So Git writes a graph for us as if there were no boundary. We then take the parents away from the
-//! commits at the boundary, which is what being shallow means, and let walks read that instead of
-//! `.git/shallow`. The person's own files are not touched. It belongs to one version of the
-//! boundary; another one needs another graph.
+//! So we write one ourselves from what Git tells about the commits it shows, in which those at the
+//! boundary have no parents. Walks read that instead of `.git/shallow`. The person's own files are
+//! not touched. It belongs to one version of the boundary; another one needs another graph.
+//!
+//! Elsewhere Git reads its own graph, but only `git gc` keeps that complete. There a slow walk
+//! leads to Git adding what is missing.
 
 use crate::{
     Oid, Repository,
     call::Call,
+    graph_file::{Commits, FORMAT},
     refs::{Stamp, missing, read_small},
     repository::blocking,
     snapshot::{ALTERNATES, path_list},
@@ -20,8 +23,7 @@ use crate::{
 use base::{Error, Millis, Result, digest_hex, hex_token};
 use parking_lot::Mutex;
 use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -32,18 +34,15 @@ pub(crate) struct Graph {
     /// For which boundary there is a graph, and where, if there is one.
     found: Mutex<Option<(Stamp, Option<PathBuf>)>>,
     working: AtomicBool,
-    /// Git could not write one for this boundary, usually because older commits are not here.
-    refused: Mutex<Option<Stamp>>,
-    /// When it last got new commits.
-    extended: Mutex<Option<Instant>>,
+    /// When commits were last added, or that was tried.
+    improved: Mutex<Option<Instant>>,
 }
 
 /// A walk that takes longer than this is worth a better graph.
 const SLOW: Duration = Duration::from_millis(400);
-/// For a million commits it takes about a minute.
 const LONGEST: Duration = Duration::from_secs(20 * 60);
 /// Some hundred commits that are not in the graph cost nothing.
-const EXTENDED_EVERY: Duration = Duration::from_secs(30 * 60);
+const IMPROVED_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Each addition is a layer. With more than this, the graph is written anew.
 const MOST_LAYERS: usize = 48;
 const READY: &str = "ready";
@@ -90,7 +89,7 @@ impl Repository {
             .env(ALTERNATES, path_list(&objects, others))
             // Set but empty means that the repository is not shallow.
             .env("GIT_SHALLOW_FILE", "")
-            // Commits beyond the boundary may be missing. They are not needed.
+            // Commits beyond the boundary are usually missing. They are not needed.
             .env("GIT_NO_LAZY_FETCH", "1")
     }
 
@@ -137,9 +136,8 @@ impl Repository {
     /// Whether Git reads this graph, and so stops at the boundary. It may not for reasons that are
     /// not checked here, such as replaced commits in `packed-refs`.
     async fn is_honoured(&self, graph: &Path, cut: &[Oid]) -> Result<bool> {
-        let tips: String = cut.iter().map(|id| format!("{id}\n")).collect();
         let call = self.with_graph(self.read(["rev-list", "--count", "--stdin"]), graph);
-        let (ended, count) = call.input(tips).output(64).await?;
+        let (ended, count) = call.input(lines(cut)).output(64).await?;
         let count = String::from_utf8_lossy(&count).trim().parse();
         Ok(ended.exit.code == Some(0) && count == Ok(cut.len()))
     }
@@ -156,69 +154,83 @@ impl Repository {
         });
     }
 
-    /// Make sure that the graph of a shallow repository has these commits. Does nothing in others.
-    pub(crate) async fn improve_graph(&self, tips: &[Oid]) -> Result<()> {
+    /// Make sure that the graph has these commits.
+    async fn improve_graph(&self, tips: &[Oid]) -> Result<()> {
         let state = &self.repo.graph;
         if state.working.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
         let _working = Working(&state.working);
-        let shallow = self.repo.common.join("shallow");
-        let read = move || Ok(Stamp::read(&shallow).zip(read_small(&shallow)?));
-        let Some((stamp, boundary)) = blocking(read).await? else { return Ok(()) };
-        if *state.refused.lock() == Some(stamp) || !self.repo.toolchain.since(29) {
+        if state.improved.lock().is_some_and(|at| at.elapsed() < IMPROVED_EVERY)
+            || !self.repo.toolchain.since(29)
+        {
             return Ok(());
         }
-        let ids = |ids: &[Oid]| ids.iter().map(|id| format!("{id}\n")).collect::<String>();
-        let graphs = graphs_of(&self.repo.common);
+        *state.improved.lock() = Some(Instant::now());
+        let shallow = self.repo.common.join("shallow");
+        let read = move || Ok(Stamp::read(&shallow).zip(read_small(&shallow)?));
+        let Some((stamp, boundary)) = blocking(read).await? else {
+            return self.extend_commit_graph(tips).await;
+        };
         if let Some(graph) = self.graph().await? {
-            if state.extended.lock().is_some_and(|at| at.elapsed() < EXTENDED_EVERY) {
-                return Ok(());
-            }
-            *state.extended.lock() = Some(Instant::now());
-            let chain = tokio::fs::read(graph.join(LAYERS).join("commit-graph-chain")).await?;
+            let chain = tokio::fs::read(graph.join(LAYERS).join(CHAIN)).await?;
             if chain.split(|byte| *byte == b'\n').count() <= MOST_LAYERS {
                 // Joining layers would read the commits again, and bring the parents back.
-                return self.write_graph(&graph, "--split=no-merge", ids(tips)).await;
+                let args = ["commit-graph", "write", "--split=no-merge", "--stdin-commits"];
+                let call = self.with_graph(self.read(args).args(["--no-progress"]), &graph);
+                let call = call.input(lines(tips)).deadline(LONGEST);
+                return call.bytes("The commit graph could not be extended.").await.map(drop);
             }
         }
 
-        let cut = commits_in(&boundary);
-        let refs = ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes"];
-        let refs = self.read(refs).text("The branches could not be read.").await?;
-        let all = format!("{}{}{refs}\n", ids(tips), ids(&cut));
-        let made_at = Millis::now().0;
-        let graph = graphs.join(format!("{}-{made_at}-{}", key_of(&boundary), hex_token(4)));
+        let graphs = graphs_of(&self.repo.common);
         let in_use = state.found.lock().as_ref().and_then(|(_, graph)| graph.clone());
-        let made = async {
-            discard_all_but(in_use, graphs).await?;
-            tokio::fs::create_dir_all(graph.join("info")).await?;
-            self.write_graph(&graph, "--split=replace", all).await?;
-            let (path, commits) = (graph.clone(), cut.clone());
-            blocking(move || cut_parents(&path, &commits)).await?;
-            if !self.is_honoured(&graph, &cut).await? {
-                return Err(Error::internal("Git does not use the commit graph."));
-            }
-            Ok(tokio::fs::write(graph.join(READY), []).await?)
-        };
-        let made: Result<()> = made.await;
+        discard_all_but(in_use, graphs.clone()).await?;
+        let name = format!("{}-{}-{}", key_of(&boundary), Millis::now().0, hex_token(4));
+        let graph = graphs.join(name);
+        let made = self.make_graph(&graph, stamp, commits_in(&boundary), tips).await;
         if made.is_err() {
             let _ = tokio::fs::remove_dir_all(&graph).await;
-            *state.refused.lock() = Some(stamp);
-        } else {
-            *state.found.lock() = None;
         }
+        *state.found.lock() = None;
         made
     }
 
-    async fn write_graph(&self, graph: &Path, split: &str, tips: String) -> Result<()> {
-        let args = ["commit-graph", "write", split, "--stdin-commits", "--no-progress"];
-        self.with_graph(self.read(args), graph)
-            .input(tips)
+    async fn make_graph(
+        &self,
+        graph: &Path,
+        boundary: Stamp,
+        cut: Vec<Oid>,
+        tips: &[Oid],
+    ) -> Result<()> {
+        let lead = "The history could not be read.";
+        let refs = ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes"];
+        let refs = self.read(refs).text(lead).await?;
+        let args = ["log", "-z", "--topo-order", "--reverse", "--no-show-signature", FORMAT];
+        let input = format!("{}{}{refs}\n", lines(tips), lines(&cut));
+        let mut commits = Commits::default();
+        self.read(args)
+            .args(["--stdin"])
+            .input(input)
             .deadline(LONGEST)
-            .bytes("The commit graph could not be written.")
-            .await
-            .map(drop)
+            .records(lead, |record| commits.add(record))
+            .await?;
+        let (layers, shallow) = (graph.join(LAYERS), self.repo.common.join("shallow"));
+        blocking(move || {
+            let (name, file) = commits.encode()?;
+            drop(commits);
+            if Stamp::read(&shallow) != Some(boundary) {
+                return Err(Error::conflict("The history has changed meanwhile."));
+            }
+            std::fs::create_dir_all(&layers)?;
+            std::fs::write(layers.join(format!("graph-{name}.graph")), file)?;
+            Ok(std::fs::write(layers.join(CHAIN), format!("{name}\n"))?)
+        })
+        .await?;
+        if !self.is_honoured(graph, &cut).await? {
+            return Err(Error::internal("Git does not use the commit graph."));
+        }
+        Ok(tokio::fs::write(graph.join(READY), []).await?)
     }
 }
 
@@ -228,6 +240,12 @@ enum Look {
 }
 
 const LAYERS: &str = "info/commit-graphs";
+/// Names the layers, one per line.
+const CHAIN: &str = "commit-graph-chain";
+
+fn lines(commits: &[Oid]) -> String {
+    commits.iter().map(|id| format!("{id}\n")).collect()
+}
 
 struct Working<'a>(&'a AtomicBool);
 impl Drop for Working<'_> {
@@ -237,7 +255,8 @@ impl Drop for Working<'_> {
 }
 
 fn commits_in(boundary: &[u8]) -> Vec<Oid> {
-    boundary.split(|byte| *byte == b'\n').filter_map(Oid::from_hex).collect()
+    let all = boundary.split(|byte| *byte == b'\n').filter_map(Oid::from_hex);
+    all.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn key_of(boundary: &[u8]) -> String {
@@ -272,78 +291,6 @@ async fn discard_all_but(in_use: Option<PathBuf>, graphs: PathBuf) -> Result<()>
         Ok(())
     })
     .await
-}
-
-/// Take the parents from these commits, in the only file of a new graph. Blocking.
-///
-/// The format is described in `gitformat-commit-graph(5)`. The checksum at the end is not renewed:
-/// only `git commit-graph verify` looks at it, and it would complain about the parents as well.
-fn cut_parents(graph: &Path, commits: &[Oid]) -> Result<()> {
-    let odd = || Error::internal("Git wrote a commit graph in an unexpected way.");
-    const NO_PARENT: [u8; 4] = 0x7000_0000_u32.to_be_bytes();
-    let layers = graph.join(LAYERS);
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(layers)? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|kind| kind == "graph") {
-            files.push(path);
-        }
-    }
-    let [path] = &files[..] else { return Err(odd()) };
-    let mut access = std::fs::metadata(path)?.permissions();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        access.set_mode(0o600);
-    }
-    #[cfg(not(unix))]
-    access.set_readonly(false);
-    std::fs::set_permissions(path, access)?;
-    let mut file = File::options().read(true).write(true).open(path)?;
-    let mut header = [0; 8];
-    file.read_exact(&mut header)?;
-    let [b'C', b'G', b'P', b'H', 1, hash, chunks, 0] = header else { return Err(odd()) };
-    let length = if hash == 2 { 32 } else { 20 };
-    let (mut names, mut data) = (None, None);
-    for _ in 0..chunks {
-        let mut chunk = [0; 12];
-        file.read_exact(&mut chunk)?;
-        let (id, at) = chunk.split_at(4);
-        let at = u64::from_be_bytes(at.try_into().map_err(|_| odd())?);
-        match id {
-            b"OIDL" => names = Some(at),
-            b"CDAT" => data = Some(at),
-            _ => {}
-        }
-    }
-    // The first is followed by the second, or by something that is not longer than needed here.
-    let (names, data) = names.zip(data).ok_or_else(odd)?;
-    let fan_out_end = names.checked_sub(4).ok_or_else(odd)?;
-    file.seek(SeekFrom::Start(fan_out_end))?;
-    let mut count = [0; 4];
-    file.read_exact(&mut count)?;
-    let count = u64::from(u32::from_be_bytes(count));
-    for commit in commits {
-        let (mut low, mut high) = (0, count);
-        while low < high {
-            let middle = low + (high - low) / 2;
-            let mut name = vec![0; length];
-            file.seek(SeekFrom::Start(names + middle * length as u64))?;
-            file.read_exact(&mut name)?;
-            if name.as_slice() < commit.bytes() { low = middle + 1 } else { high = middle }
-        }
-        let mut name = vec![0; length];
-        file.seek(SeekFrom::Start(names + low * length as u64))?;
-        file.read_exact(&mut name)?;
-        if low == count || name != commit.bytes() {
-            return Err(odd());
-        }
-        // `<tree> <first parent> <second parent> <generation and date>`
-        let row = data + low * (length as u64 + 16);
-        file.seek(SeekFrom::Start(row + length as u64))?;
-        file.write_all(&[NO_PARENT, NO_PARENT].concat())?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -382,6 +329,77 @@ mod tests {
             let (_, ours) = repository.walk(&owned, &[], "walk").await.unwrap();
             assert_eq!(String::from_utf8(ours).unwrap().trim(), git(root, args), "{args:?}");
         }
+        let Some(graph) = repository.graph().await.unwrap() else { return };
+        for args in [
+            &["rev-list", "--all", "--topo-order", "--parents", "--timestamp"][..],
+            &["rev-list", "--all", "--date-order", "--format=%T %P"],
+        ] {
+            let ours = repository.with_graph(repository.read(args.iter().copied()), &graph);
+            assert_eq!(ours.text("walk").await.unwrap().trim(), git(root, args), "{args:?}");
+        }
+    }
+
+    async fn open(root: &Path) -> (Life, Git, crate::Worktree) {
+        let life = Life::new();
+        let environment = Environment::from_vars(std::env::vars_os());
+        let engine = Git::new(Environments::fixed(environment), life.clone());
+        let worktree = engine.worktree(&crate::canonical(root).unwrap()).await.unwrap();
+        (life, engine, worktree)
+    }
+
+    /// What `git clone --depth` makes: the commits beyond the boundary are not there.
+    #[tokio::test]
+    async fn an_ordinary_shallow_clone_gets_a_graph() {
+        for format in ["sha1", "sha256"] {
+            let folder = tempfile::tempdir().unwrap();
+            let (seed, root) = (folder.path().join("seed"), folder.path().join("clone"));
+            std::fs::create_dir(&seed).unwrap();
+            git(&seed, &["init", "-q", "-b", "main", &format!("--object-format={format}")]);
+            commits(&seed, 9);
+            for branch in ["one", "two", "three", "side"] {
+                git(&seed, &["checkout", "-q", "-b", branch, "main"]);
+                commits(&seed, 3);
+            }
+            git(&seed, &["checkout", "-q", "main"]);
+            commits(&seed, 1);
+            // A commit with four parents.
+            let tree = git(&seed, &["rev-parse", "HEAD^{tree}"]);
+            let all = ["-p", "main", "-p", "one", "-p", "two", "-p", "three"];
+            let octopus = [&["commit-tree", "-m", "all", &tree][..], &all].concat();
+            let octopus = git(&seed, &octopus);
+            git(&seed, &["reset", "-q", "--hard", &octopus]);
+            commits(&seed, 2);
+            let address = format!("file://{}", seed.display());
+            let clone = ["clone", "-q", "--depth=6", "--no-single-branch", &address, "clone"];
+            git(folder.path(), &clone);
+            git(&root, &["branch", "side", "origin/side"]);
+
+            let (life, _engine, worktree) = open(&root).await;
+            let repository = worktree.repository();
+            same_as_git(&root, repository).await;
+            if repository.repo.toolchain.since(29) {
+                repository.improve_graph(&[]).await.unwrap();
+                assert!(repository.graph().await.unwrap().is_some());
+                same_as_git(&root, repository).await;
+            }
+            life.token().cancel();
+        }
+    }
+
+    /// After a clone, or after others have fetched, Git's own graph lacks commits.
+    #[tokio::test]
+    async fn a_complete_clone_uses_the_graph_of_git() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        let tip = commits(root, 3);
+        let (life, _engine, worktree) = open(root).await;
+        let repository = worktree.repository();
+        repository.improve_graph(&[tip]).await.unwrap();
+        let known = root.join(".git/objects/info/commit-graphs").join(CHAIN);
+        assert_eq!(known.exists(), repository.repo.toolchain.since(29));
+        assert_eq!(repository.graph().await.unwrap(), None);
+        life.token().cancel();
     }
 
     #[tokio::test]
@@ -407,10 +425,7 @@ mod tests {
         // Even if the person does not want graphs, because then ours would lead past it.
         git(root, &["config", "core.commitGraph", "false"]);
 
-        let life = Life::new();
-        let environment = Environment::from_vars(std::env::vars_os());
-        let engine = Git::new(Environments::fixed(environment), life.clone());
-        let worktree = engine.worktree(&crate::canonical(root).unwrap()).await.unwrap();
+        let (life, _engine, worktree) = open(root).await;
         let repository = worktree.repository();
         same_as_git(root, repository).await;
         assert_eq!(repository.graph().await.unwrap(), None);
@@ -425,11 +440,11 @@ mod tests {
         // New commits come in layers.
         for _ in 0..3 {
             let tip = commits(root, 9);
-            *repository.repo.graph.extended.lock() = None;
+            *repository.repo.graph.improved.lock() = None;
             repository.improve_graph(&[tip]).await.unwrap();
             same_as_git(root, repository).await;
         }
-        let layers = std::fs::read_to_string(graph.join(LAYERS).join("commit-graph-chain"));
+        let layers = std::fs::read_to_string(graph.join(LAYERS).join(CHAIN));
         assert_eq!(layers.unwrap().lines().count(), 4);
         assert_eq!(repository.graph().await.unwrap(), Some(graph));
 
@@ -446,7 +461,6 @@ mod tests {
         git(root, &["pack-refs", "--all", "--prune"]);
         *repository.repo.graph.found.lock() = None;
         same_as_git(root, repository).await;
-        drop(engine);
         life.token().cancel();
     }
 }

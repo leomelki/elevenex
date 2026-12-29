@@ -25,7 +25,7 @@ impl Worktree {
     /// out. A tracked file that was deleted is still named, and one in conflict
     /// more than once.
     pub async fn file_names(&self, which: Which<'_>) -> Result<Bytes> {
-        if matches!(which, Which::New) && self.is_large().await? {
+        if matches!(which, Which::New) && self.has_many_files().await? {
             // A scan finds them without going through all folders again.
             let status = self.local_status().await?;
             if status.total == status.changes.len() {

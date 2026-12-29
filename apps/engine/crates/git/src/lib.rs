@@ -30,6 +30,7 @@ mod failure;
 mod fetch;
 mod folders;
 mod graph;
+mod graph_file;
 mod head;
 mod history;
 mod inventory;
