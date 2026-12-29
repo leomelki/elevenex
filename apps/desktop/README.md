@@ -117,6 +117,15 @@ gives the engine its own Electron as Node for it. Packages carry the same folder
 `resources/engine/`, without ffmpeg: on this computer pictures are cheap to send. What the engine keeps is in
 `~/.elevenex/desktop-dev/engine/` (see [data locations](#data-locations)).
 
+Engine development and test builds reuse compiled crates in each checkout's
+`apps/engine/target`. Like CI, they skip Rust's incremental compilation cache
+to limit disk use across tasks. Editing a crate can take longer to rebuild.
+For repeated edits in one checkout, set `CARGO_INCREMENTAL=1` in that terminal
+before starting development. Reuse the same target directory for checks and
+tests within a checkout. When finished, run `cargo clean` from `apps/engine`
+while no builds are running to reclaim that checkout's build output. If you
+set `CARGO_TARGET_DIR`, check its location first since Cargo cleans it instead.
+
 To develop against a server, add it in the app and connect. The app builds the engine of
 this checkout for it, without Docker, and gives it a home of its own there. See
 [developing for servers](REMOTE_DEVELOPMENT.md#developing-for-servers).

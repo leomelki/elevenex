@@ -89,6 +89,9 @@ needless_pass_by_value = "allow"
 
 [profile.dev]
 debug = "line-tables-only"
+# Each task has its own target directory. Match CI and avoid retaining a second
+# copy of the compiler's work for every local crate and test in each checkout.
+incremental = false
 
 [profile.dev.package."*"]
 opt-level = 1
