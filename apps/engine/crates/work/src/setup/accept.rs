@@ -42,7 +42,8 @@ impl Work {
             return Err(Error::invalid("Only a conversation can create a temporary task."));
         }
         let work = self.clone();
-        let id = self.detached(async move { work.accept(new).await }).await?;
+        let digest = digest(&new)?;
+        let id = self.detached(async move { work.accept(new, digest, false).await }).await?;
         Ok(Task::from(&self.row(id).await?))
     }
 
@@ -59,9 +60,13 @@ impl Work {
         Ok(read.await?.as_ref().map(Task::from))
     }
 
-    async fn accept(&self, new: NewTask) -> Result<TaskId> {
-        let digest = digest(&new)?;
-        match self.accept_new(&new, &digest).await {
+    pub(super) async fn accept(
+        &self,
+        new: NewTask,
+        digest: String,
+        managed: bool,
+    ) -> Result<TaskId> {
+        match self.accept_new(&new, &digest, managed).await {
             Ok(id) => Ok(id),
             // Perhaps because the first of two identical requests has already
             // made the branch this one asks for.
@@ -77,11 +82,12 @@ impl Work {
         self.0.store.read(move |db| before(db, &request, &digest)).await
     }
 
-    async fn accept_new(&self, new: &NewTask, digest: &str) -> Result<TaskId> {
+    async fn accept_new(&self, new: &NewTask, digest: &str, managed: bool) -> Result<TaskId> {
         if let Some(id) = self.accepted(new, digest).await? {
             return Ok(id);
         }
         let repository = self.repository_of(new.repo).await?;
+        let repository = if managed { repository.managed().await? } else { repository };
         let common_dir = task::path_text(repository.common_dir())?;
         // Each turn somebody else got a new name in between.
         for _ in 0..50 {
@@ -92,7 +98,9 @@ impl Work {
             let (new, digest) = (new.clone(), digest.to_owned());
             let common = common_dir.clone();
             let write = self.0.store.write(move |db| {
-                insert(db, &new, &digest, &common, &Setup::new(start), branch.as_deref())
+                let mut setup = Setup::new(start);
+                setup.managed = managed;
+                insert(db, &new, &digest, &common, &setup, branch.as_deref())
             });
             match write.await? {
                 Accepted::New(id) => {
@@ -121,7 +129,7 @@ fn digest(new: &NewTask) -> Result<String> {
     ]))
 }
 
-fn before(db: &Connection, request: &str, digest: &str) -> Outcome<Option<TaskId>> {
+pub(super) fn before(db: &Connection, request: &str, digest: &str) -> Outcome<Option<TaskId>> {
     let known: Option<(i64, Option<String>)> = db
         .prepare_cached("SELECT id, request_digest FROM task WHERE request_id = ?1")?
         .query_row([request], |row| Ok((row.get(0)?, row.get(1)?)))

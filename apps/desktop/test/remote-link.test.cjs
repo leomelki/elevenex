@@ -11,7 +11,7 @@ const { Pace } = require('../dist/remote/pace');
 const { followBridge } = require('../dist/remote/bridge');
 const { ENGINE_PROTOCOL } = require('../dist/remote/release');
 const { remoteTransport } = require('../dist/remote/transport');
-const { bridge } = require('./bridge-fixture.cjs');
+const { bridge, ORDER } = require('./bridge-fixture.cjs');
 const { connect } = require('node:net');
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -102,6 +102,29 @@ test('news of a bridge become a usable engine or a reason', async t => {
   await assert.rejects(follow([{ news: 'ready', protocol: ENGINE_PROTOCOL + 1, version }]).ready, /Update Elevenex on both computers/);
   await assert.rejects(follow([{ news: 'failed', code: 'too-old', message: 'This machine is newer.' }]).ready, error => error.failure.code === 'compatibility' && error.message === 'This machine is newer.');
   await assert.rejects(follow([{ news: 'ready', protocol: ENGINE_PROTOCOL, version: '../x' }]).ready);
+});
+
+test('only an explicit compatibility offer lets the desktop join without updating', async t => {
+  const choices = [], orders = [];
+  let sender;
+  const followed = followBridge(heard => {
+    const { link, other } = pair(t, () => undefined, heard, (kind, _id, bytes) => {
+      if (kind === ORDER) orders.push(JSON.parse(bytes.toString()).order);
+    });
+    sender = other;
+    return link;
+  }, { waiting: (_usage, _update, join) => choices.push(join) });
+  for (const offer of [{}, { canJoin: 'true' }, { earlier: true, canJoin: true }, { canJoin: true }]) {
+    sender.news({ news: 'waiting', usage: { terminals: 1 }, ...offer });
+  }
+  await followed.link.ping(AbortSignal.timeout(2000));
+  assert.deepEqual(orders, []);
+  assert.deepEqual(choices.slice(0, 3), [undefined, undefined, undefined]);
+  choices[3]();
+  await followed.link.ping(AbortSignal.timeout(2000));
+  sender.news({ news: 'ready', protocol: ENGINE_PROTOCOL, version: 'a'.repeat(40) });
+  await followed.ready;
+  assert.deepEqual(orders, ['join']);
 });
 
 test('the engine answers only connections that begin with the secret of this app', async t => {

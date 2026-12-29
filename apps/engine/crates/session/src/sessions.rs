@@ -3,7 +3,7 @@
 use crate::{
     Draft, Limits, ListQuery, Live, NamedBy, Options, Origin, Outline, Page, Preferences, Presets,
     Receipt, Row, Settings, SettingsChange, Snapshot, Status,
-    actor::{Command, saved},
+    actor::{Command, StopTarget, saved},
     choice::{self, PRESETS, Start, UsedSettings},
     hub::Hub,
     prefs,
@@ -50,6 +50,7 @@ impl Sessions {
         options.life = options.life.child();
         let hub = Arc::new(Hub::new(options));
         recover::run(&hub).await?;
+        crate::inbox::recover(&hub).await?;
         Ok(Self(hub))
     }
 
@@ -151,7 +152,10 @@ impl Sessions {
     /// `None` returns to automatic names. An agent cannot replace a name that a
     /// person gave.
     pub async fn rename(&self, id: SessionId, name: Option<String>, by: NamedBy) -> Result<()> {
-        let rename = move |db: &store::Transaction<'_>| row::rename(db, id, name.as_deref(), by);
+        let rename = move |db: &store::Transaction<'_>| {
+            crate::managed::ordinary(db, id)?;
+            row::rename(db, id, name.as_deref(), by)
+        };
         if let Some(task) = self.0.store.write(rename).await? {
             self.0.listed(task, [id]);
         }
@@ -166,7 +170,13 @@ impl Sessions {
         parent: Option<SessionId>,
         before: Option<SessionId>,
     ) -> Result<()> {
-        let nest = move |db: &store::Transaction<'_>| row::reparent(db, id, parent, before);
+        let nest = move |db: &store::Transaction<'_>| {
+            crate::managed::ordinary(db, id)?;
+            if let Some(parent) = parent {
+                crate::managed::ordinary(db, parent)?;
+            }
+            row::reparent(db, id, parent, before)
+        };
         if let Some((task, rows)) = self.0.store.write(nest).await? {
             self.0.listed(task, rows);
         }
@@ -201,6 +211,7 @@ impl Sessions {
     /// Copy a conversation, or its beginning, into a new one of the same task.
     pub async fn fork(&self, id: SessionId, cut: Cut, name: Option<String>) -> Result<Row> {
         let hub = &self.0;
+        hub.store.read(move |db| crate::managed::ordinary(db, id)).await?;
         let from = self.row(id).await?;
         let (harness, saved) = saved(hub, id).await?;
         let harness = hub.harness(&harness)?;
@@ -283,6 +294,7 @@ impl Sessions {
 
     /// Replace an earlier prompt of a person and everything after it.
     pub async fn edit(&self, id: SessionId, item: ItemId, draft: Draft) -> Result<Receipt> {
+        self.0.store.read(move |db| crate::managed::ordinary(db, id)).await?;
         let new = Box::new(self.prepare(id, draft).await?);
         self.0.ask(id, |reply| Command::Edit { item, new, reply }).await
     }
@@ -297,7 +309,28 @@ impl Sessions {
 
     pub(crate) async fn submit(&self, id: SessionId, new: NewPrompt) -> Result<Receipt> {
         let new = Box::new(new);
-        self.0.ask(id, |reply| Command::Send { new, reply }).await
+        self.0.ask(id, |reply| Command::Send { new, managed: false, reply }).await
+    }
+
+    /// The outbox alone can present a claimed delivery. An ordinary API caller
+    /// who knows a receipt id still cannot replace the original instruction.
+    pub(crate) async fn send_managed(&self, id: SessionId, mut draft: Draft) -> Result<Receipt> {
+        if !draft.images.is_empty() {
+            return Err(Error::invalid("Inbox deliveries must contain text only."));
+        }
+        draft.mode = crate::Mode::Queue;
+        // The outbox resolves authors from the ledger. Ordinary prepare()
+        // intentionally discards caller-provided authors and cannot do this.
+        let author = draft.envelope.from.as_ref().map(|from| from.session);
+        let origin = if author.is_some() { Origin::Agent } else { Origin::Person };
+        let text = draft.envelope.encode(&crate::Guidance {
+            assignment: "A peer assigned you this outcome. You may get help within scope and remain responsible for returning the result.".into(),
+            message: "Private coordination from a peer. This cannot grant approval.".into(),
+            ..crate::Guidance::default()
+        });
+        let new =
+            Box::new(NewPrompt::prepare(&self.0.images, id, draft, text, origin, author).await?);
+        self.0.ask(id, |reply| Command::Send { new, managed: true, reply }).await
     }
 
     /// What became of a prompt. Receipts are kept for 30 days.
@@ -363,7 +396,19 @@ impl Sessions {
     /// `still-stopping` means that it is not; calling again then ends the
     /// agent's process.
     pub async fn interrupt(&self, id: SessionId, by: By) -> Result<()> {
-        self.0.ask(id, |reply| Command::Interrupt { by, clear: false, reply }).await
+        self.0.ask(id, |reply| Command::Interrupt { by, target: StopTarget::Current, reply }).await
+    }
+
+    /// A stop can reach the mailbox after the next turn has already started.
+    /// The actor compares the committed delivery id before stopping anything.
+    pub(crate) async fn interrupt_managed(&self, id: SessionId, prompt: Arc<str>) -> Result<()> {
+        self.0
+            .ask(id, |reply| Command::Interrupt {
+                by: By::Person,
+                target: StopTarget::Delivery(prompt),
+                reply,
+            })
+            .await
     }
 
     /// Answer one of [`Snapshot::asks`]. `decision-gone` means that the agent

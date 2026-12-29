@@ -1,7 +1,7 @@
 //! Turns: from handing over a prompt to settling what came of it.
 
 use super::{
-    Actor, Done, Reply, Then, completed, guarded,
+    Actor, Done, Reply, StopTarget, Then, completed, guarded,
     queue::{self, Waiting},
     within,
 };
@@ -164,7 +164,10 @@ impl Actor {
         };
         sending.stage = Stage::Observing;
         let (id, start) = (sending.prompt.id.clone(), sending.starts);
-        let Some(observer) = self.hub.observer.clone() else {
+        // The ordinary review observer can invoke the repository's own Git
+        // filters. Inbox captures candidates through its confined Git path.
+        let Some(observer) = self.hub.observer.clone().filter(|_| self.facts.managed.is_none())
+        else {
             self.observed(&id, start).await;
             return true;
         };
@@ -194,10 +197,15 @@ impl Actor {
         };
         let prompt = sending.prompt.clone();
         let (session, key, now) = (self.id, prompt.id.clone(), sending.since.0);
+        let (task, access) = (self.facts.task, self.facts.managed);
         let claimed = self.hub.store.write(move |db| {
+            crate::managed::guard(db, session, task, access, Some(&key))?;
+            if !prompt::claim(db, &key)? {
+                return Ok(false);
+            }
             db.prepare_cached("UPDATE session SET running_since = ?2 WHERE id = ?1")?
                 .execute([session.get(), now])?;
-            prompt::claim(db, &key)
+            Ok(true)
         });
         match claimed.await {
             Ok(true) => {}
@@ -279,6 +287,11 @@ impl Actor {
         if !std::mem::replace(&mut self.facts.started, true) {
             self.publisher.listed();
         }
+        if self.facts.managed.is_some() {
+            // Inbox supplies the actual title and an explicit model. Neither
+            // should change the user's next ordinary session.
+            return;
+        }
         if prompt.origin == Origin::Person {
             let Settings { selection, permission_mode, .. } = self.facts.settings.clone();
             self.hub.remember(self.harness.info().id, UsedSettings { selection, permission_mode });
@@ -296,17 +309,25 @@ impl Actor {
         self.facts.paused |= !self.queue.is_empty();
         let (session, paused, idle) = (self.id, self.facts.paused, self.turn.is_none());
         let (id, why, news) = (prompt.id.clone(), reason.clone(), prompt.origin == Origin::Engine);
+        let managed = self.facts.managed.is_some();
         let callers = self
             .write(move |db| {
                 prompt::fail(db, &id, PromptState::Failed, &why)?;
                 rest(db, session, paused, idle)?;
+                if managed {
+                    prompt::discard(db, &id)?;
+                    return Ok(vec![]);
+                }
                 if news {
                     ledger::give_back(db, session, &id)?;
                 }
                 ledger::refuse(db, session, &id, Told::Failed, &why, None)
             })
             .await;
-        if news {
+        if self.facts.managed.is_some() {
+            self.close_agent();
+            crate::inbox::ended(&self.hub, session, &prompt.id, None, Some(&reason)).await;
+        } else if news {
             // Owed again, and offered at the end of the next turn. Trying now
             // would fail the same way.
             self.news = false;
@@ -324,15 +345,25 @@ impl Actor {
         self.facts.paused |= !self.queue.is_empty();
         let (session, paused, idle) = (self.id, self.facts.paused, self.turn.is_none());
         let (id, why) = (prompt.id.clone(), reason.clone());
+        let managed = self.facts.managed.is_some();
         let callers = self
             .write(move |db| {
                 prompt::fail(db, &id, PromptState::Unconfirmed, &why)?;
                 rest(db, session, paused, idle)?;
                 started(db, session)?;
+                if managed {
+                    prompt::discard(db, &id)?;
+                    return Ok(vec![]);
+                }
                 ledger::refuse(db, session, &id, Told::Failed, &why, None)
             })
             .await;
-        self.undelivered.push(Undelivered { prompt, state: PromptState::Unconfirmed, reason });
+        if self.facts.managed.is_some() {
+            self.close_agent();
+            crate::inbox::uncertain(&self.hub, session, &prompt.id, &reason).await;
+        } else {
+            self.undelivered.push(Undelivered { prompt, state: PromptState::Unconfirmed, reason });
+        }
         self.publisher.listed();
         self.tell_callers(callers);
     }
@@ -389,6 +420,11 @@ impl Actor {
     pub(super) async fn turn_started(&mut self, prompt: Option<Arc<str>>) {
         let item = self.sending.as_ref().and_then(|sending| sending.item.clone());
         let ours = prompt.and_then(|id| self.known(&id));
+        if self.facts.managed.is_some() && ours.is_none() {
+            // A provider wake-up has no dispatch id or current grant.
+            self.close_agent();
+            return;
+        }
         if let Some((prompt, accepted)) = &ours {
             if !accepted {
                 self.accepted(prompt, None).await;
@@ -421,7 +457,12 @@ impl Actor {
                 prefs::turn_limit(db)
             })
             .await;
-        let known = self.agent.cwd().map(|cwd| TurnRef {
+        if self.facts.managed.is_some()
+            && let Some(prompt) = &prompt
+        {
+            crate::inbox::started(&self.hub, session, prompt).await;
+        }
+        let known = self.agent.cwd().filter(|_| self.facts.managed.is_none()).map(|cwd| TurnRef {
             session: self.id,
             task: self.facts.task,
             cwd: cwd.clone(),
@@ -475,14 +516,30 @@ impl Actor {
         };
         self.facts.completion = Some(completion);
         self.publisher.listed();
-        let reply = self.tail.reply().map(|(item, text)| (item.to_string(), text));
+        let managed = self.facts.managed.is_some();
+        let reply = (!managed)
+            .then(|| self.tail.reply())
+            .flatten()
+            .map(|(item, text)| (item.to_string(), text));
+        let answer =
+            (managed && outcome == Outcome::Done).then(|| self.tail.final_answer()).flatten();
         let (session, paused, busy) = (self.id, self.facts.paused, !self.work.is_empty());
         let ended = outcome.clone();
-        let callers = self
+        let delivery = turn.prompt.clone();
+        let saved = self
             .write(move |db| {
                 rest(db, session, paused, true)?;
+                let mut completion = completion;
+                if managed && !crate::inbox::personal_turn(db, session, delivery.as_deref())? {
+                    completion.seen = true;
+                }
                 complete(db, session, completion, &ended)?;
-                match ended {
+                if managed {
+                    // This turn serves exactly one delivery, never the set
+                    // of outstanding legacy delegations for the session.
+                    return Ok((vec![], completion));
+                }
+                let callers = match ended {
                     // Background work will wake the agent; that is not the end.
                     Outcome::Done if busy => {
                         reply.iter().try_for_each(|reply| ledger::note(db, session, reply))?;
@@ -490,9 +547,25 @@ impl Actor {
                     }
                     Outcome::Done => ledger::settle(db, session, Told::Done, reply.as_ref(), None),
                     outcome => settle_unfinished(db, session, &outcome, by),
-                }
+                }?;
+                Ok((callers, completion))
             })
             .await;
+        let callers = saved.map(|(callers, completion)| {
+            self.facts.completion = Some(completion);
+            callers
+        });
+        if managed {
+            self.close_agent();
+            if let Some(prompt) = &turn.prompt {
+                let error = match &outcome {
+                    Outcome::Done => None,
+                    Outcome::Interrupted => Some("The Inbox turn was interrupted."),
+                    Outcome::Failed { message } => Some(message.as_str()),
+                };
+                crate::inbox::ended(&self.hub, session, prompt, answer.as_deref(), error).await;
+            }
+        }
         // What was accepted needs no more proof. What joined it might still be
         // read, for example as the start of another turn.
         self.given.retain(|(_, accepted)| !accepted);
@@ -541,18 +614,58 @@ impl Actor {
 
     // Stopping.
 
-    pub(super) async fn interrupt(&mut self, by: By, clear: bool, reply: Reply<()>) {
+    pub(super) async fn interrupt(&mut self, by: By, target: StopTarget, reply: Reply<()>) {
         let active = self.turn.is_some() || self.sending.is_some();
+        let managed = self.facts.managed.is_some();
+        if let StopTarget::Delivery(id) = &target {
+            if !managed {
+                return self.answer(reply, Err(crate::managed::locked()));
+            }
+            let running = self.turn.as_ref().and_then(|turn| turn.prompt.as_ref());
+            let sending = self.sending.as_ref().map(|sending| &sending.prompt.id);
+            if running != Some(id) && sending != Some(id) {
+                // The old delivery may still be waiting behind another one.
+                // Neither a late interrupt nor its retry may touch the new one.
+                let result = if self.queue.iter().any(|waiting| waiting.prompt.id == *id) {
+                    self.discard(id).await
+                } else {
+                    Ok(())
+                };
+                return self.answer(reply, result);
+            }
+        }
+        if managed {
+            crate::token::revoke(&self.hub, self.id);
+        }
         self.recall().await;
-        if clear && let Err(error) = self.clear(by).await {
+        let withdrawn = match &target {
+            StopTarget::Delivery(id)
+                if self.queue.iter().any(|waiting| waiting.prompt.id == *id) =>
+            {
+                self.discard(id).await
+            }
+            StopTarget::Delivery(_) => Ok(()),
+            StopTarget::Current if !managed => Ok(()),
+            StopTarget::Current | StopTarget::All => self.clear(by).await,
+        };
+        if let Err(error) = withdrawn {
             self.pause(true).await;
             return self.answer(reply, Err(error));
         }
-        if active {
+        if active && (!matches!(target, StopTarget::Delivery(_)) || self.queue.is_empty()) {
             // A person who stops wants quiet. An agent goes on to say what next.
             self.pause(by == By::Person || !self.queue.is_empty()).await;
         }
         if self.turn.is_none() && self.sending.is_none() {
+            if managed {
+                let starting = self.agent.is_starting();
+                self.close_agent();
+                if starting {
+                    // A completed startup may already be queued. It must not
+                    // be mistaken for the next authorized delivery's process.
+                    self.calls.shutdown().await;
+                }
+            }
             return self.answer(reply, Ok(()));
         }
         let now = Instant::now();
@@ -594,6 +707,12 @@ impl Actor {
 
     /// Only the end of the turn confirms a stop; a refusal is reported at once.
     pub(super) fn stop_answered(&mut self, result: Result<()>) {
+        if result.is_err() && self.facts.managed.is_some() && self.stop.is_some() {
+            // A revoked grant cannot continue on a provider refusal. Closing
+            // the conversation also terminates detached work.
+            self.close_agent();
+            return;
+        }
         if let Err(error) = result
             && self.turn.is_some()
             && let Some(stop) = self.stop.take_if(|stop| stop.why.is_none())
@@ -648,7 +767,8 @@ impl Actor {
 
     fn full_auto(&self) -> bool {
         let settings = &self.facts.settings;
-        matches!(self.harness.info().id, "codex" | "claude")
+        self.facts.managed.is_none()
+            && matches!(self.harness.info().id, "codex" | "claude")
             && settings.permission_mode.as_deref() == Some(UNRESTRICTED)
             && !settings.plan
             && self.agent.is_ready()

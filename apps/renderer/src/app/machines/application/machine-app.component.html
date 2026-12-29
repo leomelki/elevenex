@@ -93,16 +93,22 @@
 <ex-modal-layer [open]="!!challenge() && (!launcher.open() || reviewTrust())" (closeRequested)="launcher.open() ? reviewTrust.set(false) : cancelChallenge()">
   @for (prompt of retainedChallenge() ? [retainedChallenge()!] : []; track prompt.id) { <ex-remote-challenge-dialog [challenge]="prompt" [machineName]="islandMachine()?.name ?? 'server'" [active]="!!challenge() && (!launcher.open() || reviewTrust())" [busy]="challengeBusy()" [error]="challengeError()" (answered)="answer($event)" /> }
 </ex-modal-layer>
-<ex-modal-layer [open]="!!waitingUpdate()" (closeRequested)="respondToUpdate(false)">
+<ex-modal-layer [open]="!!waitingUpdate()" (closeRequested)="respondToUpdate('cancel')">
   @if (retainedUpdate(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-update-title" [attr.inert]="waitingUpdate() ? null : ''">
-      <h2 id="engine-update-title">{{ pending.name }} is still used by an older version</h2>
+      <h2 id="engine-update-title">Waiting to update {{ pending.name }}</h2>
       <p role="status">{{ pending.usage.now }}</p>
+      @if (pending.canJoin) {
+        <p>Connect for now to finish work on the older version. Some features may be unavailable until you reconnect and update.</p>
+      }
       <p>{{ pending.usage.update }}</p>
       @if (updateActionError()) { <p role="alert">{{ updateActionError() }}</p> }
       <div class="update-actions">
-        <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate(false)">Cancel connection</button>
-        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate(true)">Update now</button>
+        <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate('cancel')">{{ pending.canJoin ? 'Cancel' : 'Cancel connection' }}</button>
+        @if (pending.canJoin) {
+          <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate('join')">Connect for now</button>
+        }
+        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate('update')">Update now</button>
       </div>
     </section>
   }

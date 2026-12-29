@@ -70,7 +70,7 @@ pub enum FileDiff {
 }
 
 pub(crate) struct Comparisons {
-    flight: Flight<(Oid, Oid), Arc<Comparison>>,
+    flight: Flight<(Oid, Oid, bool), Arc<Comparison>>,
     kept: Arc<Mutex<Kept>>,
     /// By the two blobs, shared by comparisons, reviews and commit previews.
     counts: Mutex<FxHashMap<Pair, FileMeasure>>,
@@ -87,7 +87,7 @@ pub enum FileMeasure {
 }
 
 type Pair = (Option<Oid>, Option<Oid>);
-type Kept = Weighted<(Oid, Oid), Arc<Comparison>>;
+type Kept = Weighted<(Oid, Oid, bool), Arc<Comparison>>;
 
 impl Default for Comparisons {
     fn default() -> Self {
@@ -115,11 +115,91 @@ impl Comparison {
 }
 
 impl Repository {
+    /// Keep a self-contained delta against an already protected task base.
+    /// Including changed subtrees (the -t option) lets Git read the complete
+    /// result after a staging reset, GC or the expiry of a review snapshot.
+    /// The two immutable trees let Git prune unchanged directories.
+    pub async fn pack_candidate(
+        &self,
+        base: Oid,
+        tree: Oid,
+        destination: &std::path::Path,
+    ) -> Result<()> {
+        const LIMIT: usize = 16 * 1024 * 1024;
+        const FAILED: &str = "The Inbox candidate could not be preserved.";
+        if self.candidate_objects.is_none() {
+            return Err(Error::forbidden("This is not a private candidate store."));
+        }
+        let large = || {
+            Error::too_large(
+                "Limit the result to 32,768 changed Git objects and 16 MiB packed. Exclude generated data or split the work.",
+            )
+            .code("inbox-candidate-limit")
+        };
+        let mut objects = format!("{tree}\n").into_bytes();
+        let mut count = 1;
+        let mut header = true;
+        let args = [
+            "diff-tree",
+            "-r",
+            "-t",
+            "-z",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-commit-id",
+            "--ignore-submodules=none",
+        ];
+        self.with_snapshots(self.read(args).arg(base.to_string()).arg(tree.to_string()))
+            .await
+            .records(FAILED, |record| {
+                if header {
+                    let change = Header::parse(record).ok_or_else(|| Error::internal(FAILED))?;
+                    if let Some(entry) = change.new.filter(|entry| !entry.is_submodule()) {
+                        count += 1;
+                        if count > 32768 {
+                            return Err(large());
+                        }
+                        objects.extend_from_slice(entry.id.to_string().as_bytes());
+                        objects.push(b'\n');
+                    }
+                }
+                header = !header;
+                Ok(())
+            })
+            .await?;
+        if !header {
+            return Err(Error::internal(FAILED));
+        }
+        let pack = self.read([
+            "pack-objects",
+            "--stdout",
+            "--threads=1",
+            "--no-reuse-delta",
+            "--window=0",
+        ]);
+        let (end, bytes) =
+            self.with_snapshots(pack).await.input(objects).output(LIMIT).await.map_err(
+                |error| if error.has_code("output-too-large") { large() } else { error },
+            )?;
+        end.check(FAILED)?;
+        // index-pack verifies the stream and writes only in the unpublished
+        // application directory. No repository objects or refs are installed.
+        self.read(["index-pack", "--stdin", "--threads=1"])
+            .env("GIT_OBJECT_DIRECTORY", destination)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")
+            .input(bytes)
+            .bytes(FAILED)
+            .await?;
+        Ok(())
+    }
+
     /// Compare two trees, given by themselves or as commits. Use
     /// [`Repository::empty_tree`] where there is nothing to compare with.
     pub async fn compare(&self, old: Oid, new: Oid) -> Result<Arc<Comparison>> {
         let comparisons = &self.repo.comparisons;
-        if let Some(known) = comparisons.kept.lock().get(&(old, new)) {
+        let key = (old, new, self.managed);
+        if let Some(known) = comparisons.kept.lock().get(&key) {
             return Ok(known.clone());
         }
         let (repository, kept) = (self.clone(), comparisons.kept.clone());
@@ -127,10 +207,10 @@ impl Repository {
             let found = Arc::new(repository.read_comparison(old, new).await?);
             let weight =
                 200 + found.files.iter().map(|f| 200 + f.path.bytes().len()).sum::<usize>();
-            kept.lock().insert((old, new), found.clone(), weight);
+            kept.lock().insert(key, found.clone(), weight);
             Ok(found)
         };
-        comparisons.flight.run((old, new), work).await
+        comparisons.flight.run(key, work).await
     }
 
     /// The tree without files, in this repository's hash format.

@@ -19,8 +19,38 @@ use store::Store;
 #[derive(Default)]
 pub struct Checkouts {
     pub missing: Mutex<Option<&'static str>>,
+    pub changed: std::sync::atomic::AtomicBool,
+    pub drifted: std::sync::atomic::AtomicBool,
 }
 impl Workplace for Checkouts {
+    fn managed_task(
+        &self,
+        _project: base::ProjectId,
+        _repo: Option<base::RepoId>,
+        parent: Option<TaskId>,
+        _name: String,
+        _operation: String,
+    ) -> Later<'_, Result<TaskId>> {
+        Box::pin(async move { Ok(if parent.is_some() { OTHER_TASK } else { TASK }) })
+    }
+
+    fn candidate(&self, _task: TaskId) -> Later<'_, Result<session::inbox::Candidate>> {
+        Box::pin(async {
+            Ok(session::inbox::Candidate {
+                base: "a".repeat(40),
+                tree: "b".repeat(40),
+                changed: self.changed.load(std::sync::atomic::Ordering::Relaxed),
+            })
+        })
+    }
+
+    fn current_tree(&self, _task: TaskId) -> Later<'_, Result<String>> {
+        Box::pin(async {
+            let drifted = self.drifted.load(std::sync::atomic::Ordering::Relaxed);
+            Ok(if drifted { "c" } else { "b" }.repeat(40))
+        })
+    }
+
     fn place(&self, _task: TaskId) -> Later<'_, Result<Place>> {
         Box::pin(async {
             if let Some(why) = *self.missing.lock() {
@@ -131,7 +161,7 @@ impl World {
         let next = testkit::folder().unwrap();
         copy(self.dir.path(), next.path());
         let store = Store::open(&next.path().join("engine.db")).await.unwrap();
-        let (fake, limits) = (Fake::new("fake"), self.limits.clone());
+        let (fake, limits) = (Fake::new(self.fake.info().id), self.limits.clone());
         // Agents keep their files.
         *fake.files.lock() = self.fake.files.lock().clone();
         Self::build(next, store, fake, Fake::new("other"), limits, None).await

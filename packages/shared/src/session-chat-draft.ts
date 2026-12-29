@@ -4,6 +4,12 @@ export interface SessionChatDraftTarget {
   readonly sessionId: number | null;
 }
 
+export interface InboxDraftTarget {
+  readonly kind: 'inbox';
+  readonly address: string;
+}
+export type ComposerDraftTarget = SessionChatDraftTarget | InboxDraftTarget;
+
 export const SESSION_CHAT_RETAINED_SEND_LIMIT = 8;
 
 export interface SessionChatRetainedSend {
@@ -26,7 +32,7 @@ export interface SessionChatDraftSnapshot {
 }
 
 export interface SessionChatDraftEdit {
-  readonly target: SessionChatDraftTarget;
+  readonly target: ComposerDraftTarget;
   readonly draft: SessionChatDraftText;
   /** Move text to the confirmed session and remove its task's creation draft atomically. */
   readonly fromCreation?: true;

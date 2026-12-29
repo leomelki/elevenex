@@ -59,11 +59,12 @@ pub struct Tools(Arc<Inner>);
 struct Inner {
     engine: Arc<tools::Engine>,
     own: Vec<tool::Tool>,
+    managed: Vec<tool::Tool>,
     more: Vec<Arc<dyn ToolSet>>,
     known: FxHashMap<&'static str, (Effect, Place)>,
-    /// The answer to `tools/list`. It never changes while the engine runs.
+    /// Catalogues are immutable, the caller's grant is checked on every call.
     list: Box<serde_json::value::RawValue>,
-    instructions: String,
+    managed_list: Box<serde_json::value::RawValue>,
     /// Calls that can still be called off, by conversation and request id.
     running: Mutex<FxHashMap<(SessionId, String), CancellationToken>>,
 }

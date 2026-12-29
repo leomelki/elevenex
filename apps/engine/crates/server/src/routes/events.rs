@@ -32,6 +32,8 @@ const MOST: usize = 256;
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Change {
+    #[serde(skip_serializing_if = "is_false")]
+    inbox: bool,
     /// Anything may have changed.
     #[serde(skip_serializing_if = "is_false")]
     reset: bool,
@@ -80,7 +82,7 @@ impl Change {
     fn is_empty(&self) -> bool {
         let Self { reset, projects, activity, tasks, sessions, gone, .. } = self;
         let Self { terminals, apps, artefacts, opened, git, git_failed, .. } = self;
-        !(*reset || *projects || *git_failed || activity.is_some() || git.is_some())
+        !(self.inbox || *reset || *projects || *git_failed || activity.is_some() || git.is_some())
             && [terminals, apps, artefacts].iter().all(|tasks| tasks.is_empty())
             && tasks.is_empty()
             && sessions.is_empty()
@@ -171,6 +173,7 @@ impl Events {
                 Topic::Terminals(task) => change.terminals.push(task),
                 Topic::Apps(task) => change.apps.push(task),
                 Topic::Artefacts(task) => change.artefacts.push(task),
+                Topic::Inbox => change.inbox = true,
                 // Those who show settings read them from the conversation's stream.
                 Topic::Settings
                 | Topic::Git(_)

@@ -73,6 +73,10 @@ pub fn config(data: &Path, agent: &Arc<Echo>) -> Config {
 }
 
 impl World {
+    pub async fn with_inbox() -> Self {
+        Self::start(|config| config.agents.as_mut().unwrap().push(Echo::managed())).await
+    }
+
     pub async fn new() -> Self {
         Self::start(|_| {}).await
     }

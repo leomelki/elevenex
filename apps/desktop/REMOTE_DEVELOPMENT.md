@@ -75,12 +75,24 @@ windows and quitting the app leave agents and terminals running.** It stops by i
 ten minutes after the last app, busy agent, terminal and task app is gone, and starts
 again in a moment when somebody connects. A restart of the server ends it.
 
-Apps of different versions share an engine if they speak the same protocol
-(`ENGINE_PROTOCOL`). A newer app starts a newer engine only when nobody uses the
-running one. With another protocol it cannot share: the app then says what is in use
-and waits until it is free, or stops it when a person chooses **Update now**. An app
-that is too old is told so; an engine never makes room for an older one, which could
-not read its data. Versions that nobody used for a week are deleted.
+On an SSH connection, the packaged app asks its matching bridge to prefer the
+newer engine (`bridge --prefer-update`). If the running engine is idle, the
+upgrade starts immediately. Otherwise the desktop shows what is keeping it
+busy. Leave that dialog open and the upgrade starts when the last other desktop,
+agent, terminal or task app is finished. The bridge observes usage without
+counting as a desktop. The engine checks again before stopping. There is no
+need to wait for the ten-minute shutdown timer.
+
+**Connect for now** joins a busy server for this connection if the protocols
+match (`ENGINE_PROTOCOL`). Features missing from that engine stay unavailable
+until an upgrade. Disconnect and reconnect to try again. **Update now** stops
+work and disconnects other users. Cancel leaves the running engine alone.
+
+The plain `bridge` command, used by older clients and the Connect service,
+shares a busy compatible engine. A desktop sharing its own engine manages its
+own updates. Incompatible engines cannot be joined. A newer engine never makes
+room for an older one, which could be unable to read its data. Versions that
+nobody used for a week are deleted.
 
 Development wants exactly the engine that was just built (`bridge --exact`).
 

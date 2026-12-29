@@ -45,6 +45,19 @@ impl Chat {
                 Error::conflict("The conversation or its agent changed.").code("stale-harness")
             );
         }
+        // Slash discovery can start a provider in the project's environment.
+        // A managed checkout may only be entered by its confined launch.
+        let sessions = &self.0.options.sessions;
+        if sessions.inbox_access(session).await?.is_some()
+            || sessions.inbox_task_managed(task).await?
+        {
+            return Ok(Commands {
+                task_id: task,
+                session_id: session,
+                provider: provider.to_owned(),
+                items: vec![],
+            });
+        }
         let harness = self.0.options.harness(provider)?;
         let place = self.0.options.workplace.place(task).await?;
         let mut seen = FxHashSet::default();

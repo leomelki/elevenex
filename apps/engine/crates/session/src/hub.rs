@@ -26,11 +26,15 @@ pub(crate) struct Hub {
     pub workplace: Arc<dyn Workplace>,
     pub observer: Option<Arc<dyn TurnObserver>>,
     pub images: Images,
+    /// Main has no checkout and must not load a project's local instructions.
+    pub synthesis_dir: std::path::PathBuf,
     pub mcp_url: Option<String>,
     pub guidance: Guidance,
     pub limits: Limits,
     /// Permits to start an agent. Starting is what makes a machine stutter.
     pub starting: Semaphore,
+    /// One coalescing signal for committed Inbox deliveries. Never tied to a window.
+    pub inbox: Arc<tokio::sync::Notify>,
     pub titles: Semaphore,
     /// SHA-256 of the current run's live agent tokens.
     pub tokens: Mutex<FxHashMap<String, SessionId>>,
@@ -78,7 +82,9 @@ impl Hub {
     pub fn new(options: crate::Options) -> Self {
         Self {
             images: Images::new(&options.data),
+            synthesis_dir: options.data.join("inbox").join("main"),
             starting: Semaphore::new(options.limits.starting.max(1)),
+            inbox: Arc::default(),
             titles: Semaphore::new(2),
             store: options.store,
             bus: options.bus,

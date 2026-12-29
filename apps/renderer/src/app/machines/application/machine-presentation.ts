@@ -47,7 +47,7 @@ export function describeUsage(usage: EngineUsage): { readonly now: string; reado
     now: 'Agents and terminals may be running in it. It does not stop by itself.',
     update: 'Updating stops it. Your projects and conversations come along.',
   };
-  return { now: `${inUse(usage)} The update starts by itself when nobody uses it any more.`, update: 'Updating now stops what is running there and disconnects the others.' };
+  return { now: `${inUse(usage)} The update starts automatically when the server is free.`, update: 'Update now stops running work and disconnects other users.' };
 }
 
 function inUse({ desktops, agents, terminals, apps }: EngineUsage): string {

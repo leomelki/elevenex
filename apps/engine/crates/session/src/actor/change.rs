@@ -164,6 +164,10 @@ impl Actor {
         merge.model = news.model.clone().or(merge.model.take());
         merge.effort = news.effort.clone().or(merge.effort.take());
         merge.fast = news.fast.or(merge.fast);
+        if self.facts.managed.is_some() {
+            // A provider report is never authority to alter a managed grant.
+            return;
+        }
         // Startup can still be reporting the old mode after a person has
         // changed it. The new choice will be applied when the agent is ready.
         let settings = &self.facts.settings;

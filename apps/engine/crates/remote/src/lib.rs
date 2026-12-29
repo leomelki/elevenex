@@ -17,8 +17,8 @@
 //! - each brings its own version, and they lie beside each other ([`home`]);
 //! - one engine runs, because there is one database. It never makes place for an
 //!   older one;
-//! - whoever speaks its [`PROTOCOL`] uses it as it is, and a newer version takes
-//!   over when nobody uses it;
+//! - a newer engine takes over when nobody uses the old one. A desktop that
+//!   speaks its [`PROTOCOL`] can also join it while it is busy;
 //! - whoever does not is told what it is waiting for, and a person can decide
 //!   not to wait.
 
@@ -38,7 +38,7 @@ mod reach;
 mod remove;
 mod start;
 
-pub use bridge::{Wanted, describe, run};
+pub use bridge::{UpgradePolicy, Wanted, describe, run};
 pub use home::{Home, PROGRAM, Version};
 pub use key::{Key, is_hex, is_token, receive};
 pub use reach::{About, Io, Place, Stream, UPGRADE, Usage};

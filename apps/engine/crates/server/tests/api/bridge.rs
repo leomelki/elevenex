@@ -324,6 +324,61 @@ async fn versions_take_turns_without_getting_in_each_others_way() {
     last.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn packaged_ssh_waits_without_holding_a_lease_and_updates_as_soon_as_free() {
+    let machine = Machine::new();
+    let old = version(remote::PROTOCOL, 10, 'a');
+    let new = version(remote::PROTOCOL, 20, 'b');
+    let mut existing = machine.connect(&old, &[]).await;
+    existing.ready().await;
+    let id = existing.machine().await;
+
+    let mut waiting = machine.connect(&new, &["--prefer-update"]).await;
+    let news = waiting.news().await;
+    assert_eq!(news["news"], "waiting", "{news}");
+    assert_eq!(news["canJoin"], true);
+    assert_eq!(news["usage"]["desktops"], 1);
+    assert_eq!(first_engine(&mut existing).await, old);
+
+    // Both clients can wait without blocking one another. Cancelling one
+    // connection must not stop the old server or cancel the other's upgrade.
+    let mut cancelled = machine.connect(&new, &["--prefer-update"]).await;
+    assert_eq!(cancelled.news().await["usage"]["desktops"], 1);
+    cancelled.leave().await;
+    assert_eq!(existing.machine().await, id);
+    existing.leave().await;
+    waiting.ready().await;
+    assert_eq!(first_engine(&mut waiting).await, new);
+    assert_eq!(waiting.machine().await, id);
+    waiting.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joining_an_older_engine_is_an_explicit_one_connection_choice() {
+    let machine = Machine::new();
+    let old = version(remote::PROTOCOL, 10, 'a');
+    let new = version(remote::PROTOCOL, 20, 'b');
+    let mut existing = machine.connect(&old, &[]).await;
+    existing.ready().await;
+    let mut joining = machine.connect(&new, &["--prefer-update"]).await;
+    assert_eq!(joining.news().await["canJoin"], true);
+    joining.order("join").await;
+    joining.ready().await;
+    assert_eq!(first_engine(&mut joining).await, old);
+    assert_eq!(first_engine(&mut existing).await, old);
+    joining.leave().await;
+    existing.leave().await;
+
+    let mut next = machine.connect(&new, &["--prefer-update"]).await;
+    while next.news().await["news"] == "waiting" {}
+    assert_eq!(first_engine(&mut next).await, new);
+    let mut older = machine.connect(&old, &["--prefer-update"]).await;
+    older.ready().await;
+    assert_eq!(first_engine(&mut older).await, new);
+    older.leave().await;
+    next.stop().await;
+}
+
 /// The engine that a desktop is connected to. The question never ends, so the
 /// first event has to do.
 async fn first_engine(desktop: &mut Desktop) -> String {

@@ -39,6 +39,12 @@ by reviewing the lasting grant. A linked card with `alternateId` offers the
 other route via the `alternate` menu action. Account computers use account
 revocation in place of saved SSH editing and removal.
 
+The server update dialog displays live usage from the selected machine. Waiting
+lets the bridge update automatically. **Connect for now** is available only
+when the bridge offers a compatible running engine. It has a separate IPC
+operation from **Update now**, which interrupts active work. The
+`remote-engine-update.mjs` capture exercises both paths on `/machine-startup`.
+
 `MachineLaunch` keeps `[machineHome]` and `[machineView]` projections mounted and
 makes the inactive side inert. It owns and cancels all Web Animations. Stable
 `machineId` matches the card's `data-machine`. A launch cover-fits the view, carries

@@ -1,7 +1,7 @@
 //! What this crate needs from the ones around it.
 
 use crate::Guidance;
-use base::{Bus, Life, Millis, Result, SessionId, TaskId};
+use base::{Bus, Error, Life, Millis, ProjectId, RepoId, Result, SessionId, TaskId};
 use harness::{Harness, ItemId, Later, Outcome};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use store::Store;
@@ -12,6 +12,32 @@ pub trait Workplace: Send + Sync + 'static {
     /// example because the task is still being prepared or is finished; its
     /// message is shown to the person. Asked before every start of an agent.
     fn place(&self, task: TaskId) -> Later<'_, Result<Place>>;
+
+    /// Only providers that can provision an isolated, local-only checkout opt in.
+    fn managed_task(
+        &self,
+        _project: ProjectId,
+        _repo: Option<RepoId>,
+        _parent: Option<TaskId>,
+        _name: String,
+        _operation: String,
+    ) -> Later<'_, Result<TaskId>> {
+        Box::pin(async { Err(Error::unavailable("Managed checkouts are unavailable.")) })
+    }
+
+    /// Immutable base and tree, captured by the host rather than asserted by the agent.
+    fn candidate(&self, _task: TaskId) -> Later<'_, Result<crate::inbox::Candidate>> {
+        Box::pin(async { Err(Error::unavailable("Candidate snapshots are unavailable.")) })
+    }
+
+    /// Validate feedback without replacing any of the user's saved versions.
+    fn current_tree(&self, task: TaskId) -> Later<'_, Result<String>> {
+        Box::pin(async move { Ok(self.candidate(task).await?.tree) })
+    }
+
+    fn release_managed_task(&self, _task: TaskId) -> Later<'_, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Clone, Debug)]

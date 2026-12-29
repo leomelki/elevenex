@@ -3,20 +3,22 @@ import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ProjectMenuComponent, type ProjectMenuAction } from '../projects';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type TaskSession } from '../tasks';
-import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
+import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TickerComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceStore } from './workspace.store';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TickerComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WorkspaceNavigationComponent {
   readonly toolSearch = input(false);
+  readonly inboxCount = input<number | null>(null);
+  readonly inboxRequested = output<void>();
   readonly searchRequested = output<void>();
   protected readonly tools = inject(PanelToolIntents);
   protected readonly searchShortcut = /Mac/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K';

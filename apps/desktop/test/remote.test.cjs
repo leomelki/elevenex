@@ -112,12 +112,33 @@ test('only the selected window can decide not to wait for others, and once', asy
   } });
   await manager.select(1, remote);
   assert.deepEqual(await until(() => manager.snapshot(1).connection?.updateWaiting, Boolean), usage);
-  assert.throws(() => manager.forceUpdate(2, remote.hostId));
-  assert.throws(() => manager.forceUpdate(1, 'different-host'));
+  assert.throws(() => manager.resolveUpdate(2, remote.hostId, 'update'));
+  assert.throws(() => manager.resolveUpdate(1, 'different-host', 'update'));
+  assert.throws(() => manager.resolveUpdate(1, remote.hostId, 'join'));
   assert.equal(updates, 0);
-  manager.forceUpdate(1, remote.hostId);
-  assert.throws(() => manager.forceUpdate(1, remote.hostId));
+  manager.resolveUpdate(1, remote.hostId, 'update');
+  assert.throws(() => manager.resolveUpdate(1, remote.hostId, 'update'));
   assert.equal(updates, 1);
+});
+
+test('joining a compatible engine is scoped to the waiting host and never forces a restart', async t => {
+  const choices = [];
+  const usage = { desktops: 1, agents: 0, terminals: 1, apps: 0 };
+  const { manager, remote } = await setup(t, { connect: options => {
+    options.progress('runtime');
+    options.waiting(usage, () => choices.push('update'), () => choices.push('join'));
+    return new Promise((_, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    });
+  } });
+  await manager.select(1, remote);
+  assert.deepEqual(await until(() => manager.snapshot(1).connection?.updateWaiting, Boolean), { ...usage, canJoin: true });
+  assert.throws(() => manager.resolveUpdate(2, remote.hostId, 'join'));
+  assert.throws(() => manager.resolveUpdate(1, 'different-host', 'join'));
+  manager.resolveUpdate(1, remote.hostId, 'join');
+  assert.throws(() => manager.resolveUpdate(1, remote.hostId, 'join'));
+  assert.throws(() => manager.resolveUpdate(1, remote.hostId, 'update'));
+  assert.deepEqual(choices, ['join']);
 });
 
 test('remote inputs reject shell syntax, extra properties, credentials and unsafe forwarding addresses', () => {

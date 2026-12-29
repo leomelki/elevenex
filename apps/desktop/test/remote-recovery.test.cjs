@@ -436,6 +436,7 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
   const environment = { kind: 'local' }, target = { taskId: 11, sessionId: 22 };
   const other = { taskId: 12, sessionId: 22 }, creation = { taskId: 11, sessionId: null };
   const pendingTarget = { taskId: 11, sessionId: 24 };
+  const inbox = { kind: 'inbox', address: 'owner:22.result:17' };
   const pending = { text: '', pending: { id: '12345678-1234-4234-8234-123456789abc', text: '' } };
   const retainedTarget = { taskId: 11, sessionId: 25 };
   const retained = { text: '', retained: [{ id: null, text: 'An older interrupted draft' }, { ...pending.pending, rejected: true }] };
@@ -447,6 +448,7 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
     save(1, target, { text: '' }),
     save(1, other, { text: 'Another task' }),
     save(1, pendingTarget, pending),
+    save(1, inbox, { text: 'Against result 17' }),
     save(1, retainedTarget, retained),
     save(1, creation, draft),
     save(1, { ...target, sessionId: 23 }, draft, { fromCreation: true }),
@@ -462,6 +464,11 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
   assert.deepEqual(await read(3, other), { text: 'Another task' });
   assert.deepEqual(await read(3, pendingTarget), pending, 'A files-only submission keeps its receipt identity across relaunch');
   assert.deepEqual(await read(3, retainedTarget), retained);
+  assert.deepEqual(await read(3, inbox), { text: 'Against result 17' });
+  assert.deepEqual(await read(3, { ...inbox, address: 'owner:22.result:18' }), { text: '' });
+  assert.deepEqual(await read(4, inbox), { text: '' });
+  await assert.rejects(read(3, { ...inbox, address: '../22' }), /Invalid/);
+  await assert.rejects(second.chatDraftSave(3, environment, identity, { target: inbox, draft, fromCreation: true }), /Invalid/);
   assert.deepEqual(await read(4, target), { text: 'The other window', checkDelivery: true });
   assert.deepEqual(await read(4, other), { text: '' });
 });

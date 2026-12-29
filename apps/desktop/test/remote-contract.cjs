@@ -14,6 +14,7 @@ const calls = [
   ['saveEnvironmentContext', 'environment:context', [{ projectId: null, taskId: null, sessionId: null, draft: '', cursor: null }, { kind: 'local' }]],
   ['retryRemote', 'remote:retry', []],
   ['forceRemoteUpdate', 'remote:force-update', ['host-id']],
+  ['joinRunningRemote', 'remote:join-running', ['host-id']],
   ['useRemoteDesktopSession', 'remote:use-desktop-session', ['host-id']],
   ['pauseRemoteRecovery', 'remote:pause', []],
   ['disconnectRemote', 'remote:disconnect', []],

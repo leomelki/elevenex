@@ -220,14 +220,25 @@ impl Work {
     /// so each part first looks whether it is done.
     pub(crate) async fn clean_up(&self, id: TaskId, alone: Alone) {
         self.unfollow(id).await;
-        if let Err(error) = self.stop_resources(id).await {
-            tracing::warn!(?error, task = %id, "a task could not be closed");
-            let issue = Issue::Close { reason: error.message().to_owned() };
-            self.fail(id, State::Finishing, issue).await;
-            return;
-        }
+        let stop = async {
+            self.stop_resources(id).await?;
+            let row = self.row(id).await?;
+            if row.setup.managed {
+                self.forget_candidates(id).await?;
+            }
+            Ok::<_, Error>(row)
+        };
+        let row = match stop.await {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::warn!(?error, task = %id, "a task could not be closed");
+                let issue = Issue::Close { reason: error.message().to_owned() };
+                self.fail(id, State::Finishing, issue).await;
+                return;
+            }
+        };
         self.0.reach("stopped").await;
-        match Box::pin(self.release(id)).await {
+        match Box::pin(self.release(row)).await {
             Ok(fate) => {
                 self.0.reach("released").await;
                 if let Err(error) = self.record_finished(id, fate).await {

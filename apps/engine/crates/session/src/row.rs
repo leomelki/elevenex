@@ -18,6 +18,8 @@ use store::{Connection, Outcome};
 pub struct Row {
     pub id: SessionId,
     pub task: TaskId,
+    /// A managed transcript, including an earlier generation, routes writing to its outcome.
+    pub inbox_outcome_id: Option<i64>,
     /// `None` until someone or something names it.
     pub name: Option<String>,
     pub named_by: NamedBy,
@@ -118,6 +120,8 @@ impl Pulse {
 /// What the actor of a conversation starts from.
 pub(crate) struct Facts {
     pub task: TaskId,
+    /// Membership is permanent even when this particular grant is revoked.
+    pub managed: Option<harness::ManagedAccess>,
     pub harness: String,
     pub native_id: Option<String>,
     pub native_state: Option<Json>,
@@ -137,6 +141,7 @@ pub(crate) struct Facts {
 
 impl Facts {
     pub fn load(db: &Connection, id: SessionId) -> Outcome<Self> {
+        let managed = crate::managed::access(db, id)?;
         Ok(db
             .prepare_cached(
                 "SELECT task_id, harness, native_id, native_state, cwd, settings_revision,
@@ -155,6 +160,7 @@ impl Facts {
                     .or_else(|| crate::choice::default_permission_mode(&harness));
                 Ok(Self {
                     task: TaskId::from_row(row.get(0)?),
+                    managed,
                     harness,
                     native_id: row.get(2)?,
                     native_state: row.get::<_, Option<String>>(3)?.and_then(|text| json(&text)),
@@ -162,8 +168,12 @@ impl Facts {
                     settings: Settings {
                         revision: row.get(5)?,
                         selection: selection(&row.get::<_, String>(6)?),
-                        permission_mode,
-                        plan: row.get(8)?,
+                        permission_mode: if managed.is_some() {
+                            Some("acceptEdits".into())
+                        } else {
+                            permission_mode
+                        },
+                        plan: managed.is_none() && row.get(8)?,
                     },
                     started: row.get(9)?,
                     named: row.get(10)?,

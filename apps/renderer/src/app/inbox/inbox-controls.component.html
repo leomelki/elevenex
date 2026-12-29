@@ -1,0 +1,44 @@
+@let current = row();
+@if ((current.role !== 'main' || current.state === 'recovery') && current.state !== 'stopped') {
+  @if (current.state !== 'recovery' && current.state !== 'accepted') {
+    <button exButton variant="ghost" size="sm" [disabled]="actions.disabled()"
+      (click)="control(current.state === 'paused' ? 'resume' : 'pause')">
+      <ex-icon [name]="current.state === 'paused' ? 'play' : 'pause'" [size]="14" />{{ current.state === 'paused' ? 'Resume' : 'Pause' }} {{ label() }}
+    </button>
+  }
+  <button exButton variant="ghost" size="sm" [cdkMenuTriggerFor]="controls" [disabled]="actions.disabled()"
+    [attr.aria-label]="project() ? 'Project controls' : 'Goal controls'" [exTooltip]="project() ? 'Project controls' : 'Goal controls'">
+    <ex-icon name="more" />
+  </button>
+  <ng-template #controls>
+    <ex-dropdown-menu [label]="project() ? 'Project controls' : 'Goal controls'">
+      @if (current.state !== 'recovery') {
+        <button exDropdownItem (triggered)="control('prioritize')"><ex-icon name="bolt" />{{ current.priority ? 'Restore normal priority' : 'Prioritize ' + label() }}</button>
+      }
+      @if (!project()) {
+        <button exDropdownItem (triggered)="control('handoff')"><ex-icon name="peer" />Hand off to a new session</button>
+      }
+      <div role="separator"></div>
+      <button exDropdownItem [danger]="true" (triggered)="control('stop')"><ex-icon name="stop" />Stop {{ label() }}</button>
+    </ex-dropdown-menu>
+  </ng-template>
+}
+@if (confirmation(); as prompt) {
+  <ex-modal-layer [open]="open()" (closeRequested)="open.set(false)" (closed)="confirmation.set(null)">
+    <section role="alertdialog" aria-modal="true" aria-labelledby="inbox-confirm-heading" aria-describedby="inbox-description">
+      <h2 id="inbox-confirm-heading" class="ex-text-title">{{ prompt.handoff ? 'Hand off' : 'Stop' }} {{ prompt.title }}?</h2>
+      <p class="ex-text-body" id="inbox-description">
+        @if (prompt.handoff) {
+          A fresh session will take over this goal in the same workspace. The previous owner will lose authority to update it.
+        } @else {
+          This will stop {{ project() ? 'work across the project' : 'this goal' }} permanently. Changes already made and actions already sent may remain.
+        }
+      </p>
+      <footer>
+        <button exButton variant="ghost" cdkFocusInitial (click)="open.set(false)">Cancel</button>
+        <button exButton [variant]="prompt.handoff ? 'primary' : 'danger'" [disabled]="!open() || actions.disabled()"
+          (click)="open.set(false); actions.submit(prompt.command)">{{ prompt.handoff ? 'Hand off' : 'Stop ' + label() }}</button>
+      </footer>
+    </section>
+  </ex-modal-layer>
+}

@@ -50,9 +50,17 @@ use turn::{Running, Sending, Stage, Stop};
 
 pub(crate) type Reply<T> = oneshot::Sender<Result<T>>;
 
+pub(crate) enum StopTarget {
+    Current,
+    All,
+    /// Applies to this delivery only, even if a force-stop arrives later.
+    Delivery(Arc<str>),
+}
+
 pub(crate) enum Command {
     Send {
         new: Box<NewPrompt>,
+        managed: bool,
         reply: Reply<Receipt>,
     },
     /// Withdraw a queued prompt or dismiss an undelivered one.
@@ -78,7 +86,7 @@ pub(crate) enum Command {
     },
     Interrupt {
         by: By,
-        clear: bool,
+        target: StopTarget,
         reply: Reply<()>,
     },
     Decide {
@@ -355,9 +363,12 @@ impl Actor {
     }
 
     async fn command(&mut self, command: Command) {
+        if self.facts.managed.is_some() && !command.allowed_managed() {
+            return command.refuse(&crate::managed::locked());
+        }
         match command {
-            Command::Send { new, reply } => {
-                let result = self.accept_new(*new).await;
+            Command::Send { new, managed, reply } => {
+                let result = self.accept_new(*new, managed).await;
                 self.answer(reply, result);
             }
             Command::Discard { id, reply } => {
@@ -380,7 +391,7 @@ impl Actor {
                 let result = self.resume().await;
                 self.answer(reply, result);
             }
-            Command::Interrupt { by, clear, reply } => self.interrupt(by, clear, reply).await,
+            Command::Interrupt { by, target, reply } => self.interrupt(by, target, reply).await,
             Command::Decide { id, decision, reply } => self.decide(id, decision, reply),
             Command::StopWork { id, reply } => self
                 .with_work(id, reply, |talk, id| Box::pin(async move { talk.stop_work(id).await })),
@@ -651,6 +662,27 @@ impl Drop for Actor {
 }
 
 impl Command {
+    /// Settings, edits, retries, prewarming and legacy delegation can all
+    /// start work outside the outbox or change the granted capabilities.
+    fn allowed_managed(&self) -> bool {
+        matches!(
+            self,
+            Self::Send { .. }
+                | Self::Interrupt { .. }
+                | Self::StopWork { .. }
+                | Self::Decide {
+                    decision: Decision::Decline | Decision::Deny { reason: None },
+                    ..
+                }
+                | Self::Cool
+                | Self::Seen { .. }
+                | Self::Hold { .. }
+                | Self::Release
+                | Self::Restored { .. }
+                | Self::Leave { .. }
+        )
+    }
+
     /// Answer a command that nobody will carry out.
     fn refuse(self, error: &Error) {
         let e = || error.duplicate();

@@ -191,6 +191,10 @@ void (async () => {
     window.httpObserver.observe({ type: 'measure' });
   `);
   const project = await must('smokeApi', 'workspaceCreateProject', scope, { name: 'Example', path: repository });
+  const inbox = await must('smokeApi', 'inbox', scope, { projectId: project.project.id, limit: 1 });
+  assert.deepEqual(inbox.items, []);
+  assert.equal(inbox.attention, 0);
+  assert.equal((await ask('smokeApi', 'inbox', '', {})).error.code, 'stale-scope');
   assert.equal((await must('smokeApi', 'backendInfo', scope)).backendSha, backend.version);
   const task = await must('smokeApi', 'workspaceCreateTask', scope, {
     requestId: 'smoke-task', repoId: project.repositories.items[0].id, name: 'Look around', branchName: 'look-around', mode: 'new',
@@ -358,6 +362,9 @@ void (async () => {
   const saveDraft = (identity, edit) => window.webContents.executeJavaScript(
     `window.elevenex.sessionChatDraftSave({kind:"local"}, ${JSON.stringify(identity)}, ${JSON.stringify(edit)})`);
   await assert.rejects(saveDraft('stale-identity', edit), /machine changed/);
+  const inboxDraft = { kind: 'inbox', address: 'goal:7.revision:1' };
+  await saveDraft(draftIdentity, { target: inboxDraft, draft: { text: 'Keep my receipt.' } });
+  await assert.rejects(readDraft({ ...inboxDraft, address: '../private' }), /Invalid/);
   await saveDraft(draftIdentity, edit);
   assert.deepEqual((await readDraft({ ...draftTarget, sessionId: 3 })).draft, { text: '' });
 
@@ -366,6 +373,7 @@ void (async () => {
   assert.equal(await window.webContents.executeJavaScript('typeof window.elevenex.gitStatus'), 'function');
   assert.notEqual((await window.webContents.executeJavaScript('window.elevenex.backendClientState()')).scope.id, restartedScope.scope.id);
   assert.deepEqual((await readDraft(draftTarget)).draft, { text: draftText });
+  assert.deepEqual((await readDraft(inboxDraft)).draft, { text: 'Keep my receipt.' });
   await saveDraft(draftIdentity, { target: draftTarget, draft: { text: '' } });
   assert.deepEqual((await readDraft(draftTarget)).draft, { text: '' });
   const assets = await window.webContents.executeJavaScript(`(async () => {

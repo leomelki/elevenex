@@ -242,6 +242,7 @@ impl Call {
             // whether that was a problem.
             let _ = stdin.write_all(&input).await;
             let _ = stdin.shutdown().await;
+            Ok(())
         };
         let collect = async {
             let mut chunk = vec![0; 64 * 1024];
@@ -266,10 +267,12 @@ impl Call {
                 let excess = said.len().saturating_sub(STDERR_KEPT);
                 said.drain(..excess);
             }
+            Ok(())
         };
         let work = async {
-            let (_, collected, ()) = tokio::join!(feed, collect, listen);
-            collected?;
+            // A bounded consumer can stop before stdout is drained. Waiting
+            // for stderr then leaves Git blocked on a full stdout pipe.
+            tokio::try_join!(feed, collect, listen)?;
             child.wait().await
         };
         let ended = tokio::select! {

@@ -421,13 +421,13 @@ export class RemoteManager {
       throw error;
     } finally { if (window.revision === revision) window.pendingHost = undefined; }
   }
-  forceUpdate(windowId: number, hostId: string): void {
+  resolveUpdate(windowId: number, hostId: string, choice: 'update' | 'join'): void {
     this.assertWritable();
     const window = this.remoteWindow(windowId);
     if (this.hostId(window) !== hostId || window.intent !== 'connected') throw new Error('The selected remote update changed.');
     const connection = this.connections.get(hostId);
     if (!connection) throw new Error('This remote update is no longer waiting.');
-    connection.forceUpdate(windowId);
+    connection.resolveUpdate(windowId, choice);
   }
   useDesktopSession(windowId: number, hostId: string): Promise<'switching' | 'signed-out'> {
     this.assertWritable();

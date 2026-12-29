@@ -1,0 +1,42 @@
+<header>
+  <h1 class="ex-text-title">Activity</h1>
+  @if (store.history()) {
+    <button exButton size="sm" (click)="store.history.set(null)">Latest activity</button>
+  }
+  <button exButton size="sm" variant="ghost" [disabled]="!store.scope()" (click)="source.emit({kind: 'session'})">Open session<ex-icon name="forward" [size]="13" /></button>
+</header>
+@for (event of store.events(); track event.id) {
+  <article>
+    <div class="meta">
+      <strong>{{ names[event.kind] }}</strong>
+      @if (event.stale) { <span class="stale">Out of date</span> }
+      <time class="ex-text-mono-meta">{{ event.at | date:'MMM d, HH:mm' }}</time>
+    </div>
+    @if (event.kind === 'reply' || event.kind === 'result') {
+      <ex-inbox-prose [text]="event.text" (source)="source.emit($event)" />
+    } @else { <p>{{ event.text }}</p> }
+    @if (event.kind === 'result') {
+      <button exButton size="sm" (click)="result.emit(event)">View result #{{ event.id }}<ex-icon name="chevron-right" [size]="13" /></button>
+    }
+    @if (event.candidate || event.evidence || event.gaps) {
+      <details>
+        <summary>Evidence and limits</summary>
+        @if (event.candidate) { <p>Candidate · {{ event.candidate }}</p> }
+        @if (event.evidence) { <ex-inbox-prose [text]="event.evidence" (source)="source.emit($event)" /> }
+        @if (event.gaps) { <p>Still unverified · {{ event.gaps }}</p> }
+      </details>
+    }
+    @if (event.sourceId; as id) {
+      <details>
+        <summary>Source #{{ id }}</summary>
+        @if (lookup().get(id); as origin) {
+          <p>{{ names[origin.kind] }} · {{ origin.at | date:'MMM d, HH:mm' }}</p>
+          <p>{{ origin.text }}</p>
+        } @else { <p>This source is outside the current activity. Check the original session.</p> }
+      </details>
+    }
+  </article>
+} @empty { <p>No activity yet.</p> }
+@if (store.nextEvent()) {
+  <button exButton size="sm" [disabled]="store.reading() || !store.scope()" (click)="store.older()">Earlier activity</button>
+}

@@ -2,7 +2,7 @@ import type { BackendApi, WorkspaceChange, WorkspaceOpenedTerminal } from '@elev
 import type { HttpClient } from './client';
 import { followEvents } from './event-stream';
 import { invalidResponse } from './transport';
-import { activity, gitSummary, id, list, object, optional, parseWorkspaceTask, session, uuid, workspacePosition } from './workspace-values';
+import { activity, boolean, gitSummary, id, list, object, optional, parseWorkspaceTask, session, uuid, workspacePosition } from './workspace-values';
 
 /** A few hundred rows of the largest size. The engine sends `reset` before that. */
 const largestChange = 2 * 1024 * 1024;
@@ -19,6 +19,7 @@ export function parseWorkspaceChange(at: string, value: unknown): WorkspaceChang
     at: workspacePosition(at),
     reset: raw['reset'] === true,
     projects: raw['projects'] === true,
+    ...optional(raw, 'inbox', boolean),
     tasks: some('tasks', parseWorkspaceTask),
     sessions: some('sessions', session),
     gone: some('gone', id),

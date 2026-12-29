@@ -36,7 +36,11 @@ export function registerRemoteIpc(remote: RemoteManager, backend: BackendManager
   register('remote:retry', 0, window => remote.retry(window));
   register('remote:force-update', 1, (window, hostId) => {
     if (typeof hostId !== 'string') throw new Error('Invalid remote update');
-    remote.forceUpdate(window, hostId);
+    remote.resolveUpdate(window, hostId, 'update');
+  });
+  register('remote:join-running', 1, (window, hostId) => {
+    if (typeof hostId !== 'string') throw new Error('Invalid remote host');
+    remote.resolveUpdate(window, hostId, 'join');
   });
   register('remote:use-desktop-session', 1, (window, hostId) => {
     if (typeof hostId !== 'string') throw new Error('Invalid remote host');

@@ -4,6 +4,7 @@ mod artefacts;
 mod changes;
 mod delegation;
 mod finish;
+pub(crate) mod inbox;
 mod person;
 mod projects;
 mod sessions;

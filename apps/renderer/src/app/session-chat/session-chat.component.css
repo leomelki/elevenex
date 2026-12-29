@@ -36,6 +36,16 @@ ex-chat-loading.hydrated { --chat-loading-exit-duration: var(--dur-fast); }
   text-align: center;
 }
 .opening-error { max-width: var(--chat-max); overflow-wrap: anywhere; }
+.inbox-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
 .session-composer:has(.start) {
   display: flex;
   flex-direction: column;

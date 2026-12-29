@@ -47,6 +47,22 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
+/// Managed agents may offer a local, immutable preview to the user. No
+/// draft-folder writes, cross-task address resolution, or viewer control.
+pub(super) fn preview() -> Tool {
+    Tool::new(
+        "save_task_artefact",
+        Effect::Notes,
+        "Save a local preview in your own task. Supply one of body, content, chart or a checkout-relative path. Include the returned Markdown link on its own line in present.output. For a revision, use expectedRevision. Nothing is published externally.",
+        |me, args: Save| async move {
+            if matches!(args.source, Some(From::Managed)) {
+                return Err(super::inbox::denied());
+            }
+            save(me, args).await
+        },
+    )
+}
+
 words!(Kind {
     Html = "html",
     Markdown = "markdown",
@@ -318,6 +334,10 @@ async fn read(me: Me, args: Read) -> Result<Answer> {
         },
         _ => return Err(wrong("Pass either link or id.".into())),
     };
+    // A link embeds its task independently of the optional taskId argument.
+    if me.engine.sessions.inbox_task_managed(address.task_id).await? {
+        return Err(super::inbox::denied());
+    }
     let artefacts = &me.engine.artefacts;
     let offset = args.offset.map_or(0, |offset| offset.0 as usize);
     let Excerpt { artefact, text, next, part, part_found, point } =

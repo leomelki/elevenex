@@ -1,0 +1,34 @@
+@if (draft()?.error(); as error) {
+  <div class="notice" role="alert">{{ error }} <button exButton size="sm" (click)="draft()?.retry()">Try again</button></div>
+}
+@if (draft(); as entry) {
+  @for (send of entry.retained(); track send.id) {
+    @if (send.id !== actions.unknown()?.requestId) {
+      <div class="notice" role="status">
+        <span>{{ send.rejected ? 'Receipt missing' : 'Unconfirmed' }} · {{ send.text }}</span>
+        @if (send.id && !send.rejected) {
+          <button exButton size="sm" [disabled]="!store.scope() || actions.busy()" (click)="actions.check({requestId: send.id, draft: entry})">Check receipt</button>
+        } @else {
+          <button exButton size="sm" (click)="entry.removeRetained(send.id, true)">Restore draft</button>
+          <button exButton size="sm" variant="ghost" (click)="entry.removeRetained(send.id)">Dismiss</button>
+        }
+      </div>
+    }
+  }
+}
+@if (unavailable(); as reason) { <p role="status">{{ reason }}</p> }
+<div class="composer">
+  <div class="toolbar">
+    <ex-dropdown appearance="quiet" label="Recipient" prefix="To" [value]="destination().id" [options]="recipients()" (changed)="select($event)" />
+    @if (hasIntents()) {
+      <ex-segmented label="Message intent" size="sm" [options]="intents()" [value]="mode()" (changed)="changeIntent($event)" />
+    }
+  </div>
+  <div class="writing">
+    <textarea #editor rows="1" maxlength="16384" [attr.aria-label]="placeholder() + ' To ' + destination().label"
+      [readOnly]="!draft() || !store.place() || (store.place()?.kind === 'new' && !store.repositoryId()) || (!store.active() && store.place()?.kind !== 'main' && store.place()?.kind !== 'new')"
+      [placeholder]="placeholder()" [value]="draft()?.text() ?? ''" (input)="edit(editor.value)" (keydown)="keydown($event)"></textarea>
+    <button exButton variant="primary" [disabled]="disabled()" class="send" [attr.aria-label]="'Send to ' + destination().label"
+      exTooltip="Send (Enter)" (click)="send()"><ex-icon name="arrow-up" /></button>
+  </div>
+</div>

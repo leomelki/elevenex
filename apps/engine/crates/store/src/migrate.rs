@@ -10,6 +10,7 @@ const MIGRATIONS: &[&[&str]] = &[
         include_str!("../schema/tools.sql"),
     ],
     &[include_str!("../schema/2-failure.sql")],
+    &[include_str!("../schema/3-inbox.sql")],
 ];
 
 pub fn run(connection: &mut Connection) -> Result<()> {

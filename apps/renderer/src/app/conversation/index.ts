@@ -1,6 +1,7 @@
 export * from "./conversation.models";
 export * from './agents';
 export * from "./markdown/markdown-parser";
+export * from "./markdown/markdown-preview";
 export * from "./markdown/markdown.component";
 export * from "./markdown/markdown-inline.component";
 export * from "./markdown/markdown-media.component";

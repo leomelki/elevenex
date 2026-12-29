@@ -13,7 +13,8 @@
 //! - `serve`: the engine of the folder it was installed in. It belongs to
 //!   nobody and stops when it has not been used for a while.
 //! - `bridge`: connects a desktop at the other end of stdin and stdout to that
-//!   engine, and starts it if necessary. With `--exact` no other version will
+//!   engine, and starts it if necessary. With `--prefer-update` it waits for
+//!   a safe upgrade before joining. With `--exact` no other version will
 //!   do. `bridge --shared` connects it to the engine that the first line names:
 //!   a desktop shares its own with other computers.
 //!
@@ -24,7 +25,7 @@
 //! `browser-helper` is for the browser host on Linux, see `browser::helper`.
 
 use base::Error;
-use remote::{Home, Key, Place, Wanted};
+use remote::{Home, Key, Place, UpgradePolicy, Wanted};
 use serde::{Deserialize, Serialize};
 use server::{Config, Engine, log};
 use std::{
@@ -76,8 +77,9 @@ fn main() -> ExitCode {
         ["serve", "--background"] => serve(true),
         ["uninstall", ref how @ ..] if how.iter().all(|how| HOW.contains(how)) => uninstall(how),
         ["try-browser"] => try_browser(),
-        ["bridge"] => bridge(false),
-        ["bridge", "--exact"] => bridge(true),
+        ["bridge"] => bridge(UpgradePolicy::Share),
+        ["bridge", "--prefer-update"] => bridge(UpgradePolicy::PreferUpdate),
+        ["bridge", "--exact"] => bridge(UpgradePolicy::Exact),
         ["bridge", "--shared"] => share(),
         #[cfg(target_os = "linux")]
         ["connect", ref what @ ..] => service(what),
@@ -136,9 +138,9 @@ fn serve(background: bool) -> base::Result<()> {
     })
 }
 
-fn bridge(exact: bool) -> base::Result<()> {
+fn bridge(policy: UpgradePolicy) -> base::Result<()> {
     let (home, own) = Home::of_this_program()?;
-    let wanted = Wanted::Home { home, own, exact };
+    let wanted = Wanted::Home { home, own, policy };
     let runtime = runtime(2)?;
     runtime.block_on(remote::run(tokio::io::stdin(), tokio::io::stdout(), wanted));
     // A read from standard input cannot be called off.

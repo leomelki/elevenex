@@ -14,7 +14,7 @@ use crate::{
     wire::{Entry, ItemKind, Opened, Page, ThreadItem, ThreadReply, Turn, lenient},
 };
 use base::{Error, Life, Result};
-use harness::{Cut, Events, Fork, Launch, Saved, Settings};
+use harness::{Cut, Events, Fork, Launch, ManagedAccess, Saved, Settings};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::oneshot;
@@ -30,9 +30,15 @@ pub async fn start(
     server: &Server,
     life: &Life,
     catalogs: &Arc<Catalogs>,
-    launch: Launch,
+    mut launch: Launch,
     events: Events,
+    managed: Option<ManagedAccess>,
 ) -> Result<Arc<Live>> {
+    if managed == Some(ManagedAccess::Synthesis) {
+        // Previously permitted projects must not leak into a later question.
+        launch.saved = None;
+        launch.mcp = None;
+    }
     let mode = launch.permission_mode.as_deref().map_or(Ok(Mode::default()), Mode::parse)?;
     directory(&launch.cwd).await?;
     let lease = server.lease().await?;
@@ -42,18 +48,25 @@ pub async fn start(
     }
     let mut wanted = Wanted {
         cwd: launch.cwd.clone(),
+        managed,
         extra_dirs: launch.extra_dirs.clone(),
         selection: launch.selection.clone(),
         mode,
-        plan: launch.plan,
+        plan: managed.is_none() && launch.plan,
         defaults,
         own: None,
     };
     let mut params = wanted.thread();
     params["config"] = config(&wanted, &launch);
     params["developerInstructions"] = launch.instructions.clone().into();
+    wanted.managed_config(&mut params, &launch)?;
 
     let mut memory = Memory::read(launch.saved.as_ref().and_then(|saved| saved.state.as_ref()));
+    if memory.managed && managed.is_none() {
+        return Err(
+            Error::forbidden("This conversation is managed by Inbox.").code("managed-session")
+        );
+    }
     let (inbox, messages) = Inbox::new();
     let resumed = match &launch.saved {
         Some(saved) => resume(&lease, life, saved, &memory, &params, &inbox).await?,
@@ -62,11 +75,20 @@ pub async fn start(
     let opened = match resumed {
         Some(opened) => opened,
         None => {
-            memory = Memory { fresh: true, extras: Vec::new() };
+            memory = Memory { fresh: true, ..Memory::default() };
             open(&lease, life, "thread/start", params, &inbox).await?
         }
     };
 
+    if managed.is_some() {
+        memory.managed = true;
+        // The MCP inventory can be slow. Aborting startup during that check
+        // must retire the adopted thread just as a refusal would.
+        let mut checking =
+            Checking { lease: &lease, life, inbox: &inbox, thread: Some(&opened.thread.id) };
+        wanted.verify(&opened, &launch, &lease).await?;
+        checking.thread = None;
+    }
     let settings = differences(&wanted, &opened);
     if wanted.selection.model.is_none() {
         wanted.own = Some(Own { model: opened.model, effort: opened.reasoning_effort });
@@ -79,6 +101,25 @@ pub async fn start(
     let stream = Stream::new(live.clone(), events, memory);
     life.spawn_graceful(stream.run(settings, messages, plan));
     Ok(live)
+}
+
+struct Checking<'a> {
+    lease: &'a Lease,
+    life: &'a Life,
+    inbox: &'a Inbox,
+    thread: Option<&'a str>,
+}
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        let Some(thread) = self.thread else { return };
+        self.lease.unroute(self.inbox);
+        let lease = self.lease.clone();
+        let params = json!({ "threadId": thread });
+        self.life.spawn_graceful(async move {
+            let _ = lease.call::<Value>("thread/unsubscribe", params).await;
+        });
+    }
 }
 
 pub async fn directory(cwd: &Path) -> Result<()> {

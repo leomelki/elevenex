@@ -55,7 +55,7 @@ impl Me {
         let mut shown = facts(&found);
         if !matches!(found.task.state, State::Finished | State::Finishing) {
             let query = ListQuery { task: id, view: View::Roots, cursor: None, limit: 10 };
-            let page = self.engine.sessions.list(query).await?;
+            let page = self.engine.sessions.ordinary_mcp_list(query).await?;
             shown["sessions"] = page.rows.iter().map(shape::session).collect();
             shown["moreSessions"] = json!(page.next.map(|_| true));
         }

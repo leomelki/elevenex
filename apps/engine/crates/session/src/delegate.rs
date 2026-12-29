@@ -10,7 +10,7 @@
 use crate::{
     Assignment, By, Draft, Envelope, Mention, Mode, NamedBy, Origin, Phase, PromptState, Purpose,
     Receipt, Row, Sender, Sessions,
-    actor::Command,
+    actor::{Command, StopTarget},
     choice,
     hub::Hub,
     ledger,
@@ -126,6 +126,7 @@ impl Sessions {
                     return Ok(None);
                 }
                 check_depth(db, caller)?;
+                crate::managed::ordinary_writer(db, row.task)?;
                 let child = row::insert(db, &row)?;
                 prompt.insert(db, child)?;
                 Ok(Some(child))
@@ -232,7 +233,9 @@ impl Sessions {
     async fn cancel_one(&self, session: SessionId, by: SessionId) -> Result<()> {
         let hub = &self.0;
         let by = By::Agent(by);
-        let stopped = hub.ask(session, |reply| Command::Interrupt { by, clear: true, reply }).await;
+        let stopped = hub
+            .ask(session, |reply| Command::Interrupt { by, target: StopTarget::All, reply })
+            .await;
         // Also what was finished and not collected: it is not wanted any more.
         hub.store.write(move |db| ledger::cancel(db, session)).await?;
         match stopped {
@@ -312,6 +315,9 @@ impl Sessions {
     ) -> Result<choice::Start> {
         let hub = &self.0;
         let own = hub.store.read(move |db| Facts::load(db, caller)).await?;
+        if own.managed.is_some() {
+            return Err(crate::managed::locked());
+        }
         let mode = own.settings.permission_mode;
         let never_asks = |harness: &str, mode: Option<&str>| {
             Ok::<_, Error>(hub.harness(harness)?.info().never_asks(mode))
@@ -336,8 +342,11 @@ impl Sessions {
         if row.archived_at.is_some() {
             return Err(Error::conflict("This conversation is archived.").code("archived"));
         }
-        let settings = self.0.store.read(move |db| Ok(Facts::load(db, caller)?.settings)).await?;
-        Ok((row, settings.plan))
+        let own = self.0.store.read(move |db| Facts::load(db, caller)).await?;
+        if own.managed.is_some() {
+            return Err(crate::managed::locked());
+        }
+        Ok((row, own.settings.plan))
     }
 
     async fn own_delegate(&self, caller: SessionId, child: SessionId) -> Result<()> {

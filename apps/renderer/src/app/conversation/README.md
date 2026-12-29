@@ -284,6 +284,8 @@ content and viewport also reconciles the control after layout changes.
 
 ## Markdown and security
 
+Use `markdownPreview(parseMarkdown(boundedText))` for compact text in a list or disclosure. This keeps link labels and media captions, omits fenced code and destinations and collapses whitespace. Render the original message in the reader.
+
 Markdown becomes a typed AST rendered as text nodes and semantic Angular templates. Raw HTML is always inert text. Active link schemes and credential-bearing URLs are rejected. File and web links emit separate intents; copying code emits `copyCode`. Mermaid fences remain code until a future trusted diagram adapter is supplied.
 
 Use angle brackets around a link destination that contains spaces or parentheses, for example `[Read the audit](<docs/Release audit (final).md>)`. The file opener receives the path inside the brackets.

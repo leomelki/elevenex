@@ -90,6 +90,17 @@ impl Harness for Fake {
     fn commands(&self, _: PathBuf) -> Later<'_, Result<Vec<Command>>> {
         Box::pin(async { Ok(vec![]) })
     }
+    fn start_managed(
+        &self,
+        launch: Launch,
+        events: Events,
+        access: harness::ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        assert_eq!(launch.permission_mode.as_deref(), Some("acceptEdits"));
+        assert!(launch.extra_dirs.is_empty());
+        assert_eq!(launch.mcp.is_some(), access == harness::ManagedAccess::Workspace);
+        self.start(launch, events)
+    }
     fn start(&self, launch: Launch, events: Events) -> Later<'_, Result<Arc<dyn Conversation>>> {
         Box::pin(async move {
             let native_id = launch.saved.map_or_else(

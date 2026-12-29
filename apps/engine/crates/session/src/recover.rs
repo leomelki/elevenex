@@ -71,6 +71,15 @@ fn settle(db: &Transaction<'_>) -> Outcome<()> {
          WHERE body IS NOT NULL AND state = 'pending'",
         params![now, doubt],
     )?;
+    // Managed work resumes only from a new, authorized Inbox delivery. A
+    // second copy in the ordinary queue must never wake on the next send.
+    db.execute(
+        "UPDATE prompt SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,
+                           body=NULL, settled_at=coalesce(settled_at,?1)
+         WHERE body IS NOT NULL AND state IN ('queued','failed','unconfirmed')
+         AND session_id IN (SELECT session_id FROM inbox_member)",
+        [now],
+    )?;
     db.execute(
         "UPDATE session SET running_since = NULL, completed_kind = 'interrupted', completed_error = NULL,
                 completed_at = max(?1, coalesce(completed_at, 0) + 1), updated_at = ?1

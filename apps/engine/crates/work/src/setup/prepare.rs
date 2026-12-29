@@ -61,6 +61,7 @@ impl Work {
     async fn prepare(&self, id: TaskId) -> Result<(), Halt> {
         let mut row = self.preparing(id).await?;
         let repository = self.open_repository(&row.repo_path, &row.common_dir).await?;
+        let repository = if row.setup.managed { repository.managed().await? } else { repository };
         if let Some(path) = row.checkout() {
             // It was in place before: a crash while conversations were opened,
             // a folder that came back, or files kept from when it was closed.
@@ -160,15 +161,16 @@ impl Work {
         };
         let settled = async {
             match self.0.hooks() {
-                Some(hooks) => hooks.conversations.settle(id).await,
-                None => Ok(()),
+                Some(hooks) if !row.setup.managed => hooks.conversations.settle(id).await,
+                _ => Ok(()),
             }
         };
         let ((), (), settled) = tokio::join!(pin, self.refollow(id), settled);
         settled?;
         self.0.reach("settled").await;
 
-        let setup = Setup::new(row.setup.start.clone());
+        let mut setup = Setup::new(row.setup.start.clone());
+        setup.managed = row.setup.managed;
         let setup = serde_json::to_string(&setup).map_err(Error::from)?;
         let write = self.0.store.write(move |db| {
             Ok(db.execute(

@@ -297,6 +297,20 @@ impl Tail {
         said(true).or_else(|| said(false))
     }
 
+    /// Inbox can deliver an answer on behalf of an owner. A progress update
+    /// or plan in a turn with no final message must never become that answer.
+    pub fn final_answer(&self) -> Option<String> {
+        let inner = self.0.lock();
+        inner.turn_items().rev().find_map(|item| match &item.body {
+            Body::Assistant { text, phase: None | Some(harness::Phase::Final), plan: false }
+                if !text.trim().is_empty() =>
+            {
+                Some(text.trim().to_owned())
+            }
+            _ => None,
+        })
+    }
+
     /// The item the current turn began with.
     pub fn first(&self) -> Option<ItemId> {
         self.0.lock().turn_items().next().map(|item| item.id.clone())

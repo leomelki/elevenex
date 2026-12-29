@@ -3,7 +3,8 @@ import { ArtefactsComponent, artefactPartLabel } from '../../artefacts';
 import { ArtefactStore } from '../../artefacts/artefact-store';
 import { CodePanelComponent } from '../../code';
 import { isTaskArtefactFilePath, isTaskArtefactPart, taskArtefactMarkdownLink, type TaskArtefactAddress, type CodeTarget, type CodeFileIntent } from '@elevenex/shared';
-import type { TaskBrowserWindowContext } from '@elevenex/shared';
+import { parseTaskArtefactLink, type TaskBrowserWindowContext } from '@elevenex/shared';
+import { InboxActions, InboxComponent, InboxStore, type InboxSource } from '../../inbox';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, linkedSignal, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-browser';
 import { TaskTerminalComponent, type TerminalQuestion, type TerminalBrowserState } from '../../task-terminal';
@@ -26,7 +27,7 @@ import { WorkspaceDialogsComponent, WorkspaceNavigationComponent, WorkspaceOnboa
 import { OpensWhenBackComponent, type Machine } from '../index';
 import { SessionChatReviewComponent, type ChatReviewTarget } from '../../session-chat/session-chat-review.component';
 import { SessionChatComponent, type AgentChatFocus } from '../../session-chat/session-chat.component';
-import type { AgentWorkIntent } from '../../conversation';
+import { taskAppLinkId, taskTerminalLinkId, type AgentWorkIntent } from '../../conversation';
 import type { SessionAgentReference } from '@elevenex/shared';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { WorkspaceWritingJournal } from '../../workspace/workspace-writing-journal';
@@ -37,8 +38,8 @@ import { SessionChatClient } from '../../backend/session-chat-client.service';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  providers: [WorkspaceStore, InboxStore, InboxActions, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  imports: [InboxComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -56,6 +57,9 @@ export class MachineWorkspaceComponent {
   readonly reconnectRequested = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
+  readonly inbox = inject(InboxStore);
+  private readonly inboxActions = inject(InboxActions);
+  protected readonly showingTasks = computed(() => this.active() && !this.inbox.visible());
   protected readonly access = inject(WorkspaceToolAccess);
   private readonly history = inject(WorkspacePanelHistory);
   private readonly toolPreferences = inject(PanelToolPreferences);
@@ -86,7 +90,7 @@ export class MachineWorkspaceComponent {
     };
   });
   readonly panelOpen = this.store.panelOpen;
-  protected readonly terminalVisible = computed(() => this.active() && this.nav.open() && this.panel() === 'terminal');
+  protected readonly terminalVisible = computed(() => this.showingTasks() && this.nav.open() && this.panel() === 'terminal');
   readonly wideReview = this.store.wideReview;
   protected readonly artefacts = inject(ArtefactStore);
   private readonly shell = viewChild(AppShellComponent);
@@ -335,10 +339,10 @@ export class MachineWorkspaceComponent {
       const selected = this.store.selected(), target = this.reviewTarget();
       if (selected && target && 'turnId' in target && selected.taskId === target.taskId && selected.sessionId === target.sessionId && selected.scopeId !== target.scopeId && !this.store.offline() && !this.store.restoring()) this.reviewTarget.set({ ...target, scopeId: selected.scopeId });
     });
-    effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
+    effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.showingTasks()));
     effect(() => {
       const target = this.store.offline() ? null : this.codeTarget();
-      const visible = this.active() && this.panel() === 'artefacts' && (this.nav.open() || this.shell()?.panelPresent() === true);
+      const visible = this.showingTasks() && this.panel() === 'artefacts' && (this.nav.open() || this.shell()?.panelPresent() === true);
       untracked(() => this.artefacts.connect(target, visible));
     });
     effect(() => {
@@ -402,6 +406,11 @@ export class MachineWorkspaceComponent {
     afterRenderEffect(() => {
       const projectId = this.store.projectCreated();
       if (!projectId || this.onboarding() || this.store.dialogOpen() || this.store.loading() || this.store.activeProject() !== String(projectId)) return;
+      if (this.inbox.visible()) {
+        this.inbox.newGoal(projectId);
+        this.store.projectCreated.set(null);
+        return;
+      }
       const action = this.root.querySelector<HTMLButtonElement>('[data-new-task]');
       if (!action || action.disabled) return;
       action.focus({ preventScroll: true });
@@ -599,8 +608,70 @@ export class MachineWorkspaceComponent {
   closePanel(): void { this.codeFile.set(null); this.nav.setOpen(false); }
   togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
 
+  protected closeInbox(): void {
+    this.inbox.open.set(false);
+    afterNextRender(() => this.root.querySelector<HTMLButtonElement>('[data-open-inbox]')?.focus({ preventScroll: true }), { injector: this.injector });
+  }
+
+  /** Reuse the normal scoped session and task tool navigation, including off-page tasks. */
+  protected async inboxSource(source: InboxSource): Promise<void> {
+    const row = this.inbox.active(), scope = this.inbox.scope();
+    if (!row || !scope || !this.inbox.visible()) return;
+    const link = source.kind === 'link' ? source.value : '';
+    const address = parseTaskArtefactLink(link), terminal = taskTerminalLinkId(link), app = taskAppLinkId(link);
+    if (link && !address && !terminal && !app) {
+      try {
+        const url = new URL(link);
+        if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+          window.open(url.href, '_blank', 'noopener,noreferrer');
+          return;
+        }
+      } catch { /* Report malformed and unsupported destinations alike. */ }
+      this.inboxActions.error.set('This link could not be opened.');
+      return;
+    }
+    // Main's session borrows a task only for hosting. A summary link belongs
+    // to the visible result that supplied it, never to Main's host by default.
+    const target = address && row.role === 'main'
+      ? [...this.inbox.work().items, ...this.inbox.attention().items].find(item =>
+          item.taskId === address.taskId && item.resultId && !item.parentId && item.state !== 'stopped')
+      : row;
+    if (!target || (address && address.taskId !== target.taskId)) {
+      this.inboxActions.error.set('Open the original task to view this artefact.');
+      return;
+    }
+    if (row.role === 'main' && (source.kind === 'file' || terminal || app)) {
+      this.inboxActions.error.set('Choose a project goal to open its task tools.');
+      return;
+    }
+    const origin = this.inbox.place();
+    const selected = await this.store.openSession(scope, { taskId: target.taskId, sessionId: target.ownerId, projectId: target.projectId ?? undefined });
+    if (this.inbox.scope() !== scope || !this.inbox.visible() || this.inbox.place() !== origin) return;
+    if (!selected || selected !== this.store.selected()) {
+      this.inboxActions.error.set(this.store.error() || 'The source session is no longer available.');
+      return;
+    }
+    this.inbox.open.set(false);
+    if (source.kind === 'changes') this.reviewWorkingTree();
+    else if (address) this.openChatArtefact({ ...selected, address });
+    else if (terminal) this.store.openTerminal({ ...selected, runId: terminal });
+    else if (app) this.store.openApp({ ...selected, runId: app });
+    else if (source.kind === 'file') this.openChatFile({ ...selected, path: source.value });
+    else {
+      this.nav.setWide(false);
+      if (this.shell()?.compact()) this.closePanel();
+    }
+    afterNextRender(() => {
+      const doc = this.root.ownerDocument;
+      if (!this.showingTasks() || this.store.selected() !== selected || doc.activeElement !== doc.body) return;
+      if (source.kind === 'session') this.focusWriting();
+      // The session or the requested tool may still be loading.
+      if (doc.activeElement === doc.body) this.root.querySelector<HTMLButtonElement>('[data-open-inbox]')?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+
   shortcut(event: KeyboardEvent): void {
-    if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
+    if (!this.showingTasks() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
       this.palette() || this.store.dialogOpen() || this.onboarding() ||
       document.querySelector('.cdk-overlay-container :is([role="dialog"], [role="menu"]), ex-commit-panel [role="dialog"]')) return;
     const key = event.key.toLowerCase();

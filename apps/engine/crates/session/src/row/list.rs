@@ -62,8 +62,9 @@ const FROM: &str = "
                  AND p.state = 'queued'),
          EXISTS (SELECT 1 FROM prompt p WHERE p.session_id = s.id AND p.body IS NOT NULL
                  AND p.state = 'pending'),
-         d.id, d.task_id, d.name, d.harness, d.selection
-  FROM session s LEFT JOIN session d ON d.id = s.delegated_by ";
+         d.id, d.task_id, d.name, d.harness, d.selection, m.outcome_id
+  FROM session s LEFT JOIN session d ON d.id = s.delegated_by
+  LEFT JOIN inbox_member m ON m.session_id=s.id ";
 
 /// `?1` task, `?2` id, `?3` how many, and what the view needs besides.
 fn filter(view: View) -> &'static str {
@@ -223,11 +224,13 @@ fn select(
     let rows = statement.query_map(params, |row| {
         let started: bool = row.get(8)?;
         let delegator = row.get::<_, Option<i64>>(17)?;
+        let inbox_outcome_id = row.get::<_, Option<i64>>(22)?;
         Ok(Found {
             queued: row.get(15)?,
             row: Row {
                 id: SessionId::from_row(row.get(0)?),
                 task: TaskId::from_row(row.get(1)?),
+                inbox_outcome_id,
                 name: row.get(2)?,
                 named_by: match row.get::<_, String>(3)?.as_str() {
                     "person" => NamedBy::Person,
@@ -252,7 +255,7 @@ fn select(
                 status: if started { Status::Done } else { Status::New },
                 commands: 0,
                 activity: None,
-                can_delete: !started && !row.get::<_, bool>(16)?,
+                can_delete: inbox_outcome_id.is_none() && !started && !row.get::<_, bool>(16)?,
                 children: Children::default(),
                 completion: completion(row.get(9)?, row.get(10)?, row.get(11)?),
                 archived_at: row.get::<_, Option<i64>>(12)?.map(Millis),

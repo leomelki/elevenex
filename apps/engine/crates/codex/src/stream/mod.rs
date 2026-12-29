@@ -257,6 +257,9 @@ impl Stream {
                 self.live.crew.lock().describe(*thread);
                 self.report_work().await;
             }
+            Inner::ManagedEnd(outcome) => {
+                self.events.send(Event::TurnEnded { outcome }).await;
+            }
             Inner::Sending(_) | Inner::Finish => {}
         }
     }

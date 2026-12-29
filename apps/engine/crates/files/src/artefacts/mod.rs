@@ -285,8 +285,9 @@ impl Artefacts {
         checkout: &Root,
         mut draft: Draft,
     ) -> Result<Artefact> {
-        // Before reading anything for a caller without access.
-        self.0.store.read(move |db| rows::check_author(db, task, session)).await?;
+        // A managed preview belongs to this exact turn, even if a newer
+        // instruction arrives while the files are being captured.
+        let delivery = self.0.store.read(move |db| rows::check_author(db, task, session)).await?;
         let Snapshot { files, parts } = self.snapshot(task, checkout, &draft).await?;
         // Keep only the metadata while waiting for other saves and the database.
         draft.body = None;
@@ -309,7 +310,14 @@ impl Artefacts {
         let (artefact, added) = self
             .0
             .store
-            .write(move |db| rows::insert(db, task, session, &draft, &parts, &files, &digest))
+            .write(move |db| {
+                if rows::check_author(db, task, session)? != delivery {
+                    return Err(base::Error::conflict("This preview belongs to an earlier turn.")
+                        .code("artefact-scope")
+                        .into());
+                }
+                rows::insert(db, task, session, &draft, &parts, &files, &digest)
+            })
             .await?;
         *swept = true;
         if added {

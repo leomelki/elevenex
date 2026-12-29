@@ -8,6 +8,7 @@ void bootstrapApplication(PreviewComponent, {
     provideZonelessChangeDetection(),
     provideRouter(
       [
+        { path: 'inbox', loadComponent: () => import('./inbox-demo.component').then(module => module.InboxDemoComponent) },
         { path: 'browser-agent', loadComponent: () => import('./browser-demo.component').then(module => module.BrowserDemoComponent) },
         { path: 'element-mentions', loadComponent: () => import('./element-mentions-demo.component').then(module => module.ElementMentionsDemoComponent) },
         { path: 'review-window', loadComponent: () => import('./review-window-demo.component').then(module => module.ReviewWindowDemoComponent) },

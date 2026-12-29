@@ -129,6 +129,36 @@ fn assert_same(live: &[Item], saved: &Timeline) {
 }
 
 #[tokio::test]
+#[ignore = "needs Codex CLI, opens two threads in an empty home without sending a prompt"]
+async fn managed_profiles() {
+    let home = testkit::folder().unwrap();
+    let work = testkit::folder().unwrap();
+    // With no Windows sandbox choice Codex deliberately downgrades workspace
+    // writes to read-only. This config only affects the disposable test home.
+    tokio::fs::write(
+        home.path().join("config.toml"),
+        "[windows]\nsandbox = \"elevated\"\n[sandbox_workspace_write]\nnetwork_access = true\n",
+    )
+    .await
+    .unwrap();
+    let mut vars: Vec<_> = std::env::vars_os().collect();
+    vars.push(("CODEX_HOME".into(), home.path().into()));
+    let life = Life::new();
+    let codex = Codex::new(&life, Environments::fixed(Environment::from_vars(vars)));
+    for access in [harness::ManagedAccess::Workspace, harness::ManagedAccess::Synthesis] {
+        let (events, _recorder) = Recorder::new();
+        let mut launch = launch(work.path());
+        launch.permission_mode = Some(harness::UNRESTRICTED.into());
+        launch.extra_dirs.push(home.path().to_owned());
+        let talk = codex.start_managed(launch, events, access).await.unwrap();
+        assert!(talk.set_permission_mode(harness::UNRESTRICTED.into()).await.is_err());
+        talk.close().await;
+    }
+    codex.shutdown().await;
+    assert!(life.close(Duration::from_secs(5)).await);
+}
+
+#[tokio::test]
 #[ignore = "needs the Codex CLI"]
 async fn signed_out() {
     let home = testkit::folder().unwrap();

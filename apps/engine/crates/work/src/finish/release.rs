@@ -28,8 +28,7 @@ pub(super) enum Fate {
 impl Work {
     /// Record where the task ends and give its checkout back. Whatever cannot
     /// be told for certain keeps the checkout; it never undoes the closing.
-    pub(super) async fn release(&self, id: TaskId) -> Result<Fate> {
-        let row = self.row(id).await?;
+    pub(super) async fn release(&self, row: Row) -> Result<Fate> {
         if row.worktree.is_none() && !row.external {
             return Ok(Fate::Nothing);
         }
@@ -52,7 +51,17 @@ impl Work {
             return Ok(Fate::Nothing);
         };
         match self.find_checkout(path, &row.common_dir).await {
-            Found::Ours(worktree) => self.release_checkout(&row, &worktree, &turn).await,
+            Found::Ours(worktree) => {
+                let worktree = if row.setup.managed {
+                    match worktree.managed().await {
+                        Ok(tree) => tree,
+                        Err(error) => return Ok(Fate::Kept(error.message().to_owned())),
+                    }
+                } else {
+                    worktree
+                };
+                self.release_checkout(&row, &worktree, &turn).await
+            }
             Found::Unclear(error) => Ok(Fate::Kept(error.message().to_owned())),
             Found::Missing | Found::Changed => {
                 self.release_lost(&row, path, &repository, &turn).await

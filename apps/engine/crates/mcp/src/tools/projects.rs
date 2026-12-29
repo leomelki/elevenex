@@ -195,7 +195,8 @@ async fn sessions(me: Me, args: SessionList) -> Result<Value> {
         None => View::Roots,
     };
     let limit = args.limit.map_or(30, |limit| limit.0 as usize);
-    let page = sessions.list(ListQuery { task, view, cursor: args.cursor, limit }).await?;
+    let page =
+        sessions.ordinary_mcp_list(ListQuery { task, view, cursor: args.cursor, limit }).await?;
     let sessions: Vec<Value> = page.rows.iter().map(shape::session).collect();
     Ok(json!({ "sessions": sessions, "cursor": page.next }))
 }

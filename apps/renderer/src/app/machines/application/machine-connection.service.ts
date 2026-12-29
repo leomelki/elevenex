@@ -48,6 +48,10 @@ export class MachineConnectionService {
     await this.bridge.forceRemoteUpdate(hostId);
     await this.refresh();
   }
+  async joinRunning(hostId: string): Promise<void> {
+    await this.bridge.joinRunningRemote(hostId);
+    await this.refresh();
+  }
   useDesktopSession(hostId: string): Promise<'switching' | 'signed-out'> { return this.bridge.useRemoteDesktopSession(hostId); }
   async opened(selection: EnvironmentSelection): Promise<void> { this.accept(await this.bridge.markMachineOpened(selection)); }
   async addHost(input: RemoteHostInput) {

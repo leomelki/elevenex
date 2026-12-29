@@ -69,4 +69,4 @@ button.artefact-card {
 }
 .artefact .link-label { min-width: 0; overflow-wrap: anywhere; }
 .artefact ex-icon { flex: none; color: var(--accent); }
-.artefact-action { display: inline-flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--accent); }
+.artefact-action { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--accent); }

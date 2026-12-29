@@ -7,6 +7,16 @@ h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-spa
 .tool-search ex-kbd { flex: none; white-space: nowrap; }
 .tool-search:hover { color: var(--ink); background: var(--surface-raised); }
 header > h1 { padding-inline: var(--space-1); }
+.inbox {
+  display: flex; flex: none; align-items: center; gap: var(--space-2); height: var(--row-height);
+  padding: 0 var(--space-2); margin: 0 var(--space-1); border-radius: var(--radius-sm); border: 0;
+  background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-align: left;
+}
+.inbox:hover { background: var(--surface-sunken); }
+.inbox span { flex: 1; }
+.inbox ex-icon:first-child { color: var(--accent); }
+.inbox ex-icon:last-child { color: var(--ink-muted); }
+.inbox ex-ticker { border-radius: var(--radius-xs); padding: 0 var(--space-1); background: var(--attention-soft); color: var(--attention); font-weight: var(--text-title-weight); }
 .project-title { display: flex; flex: 1; align-items: center; min-width: 0; gap: var(--space-1); min-height: var(--row-height); background: none; border: 0; border-radius: var(--radius-sm); padding: var(--space-1); color: var(--ink); cursor: pointer; text-align: left; transition: background var(--dur-fast) var(--ease-out); }
 .project-title:hover:not(:disabled) { background: var(--surface-sunken); }
 .project-title:disabled { opacity: 0.45; cursor: default; }

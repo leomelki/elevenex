@@ -84,7 +84,7 @@ for (const way of ['upload', 'download', 'damaged']) test(`a server without the 
   assert.deepEqual(stages, ['discovery', 'runtime']);
   assert.deepEqual(await readdir(engines), [engineId(file)]);
   assert.deepEqual(await readdir(join(engines, engineId(file))), ['elevenex-engine']);
-  assert.equal((await readFile(join(home, 'started'), 'utf8')).trim(), 'bridge\nbridge\nbridge');
+  assert.equal((await readFile(join(home, 'started'), 'utf8')).trim(), Array(3).fill('bridge --prefer-update').join('\n'));
 });
 
 test('Windows PowerShell brings the engine and hands the connection over', { skip: process.platform !== 'win32' && 'needs Windows', timeout: 60000 }, async t => {
@@ -182,6 +182,14 @@ test('Windows PowerShell accepts the whole installer', { skip: process.platform 
     '$errors=$null; [void][Management.Automation.Language.Parser]::ParseInput($env:SCRIPT,[ref]$null,[ref]$errors); $errors.Count'],
   { env: { ...process.env, SCRIPT: payload.toString() } });
   assert.equal(stdout.trim(), '0');
+});
+
+test('both SSH installers prefer an automatic update on releases and keep development isolated', () => {
+  for (const installer of [posixInstaller, windowsInstaller]) {
+    assert.match(installer(nonce, 'bridge').payload.toString(), /bridge --prefer-update/);
+    assert.match(installer(nonce, 'bridge', namespace).payload.toString(), /bridge --exact/);
+    assert.doesNotMatch(installer(nonce, 'connect enroll --from-desktop').payload.toString(), /--prefer-update/);
+  }
 });
 
 test('the commands mean nothing to a shell that is not the right one', () => {

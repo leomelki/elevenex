@@ -129,6 +129,8 @@ const project = await ok('project', api.workspaceProject(scope, projectId));
 assert.equal(project.repositories.items.length, 2);
 assert.equal(project.project.agentInstructions, 'Be brief.');
 const projects = await ok('projects', api.workspaceProjects(scope, { limit: 50 }));
+assert.equal(projects.inbox, true);
+assert.deepEqual((await ok('empty inbox', api.inbox(scope, { limit: 5 }))).items, []);
 assert.deepEqual(projects.items.map(item => item.id), [projectId]);
 assert.deepEqual([projects.earlier, projects.activity], [false, { running: 0, attention: 0, projects: {} }]);
 await refused('a second project of that name', api.workspaceCreateProject(scope, { name: 'Desktop 2', path: second }), 409);
@@ -409,6 +411,32 @@ assert.equal(offlineGit('rev-parse', 'recover-offline'), saved);
 await finishOffline();
 
 await refused('a task that never was', api.workspaceTask(scope, 999), 404);
+const goal = { requestId: randomUUID(), kind: 'new', text: 'Summarize the local repository.', projectId, repoId } as const;
+assert.equal(await ok('no receipt yet', api.inboxReceipt(scope, goal.requestId)), null);
+const receipt = await ok('send a goal', api.inboxCommand(scope, goal));
+assert.deepEqual(await ok('check receipt', api.inboxReceipt(scope, goal.requestId)), receipt);
+assert.deepEqual(await ok('same intent', api.inboxCommand(scope, goal)), receipt);
+await refused('id with different goal', api.inboxCommand(scope, { ...goal, text: 'Different goal' }), 409);
+const lead = (await ok('find lead', api.inbox(scope, { projectId }))).lead!;
+assert.equal(lead.id, receipt.outcomeId);
+const managed = await ok('managed transcript', api.workspaceSessions(scope, { taskId: lead.taskId, view: 'roots', limit: 1 }));
+assert.equal(managed.items[0]?.inboxOutcomeId, lead.id);
+assert.equal(managed.items[0]?.id, lead.ownerId);
+const inboxDetail = () => ok('read goal', api.inboxDetail(scope, lead.id));
+const delivered = await eventually('managed reply', async () => {
+  const detail = await inboxDetail();
+  return detail.events.some(event => event.kind === 'reply') && detail;
+});
+assert.equal(delivered.goal, goal.text);
+assert(news.some(change => change.inbox));
+const detached = new HttpClient(gateway(await open({ role: 'review', taskId: lead.taskId })));
+detached.select({ id: scope, backendSha: sha, environment });
+await refused('no inbox in review', createBackendApi(detached).inbox(scope, {}), 403);
+detached.dispose();
+await ok('release owner', api.inboxCommand(scope, {
+  kind: 'stop', requestId: randomUUID(), outcomeId: lead.id, generation: lead.generation, revision: lead.revision,
+}));
+await ok('close goal task', api.workspaceFinishTask(scope, { taskId: lead.taskId, confirmStop: true }));
 await ok('archive project', api.workspaceArchiveProject(scope, projectId));
 await ok('restore project', api.workspaceRestoreProject(scope, projectId));
 await ok('delete project', api.workspaceDeleteProject(scope, projectId));

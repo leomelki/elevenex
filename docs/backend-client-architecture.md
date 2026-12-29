@@ -27,6 +27,8 @@ conversations) is read when somebody opens it.
 - `tasks` and `sessions` are complete rows as they are now, `gone` are deleted conversations,
   `activity` counts for the rail, `projects` means that the list of projects is to be read again.
 - `terminals`, `apps` and `artefacts` name tasks; whoever shows such a list reads it again.
+- `inbox` invalidates the visible Inbox pages and selected outcome, or just the count when closed.
+  Readers coalesce bursts and repeat a read when a change overtakes its response.
 - `git` is the state of the checkout of the shown task, at once and after every change. The
   engine watches that checkout for as long as a window follows it.
 - `reset` means that something may have been missed: read the lists again, quietly.
@@ -138,8 +140,14 @@ requests go on. A new scope, another document, a closed window and quitting abor
 under way and revoke the session. A 401 throws the token away and the next request opens
 another; a 403 refuses that one operation. Nothing is ever tried again with the engine's key.
 
-There is one contract. App, engine and page come from the same build, so there are no
-capability flags, versions or fallbacks to negotiate, and none should be added. A future web
+The default is one contract. An additive feature can signal its presence when
+connecting to a runtime that predates it. The project page's optional `inbox`
+field enables the [Inbox](inbox.md) surface. Older replies leave it hidden.
+Workspace clients read `inbox`, `inbox/{id}` and `inbox/receipts/{requestId}` under
+`/api/desktop-workspace`. They submit `POST inbox/commands` once with a request ID
+and check receipts to resolve uncertainty. A feed page contains at most 80 outcomes.
+An outcome page contains at most 32 events and the current result. The exclusive
+`before` cursor is an ID. Detached reviews cannot call these routes. A future web
 host needs an authenticated origin of its own and its own way to open sessions. Never give
 the engine's key to JavaScript of a page.
 

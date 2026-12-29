@@ -30,5 +30,31 @@ export default async function* (capture) {
     await capture.waitFor(() => !document.querySelector('[aria-labelledby="engine-update-title"]:not([inert])'));
     const state = await capture.component('ex-machine-startup-demo', async component => (await component.platform.environmentStatus()).connection.phase);
     assert.equal(state, theme === 'light' ? 'disconnected' : 'setting-up');
+
+    await capture.waitFor(() => !document.querySelector('[aria-labelledby="engine-update-title"]'));
+    if (state === 'disconnected') await capture.component('ex-machine-app', (component, id) => component.launcher.choose(id), hostId);
+    await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 1, agents: 1, terminals: 0, apps: 0, canJoin: true }));
+    await capture.waitFor(() => document.querySelectorAll('[aria-labelledby="engine-update-title"] button').length === 3);
+    await capture.waitFor(() => document.activeElement?.closest('[aria-labelledby="engine-update-title"]'));
+    await capture.settle();
+    await capture.motion.finish();
+    assert.equal(await capture.evaluate(() => {
+      const dialog = document.querySelector('[aria-labelledby="engine-update-title"]');
+      return dialog.scrollWidth > dialog.clientWidth + 1 || dialog.getBoundingClientRect().right > innerWidth;
+    }), false);
+    yield { name: `${theme}-compatible`, inspect: ['[aria-labelledby="engine-update-title"]', '.update-actions button'] };
+    if (theme === 'dark') {
+      await capture.press('Tab');
+      assert.equal(await capture.evaluate(() => document.activeElement?.textContent.trim()), 'Connect for now');
+      await capture.press('Enter');
+    } else {
+      // The last user left while the dialog was open. No manual restart is needed.
+      await capture.component('ex-machine-startup-demo', component => {
+        component.platform.waitForOthers(undefined);
+        component.platform.ready();
+      });
+    }
+    await capture.waitFor(() => !document.querySelector('[aria-labelledby="engine-update-title"]:not([inert])'));
+    assert.equal(await capture.component('ex-machine-startup-demo', async component => (await component.platform.environmentStatus()).connection.phase), 'ready');
   }
 }

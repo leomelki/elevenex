@@ -14,6 +14,8 @@ pub enum Topic {
     /// The project list, a project's settings or its repositories. Also the
     /// order of many tasks at once.
     Projects,
+    /// Managed outcomes changed. This does not invalidate task or project pages.
+    Inbox,
     /// A task was added, moved, edited or changed state.
     Task(TaskId),
     /// The row of a conversation: its title, place, archive state or status, or

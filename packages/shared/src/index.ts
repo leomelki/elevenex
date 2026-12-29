@@ -33,7 +33,9 @@ export { SESSION_CHAT_STREAM_FRAME_BYTES, SESSION_CHAT_OPENING_RECORDS, SESSION_
 export { SESSION_CHAT_PROMPT_LIMIT } from './session-chat';
 export type { SessionChatPromptEdit, SessionChatPromptEditRead } from './session-chat';
 export { sessionChatToolHeading } from './session-chat-tool-heading';
-import type { SessionChatDraftEdit, SessionChatDraftSnapshot, SessionChatDraftTarget } from './session-chat-draft';
+import type { SessionChatDraftEdit, SessionChatDraftSnapshot, ComposerDraftTarget } from './session-chat-draft';
+import type { InboxApi } from './inbox';
+export type * from './inbox';
 export type * from './session-chat-draft';
 export { SESSION_CHAT_RETAINED_SEND_LIMIT } from './session-chat-draft';
 import type { ChatAttachmentUpload, ChatAttachmentReceipt } from './chat-attachments';
@@ -136,7 +138,7 @@ export interface InvokeContracts {
   'task-browser:deactivate': { args: [scopeId: string, taskId: number]; result: void };
   'task-review:open-window': { args: [scopeId: string, context: TaskReviewWindowContext]; result: void };
   'task-review:window': { args: [scopeId: string]; result: TaskReviewWindowContext | null };
-  'session-chat:draft-read': { args: [expected: EnvironmentSelection, target: SessionChatDraftTarget]; result: SessionChatDraftSnapshot };
+  'session-chat:draft-read': { args: [expected: EnvironmentSelection, target: ComposerDraftTarget]; result: SessionChatDraftSnapshot };
   'session-chat:draft-save': { args: [expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit]; result: void };
   'machines:state': { args: []; result: MachineState };
   'machines:connect': { args: [action: import('./machines').ConnectAction]; result: MachineState };
@@ -172,6 +174,7 @@ export interface InvokeContracts {
   'environment:context': { args: [context: EnvironmentContext, expectedEnvironment: EnvironmentSelection]; result: EnvironmentSnapshot };
   'remote:retry': { args: []; result: EnvironmentSnapshot };
   'remote:force-update': { args: [hostId: string]; result: void };
+  'remote:join-running': { args: [hostId: string]; result: void };
   /** Restarts a background Windows runtime in the signed-in desktop session, interrupting its work. */
   'remote:use-desktop-session': { args: [hostId: string]; result: 'switching' | 'signed-out' };
   'remote:pause': { args: []; result: EnvironmentSnapshot };
@@ -279,7 +282,7 @@ export interface ElevenexBridge {
   onTaskBrowserChanged(listener: (state: TaskBrowserState) => void): () => void;
   taskReviewOpenWindow?(scopeId: string, context: TaskReviewWindowContext): Promise<void>;
   taskReviewWindow?(scopeId: string): Promise<TaskReviewWindowContext | null>;
-  sessionChatDraftRead(expected: EnvironmentSelection, target: SessionChatDraftTarget): Promise<SessionChatDraftSnapshot>;
+  sessionChatDraftRead(expected: EnvironmentSelection, target: ComposerDraftTarget): Promise<SessionChatDraftSnapshot>;
   sessionChatDraftSave(expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit): Promise<void>;
   readonly platform: DesktopPlatform;
   machineState(): Promise<MachineState>;
@@ -326,6 +329,7 @@ export interface ElevenexBridge {
   saveEnvironmentContext(context: EnvironmentContext, expectedEnvironment: EnvironmentSelection): Promise<EnvironmentSnapshot>;
   retryRemote(): Promise<EnvironmentSnapshot>;
   forceRemoteUpdate(hostId: string): Promise<void>;
+  joinRunningRemote(hostId: string): Promise<void>;
   useRemoteDesktopSession(hostId: string): Promise<'switching' | 'signed-out'>;
   pauseRemoteRecovery(): Promise<EnvironmentSnapshot>;
   disconnectRemote(): Promise<EnvironmentSnapshot>;
@@ -404,7 +408,7 @@ export interface TaskReviewApi {
   taskReviewCancel(scopeId: string, requestId: string): Promise<void>;
 }
 
-export interface BackendApi extends WorkspaceApi, SessionChatApi, TaskReviewApi {
+export interface BackendApi extends WorkspaceApi, SessionChatApi, TaskReviewApi, InboxApi {
   /** A page advances the resume cursor only after the receiver accepts it. */
   sessionChatStream(
     scopeId: string,

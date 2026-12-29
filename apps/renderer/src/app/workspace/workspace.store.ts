@@ -62,6 +62,9 @@ export class WorkspaceStore {
   readonly terminalChanges = this.terminalNews.asObservable();
   private readonly appNews = new Subject<number>();
   readonly appChanges = this.appNews.asObservable();
+  /** A capability from the scoped project list. Inbox data has its own reader. */
+  readonly inboxAvailable = signal(false);
+  readonly inboxChanges = signal(0);
   private readonly taskNews = new Subject<WorkspaceTask>();
   /** Tasks as they are now, also those outside the page. */
   readonly taskChanges = this.taskNews.asObservable();
@@ -321,6 +324,7 @@ export class WorkspaceStore {
     if (!scope || !this.valid(scope)) return;
     // Everything may be different. Names of projects are shown in many places.
     if (change.reset || change.projects) { this.unread++; void this.reread(); }
+    if (change.reset || change.projects || change.inbox) this.inboxChanges.update(value => value + 1);
     if (change.activity) this.activity.set(change.activity);
     this.outline.apply(change);
     this.keepSelection(change);
@@ -514,6 +518,7 @@ export class WorkspaceStore {
     if (!projects || !current()) return false;
     this.projectRecords.set(projects.items); this.projectsCursor.set(projects.nextCursor); this.projectPage.set(projects.earlier);
     this.activity.set(projects.activity);
+    this.inboxAvailable.set(projects.inbox === true);
     if (project !== null && !projects.items.some(item => item.id === project) && this.activeProjectId() === project) {
       // Archived or deleted meanwhile.
       this.activeProject.set('all');
@@ -1318,6 +1323,7 @@ export class WorkspaceStore {
     this.scopeId.set(scope);
     this.suspended = false; this.opened = false; this.asOf.set(null); this.outageTasks = null;
     this.projectRecords.set([]); this.projectsCursor.set(null); this.projectPage.set(false); this.activity.set(quiet);
+    this.inboxAvailable.set(false);
     this.activeProject.set('all'); this.closed.set(false); this.filter.set(null);
     this.chosen.set(null); this.pendingTaskId.set(null); this.localSessionId.set(null);
     this.nativeAgents.reset(); this.closeNativeAgent();

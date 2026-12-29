@@ -56,6 +56,8 @@ impl Snapshot {
 /// The private index and what is in it.
 #[derive(Default)]
 pub(crate) struct Shelf {
+    /// An ordinary index copy may already contain filtered file contents.
+    managed: bool,
     /// Which version of the user's index it was copied from, and when.
     source: Option<(Option<Stamp>, Instant)>,
     /// Files added on top, as they were then. `None` for a deleted one.
@@ -174,6 +176,7 @@ impl Worktree {
         // private index. Restore it from the real index, never from disk.
         let current = matches!(state.source, Some((from, at))
             if from == source && at.elapsed() < SHELF_LIFE && index.is_file())
+            && state.managed == self.repository().managed
             && !skipped.iter().any(|path| state.applied.contains_key(path));
         if !current {
             let (from, to) = (self.git_dir.join("index"), index.clone());
@@ -209,7 +212,16 @@ impl Worktree {
                 self.write_tree(&index).await?
             }
         };
-        *shelf = Shelf { applied: files, tree: Some(tree), source: state.source };
+        // A task capture owns a one-use index outside the repository. No
+        // subsequent review can reuse its tree or file stamps.
+        if self.repository().candidate_objects.is_none() {
+            *shelf = Shelf {
+                managed: self.repository().managed,
+                applied: files,
+                tree: Some(tree),
+                source: state.source,
+            };
+        }
         Ok((tree, skipped))
     }
 
@@ -251,7 +263,7 @@ impl Worktree {
         let repository = self.repository();
         let store = repository.store().await?;
         let shared = repository.repo.common.join("objects");
-        let others = call.toolchain().variable(ALTERNATES);
+        let others = if repository.managed { None } else { call.toolchain().variable(ALTERNATES) };
         Ok(call
             .env("GIT_INDEX_FILE", index)
             .env("GIT_OBJECT_DIRECTORY", store)
@@ -309,6 +321,9 @@ fn path_list(folder: &Path, more: Option<OsString>) -> OsString {
 impl Repository {
     /// Where snapshots put new objects. Created when first needed.
     async fn store(&self) -> Result<PathBuf> {
+        if let Some(folder) = &self.candidate_objects {
+            return Ok(folder.as_ref().clone());
+        }
         let repo = &self.repo;
         let prepare = || async {
             let store = repo.common.join("elevenex").join("objects");
@@ -331,11 +346,14 @@ impl Repository {
 
     /// Let a read see snapshots as well.
     pub(crate) async fn with_snapshots(&self, call: Call) -> Call {
+        if let Some(folder) = &self.candidate_objects {
+            return call.env(ALTERNATES, path_list(folder, None));
+        }
         let store = self.repo.common.join("elevenex").join("objects");
         if !tokio::fs::try_exists(&store).await.unwrap_or(false) {
             return call;
         }
-        let others = call.toolchain().variable(ALTERNATES);
+        let others = if self.managed { None } else { call.toolchain().variable(ALTERNATES) };
         call.env(ALTERNATES, path_list(&store, others))
     }
 }
@@ -410,6 +428,9 @@ impl Worktree {
     /// A folder of this engine's own for private indexes of this worktree. A
     /// second engine on the same repository has another one.
     pub(crate) async fn private_folder(&self) -> Result<PathBuf> {
+        if let Some(folder) = &self.repository.candidate_objects {
+            return Ok(folder.as_ref().clone());
+        }
         let prepare = || async {
             let all = self.git_dir.join("elevenex");
             let own = all.join(format!("engine-{}", self.repo().host.instance));

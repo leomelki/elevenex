@@ -39,6 +39,14 @@ impl Default for Go {
 }
 
 impl Echo {
+    pub fn managed() -> Arc<Self> {
+        let mut agent = Self::new();
+        let settings = &mut Arc::get_mut(&mut agent).unwrap().info;
+        settings.id = "codex";
+        settings.permission_modes.push("acceptEdits");
+        agent
+    }
+
     pub fn new() -> Arc<Self> {
         let can = Capabilities {
             steer: false,
@@ -108,6 +116,14 @@ impl Harness for Echo {
             kind: "command",
         };
         Box::pin(async { Ok(vec![command]) })
+    }
+    fn start_managed(
+        &self,
+        launch: Launch,
+        events: Events,
+        _: harness::ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        self.start(launch, events)
     }
     fn start(&self, launch: Launch, events: Events) -> Later<'_, Result<Arc<dyn Conversation>>> {
         Box::pin(async move {

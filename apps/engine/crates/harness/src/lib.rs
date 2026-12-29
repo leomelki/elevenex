@@ -29,8 +29,9 @@ pub use item::{
 };
 pub use json::Json;
 pub use run::{
-    AgentPage, Capabilities, Catalog, Command, Conversation, Cut, Fork, Harness, Info, Launch, Mcp,
-    Model, OneShot, Prompt, PromptImage, Saved, Selection, SendError, Timeline, UNRESTRICTED,
+    AgentPage, Capabilities, Catalog, Command, Conversation, Cut, Fork, Harness, Info, Launch,
+    ManagedAccess, Mcp, Model, OneShot, Prompt, PromptImage, Saved, Selection, SendError, Timeline,
+    UNRESTRICTED,
 };
 pub use servers::{ServerPool, SharedServers};
 pub use tool::ToolKind;

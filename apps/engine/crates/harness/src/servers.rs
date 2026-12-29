@@ -3,7 +3,7 @@
 
 use crate::{
     AgentPage, Catalog, Command, Conversation, Events, Fork, Harness, Info, ItemId, Later, Launch,
-    OneShot, Saved, Timeline,
+    ManagedAccess, OneShot, Saved, Timeline,
 };
 use base::{Error, Life, Result};
 use proc::{Environment, Environments};
@@ -19,6 +19,12 @@ const KEEP: usize = 3;
 
 pub trait SharedServers: Send + Sync + 'static {
     fn servers(&self) -> &ServerPool;
+
+    /// Once the original server is gone, managed history must keep using
+    /// the trusted login profile. Project tooling runs outside the sandbox.
+    fn saved_uses_login(&self, _saved: &Saved) -> bool {
+        false
+    }
 }
 
 type Agent = Arc<dyn Harness>;
@@ -112,7 +118,7 @@ impl ServerPool {
 
     // Reads of a live conversation still belong to the server which opened
     // it, even after the next launch in that checkout would use a new one.
-    async fn saved(&self, saved: &Saved) -> Result<Arc<Lease>> {
+    async fn saved(&self, saved: &Saved, adapter: &dyn SharedServers) -> Result<Arc<Lease>> {
         let key = (saved.cwd.clone(), saved.native_id.clone());
         let current = self
             .pool
@@ -123,6 +129,7 @@ impl ServerPool {
             .and_then(Weak::upgrade);
         match current {
             Some(lease) => Ok(lease),
+            None if adapter.saved_uses_login(saved) => self.get(None, false).await,
             None => self.get(Some(&saved.cwd), false).await,
         }
     }
@@ -133,6 +140,10 @@ impl ServerPool {
         } else {
             self.environments.at(cwd).await
         };
+        self.lease(cwd, env)
+    }
+
+    fn lease(&self, cwd: Option<&Path>, env: Arc<Environment>) -> Result<Arc<Lease>> {
         let mut locked = self.pool.lock();
         let slots = locked.as_mut().ok_or_else(|| Error::unavailable("The engine is closing."))?;
         let agent = match slots.iter_mut().find(|slot| slot.environment == env) {
@@ -175,18 +186,33 @@ impl<T: SharedServers> Harness for T {
             lease.agent.start(launch, events.holding(lease.clone())).await
         })
     }
+    fn start_managed(
+        &self,
+        launch: Launch,
+        events: Events,
+        access: ManagedAccess,
+    ) -> Later<'_, Result<Arc<dyn Conversation>>> {
+        Box::pin(async move {
+            // A checkout's direnv/mise hook would run outside the sandbox
+            // and could even replace the provider executable.
+            let pool = self.servers();
+            let (env, _) = pool.environments.program(pool.program, None).await;
+            let lease = pool.lease(Some(&launch.cwd), env)?;
+            lease.agent.start_managed(launch, events.holding(lease.clone()), access).await
+        })
+    }
     fn history(
         &self,
         saved: Saved,
         previous: Option<Arc<Timeline>>,
     ) -> Later<'_, Result<Arc<Timeline>>> {
-        Box::pin(
-            async move { self.servers().saved(&saved).await?.agent.history(saved, previous).await },
-        )
+        Box::pin(async move {
+            self.servers().saved(&saved, self).await?.agent.history(saved, previous).await
+        })
     }
     fn image(&self, saved: Saved, item: ItemId, index: usize) -> Later<'_, Result<Vec<u8>>> {
         Box::pin(async move {
-            self.servers().saved(&saved).await?.agent.image(saved, item, index).await
+            self.servers().saved(&saved, self).await?.agent.image(saved, item, index).await
         })
     }
     fn agent(
@@ -195,9 +221,9 @@ impl<T: SharedServers> Harness for T {
         id: Arc<str>,
         before: Option<String>,
     ) -> Later<'_, Result<AgentPage>> {
-        Box::pin(
-            async move { self.servers().saved(&saved).await?.agent.agent(saved, id, before).await },
-        )
+        Box::pin(async move {
+            self.servers().saved(&saved, self).await?.agent.agent(saved, id, before).await
+        })
     }
     fn fork(&self, fork: Fork) -> Later<'_, Result<Saved>> {
         Box::pin(

@@ -6,6 +6,7 @@
 mod cards;
 mod delegating;
 mod fake;
+mod inbox;
 mod protocol;
 mod tasks;
 mod terminals;

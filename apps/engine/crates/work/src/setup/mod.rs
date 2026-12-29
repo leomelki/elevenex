@@ -1,6 +1,7 @@
 //! Getting a task from a request to a checkout it can work in.
 
 mod accept;
+mod managed;
 mod occupy;
 mod plan;
 mod prepare;
