@@ -1,0 +1,36 @@
+@if (groups().length) {
+  <h2 class="ex-text-overline">Leads</h2>
+  @for (group of groups(); track group.id) {
+    @if (group.project; as project) {
+      @if (leads.project() === 'all') {
+        <div class="project"><ex-project-mark [size]="14" [name]="project.name" [hue]="project.hue ?? 'steel'" [logo]="project.logo" [icon]="project.icon" [emoji]="project.emoji" />{{ project.name }}</div>
+      }
+    }
+    @for (card of group.cards; track card.task) {
+      <div class="row" [class.chosen]="selected() === card.task">
+        @if (card.children.length) {
+          <button class="toggle" [attr.aria-expanded]="shown(card)" [attr.aria-label]="'Tasks for ' + card.title" (click)="expanded.set(shown(card) ? null : card.task)"><ex-icon [name]="shown(card) ? 'chevron-down' : 'chevron-right'" [size]="12" /></button>
+        }
+        <button class="open" [attr.aria-current]="selected() === card.task ? 'page' : null" (click)="leads.open(card)" [exTooltip]="card.title">
+          @if (card.question && !card.question.deferred) { <ex-status-glyph status="attention" [size]="13" /> }
+          @else { <ex-icon name="target" [size]="14" /> }
+          <strong>{{ card.title }}</strong>
+          <small>{{ card.paused ? 'Paused' : card.children.length ? card.done + '/' + card.children.length : '' }}</small>
+        </button>
+      </div>
+      <ex-fold [open]="shown(card)">
+        @if (shown(card)) {
+          <div class="children">
+            @for (child of card.children; track child.task) {
+              <button class="open" [class.chosen]="selected() === child.task" [attr.aria-current]="selected() === child.task ? 'page' : null" [exTooltip]="child.name" (click)="leads.open(child)">
+                <ex-icon name="branch" [size]="12" /><span>{{ child.name }}</span>
+              </button>
+            }
+          </div>
+        }
+      </ex-fold>
+    }
+  }
+
+}
+@if (leads.more()) { <button exButton size="sm" variant="ghost" (click)="leads.refresh(true)">Older leads</button> }

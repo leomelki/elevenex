@@ -9,6 +9,6 @@
   </header>
   <div class="brief"><ng-content /></div>
   <footer>
-    <span class="workspace"><ex-icon name="subtask" [size]="12" />Works in this task’s shared workspace</span>
+    <span class="workspace"><ex-icon name="subtask" [size]="12" />{{ linked() ? 'Works in this task’s own workspace' : 'Works in this task’s shared workspace' }}</span>
   </footer>
 </section>

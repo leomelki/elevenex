@@ -240,6 +240,38 @@ impl Inner {
             )
             .code("plan-mode"));
         }
+        // A managed agent cannot escape the team's capacity and checkout
+        // controls through ordinary delegation, messaging or lifecycle tools.
+        if matches!(place, Place::Own(_)) {
+            let resource = |key| arguments.get(key).map(|id: &Value| id.as_i64().unwrap_or(-1));
+            if me.engine.sessions.managed(caller, resource("taskId"), resource("sessionId")).await?
+            {
+                let allowed = matches!(
+                    name,
+                    "get_current_session"
+                        | "get_task"
+                        | "review_changes"
+                        | "read_session"
+                        | "grep_session"
+                        | "session_status"
+                        | "list_agent_harnesses"
+                        | "save_task_artefact"
+                        | "write_artefact_file"
+                        | "artefact_format_guide"
+                        | "list_artefacts"
+                        | "run_terminal"
+                        | "write_terminal"
+                        | "stop_terminal"
+                        | "list_terminals"
+                        | "read_terminal"
+                ) || (name == "read_artefact" && !arguments.contains_key("link"));
+                if !allowed {
+                    return Err(Error::forbidden(
+                        "Use lead_brief and the scoped lead tools inside this goal. Read artefacts by taskId and id.",
+                    ));
+                }
+            }
+        }
         match place {
             Place::Own(at) => (self.own[at].run)(me, arguments).await,
             Place::More(at) => self.more[at].call(caller, name, arguments).await,

@@ -55,6 +55,7 @@ struct Registry {
     closing: FxHashSet<SessionId>,
     /// No agent may work for these: their checkout is being released.
     tasks: FxHashSet<TaskId>,
+    owners: FxHashMap<TaskId, Option<SessionId>>,
     ended: bool,
 }
 
@@ -238,6 +239,20 @@ impl Hub {
     }
 
     /// Refuse work for a task. Returns the actors that belong to it.
+    pub fn reserve(&self, task: TaskId, owner: Option<SessionId>) -> Vec<SessionId> {
+        let mut registry = self.registry.lock();
+        registry.owners.insert(task, owner);
+        registry
+            .actors
+            .iter()
+            .filter(|(id, h)| h.task == Some(task) && Some(**id) != owner)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+    pub fn allows(&self, task: TaskId, id: SessionId) -> bool {
+        self.registry.lock().owners.get(&task).is_none_or(|owner| *owner == Some(id))
+    }
+
     pub fn close_task(&self, task: TaskId) -> Vec<SessionId> {
         let mut registry = self.registry.lock();
         registry.tasks.insert(task);

@@ -37,6 +37,19 @@ function setup() {
 }
 
 describe('workspace HTTP requests', () => {
+  it('checks scoped lead identities, caps and interrupted mutations', async () => {
+    const { api, reply, fetch } = setup();
+    reply({ items: Array(33).fill({}), more: true });
+    expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+    reply({ goal: { task: 3 } });
+    expect(await api.workspaceLead(scope, 2)).toMatchObject(invalid);
+    const request = { task: 3, revision: 1, requestId: 'desk', command: { action: 'take' as const, child: 5 } };
+    reply({ task: 1, session: 8, revision: 2, child: 5, prompt: null, delivery: null });
+    expect(await api.workspaceChangeLead(scope, request)).toMatchObject(uncertain);
+    expect(await api.workspaceChangeLead(otherScope, request)).toMatchObject(stale);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('rejects invalid bounds, setup, consent and Git inputs before fetch', () => {
     const { api, fetch } = setup();
     const project = { name: 'x', path: '/x' };

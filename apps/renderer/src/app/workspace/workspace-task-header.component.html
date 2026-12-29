@@ -12,7 +12,7 @@
     [closed]="store.selectedTaskStage() === 'closed'"
     [closeSuggested]="closeSuggested()"
     [disabled]="controlsDisabled()"
-    [canRenameBranch]="git.summary()?.taskId === task.id && !git.uncertain()"
+    [canRenameBranch]="!branchLocked() && git.summary()?.taskId === task.id && !git.uncertain()"
     [canKeepOpen]="!!task.temporary && task.state !== 'finishing'"
     [canLink]="false"
     [git]="!commitOpen() && git.error() ? undefined : git.state()"

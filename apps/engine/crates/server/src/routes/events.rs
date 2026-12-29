@@ -49,6 +49,8 @@ struct Change {
     gone: Vec<SessionId>,
     /// Tasks whose terminals, apps or documents changed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    leads: Vec<TaskId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     terminals: Vec<TaskId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     apps: Vec<TaskId>,
@@ -85,6 +87,7 @@ impl Change {
             && tasks.is_empty()
             && sessions.is_empty()
             && gone.is_empty()
+            && self.leads.is_empty()
             && opened.is_empty()
     }
 }
@@ -166,6 +169,7 @@ impl Events {
         for topic in topics {
             match *topic {
                 Topic::Projects => change.projects = true,
+                Topic::Lead(task) => change.leads.push(task),
                 Topic::Task(task) => tasks.push(task),
                 Topic::Session(_, session) => sessions.push(session),
                 Topic::Terminals(task) => change.terminals.push(task),

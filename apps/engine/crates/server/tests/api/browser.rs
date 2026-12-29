@@ -11,6 +11,19 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub async fn launched(world: &World, count: usize) -> Self {
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                if let Some(launch) = world.agent.launches().get(count - 1) {
+                    return Self { token: launch.mcp.clone().unwrap().token };
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
     pub async fn start(world: &World, task: i64) -> (Self, i64) {
         let session = world.session(task).await;
         let chat = format!("/api/desktop-workspace/tasks/{task}/sessions/{session}/chat");

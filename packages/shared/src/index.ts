@@ -344,7 +344,10 @@ export * from './browser-element-reference.js';
 export * from './browser-presentation.js';
 export * from "./session-agents";
 
-export interface WorkspaceApi {
+export * from './leads';
+import type { LeadsApi } from './leads';
+
+export interface WorkspaceApi extends LeadsApi {
   workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;
   workspaceCommitPreview(scopeId: string, query: WorkspaceCommitQuery): Promise<BackendResult<WorkspaceCommitPreview>>;
   workspaceGit(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceGitSummary>>;
