@@ -42,12 +42,13 @@ fn listed(sandbox: &Sandbox, root: &std::path::Path) -> Vec<String> {
 }
 
 /// The tree of a copy of the index, with these files added as they are on disk.
-fn tree_with(root: &std::path::Path, files: &[&git::RepoPath]) -> String {
+fn tree_with(sandbox: &Sandbox, root: &std::path::Path, files: &[&git::RepoPath]) -> String {
     let index = root.join(".git/reference-index");
     std::fs::copy(root.join(".git/index"), &index).unwrap();
     let git = |args: &[&str], input: &[u8]| {
-        let mut command = std::process::Command::new("git");
-        command.args(args).current_dir(root).env("GIT_INDEX_FILE", &index);
+        let mut command = sandbox.command(root, args);
+        // Keep the reference write-tree out of the engine's performance trace.
+        command.env("GIT_INDEX_FILE", &index).env("GIT_TRACE2", "0");
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.spawn().unwrap();
         child.stdin.take().unwrap().write_all(input).unwrap();
@@ -113,11 +114,11 @@ async fn finds_what_git_finds_after_every_kind_of_change() {
             edited.sort();
             assert_eq!(
                 snapshot.tree.to_string(),
-                tree_with(&root, &edited),
+                tree_with(&sandbox, &root, &edited),
                 "after {after}{round}"
             );
             let staged = worktree.staged_tree().await.unwrap();
-            assert_eq!(staged.to_string(), tree_with(&root, &[]), "after {after}{round}");
+            assert_eq!(staged.to_string(), tree_with(&sandbox, &root, &[]), "after {after}{round}");
         }
     };
     check("the start").await;
@@ -195,12 +196,16 @@ async fn finds_what_git_finds_after_every_kind_of_change() {
         let ours = |line: &&str| line.contains(" start ") && line.contains(" --branch ");
         log.lines().filter(ours).filter(|line| line.contains(untracked)).count()
     };
-    // The reference tree is made without the settings that lead to this log.
     let whole = log.lines().filter(|line| line.contains(" write-tree"));
     assert_eq!(whole.count(), 0, "no snapshot needed the complete index");
-    assert!(scans("--untracked-files=no") > steps.len());
-    // Where folder times are not used, the test above is about `git status` itself.
-    assert_eq!(scans("--untracked-files=all") == 0, cfg!(unix));
+    // Only Unix uses folder times to find new files outside Git.
+    if cfg!(unix) {
+        assert!(scans("--untracked-files=no") > steps.len());
+        assert_eq!(scans("--untracked-files=all"), 0);
+    } else {
+        assert!(scans("--untracked-files=all") > steps.len());
+        assert_eq!(scans("--untracked-files=no"), 0);
+    }
 }
 
 /// Git takes rules for line endings from the index when their file is not on the disk.
@@ -224,7 +229,7 @@ async fn finds_what_git_finds_in_a_sparse_checkout() {
         assert_eq!(found(&status), listed(&sandbox, &root));
         let edited: Vec<_> = status.changes.iter().map(|change| &change.path).collect();
         let snapshot = worktree.local_snapshot().await.unwrap();
-        assert_eq!(snapshot.tree.to_string(), tree_with(&root, &edited));
+        assert_eq!(snapshot.tree.to_string(), tree_with(&sandbox, &root, &edited));
         snapshot.tree
     };
     let clean = check().await;
