@@ -10,10 +10,7 @@ fn expected(sandbox: &Sandbox, root: &Path) -> String {
     let index = sandbox.path("expected-index");
     let _ = std::fs::remove_file(&index);
     let git = |args: &[&str]| {
-        let mut command = std::process::Command::new("git");
-        command.args(args).current_dir(root).env("GIT_INDEX_FILE", &index);
-        command.env("GIT_CONFIG_GLOBAL", sandbox.path("gitconfig")).env("GIT_CONFIG_NOSYSTEM", "1");
-        let output = command.output().unwrap();
+        let output = sandbox.command(root, args).env("GIT_INDEX_FILE", &index).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
