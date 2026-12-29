@@ -40,6 +40,18 @@ impl Drop for Closing<'_> {
 }
 
 impl Sessions {
+    /// Block a new turn without killing the reporting agent mid-tool-call.
+    pub fn hold_after_report(&self, task: TaskId) {
+        self.0.reserve(task, None);
+    }
+
+    /// Fence dispatch first, then wait for every other agent and its detached
+    /// work to leave. Unlike closing a task, this preserves open conversations.
+    pub async fn reserve_checkout(&self, task: TaskId, writer: Option<SessionId>) -> Result<()> {
+        let leaving = self.0.reserve(task, writer);
+        self.leave(&leaving, Then::Stay).await
+    }
+
     /// Archive a conversation and end its agent. Refused with `confirm-stop`
     /// if something runs that `consent` does not cover. From the moment this
     /// succeeds no prompt is accepted, and none was in between.

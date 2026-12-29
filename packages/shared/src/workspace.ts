@@ -303,6 +303,7 @@ export interface WorkspaceMoveSession {
 
 /** What happened in the workspace since the change before it. What is left out has not changed. */
 export interface WorkspaceChange {
+  readonly leads?: readonly number[];
   /** Where the stream goes on after this change: the run of the engine, a colon
    * and a number that only grows. */
   readonly at: string;

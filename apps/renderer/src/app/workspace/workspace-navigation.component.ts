@@ -6,11 +6,14 @@ import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type Tas
 import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { PanelToolIntents } from './panel-tool-intents';
+import { LeadStore } from '../leads/lead.store';
+import { LeadOutlineComponent } from '../leads/lead-outline.component';
 import { WorkspaceStore } from './workspace.store';
+import { WorkspacePanelHistory } from './workspace-panel-history';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [LeadOutlineComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,6 +32,8 @@ export class WorkspaceNavigationComponent {
   }
   protected readonly preferences = inject(SidebarPreferencesService);
   protected readonly store = inject(WorkspaceStore);
+  protected readonly leads = inject(LeadStore, { optional: true });
+  protected readonly history = inject(WorkspacePanelHistory, { optional: true });
   // Mount initial history after its first read, then let the outline own exits
   // even when a project switch temporarily has no matching tasks.
   protected readonly taskListMounted = linkedSignal({

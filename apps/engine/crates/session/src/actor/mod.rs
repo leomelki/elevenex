@@ -540,7 +540,11 @@ impl Actor {
         if self.sending.is_some() {
             return self.step_sending().await;
         }
-        if self.held || self.facts.archived || self.change.is_some() {
+        if self.held
+            || self.facts.archived
+            || self.change.is_some()
+            || !self.hub.allows(self.facts.task, self.id)
+        {
             return false;
         }
         if self.turn.is_some() { self.step_steer().await } else { self.step_start().await }

@@ -162,6 +162,49 @@ or the agent died in between. Unconfirmed prompts are never resent by us.
 and serves windows of it. A stream cursor names a feed, a history revision and
 a position; if any of them is gone the client gets a fresh bounded snapshot.
 
+## Leads and linked work
+
+A goal uses one ordinary task, its private integration branch and a single lead
+conversation. `server/src/leads` composes the work, session, Git and document
+services. `model.rs` defines the persisted plan and commands, `journal.rs` owns
+claims, projections and restart recovery, `team.rs` owns assignments and
+candidate checks, and `choice.rs` owns preference changes. The HTTP routes and
+MCP tool set call this same service. Role instructions live in `prompts.rs`.
+Changing a role also requires reviewing the tool allowlist and the server-side
+command checks. A prompt alone cannot grant access.
+
+- A plan revision guards mutations. A direct chat send advances it in the prompt
+  transaction. Each assignment also has a ticket, so later reports from the
+  previous assignment cannot settle a new one. The compact Desk projection
+  and membership records are updated with the plan. Decisions have their own
+  index so a recent page of tasks cannot hide an older urgent question.
+- A claim reserves one change per goal. Repeating a completed request with the
+  same arguments returns its receipt. A lost claim is marked unconfirmed on
+  restart. Git, checkout creation and provider delivery can each outlive an HTTP
+  connection. Inspect the saved state and checkout before issuing a new command.
+- Each worker gets its own normal task and session. The actor registry fences
+  every other writer. A takeover waits for the agents to exit and refuses to
+  proceed while a terminal or app is active. The lead can hold work, but only
+  the person can hand back a checkout. Stopping retains queued prompts. The
+  handback checkpoint precedes the retained queue.
+- `Sessions::assign_linked` opens the same delegation ledger as an assignment
+  within one task. Turn completion, failure and provider decisions wake the
+  caller without a window. The lead schedules the next tool call. It can reuse
+  owners for corrections. A report, a preference answer and a provider approval
+  have separate authority. Provider approvals stay in the original conversation.
+- The engine caps a goal at 64 linked tasks, 16 prerequisites per task, a
+  240,000-byte plan and a configurable assignment count. The parallel limit
+  includes a checking slot when there is room. Overlapping builder scopes wait.
+  These limits govern Elevenex dispatch. The provider controls its native tool
+  sandbox and accounting. Assignment limits do not measure money or tokens.
+- Only a clean, named lead checkout may receive a matching returned commit.
+  Integration is local. Conflicts use the Git service's recovery path.
+  An independent verifier works in a detached snapshot. Evidence must cover the
+  current criteria in order and name the exact candidate. A changed candidate
+  makes earlier proof stale. A trial references an explicit revision of a
+  document saved by the lead. Local acceptance records a judgement only.
+  No tool here pushes, opens pull requests, lands on main or deletes a checkout.
+
 ## Git
 
 The `git` CLI does the work that has to match the user's own Git: status,

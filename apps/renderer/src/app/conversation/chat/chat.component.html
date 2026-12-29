@@ -39,7 +39,7 @@
 
         </ng-template>
         @if (exchange.sender?.purpose === 'assignment') {
-          <ex-agent-assignment [attr.data-chat-anchor]="exchange.id + ':prompt'" [sender]="exchange.sender!"
+          <ex-agent-assignment [taskId]="taskId()" [attr.data-chat-anchor]="exchange.id + ':prompt'" [sender]="exchange.sender!"
             [time]="exchange.time || ''"
             [controlsDisabled]="agentNavigationDisabled()" (requested)="agentRequested.emit($event)">
             <ng-container [ngTemplateOutlet]="promptBody" />
