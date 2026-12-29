@@ -35,6 +35,7 @@ import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 
 import { LeadStore } from '../../leads/lead.store';
+import { LeadTravel } from '../../leads/lead-travel';
 import { LeadFormComponent } from '../../leads/lead-form.component';
 import { LeadPlaceComponent } from '../../leads/lead-place.component';
 import { DeskComponent } from '../../leads/desk.component';
@@ -42,7 +43,7 @@ import { DeskComponent } from '../../leads/desk.component';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
   imports: [LeadPlaceComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
@@ -63,8 +64,17 @@ export class MachineWorkspaceComponent {
   readonly store = inject(WorkspaceStore);
   readonly leads = inject(LeadStore);
   protected readonly chatPresets = computed(() => this.chat()?.store.state()?.presets ?? []);
-  protected readonly destination = computed(() => this.leads.lead() ? 'Tell the lead · ' + this.leads.current()?.title : this.leads.worker()?.agent ?? '');
-  protected readonly reserved = this.leads.reserved;
+  protected readonly destination = computed(() => {
+    const worker = this.leads.worker();
+    return this.leads.lead() ? 'the lead' : worker ? 'the agent on ' + worker.name : '';
+  });
+  /** Mounted on first use, and kept while its fold closes. */
+  protected readonly branchBar = linkedSignal<{ task: number | undefined; open: boolean }, boolean>({
+    source: () => ({ task: this.leads.current()?.task, open: this.leads.showBranch() }),
+    computation: (now, before) => now.open || before?.source.task === now.task && !!before?.value,
+  });
+  protected readonly placeSplit = signal(false);
+  protected readonly splitMain = computed(() => this.placeSplit() && this.store.chatOpen() && !this.leads.desk() && !this.leads.creating());
   protected readonly access = inject(WorkspaceToolAccess);
   private readonly history = inject(WorkspacePanelHistory);
   private readonly toolPreferences = inject(PanelToolPreferences);
@@ -613,6 +623,24 @@ export class MachineWorkspaceComponent {
   closePanel(): void { this.codeFile.set(null); this.nav.setOpen(false); }
   togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
 
+  /** Plain keys belong to the Desk and to goals. A field, a tool or a focused control keeps its own. */
+  private leadKey(event: KeyboardEvent): boolean {
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      if (target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"],[shellPanel],[data-chat-anchor]')) return false;
+      // Enter and Space press what has the focus. On the picked option Enter takes it, and the link
+      // that led to this page has nothing left to do, so Enter belongs to the page already.
+      const control = target.closest('button,a,summary,[role="button"],[role="menuitem"]');
+      if (control && (event.key === ' ' || event.key === 'Enter' && !control.matches('.option[aria-checked="true"], [aria-current="page"]'))) return false;
+    }
+    this.leads.keys.next(event);
+    if (!event.defaultPrevented && event.key.toLowerCase() === 'n' && !event.repeat && !this.leads.disabled() && this.store.projects().length) {
+      event.preventDefault();
+      this.leads.creating.set(true);
+    }
+    return event.defaultPrevented;
+  }
+
   shortcut(event: KeyboardEvent): void {
     if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
       this.palette() || this.store.dialogOpen() || this.onboarding() ||
@@ -623,6 +651,7 @@ export class MachineWorkspaceComponent {
     if (key === 'escape' && !modifier && !event.altKey && !this.nav.wide() &&
       !(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"],[shellPanel]')) &&
       this.leads.up()) { event.preventDefault(); return; }
+    if (!modifier && !event.altKey && !this.nav.wide() && this.leadKey(event)) return;
     if (modifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'tab' || key === '\\')) {
       event.preventDefault();
       if (key === '\\') this.togglePanel(); else this.palette.set(key === 'tab' ? 'recent' : 'all');

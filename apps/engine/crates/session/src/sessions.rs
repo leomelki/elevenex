@@ -139,6 +139,17 @@ impl Sessions {
         pulses.filter_map(|(id, pulse)| Some((id, pulse.task, pulse.status?))).collect()
     }
 
+    /// What each of these is doing, in a few words. Reads memory only, so a
+    /// window may look again while it shows them.
+    pub fn doing(&self, ids: &[SessionId]) -> Vec<(SessionId, String)> {
+        let pulses = self.0.pulses(None);
+        let said = |id: &SessionId| {
+            let pulse = pulses.get(id).filter(|pulse| pulse.status == Some(Status::Running))?;
+            Some((*id, pulse.activity.detail.clone()))
+        };
+        ids.iter().filter_map(said).filter(|(_, detail)| !detail.is_empty()).collect()
+    }
+
     /// Conversations that have something left to do, including detached commands.
     pub fn busy(&self) -> Vec<SessionId> {
         self.0.pulses(None).into_keys().collect()

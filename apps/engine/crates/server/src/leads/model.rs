@@ -23,6 +23,9 @@ pub struct Goal {
     pub proof: Option<Proof>,
     pub candidate: String,
     pub changes: Vec<String>,
+    /// When each of `changes` happened. Shorter for plans from before it was kept.
+    #[serde(default)]
+    pub dated: Vec<i64>,
     pub undo: Option<Undo>,
 }
 
@@ -30,6 +33,9 @@ pub struct Goal {
 pub struct Undo {
     pub question: Question,
     pub previous: Vec<Impact>,
+    /// The option that was taken, to say what would be undone.
+    #[serde(default)]
+    pub chosen: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -129,6 +135,9 @@ pub struct Choice {
     pub evidence: String,
     pub measures: Vec<String>,
     pub options: Vec<OptionPlan>,
+    /// For each measure, the option that does better on it. -1 where none does.
+    #[serde(default)]
+    pub better: Vec<i32>,
     pub recommend: usize,
     pub waiting: String,
     pub continues: String,
@@ -297,8 +306,15 @@ pub struct Evidence {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Answer {
-    Option { index: usize },
-    Custom { text: String },
+    Option {
+        index: usize,
+        /// A condition the person attached to it.
+        #[serde(default)]
+        note: String,
+    },
+    Custom {
+        text: String,
+    },
     Delegate,
 }
 
@@ -337,6 +353,22 @@ impl Goal {
     pub fn log(&mut self, text: String) {
         self.changes.insert(0, base::clip(&text, 600).text.to_owned());
         self.changes.truncate(12);
+        self.dated.insert(0, base::Millis::now().0);
+        self.dated.truncate(12);
+    }
+
+    /// A choice can be taken back while its question is the last one and every
+    /// task it changed can still be given its earlier brief.
+    pub fn settle_undo(&mut self) {
+        let open = |undo: &Undo| {
+            self.question.is_none()
+                && undo.previous.iter().all(|p| {
+                    self.worker(p.task).is_ok_and(|w| !w.finished() && w.state != State::Held)
+                })
+        };
+        if !self.undo.as_ref().is_some_and(open) {
+            self.undo = None;
+        }
     }
 
     pub fn invalidate(&mut self) {

@@ -384,22 +384,32 @@
         <span><strong>Full auto is still active for this turn.</strong> Codex will use your new permissions starting next turn.</span>
       </div>
     </ex-fold>
-    @if (destination()) {
-      <div class="destination"><strong>{{ destination() }}</strong>
-        @if (reserved()) { · Read only }
-        @else if (store.running()) { · {{ store.steeringEnabled() ? 'Steer now or queue' : 'Queue' }} }
-        @else { · Continue }
-        @if (contextLabel()) { <span [title]="context()">{{ contextLabel() }}</span> }
+    @if (recentExchange(); as exchange) {
+      <ex-lead-reply class="recent-reply" animate.enter="agent-session-in" [text]="withoutContext(exchange.prompt)" [reply]="exchange.answer" [streaming]="!!exchange.streaming"
+        [harness]="exchange.harness" (opened)="conversationRequested.emit()" (dismissed)="dismissReply(exchange.id)" />
+    }
+    @if (destination() && !composerHidden()) {
+      <div class="destination">
+        @if (reserved()) { <ex-icon name="lock" [size]="12" /><span>{{ reserved() }}</span> }
+        @else {
+          <span>To <strong>{{ destination() }}</strong></span>
+          @if (contextLabel()) { <span class="about" [title]="context()">{{ contextLabel() }}</span> }
+          @if (store.running()) { <span class="when">{{ store.steeringEnabled() ? '↵ after this turn, ' + (mac ? '⌥' : 'Alt') + '↵ now' : 'Read when this turn ends' }}</span> }
+        }
       </div>
     }
     <ex-composer
+      [hidden]="composerHidden()"
+      [slim]="composerOnly()"
+      [showSettings]="!composerOnly()"
+      [hideAgent]="composerOnly()"
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
       [draft]="store.draft()"
       (draftChange)="store.setDraft($event, leadContext())"
       [running]="store.running()"
       [steeringEnabled]="store.steeringEnabled()"
-      [disabled]="reserved() || archived() || workspaceUnavailable()"
+      [disabled]="!!reserved() || archived() || workspaceUnavailable()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
       [submissionDisabled]="store.submissionBlocked()"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
@@ -471,7 +481,7 @@
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : 'Message the agent, or @ to mention a session…'
+            : composerOnly() ? 'Tell the lead something' : 'Message the agent, or @ to mention a session…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

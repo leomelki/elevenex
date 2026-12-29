@@ -31,6 +31,7 @@ export function leadPage(value: unknown): LeadPage {
       const row = object(item);
       return { ...target(row), name: words(row['name']), project: id(row['project']), projectName: words(row['projectName']) };
     }), moreRequests: page['moreRequests'] === undefined ? false : boolean(page['moreRequests']),
+    running: page['running'] === undefined ? [] : list(page['running'], 4096, id),
     pinned: page['pinned'] === undefined ? [] : list(page['pinned'], 33, card) };
 }
 
@@ -55,9 +56,13 @@ function question(value: unknown): LeadQuestion | null {
   });
   const recommend = count(q['recommend']);
   if (options.length < 2 || recommend >= options.length) throw invalidResponse();
+  const better = q['better'] === undefined ? [] : list(q['better'], 6, index => {
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < -1 || index >= options.length) throw invalidResponse();
+    return index;
+  });
   return { id: uuid(row['id']), deferred: boolean(row['deferred']), choice: {
     title: words(q['title']), reason: words(q['reason']), evidence: words(q['evidence']), waiting: words(q['waiting']),
-    continues: words(q['continues']), delegable: boolean(q['delegable']), measures, options, recommend,
+    continues: words(q['continues']), delegable: boolean(q['delegable']), measures, options, better, recommend,
   } };
 }
 
@@ -79,13 +84,16 @@ export function leadDetail(value: unknown, task: number): LeadDetail {
   const goal: LeadGoal = { ...identity(row), candidate: text(row['candidate'], 64), branch: words(row['branch']), brief: text(row['brief'], 8000),
     summary: words(row['summary']), criteria: strings(row['criteria'], 8), changes: strings(row['changes'], 12), used: count(row['used']),
     workers: list(row['workers'], 64, worker), question: question(row['question']), proof: proof(row['proof']),
+    dated: row['dated'] === undefined ? [] : list(row['dated'], 12, count),
     canUndo: row['undo'] !== null && !!object(row['undo']),
+    ...(row['undo'] === null ? {} : { chosen: text(object(row['undo'])['chosen'] ?? '', 4096) }),
     limits: { parallel: id(limits['parallel']), assignments: id(limits['assignments']), integrate: boolean(limits['integrate']),
       builder: nullable(limits['builder']), investigator: nullable(limits['investigator']), verifier: nullable(limits['verifier']) },
   };
   return { goal, problem: nullable(raw['problem']), live: list(raw['live'], 65, item => {
     const entry = object(item);
-    return { session: id(entry['session']), status: words(entry['status']), agent: words(entry['agent']) };
+    return { session: id(entry['session']), status: words(entry['status']), agent: words(entry['agent']),
+      ...(entry['harness'] === undefined ? {} : { harness: words(entry['harness']) }), doing: nullable(entry['doing'] ?? null) };
   }) };
 }
 

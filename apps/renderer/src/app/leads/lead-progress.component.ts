@@ -1,58 +1,78 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import type { LeadGoal, LeadWorker } from '@elevenex/shared';
-import { ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, TooltipDirective, type Status } from '../ui';
-import { LeadStore, finished } from './lead.store';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import type { LeadGoal } from '@elevenex/shared';
+import { AgentMarkComponent } from '../conversation';
+import { FlipDirective, FoldComponent, IconComponent, TickerComponent, TooltipDirective } from '../ui';
+import { LeadBarComponent } from './lead-bar.component';
+import { WorkerGlyphComponent } from './worker-glyph.component';
+import { WORKER_LABELS, barMarks, type WorkerMark, type WorkerRow } from './lead-view';
+import { LeadStore } from './lead.store';
 
+type Filter = 'running' | 'waiting';
+const WAITING: readonly WorkerMark[] = ['you', 'waiting', 'failed'];
+
+/** Where a goal stands: how far, what done means, and every task with what it does or waits for. */
 @Component({
-  selector:'ex-lead-progress', changeDetection:ChangeDetectionStrategy.OnPush,
-  templateUrl:'./lead-progress.component.html', styleUrl:'./lead-progress.component.css',
-  imports:[ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, TooltipDirective],
+  selector: 'ex-lead-progress',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './lead-progress.component.html',
+  styleUrls: ['./lead-scroll.css', './lead-progress.component.css'],
+  imports: [AgentMarkComponent, FlipDirective, FoldComponent, IconComponent, LeadBarComponent, TickerComponent, TooltipDirective, WorkerGlyphComponent],
+  host: { '[class.previewing]': '!!leads.looking()' },
 })
 export class LeadProgressComponent {
   readonly goal = input.required<LeadGoal>();
+  /** Inside the strip, which already says how far it is. */
+  readonly folded = input(false);
   protected readonly leads = inject(LeadStore);
-  protected readonly filter = signal<'All' | 'Running' | 'Blocked'>('All');
-  protected readonly filters = ['All', 'Running', 'Blocked'] as const;
-  protected readonly expanded = signal(false);
-  protected readonly complete = computed(() => this.goal().workers.filter(finished));
-  protected readonly running = computed(() => this.goal().workers.filter(w => this.status(w) === 'running').length);
-  protected readonly groups = computed(() => {
-    const groups = new Map<string, LeadWorker[]>();
-    for (const w of this.goal().workers) {
-      if (finished(w)) continue;
-      if (this.filter() === 'Running' && this.status(w) !== 'running') continue;
-      if (this.filter() === 'Blocked' && !['attention','failed'].includes(this.status(w))) continue;
-      const list = groups.get(w.group) ?? [];
-      list.push(w);
-      groups.set(w.group, list);
-    }
-    return [...groups].map(([name, workers]) => ({ name, workers }));
+  protected readonly labels = WORKER_LABELS;
+  protected readonly rows = this.leads.rows;
+  protected readonly bar = computed(() => barMarks(this.rows()));
+  protected readonly done = computed(() => this.rows().filter(row => row.mark === 'done'));
+  protected readonly running = computed(() => this.rows().filter(row => row.mark === 'running').length);
+  protected readonly waiting = computed(() => this.rows().filter(row => WAITING.includes(row.mark)).length);
+  protected readonly you = computed(() => this.rows().some(row => row.mark === 'you'));
+  /** A filter that has nothing left to show lets go by itself. */
+  protected readonly filter = linkedSignal<{ running: number; waiting: number }, Filter | null>({
+    source: () => ({ running: this.running(), waiting: this.waiting() }),
+    computation: (counts, previous) => previous?.value && counts[previous.value] ? previous.value : null,
   });
-  protected readonly updates = linkedSignal<LeadGoal, ReadonlySet<number>>({
-    source:this.goal, computation:(goal, prior) => {
-      if (!prior || goal.task !== prior.source.task) return new Set();
-      if (goal.revision === prior.source.revision) return prior.value;
-      return new Set(goal.workers.filter(w => w.changed > prior.source.revision).map(w => w.task));
+  protected readonly groups = computed(() => {
+    const filter = this.filter(), groups = new Map<string, WorkerRow[]>();
+    for (const row of this.rows()) {
+      if (row.mark === 'done' || filter === 'running' && row.mark !== 'running' || filter === 'waiting' && !WAITING.includes(row.mark)) continue;
+      const list = groups.get(row.worker.group);
+      if (list) list.push(row); else groups.set(row.worker.group, [row]);
+    }
+    return [...groups].map(([name, rows]) => ({ name, rows }));
+  });
+  protected readonly order = computed(() => this.groups().map(group => group.name + ':' + group.rows.map(row => row.worker.task).join()).join('|') + this.done().length);
+  protected readonly unfolded = signal<boolean | null>(null);
+  protected readonly showDone = computed(() => this.unfolded() ?? (this.done().length > 0 && this.done().length === this.rows().length && this.done().length <= 8));
+  /** What the last change to the plan touched, lit once. */
+  protected readonly changed = linkedSignal<LeadGoal, ReadonlySet<number>>({
+    source: this.goal,
+    computation: (goal, before) => {
+      if (!before || before.source.task !== goal.task) return new Set();
+      if (before.source.revision === goal.revision) return before.value;
+      return new Set(goal.workers.filter(worker => worker.changed > before.source.revision).map(worker => worker.task));
     },
   });
-  protected impact(id:number) { return this.leads.preview()?.impacts.find(i => i.task === id); }
-  protected wait(w:LeadWorker) {
-    return w.after.map(id => this.goal().workers.find(item => item.task === id)).filter(item => item && !finished(item)).map(item => item?.name).join(', ');
+  protected readonly current = computed(() => this.leads.worker()?.task);
+  protected readonly checks = computed(() => {
+    const goal = this.goal(), proof = goal.proof;
+    return goal.criteria.map((text, index) => {
+      const check = proof?.checks.find(item => item.criterion === text) ?? proof?.checks[index];
+      return { text, verdict: proof?.stale ? undefined : check?.verdict, said: check?.observation ?? '', stale: !!proof?.stale && !!check };
+    });
+  });
+
+  constructor() {
+    const root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+    // A change comes into view wherever the list was. Nothing moves while its rows are in sight.
+    afterRenderEffect(() => {
+      const task = this.current() ?? this.leads.lastChild() ?? this.changed().values().next().value;
+      if (task) root.querySelector(`[data-worker="${task}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    });
   }
-  protected status(w:LeadWorker): Status {
-    const live = this.leads.live().get(w.session)?.status;
-    if (live === 'waiting' || w.state === 'blocked' || this.wait(w)) return 'attention';
-    if (w.state === 'failed' || live === 'failed') return 'failed';
-    if (live === 'running') return 'running';
-    if (finished(w)) return 'done';
-    return w.state === 'returned' ? 'review' : 'queued';
-  }
-  protected label(w:LeadWorker) {
-    if (this.leads.live().get(w.session)?.status === 'waiting') return 'Needs you';
-    if (this.status(w) === 'running') return 'Running';
-    if (this.wait(w)) return 'Waiting';
-    if (w.state === 'held') return 'Yours';
-    if (w.state === 'assigned') return this.leads.live().get(w.session)?.status === 'queued' ? 'Queued' : 'Check reply';
-    return w.state;
-  }
+  protected toggle(filter: Filter): void { this.filter.update(now => now === filter ? null : filter); }
 }

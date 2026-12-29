@@ -3,7 +3,7 @@ import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ProjectMenuComponent, type ProjectMenuAction } from '../projects';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type TaskSession } from '../tasks';
-import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
+import { ButtonComponent, DropdownItemComponent, DropdownMenuComponent, IconButtonComponent, IconComponent, KbdComponent, TickerComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { PanelToolIntents } from './panel-tool-intents';
 import { LeadStore } from '../leads/lead.store';
@@ -13,7 +13,7 @@ import { WorkspacePanelHistory } from './workspace-panel-history';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [LeadOutlineComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [LeadOutlineComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, DropdownItemComponent, DropdownMenuComponent, IconButtonComponent, IconComponent, KbdComponent, TickerComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

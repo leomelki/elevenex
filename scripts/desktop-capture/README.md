@@ -971,3 +971,9 @@ window. It runs in both themes, with narrow reduced-motion layouts. Optional
 `ELEVENEX_SESSION_CAPTURE_PAGES` points to an ignored JSON array of recorded
 `{ id, items, state }` histories; replay data stays outside the product bundle.
 Run against the warm component preview with `--url http://127.0.0.1:4310`.
+
+`scenarios/desk-leads.mjs` walks from the Desk to a goal and back with trusted
+keys and pointer: a question with its reply, an answer with Undo, the preview of
+an option frame by frame, the result, a task taken over with a note that survives
+leaving, the narrow layout with reduced motion, a new goal, and a clear Desk. It
+covers both themes. Run it with `--url http://127.0.0.1:4310`.
