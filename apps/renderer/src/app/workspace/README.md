@@ -33,31 +33,60 @@ first project; the machine container owns its flight into the rail.
 
 ## Desk, leads and linked tasks
 
-**New** opens a brief for one task or a goal. The branch picker and the normal
-New task shortcut remain available. A goal starts a lead in an isolated task.
+**New** opens a brief for one task or a goal, and suggests which of the two fits
+what was written. The branch picker and the normal New task shortcut remain
+available. A goal starts a lead in an isolated task.
 **Give to a lead** reuses an existing idle conversation on a clean private branch.
 New workers use the session defaults unless you choose saved presets in Limits.
 The default budget is 24 assignments with three parallel slots. One of the three
 is reserved for verification. The local integration switch never authorizes a push.
 
-The Desk spans the current machine. A question remains selected as new ones
-arrive. **Not now** keeps it under For later. Asking the lead never picks an
-option. Hover or focus an option to preview affected tasks. Undo reopens the
-last reversible decision and restores its briefs before further work changes
-the plan. It does not roll back files.
+The Desk spans the current machine. It lists open questions and conversations
+that wait for an answer, then the goals that go on without anybody. A question
+stays selected as new ones arrive. **Not now** keeps it under For later. The
+field under a question asks the lead by default. It picks nothing, and the reply
+appears below the question. Text can also go with an option as a condition, or be
+the answer itself. After an answer the next question follows at once, read ahead,
+and a receipt in the sidebar offers **Undo**. Undo reopens the decision and
+restores its briefs until a task that it affected is finished or taken over. It
+does not roll back files.
 
 Lead pages combine the selected conversation with Question, Result and
 Progress. An owner sees all tasks through Progress even when a task lies outside
-the current sidebar window. On smaller screens the Progress button expands it
-in place. **Take over** waits for dispatch to stop. Hand back with a note to
-resume the existing worker. Escape goes up from a child to the lead and then to
-the Desk, unless a focused editor, dialog or tool owns Escape. Alt + Left and
-Right retrace places across projects.
+the current sidebar window. From 860px on, Progress is a region of its own beside
+the page (`AppShell.splitMain`). With less room it is one line that unfolds.
+Pointing at an option, or picking another than the recommended one, shows there
+which tasks it would change. While a plan is shown its rows follow what every
+agent does. **Take over** waits for dispatch to stop. Hand back with a note to
+resume the existing worker.
+
+| Key | Where | What it does |
+| --- | --- | --- |
+| `N` | Everywhere | Something new |
+| `↵`, `↑` `↓` | Desk overview | Open the first question, walk the rows |
+| `←` `→` | Desk question | The question before or after |
+| `1`–`4`, `E` | Question | Pick an option, unfold the evidence |
+| `↵`, `L`, `Y` | Question | Take the picked option, not now, let the lead decide |
+| `/`, `O` | Desk question | Write to the lead, open the whole goal |
+| `Q` `R` `C` | Lead | Question, Result, Conversation |
+| `H` | Task of a goal | Take over, then write the note for handing back |
+| `Esc` | Everywhere | Up: task, lead, question, overview |
+| `Alt` + `←` `→` | Everywhere | Retrace places across projects |
+
+`MachineWorkspaceComponent.leadKey` passes plain keys on through
+`LeadStore.keys` only when no field, menu, dialog, terminal or tool owns them.
+Enter and Space always press a focused control, except the link to the page that
+is already shown. A page whose way in has disappeared takes the focus at its
+title (`h1[exArrive]`).
 
 The `leads` folder owns the page components and one `LeadStore` per connected
-workspace. `WorkspaceStore` owns selection and per-project session memory.
-The connected preview and `scripts/desktop-capture/scenarios/desk-leads.mjs`
-exercise these components with the preview-only workspace adapter.
+workspace. `lead-view.ts` holds the rules for marks, reasons and labels as pure
+functions, so the sidebar, the Desk and Progress cannot disagree about a task.
+`WorkspaceStore` owns selection and per-project session memory. `LeadTravel`
+remembers where a goal's name stood on the Desk, so that it can move to the title
+of its page. The connected preview and
+`scripts/desktop-capture/scenarios/desk-leads.mjs` exercise these components with
+the preview-only workspace adapter.
 
 ## Rows and changes
 
@@ -78,7 +107,9 @@ exercise these components with the preview-only workspace adapter.
 
 ## The sidebar
 
-One region scrolls: waiting work, **Needs you** and the tasks. It supplies the metrics
+One region scrolls: waiting work, leads and the tasks. The Desk row above it counts
+what waits for a person. **Needs you** shortcuts appear only where no `LeadStore` is
+provided. The region supplies the metrics
 `--outline-heading-gap`, `--outline-heading-height`, `--outline-sticky-top` and
 `--outline-sticky-surface` to the headings that stick in it. Refresh is in the footer.
 

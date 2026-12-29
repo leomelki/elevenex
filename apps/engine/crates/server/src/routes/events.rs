@@ -64,6 +64,15 @@ struct Change {
     git: Option<GitSummary>,
     #[serde(skip_serializing_if = "is_false")]
     git_failed: bool,
+    /// What the agents of the goal that the window shows are doing now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    doing: Option<Vec<Doing>>,
+}
+
+#[derive(Clone, PartialEq, Serialize)]
+struct Doing {
+    session: SessionId,
+    detail: String,
 }
 
 #[derive(Serialize)]
@@ -81,13 +90,14 @@ fn is_false(value: &bool) -> bool {
 impl Change {
     fn is_empty(&self) -> bool {
         let Self { reset, projects, activity, tasks, sessions, gone, .. } = self;
-        let Self { terminals, apps, artefacts, opened, git, git_failed, .. } = self;
+        let Self { terminals, apps, artefacts, opened, git, git_failed, doing, .. } = self;
         !(*reset || *projects || *git_failed || activity.is_some() || git.is_some())
             && [terminals, apps, artefacts].iter().all(|tasks| tasks.is_empty())
             && tasks.is_empty()
             && sessions.is_empty()
             && gone.is_empty()
             && self.leads.is_empty()
+            && doing.is_none()
             && opened.is_empty()
     }
 }
@@ -101,7 +111,8 @@ async fn open(app: Arc<App>, call: Call) -> Result<Answer> {
     let Asked { task } = call.query()?;
     let seen = sse::position(&call).and_then(|position| app.revision_of(position));
     let shown = task.map(|task| Watched::new(&app, task));
-    Ok(sse::answer(call, Events { app, seen, activity: None, shown }))
+    let team = task.map(Team::new);
+    Ok(sse::answer(call, Events { app, seen, activity: None, shown, team }))
 }
 
 struct Events {
@@ -111,6 +122,7 @@ struct Events {
     /// As the window was told last.
     activity: Option<Activity>,
     shown: Option<Watched>,
+    team: Option<Team>,
 }
 
 impl sse::Source for Events {
@@ -143,6 +155,9 @@ impl sse::Source for Events {
                     let (git, git_failed) = (git.clone(), git.is_none());
                     return self.event(&Change { git, git_failed, ..Change::default() });
                 }
+                doing = work_of(&self.app, &mut self.team) => {
+                    return self.event(&Change { doing: Some(doing), ..Change::default() });
+                }
             }
         }
     }
@@ -151,6 +166,13 @@ impl sse::Source for Events {
 async fn look(shown: &mut Option<Watched>) -> Option<GitSummary> {
     match shown {
         Some(shown) => shown.git.next().await,
+        None => pending().await,
+    }
+}
+
+async fn work_of(app: &App, team: &mut Option<Team>) -> Vec<Doing> {
+    match team {
+        Some(team) => team.next(app).await,
         None => pending().await,
     }
 }
@@ -201,6 +223,11 @@ impl Events {
             change.sessions = rows.into_iter().map(Shown::new).collect();
         }
         // Last, because this may be dropped at any await and called again.
+        if let Some(team) = &mut self.team
+            && !change.leads.is_empty()
+        {
+            team.members = None;
+        }
         if let Some(shown) = &mut self.shown {
             let task = shown.task;
             if topics.iter().any(|topic| [Topic::Git(task), Topic::Task(task)].contains(topic)) {
@@ -233,6 +260,52 @@ impl Watched {
         let new = open.filter(|(run, _)| self.known.insert(run.clone()));
         let opened = |(run_id, session_id)| Opened { run_id, task_id: self.task, session_id };
         new.map(opened).collect()
+    }
+}
+
+/// The agents working on the goal of the task that the window shows. Lists only
+/// hear when one starts or stops, because what it does changes all the time.
+/// Somebody who looks at a plan wants to see it move, so while one is shown this
+/// looks at memory now and then and tells what reads differently.
+struct Team {
+    task: TaskId,
+    /// `None` until it is read, and again when a plan changed.
+    members: Option<Vec<SessionId>>,
+    told: Vec<Doing>,
+    /// Not before this.
+    rest: Instant,
+}
+
+const GLANCE: Duration = Duration::from_millis(1500);
+
+impl Team {
+    fn new(task: TaskId) -> Self {
+        Self { task, members: None, told: Vec::new(), rest: Instant::now() }
+    }
+
+    /// Goes on where it was if it is dropped and called again.
+    async fn next(&mut self, app: &App) -> Vec<Doing> {
+        loop {
+            tokio::time::sleep_until(self.rest).await;
+            let members = match &self.members {
+                Some(members) => members,
+                None => {
+                    // An unreadable plan is said where the plan is shown.
+                    let members = app.leads.team(self.task).await.unwrap_or_default();
+                    self.members.insert(members)
+                }
+            };
+            if members.is_empty() {
+                pending::<()>().await;
+            }
+            self.rest = Instant::now() + GLANCE;
+            let doing = app.sessions.doing(members).into_iter();
+            let doing: Vec<_> = doing.map(|(session, detail)| Doing { session, detail }).collect();
+            if doing != self.told {
+                self.told.clone_from(&doing);
+                return doing;
+            }
+        }
     }
 }
 

@@ -2,9 +2,7 @@
 <ng-template #inline let-items>
   @for (node of items; track $index) {
     @switch (node.kind) {
-      @case ("text") {
-        {{ node.text }}
-      }
+      @case ("text") {<ng-container>{{ node.text }}</ng-container>}
       @case ("code") {
         <code>{{ node.text }}</code>
       }

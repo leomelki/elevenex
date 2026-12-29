@@ -8,9 +8,13 @@
   container: session-chat / size;
 }
 :host(.composer-only) { container-type:inline-size; flex:0 1 auto; max-height:50%; overflow:auto; }
-.destination { display:flex; align-items:center; gap:var(--space-1); margin:var(--space-1) var(--space-2); color:var(--ink-muted); font-size:var(--text-caption-size); }
-.destination strong { color:var(--ink); font-weight:var(--text-title-weight); max-width:58%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.destination span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.destination { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-1) var(--space-3); color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); }
+.destination ex-icon { flex: none; }
+.destination strong { color: var(--ink); font-weight: var(--text-ui-weight); }
+.destination span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.destination .about { flex: none; padding: 1px var(--space-2); border-radius: var(--radius-full); background: var(--accent-soft); color: var(--accent); }
+.destination .when { margin-left: auto; }
+.recent-reply { display: block; margin-bottom: var(--space-2); }
 .parent-conversation:not([hidden]), .native-conversation {
   display: flex;
   flex: 1;

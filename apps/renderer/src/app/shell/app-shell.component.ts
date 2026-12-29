@@ -29,6 +29,7 @@ const EXPAND_DISARM_THRESHOLD = 64;
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     "[class.embedded]": "!titleBar()",
+    "[class.split-main]": "splitMain()",
     "[class.panel-open]": "panelOpen()",
     "[class.panel-retained]": "panelPresent()",
     "[class.wide-review]": "takingOver()",
@@ -44,6 +45,8 @@ const EXPAND_DISARM_THRESHOLD = 64;
 export class AppShellComponent {
   /** MachineApp owns native chrome; standalone compositions include it here. */
   readonly titleBar = input(true);
+  /** The main content brings regions of its own, side by side, each with its surface. */
+  readonly splitMain = input(false);
   readonly panelOpen = input(false);
   private readonly retainedPanel = signal(false);
   private readonly retainedWide = signal(false);

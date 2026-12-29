@@ -171,9 +171,13 @@ impl Leads {
     /// The top decisions have their own index. A quiet project's older question can
     /// outrank today's newest goal, even when its task is outside the visible page.
     pub async fn desk(&self, before: Option<TaskId>, task: Option<TaskId>) -> Result<Value> {
-        let waiting = self
-            .sessions
-            .active()
+        let active = self.sessions.active();
+        let running = active
+            .iter()
+            .filter(|(_, _, state)| *state == session::Status::Running)
+            .map(|(id, _, _)| *id)
+            .collect::<Vec<_>>();
+        let waiting = active
             .into_iter()
             .filter_map(|(id, _, state)| (state == session::Status::Waiting).then_some(id.get()))
             .collect::<Vec<_>>();
@@ -236,7 +240,21 @@ impl Leads {
                 }
                 let more_requests = requests.len() > 64;
                 requests.truncate(64);
-                Ok(json!({"items":items,"pinned":pinned,"more":more,"requests":requests,"moreRequests":more_requests}))
+                Ok(json!({"items":items,"pinned":pinned,"more":more,"requests":requests,"moreRequests":more_requests,"running":running}))
+            })
+            .await
+    }
+
+    /// The conversations of the goal that this task belongs to, its lead included.
+    pub async fn team(&self, task: TaskId) -> Result<Vec<SessionId>> {
+        self.store
+            .read(move |db| {
+                let mut query = db.prepare_cached(
+                    "SELECT session_id FROM lead_member
+                     WHERE lead_id=(SELECT lead_id FROM lead_member WHERE task_id=?1) LIMIT 65",
+                )?;
+                let rows = query.query_map([task.get()], |r| r.get(0).map(SessionId::from_row))?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
             .await
     }
@@ -261,7 +279,8 @@ impl Leads {
             .iter()
             .map(|r| {
                 json!({"session":r.id, "status":format!("{:?}",r.status).to_lowercase(),
-                   "agent":r.selection.model.as_ref().unwrap_or(&r.harness)})
+                   "agent":r.selection.model.as_ref().unwrap_or(&r.harness), "harness":r.harness,
+                   "doing":r.activity.as_ref().map(|a| &a.detail)})
             })
             .collect();
         if let Some(proof) = &mut goal.proof {

@@ -187,6 +187,13 @@ command checks. A prompt alone cannot grant access.
   proceed while a terminal or app is active. The lead can hold work, but only
   the person can hand back a checkout. Stopping retains queued prompts. The
   handback checkpoint precedes the retained queue.
+- A person can take back their last answer while no task that it affected is
+  finished or held and no other question is open. The lead acting on the answer does
+  not end this. The next command of a person does.
+- A window that shows a plan sees what its agents do. `routes/events.rs` looks at
+  the pulses in memory every 1.5 seconds for that stream only, reads the members
+  once per plan change, and sends what reads differently. Nothing is written and
+  no other window is told.
 - `Sessions::assign_linked` opens the same delegation ledger as an assignment
   within one task. Turn completion, failure and provider decisions wake the
   caller without a window. The lead schedules the next tool call. It can reuse

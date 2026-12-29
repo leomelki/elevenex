@@ -152,6 +152,8 @@ export class ComposerComponent implements OnChanges {
     );
   }
   readonly showDictation = input(true);
+  /** One line that grows with what is written, for a page whose subject is something else. */
+  readonly slim = input(false);
   readonly mentionsEnabled = input(true);
   readonly slashScope = input('');
   readonly slashItems = input<readonly SessionChatSlashItem[]>([]);

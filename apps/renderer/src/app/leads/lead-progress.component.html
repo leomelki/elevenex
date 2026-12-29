@@ -1,42 +1,77 @@
 @let g = goal();
-<header>
-  <div class="line"><strong>{{ leads.preview() ? 'Preview' : 'Progress' }}</strong><small>{{ leads.preview()?.title ?? ('Plan ' + g.revision) }}</small></div>
-  <div class="line"><h2>{{ complete().length }} of {{ g.workers.length }} done</h2><small>{{ running() }} running</small></div>
-  <div class="segments" aria-hidden="true">@for (w of g.workers; track w.task; let i = $index) { <i [class.done]="i < complete().length" [class.live]="i >= complete().length && i < complete().length + running()"></i> }</div>
-</header>
-<div class="scroll">
-  <h3>Done when</h3>
-  @for (criterion of g.criteria; track criterion; let i = $index) {
-    @let check = g.proof?.stale ? null : g.proof?.checks?.[i];
-    <div class="check" [class.met]="check?.verdict === 'passed'" [exTooltip]="check?.observation ?? 'Not independently checked yet'">
-      <ex-icon [name]="check?.verdict === 'passed' ? 'check' : 'target'" [size]="12" /><span>{{ criterion }}</span>
-      <small>{{ check?.verdict ?? 'Open' }}</small>
+@let option = leads.looking();
+@if (!folded()) {
+  <header>
+    <h2>@if (option) { <small animate.enter="words">Preview</small><span animate.enter="words">{{ option.title }}</span> } @else { <span>Progress</span> }</h2>
+    @if (g.paused) { <span class="state">Paused</span> }
+  </header>
+}
+<div class="scroll" [exFlip]="order()">
+  @if (rows().length) {
+    @if (!folded()) {
+      <div class="far">
+        <strong><ex-ticker [value]="done().length" /> of {{ rows().length }} finished</strong>
+        @if (running()) { <button type="button" class="count" [attr.aria-pressed]="filter() === 'running'" exTooltip="Show only what is running" (click)="toggle('running')">{{ running() }} running</button> }
+        @if (waiting()) { <button type="button" class="count" [class.you]="you()" [attr.aria-pressed]="filter() === 'waiting'" exTooltip="Show only what waits, and for what" (click)="toggle('waiting')">{{ waiting() }} waiting</button> }
+      </div>
+      <ex-lead-bar [marks]="bar()" />
+    }
+    @if (g.next && !g.paused) { @for (next of [g.next]; track next) { <p class="next" animate.enter="words"><span>Next</span>{{ next }}</p> } }
+  }
+  @if (checks().length) {
+    <section class="checks">
+      <h3>Done when</h3>
+      <ul>
+        @for (check of checks(); track check.text) {
+          <li [attr.data-verdict]="check.verdict ?? 'open'">
+            <span class="tick">@if (check.verdict === 'passed') { <ex-icon name="check" [size]="13" /> } @else if (check.verdict === 'failed') { <ex-icon name="x" [size]="13" /> } @else { <i></i> }</span>
+            <span class="what">{{ check.text }}@if (check.said) { <small [exTooltip]="check.said">{{ check.stale ? 'Before the last change: ' : '' }}{{ check.said }}</small> }</span>
+            @if (check.verdict === 'failed') { <b>Failed</b> } @else if (check.stale) { <b>Recheck</b> }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+  @if (rows().length) {
+    @for (group of groups(); track group.name) {
+      <section>
+        <h3 [attr.data-flip]="'group-' + group.name">{{ groups().length > 1 || group.name !== 'Requested' ? group.name : 'Tasks' }}</h3>
+        @for (row of group.rows; track row.worker.task) {
+          <button type="button" class="task" [attr.data-flip]="row.worker.task" [attr.data-worker]="row.worker.task" [class.preview]="row.preview"
+            [class.lit]="changed().has(row.worker.task) || leads.lastChild() === row.worker.task && !current()" [attr.data-mark]="row.mark"
+            [attr.aria-current]="current() === row.worker.task ? 'page' : null" (click)="leads.open(row.worker)">
+            <ex-worker-glyph [mark]="row.mark" />
+            <span class="name">{{ row.worker.name }}</span>
+            @if (row.preview) { <span class="state">Would change</span> }
+            @else if (row.worker.role !== 'builder') { <span class="state">{{ row.worker.role === 'verifier' ? 'Checks' : 'Looks into' }}</span> }
+            @if (row.harness && !row.preview) { <ex-agent-mark [harness]="row.harness" mark="A" [exTooltip]="row.worker.agent" /> }
+            @for (line of [row.line]; track line) { <span class="line" animate.enter="words" [exTooltip]="line">{{ line }}</span> }
+          </button>
+        }
+      </section>
+    }
+    @if (done().length) {
+      <section class="finished">
+        <button type="button" class="task fold" data-flip="done" [attr.aria-expanded]="showDone()" (click)="unfolded.set(!showDone())">
+          <ex-worker-glyph mark="done" /><span class="name">{{ done().length }} finished</span><ex-icon name="chevron-right" [size]="13" />
+        </button>
+        <ex-fold [open]="showDone()">
+          @for (row of done(); track row.worker.task) {
+            <button type="button" class="task done" [attr.data-worker]="row.worker.task" [class.lit]="leads.lastChild() === row.worker.task && !current()"
+              [attr.aria-current]="current() === row.worker.task ? 'page' : null" (click)="leads.open(row.worker)">
+              <ex-worker-glyph mark="done" /><span class="name">{{ row.worker.name }}</span>
+              @if (row.worker.role === 'verifier') { <span class="state">Checked</span> }
+              @if (row.harness) { <ex-agent-mark [harness]="row.harness" mark="A" [exTooltip]="row.worker.agent" /> }
+            </button>
+          }
+        </ex-fold>
+      </section>
+    }
+  } @else {
+    <div class="planning" role="status">
+      <p>{{ g.paused ? 'Nothing is planned yet.' : 'The lead is working out the plan. Its tasks appear here.' }}</p>
+      @if (!g.paused) { <i></i><i></i><i></i> }
     </div>
-  } @empty { <p>The lead hasn’t defined checks yet.</p> }
-  <div class="line filters">
-    @for (f of filters; track f) {
-      <button exButton size="sm" variant="ghost" [attr.aria-pressed]="filter() === f" (click)="filter.set(f)">{{ f }}</button>
-    }
-  </div>
-  @for (group of groups(); track group.name) {
-    <h3>{{ group.name }}</h3>
-    @for (w of group.workers; track w.task) {
-      @let change = impact(w.task);
-      @let detail = change?.brief ?? (wait(w) ? 'After ' + wait(w) : w.note || w.brief);
-      <button class="worker" [class.preview]="!!change" [class.updated]="updates().has(w.task) || leads.lastChild() === w.task" (click)="leads.open(w)" [exTooltip]="detail">
-        <ex-status-glyph [status]="status(w)" [size]="13" />
-        <strong>{{ w.name }}</strong><small>{{ change ? 'Would change' : label(w) }}</small>
-        <span>{{ w.agent }} · {{ detail }}</span>
-      </button>
-    }
-  } @empty { <p>{{ g.workers.length ? 'No matching open tasks.' : g.next }}</p> }
-  @if (complete().length) {
-    <button class="fold" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())"><ex-icon name="check" [size]="13" />{{ complete().length }} completed<ex-icon [name]="expanded() ? 'chevron-down' : 'chevron-right'" [size]="12" /></button>
-    <ex-fold [open]="expanded()">
-      @for (w of complete(); track w.task) {
-        <button class="worker" [class.updated]="leads.lastChild() === w.task" (click)="leads.open(w)"><ex-status-glyph status="done" [size]="13" /><strong>{{ w.name }}</strong><small>{{ w.role }}</small></button>
-      }
-    </ex-fold>
   }
 </div>
-<footer><button class="branch" [attr.aria-expanded]="leads.showBranch()" aria-label="Branch and task actions" [exTooltip]="g.branch" (click)="leads.showBranch.set(!leads.showBranch())"><ex-icon name="branch" [size]="13" /><code>{{ g.branch }}</code><small>Local · {{ g.candidate.slice(0,8) }}</small><ex-icon [name]="leads.showBranch() ? 'chevron-up' : 'chevron-down'" [size]="12" /></button></footer>
+<footer><ex-icon name="branch" [size]="13" /><code [exTooltip]="g.branch">{{ g.branch }}</code><span>{{ g.used }} of {{ g.limits.assignments }} assignments</span></footer>

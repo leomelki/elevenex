@@ -52,6 +52,15 @@ renders and answers them. Workspace changes name the affected lead IDs in
 rows and fetches the visible plan. Its HTTP parsers check response identities
 and bounds.
 
+A page also names the conversations that are `running`. From then on the store
+counts by session rows. What an agent does changes too often for that, so
+rows do not announce it. Only a stream that watches a task of a goal
+(`events?task=`) gets `doing`: one line for each agent of that goal that is at
+work, sent when a line reads differently, at most every 1.5 seconds. It is
+complete, so an agent that it does not name has stopped. `running`, `doing`,
+`harness`, `better`, `dated` and `chosen` are optional. Without them the plan
+shows the saved notes, no winner per measure and no times.
+
 `POST …/leads` takes a task ID, expected plan revision, request ID and typed
 command. The response identifies the owning session, new revision and any child
 or prompt created. An uncertain reply triggers a read. Never send the operation

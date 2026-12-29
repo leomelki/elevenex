@@ -54,6 +54,8 @@ export class TaskHeaderComponent {
   readonly disabled = input(false);
   readonly closed = input(false);
   readonly canKeepOpen = input(false);
+  /** Offer to let a lead run this task. */
+  readonly canGive = input(false);
   readonly canRenameBranch = input(true);
   readonly canLink = input(true);
   readonly gitAllowedActions = input<readonly GitAction[]>();
@@ -62,6 +64,7 @@ export class TaskHeaderComponent {
   readonly unreachable = input<string>();
   readonly closeRequested = output<void>();
   readonly keepOpenRequested = output<void>();
+  readonly giveRequested = output<void>();
   readonly panelToggle = output<void>();
   readonly branchRename = output<string>();
   readonly branchCopy = output<string>();

@@ -1,52 +1,68 @@
 @let mode = form();
-<div class="body">
+<form class="body" [class.page]="mode === 'new'" (submit)="$event.preventDefault()" (keydown.escape)="leave($event)">
   @if (mode === 'new') {
-    <div class="line targets">
-      <ex-dropdown label="Project" icon="layers" [options]="projects()" [value]="project()" (changed)="project.set($event)" />
-      <span>/</span>
-      <ex-dropdown label="Repository" icon="repo" [options]="repos()" [value]="repo()" (changed)="repo.set($event)" />
-    </div>
-  } @else if (mode === 'subtask') {
-    <p>Subtask of <b>{{ leads.goal()?.title }}</b> · {{ leads.goal()?.branch }}</p>
+    <h1 class="ex-text-display">What should happen?</h1>
+  } @else {
+    <h2>{{ titles[mode] }}</h2>
+    @if (mode === 'subtask') { <p class="about">Part of <b>{{ leads.goal()?.title }}</b>, on a branch of its own that joins <code>{{ leads.goal()?.branch }}</code>.</p> }
+    @if (mode === 'promote') { <p class="about">The lead keeps this conversation, its branch and its history. It plans the work, starts agents and brings you the result.</p> }
   }
-  <h2 [class.ex-text-display]="mode === 'new'">{{ mode === 'new' ? 'What should happen?' : mode === 'subtask' ? 'Add a subtask' : mode === 'limits' ? 'Lead limits' : 'Give to a lead' }}</h2>
   @if (mode !== 'limits') {
-    <textarea #field aria-label="Brief" [value]="brief()" [disabled]="leads.busy()" (input)="update(field.value)" rows="4" maxlength="4000" placeholder="Describe the outcome and how to check it"></textarea>
+    <div class="brief">
+      <textarea #field aria-label="Brief" [value]="brief()" [disabled]="leads.phase() !== null" (input)="update(field.value)" (keydown)="keyed($event)" [attr.rows]="mode === 'new' ? 4 : 3" maxlength="4000" [placeholder]="mode === 'new' ? 'Describe the outcome, and how you would know that it works' : 'Describe the outcome and how to check it'"></textarea>
+      @if (mode === 'new') {
+        <div class="targets">
+          <ex-dropdown label="Project" icon="layers" appearance="quiet" [options]="projects()" [value]="project()" (changed)="project.set($event)" />
+          @if (repos().length > 1) { <span aria-hidden="true">/</span><ex-dropdown label="Repository" icon="repo" appearance="quiet" [options]="repos()" [value]="repo()" (changed)="repo.set($event)" /> }
+        </div>
+      }
+    </div>
   }
   @if (mode === 'new') {
-    <div class="types">
-      <button [attr.aria-pressed]="!goal()" (click)="choice.set(false)"><ex-icon name="branch" /><b>One task</b><span>Work directly with one agent.</span></button>
-      <button [attr.aria-pressed]="goal()" (click)="choice.set(true)"><ex-icon name="layers" /><b>A goal with a lead</b><span>Split the work and check the result.</span></button>
+    <div class="types" role="radiogroup" aria-label="Who does it">
+      @for (type of types; track type.name) {
+        <button type="button" role="radio" [attr.aria-checked]="goal() === type.goal" [disabled]="leads.phase() !== null" (click)="choice.set(type.goal)">
+          <i class="radio" aria-hidden="true"></i><span><b>{{ type.name }}</b>@if (choice() === null && brief().trim() && goal() === type.goal) { <em animate.enter="words">Fits what you wrote</em> }<small>{{ type.detail }}</small></span>
+        </button>
+      }
     </div>
   }
   @if (mode === 'subtask') {
-    <label>Files or folders <input #paths placeholder="Whole checkout, or paths separated by commas" [value]="scope()" (input)="scope.set(paths.value)" /></label>
-    <div class="line"><ex-switch label="I’ll own this task" [on]="mine()" (changed)="mine.set($event)" />{{ mine() ? 'You own the checkout' : 'Let the lead schedule it' }}</div>
-    @if (leads.goal()?.workers?.length) {
-      <details><summary>Starts after · {{ after().length }} selected</summary>
-        @for (w of leads.goal()?.workers; track w.task) {
-          <label class="line"><input type="checkbox" [checked]="after().includes(w.task)" (change)="toggle(w.task)" />{{ w.name }}</label>
-        }
-      </details>
-    }
-  } @else if (goal() || mode === 'limits') {
-    <details [open]="mode === 'limits'"><summary>Limits · {{ limits().parallel }} parallel · {{ limits().assignments }} assignments</summary>
-      <div class="line"><label>Parallel workers <input #slots type="number" min="1" max="12" [value]="limits().parallel" (input)="patch({ parallel:slots.valueAsNumber })" /></label>
-      <label>Assignment budget <input #budget type="number" min="1" max="200" [value]="limits().assignments" (input)="patch({ assignments:budget.valueAsNumber })" /></label></div>
-      <p>One slot is reserved for checking when two or more are available. {{ mode === 'limits' ? leads.goal()?.used + ' assignments used.' : '' }}</p>
-      <div class="line"><ex-switch label="Allow local integration" [on]="limits().integrate" (changed)="patch({ integrate:$event })" />Combine work on the lead branch</div>
-      <p>Review locally. Publishing and landing on main stay separate.</p>
-      @if (presets().length) {
-        <h3>Presets for new workers</h3>
-        @for (role of roles; track role) {
-          <div class="line"><span>{{ role }}</span><ex-dropdown [label]="role" [options]="options()" [value]="limits()[role] ?? ''" (changed)="preset(role,$event)" /></div>
-        }
+    <div class="fields">
+      <label class="field"><span>Files</span><input #paths placeholder="The whole checkout, or paths separated by commas" [value]="scope()" (input)="scope.set(paths.value)" /></label>
+      @if (open().length) {
+        <div class="field"><span>Starts after</span><div class="after">
+          @for (worker of open(); track worker.task) {
+            <button type="button" [attr.aria-pressed]="after().includes(worker.task)" (click)="toggle(worker.task)"><ex-icon [name]="after().includes(worker.task) ? 'check' : 'plus'" [size]="12" />{{ worker.name }}</button>
+          }
+        </div></div>
       }
-    </details>
+      <div class="field"><span>Who does it</span><ex-segmented label="Who does it" size="sm" [options]="owners" [value]="mine() ? 'me' : 'lead'" (changed)="mine.set($event === 'me')" /></div>
+    </div>
+  } @else if (goal() || mode === 'limits') {
+    @if (mode !== 'limits') {
+      <button type="button" class="disclose" [attr.aria-expanded]="showLimits()" (click)="showLimits.set(!showLimits())"><ex-icon name="chevron-right" [size]="13" />Limits<span>{{ limits().parallel }} agents at a time, {{ limits().assignments }} assignments</span></button>
+    }
+    <ex-fold [open]="mode === 'limits' || showLimits()">
+      <div class="fields">
+        <div class="field"><span>At a time</span><div class="stepper"><button type="button" aria-label="Fewer agents" [disabled]="limits().parallel <= 1" (click)="step('parallel', -1)"><ex-icon name="minus" [size]="12" /></button><input #slots type="number" min="1" max="12" aria-label="Agents at a time" [value]="limits().parallel" (input)="patch({ parallel: slots.valueAsNumber })" /><button type="button" aria-label="More agents" [disabled]="limits().parallel >= 12" (click)="step('parallel', 1)"><ex-icon name="plus" [size]="12" /></button></div><small>{{ limits().parallel > 1 ? 'agents, one of them kept free for checking' : 'agent, so work and checks take turns' }}</small></div>
+        <div class="field"><span>In total</span><div class="stepper"><button type="button" aria-label="Fewer assignments" [disabled]="limits().assignments <= 1" (click)="step('assignments', -4)"><ex-icon name="minus" [size]="12" /></button><input #budget type="number" min="1" max="200" aria-label="Assignments in total" [value]="limits().assignments" (input)="patch({ assignments: budget.valueAsNumber })" /><button type="button" aria-label="More assignments" [disabled]="limits().assignments >= 200" (click)="step('assignments', 4)"><ex-icon name="plus" [size]="12" /></button></div><small>assignments{{ mode === 'limits' ? ', ' + leads.goal()?.used + ' used so far' : ', then the lead stops and asks' }}</small></div>
+        <div class="field"><span>Combine work</span><ex-switch label="Let the lead combine finished work on its branch" [on]="limits().integrate" (changed)="patch({ integrate: $event })" /><small>{{ limits().integrate ? 'on the lead’s own branch. Never on main, never pushed' : 'waits for you' }}</small></div>
+        @if (presets().length) {
+          @for (role of roles; track role.id) {
+            <div class="field"><span>{{ role.name }}</span><ex-dropdown [label]="role.name" appearance="subtle" [options]="options()" [value]="limits()[role.id] ?? ''" (changed)="preset(role.id, $event)" /></div>
+          }
+        }
+      </div>
+    </ex-fold>
   }
-  <div class="line actions">
-    <button exButton variant="ghost" (click)="cancel()">Cancel</button>
-    @if (mode === 'new') { <button exButton variant="ghost" (click)="cancel(); workspace.openNewTask(project())">Choose branch</button> }
-    <button exButton variant="primary" [disabled]="!valid()" (click)="submit()">{{ leads.busy() ? 'Working…' : mode === 'limits' ? 'Save limits' : mode === 'subtask' ? 'Create subtask' : goal() ? 'Make plan' : 'Start task' }}</button>
+  <div class="actions">
+    @if (mode === 'new') { <button exButton variant="ghost" [disabled]="leads.phase() !== null" (click)="cancel(); workspace.openNewTask(project())"><ex-icon name="branch" [size]="14" />Choose the branch</button> }
+    <span class="progress" role="status">{{ leads.phase() ? phases[leads.phase()!] : '' }}</span>
+    <button exButton variant="ghost" (click)="cancel()">{{ leads.phase() ? 'Close' : 'Cancel' }}</button>
+    <button exButton variant="primary" [disabled]="!valid()" [attr.aria-busy]="leads.busy()" (click)="submit()">
+      @if (leads.phase()) { <ex-status-glyph class="on-accent" status="running" [size]="13" /> }
+      <ex-ease-swap [value]="label()" />@if (!leads.phase()) { <ex-kbd>{{ mac ? '⌘↵' : 'Ctrl ↵' }}</ex-kbd> }
+    </button>
   </div>
-</div>
+</form>

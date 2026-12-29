@@ -191,6 +191,11 @@ ex-git-bar {
     padding-inline: var(--space-1);
   }
 }
+/* A path in front of the title leaves the branch its icon. The menu still names it. */
+@container task-header (width <= 820px) {
+  :host(.nested) .branch { position: relative; min-width: 0; justify-content: center; }
+  :host(.nested) .branch-name { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+}
 @container task-header (width <= 560px) {
   h1 {
     flex: 0 1 auto;

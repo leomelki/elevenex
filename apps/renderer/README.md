@@ -85,7 +85,9 @@ frame and a typed serving-port handoff.
 
 `AppShellComponent` lays out five named slots: `shellTitle`, `shellRail`,
 `shellSidebar`, `shellMain`, `shellPanel`. Its `panelOpen`, `wideReview`, and
-`panelLabel` inputs control layout without changing feature data. The side panel
+`panelLabel` inputs control layout without changing feature data. With
+`splitMain` the main region gives up its surface, because the projected page
+draws two of its own. The side panel
 remains mounted and inert while closed; wider review makes the covered main
 region inert and restores focus when it exits. A takeover stops short of the
 chat: the main region recedes (scaled and faded towards its left edge, without

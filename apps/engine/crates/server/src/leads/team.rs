@@ -403,12 +403,7 @@ impl Leads {
         goal.candidate = merged?.to_string();
         goal.invalidate();
         goal.change(child)?.state = State::Integrated;
-        goal.log(format!(
-            "{} joined {} at {}. Check the combined result.",
-            w.name,
-            goal.branch,
-            &goal.candidate[..10]
-        ));
+        goal.log(format!("{} joined {} at {}", w.name, goal.branch, &goal.candidate[..10]));
         Ok(())
     }
 }
