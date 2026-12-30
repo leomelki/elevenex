@@ -68,6 +68,7 @@ export class TaskHeaderComponent {
   readonly linkRequested = output<void>();
   readonly linkActivated = output<TaskLink>();
   readonly gitAction = output<GitAction>();
+  readonly gitActionIntent = output<void>();
   readonly gitJobSessionRequested = output<string>();
   readonly gitJobCancelled = output<string>();
   readonly changesRequested = output<void>();

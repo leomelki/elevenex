@@ -29,7 +29,7 @@ export function registerTaskArtefacts(client: BackendClient, frames: ArtefactFra
     return client.execute(windowId, scopeId, `artefacts:list:${taskId}${query}`, false, async (endpoint, signal) =>
       artefactPage(await requestBackendJson(endpoint, {
         path: `/api/desktop-workspace/tasks/${taskId}/artefacts${query}`, limit: 512 * 1024,
-      }, signal), taskId, after));
+      }, signal), taskId));
   });
   const stopVersions = handleForWindow('task-artefact:versions', trusted, (windowId, ...args) => {
     const [scopeId, taskId, id, after] = args;
@@ -40,7 +40,7 @@ export function registerTaskArtefacts(client: BackendClient, frames: ArtefactFra
     return client.execute(windowId, scopeId, `artefacts:versions:${taskId}/${id}${query}`, false, async (endpoint, signal) =>
       artefactPage(await requestBackendJson(endpoint, {
         path: `/api/desktop-workspace/tasks/${taskId}/artefacts/${id}/versions${query}`, limit: 512 * 1024,
-      }, signal), taskId, after, id));
+      }, signal), taskId, id));
   });
   const stopOpen = handleForWindow('task-artefact:open', trusted, async (windowId, ...args): Promise<BackendResult<TaskArtefactView>> => {
     const [scopeId, input, requestId] = args;

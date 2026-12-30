@@ -68,7 +68,7 @@ export function reconcileDelegationReplies(steps: readonly WorkStep[]): readonly
 /**
  * A harness subagent's message or outcome reads like an Elevenex agent's. The
  * agent entry stays on the step so its board card still learns the outcome.
- * Returns undefined for notices from engines that do not describe the sender.
+ * Returns undefined for notices without a sender.
  */
 export function inboundNoticeStep(item: NoticeRecord & Pick<SessionChatRecord, 'agent' | 'truncated'>, id: string): WorkStep | undefined {
   const inbound = item.notice.inbound;

@@ -14,6 +14,8 @@
         [items]="queue()"
         [editable]="queueEditable()"
         [reorderable]="queueReorderable()"
+        [held]="queueHeld()"
+        (resumed)="queueResumed.emit()"
         [disabled]="disabled() || (queueDisabled() ?? sending())"
         (steer)="queueSteer.emit($event)"
         (remove)="queueRemove.emit($event)"

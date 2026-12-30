@@ -1,0 +1,47 @@
+//! The desktop's own client and validators, run by Node against this engine.
+//! Needs the workspace's `node_modules`.
+
+use crate::world::{KEY, World};
+use std::{path::Path, process::Stdio, time::Duration};
+
+async fn check(remote: bool) {
+    let mut world = World::new().await;
+    // The check saves documents as the agent does, once there is one.
+    let (agent, token) = (world.agent.clone(), world.folder.path().join("agent-token"));
+    tokio::spawn(async move {
+        loop {
+            if let Some(launch) = agent.launches().first() {
+                let mcp = launch.mcp.as_ref().expect("an agent gets its tools");
+                return std::fs::write(token, &mcp.token).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/desktop/run.mjs");
+    let run = tokio::process::Command::new("node")
+        .arg(script)
+        .env("ENGINE_URL", &world.base)
+        .env("ENGINE_KEY", KEY)
+        .env("ENGINE_FOLDER", world.folder.path())
+        .env("ENGINE_REMOTE", if remote { "1" } else { "0" })
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let done = tokio::time::timeout(Duration::from_secs(120), run).await.expect("two minutes");
+    let done = done.unwrap();
+    let (out, err) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    assert!(done.status.success(), "{out}\n{err}");
+    println!("{out}");
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_desktop_accepts_every_answer() {
+    check(false).await;
+}
+
+/// The same with compressed replies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_desktop_accepts_every_answer_from_afar() {
+    check(true).await;
+}

@@ -36,13 +36,14 @@ and [design research](../../docs/browser-agent.md).
   resolves visible locator geometry without causing page input. Only explicit
   live page capabilities can publish it; renderer chrome owns all animation.
 
-Build with `pnpm --filter @elevenex/browser-agent build`. The existing esbuild
-embeds the trusted worker so ASAR/backend bundling does not depend on an adjacent
+Build with `pnpm --filter @elevenex/browser-agent build`. esbuild embeds the
+trusted worker so the desktop and browser host can load it without an adjacent
 worker file. Playwright and its assertions remain external runtime packages and
-are included in desktop/remote staging. No browser is launched by this package:
+are part of the browser host, in the app and on servers. No browser is launched by this package:
 Elevenex owns the task profile and supplies only private page connections.
 
-Behavioral tests run through backend Jest. Real Chromium, native Electron, MCP
-SDK, runtime archive and renderer capture tests exercise separate boundaries.
+Run `pnpm --dir apps/browser-host test` from the repository root for Chromium
+integration tests. The desktop suite, native Electron fixtures and the
+engine's `mcp` crate exercise their respective boundaries.
 
 Human element inspection captures bounded JPEG pixels through the existing scoped target in the inspection worker. `element-snapshot` owns visible CSS crop geometry, DPR/zoom/scroll mapping, image dimensions and stale-capture checks. Snapshot metadata never grants authority; only the live confirmed-locator path validates page/frame/DOM identity. See [visual element mentions](../../docs/browser-element-mentions.md) for sharing, image associations and retention.

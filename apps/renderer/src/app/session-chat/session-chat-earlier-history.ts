@@ -1,7 +1,6 @@
-import type { BackendResult, SessionChatPage, SessionChatRead } from '@elevenex/shared';
+import type { BackendResult, SessionChatPage, SessionChatTarget } from '@elevenex/shared';
 import type { SessionChatClient } from '../backend/session-chat-client.service';
 
-type HistoryRead = Pick<SessionChatRead, 'taskId' | 'sessionId' | 'loadingMode' | 'summarizeCompleted' | 'summarizeRecent'>;
 export interface EarlierChatRead {
   readonly requestId: string;
   readonly result: Promise<BackendResult<SessionChatPage>>;
@@ -26,7 +25,7 @@ export class SessionChatEarlierHistory {
     return page;
   }
 
-  async fill(scope: string, input: HistoryRead, edge: string,
+  async fill(scope: string, input: SessionChatTarget, edge: string,
     prepend: (before: string, page: SessionChatPage) => 'applied' | 'cached' | 'stale',
   ): Promise<void> {
     this.clear();
@@ -35,7 +34,7 @@ export class SessionChatEarlierHistory {
     while (before && !visited.has(before)) {
       visited.add(before);
       const requestId = crypto.randomUUID();
-      const result = this.client.read(scope, { ...input, requestId, before, deferToolDetails: true });
+      const result = this.client.read(scope, { ...input, requestId, before });
       const entry = { scope, requestId, before, result, pending: true };
       this.page = entry;
       const reply = await result;

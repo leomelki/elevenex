@@ -46,6 +46,11 @@ header {
 .action:hover {
   color: var(--ink);
 }
+.note {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--ink-muted);
+}
 .files {
   display: flex;
   flex-direction: column;

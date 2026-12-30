@@ -1,6 +1,6 @@
-import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
+import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, EngineUsage, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import { Injectable } from '@angular/core';
-import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProject, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTask, WorkspaceTaskQuery } from '@elevenex/shared';
+import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProjectPage, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTaskPage, WorkspaceTaskQuery, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
 
 const key = (selection: EnvironmentSelection) => selection.kind === 'local' ? 'local' : selection.hostId;
 const emptyEnvironment = (): EnvironmentSnapshot => ({ selection: { kind: 'local' }, context: { projectId: null, taskId: null, sessionId: null, draft: '', cursor: null }, connection: null, challenge: null, forwards: [] });
@@ -15,7 +15,7 @@ export class MachineStartupFixture {
     : navigator.clipboard.writeText(text);
   readonly platform = 'darwin' as const;
   private state: MachineState = { revision: 0, hasOpenedMachine: false, settingsError: null, hosts: [], remoteMachines: [],
-    localBackend: { phase: 'downloading', version: 'a'.repeat(40), receivedBytes: 42 * 1024 * 1024, totalBytes: 100 * 1024 * 1024 }, environment: emptyEnvironment(), launchSelection: null };
+    localBackend: { phase: 'starting', version: null }, environment: emptyEnvironment(), launchSelection: null };
   private scope: BackendClientState = { revision: 0, scope: null };
   private readonly listeners = new Set<(state: MachineState) => void>();
   private readonly clients = new Set<(state: BackendClientState) => void>();
@@ -107,12 +107,11 @@ export class MachineStartupFixture {
   };
   backendClientState = async () => this.scope;
   backendInfo = async () => ({ ok: true as const, value: { backendSha: 'a'.repeat(40) } });
-  workspaceWait = async (_scope: string, _input: import('@elevenex/shared').WorkspaceRevisionWait): Promise<BackendResult<import('@elevenex/shared').WorkspaceRevision>> => { void _scope; void _input; return this.workspaceRevision(); };
-  workspaceCancelWait = async (_scope: string, _requestId: string): Promise<void> => { void _scope; void _requestId; };
-  workspaceRevision = async (): Promise<BackendResult<{ readonly revision: number; readonly version: 1 }>> => ({ ok: true, value: { revision: 0, version: 1 } });
-  workspaceProjects = async (): Promise<BackendResult<WorkspacePage<WorkspaceProject>>> => ({ ok: true, value: { items: [], nextCursor: null } });
-  workspaceTasks = async (scope: string, query: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>> => { void scope; void query; return { ok: true, value: { items: [], nextCursor: null } }; };
+  workspaceEvents = (_scope: string, _watch: WorkspaceWatch, _receive: (event: WorkspaceWatchEvent) => void): { close(): void } => { void _scope; void _watch; void _receive; return { close: () => undefined }; };
+  workspaceProjects = async (): Promise<BackendResult<WorkspaceProjectPage>> => ({ ok: true, value: { items: [], nextCursor: null, earlier: false, activity: { running: 0, attention: 0, projects: {} }, changes: 'preview:0' } });
+  workspaceTasks = async (scope: string, query: WorkspaceTaskQuery): Promise<BackendResult<WorkspaceTaskPage>> => { void scope; return { ok: true, value: { items: [], nextCursor: null, state: query.state ?? 'active', earlier: false, changes: 'preview:0' } }; };
   workspaceSessions = async (scope: string, query: WorkspaceSessionQuery): Promise<BackendResult<WorkspacePage<WorkspaceSession>>> => { void scope; void query; return { ok: true, value: { items: [], nextCursor: null } }; };
+  taskTerminalPreferences = async () => ({ ok: true as const, value: { profile: null, prediction: 'off' as const } });
   workspaceFolders = async (): Promise<BackendResult<readonly WorkspaceFolder[]>> => ({ ok: true, value: [] });
   workspaceProjectNameAvailability = async (scope: string, name: string): Promise<BackendResult<{ readonly available: boolean }>> => { void scope; void name; return { ok: true, value: { available: true } }; };
   onMachineStateChanged = (listener: (state: MachineState) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -158,7 +157,7 @@ export class MachineStartupFixture {
   dismissMachineRemoval = async (token: string) => { this.removed.delete(token); };
   selectEnvironment = async (selection: EnvironmentSelection) => {
     this.publish({ environment: { ...emptyEnvironment(), selection, context: this.contexts.get(selection.kind === 'local' ? 'local' : selection.hostId) ?? emptyEnvironment().context, connection: selection.kind === 'remote' ? {
-      hostId: selection.hostId, phase: 'connecting', stage: 'authentication', authenticated: false, transport: 'opening', application: 'unknown', attempt: 1, retryAt: null, failure: null, progress: null, generation: 0, instanceId: null,
+      hostId: selection.hostId, phase: 'connecting', stage: 'authentication', authenticated: false, transport: 'opening', application: 'unknown', attempt: 1, retryAt: null, failure: null, progress: null, generation: 0,
     } : null } }); return this.state.environment;
   };
   retryBackend = async () => { this.setLocal({ phase: 'starting', version: 'a'.repeat(40) }); return this.state.localBackend; };
@@ -166,22 +165,10 @@ export class MachineStartupFixture {
   /** Preview only: counts requests for the macOS Local Network settings pane. */
   localNetworkSettingsOpened = 0;
   openLocalNetworkSettings = async () => { this.localNetworkSettingsOpened++; };
-  forceRemoteUpdate = async (hostId: string, instance: string) => {
+  forceRemoteUpdate = async (hostId: string) => {
     const connection = this.state.environment.connection;
-    if (connection?.hostId !== hostId || connection.updateWaiting?.instance !== instance) throw new Error('Stale remote update');
-    this.updateConnections(undefined);
-  };
-  startRemoteWithoutApps = async (hostId: string) => {
-    const connection = this.state.environment.connection;
-    if (connection?.hostId !== hostId || connection.failure?.action !== 'choose-session') throw new Error('Stale sign-in choice');
-    this.ready('background');
-    return this.state.environment;
-  };
-  uploadRemoteEngine = async (hostId: string) => {
-    const connection = this.state.environment.connection;
-    if (connection?.hostId !== hostId || connection.failure?.action !== 'choose-upload') throw new Error('Stale upload choice');
-    this.transferEngine('download', 0.4, true);
-    return this.state.environment;
+    if (connection?.hostId !== hostId || !connection.updateWaiting) throw new Error('Stale remote update');
+    this.waitForOthers(undefined);
   };
   /** Preview only: `desktopSignedIn` decides whether the switch succeeds. */
   desktopSignedIn = false;
@@ -190,7 +177,7 @@ export class MachineStartupFixture {
     if (connection?.hostId !== hostId || connection.windowsSession !== 'background') throw new Error('Not a background engine');
     await new Promise(resolve => setTimeout(resolve, 600));
     if (!this.desktopSignedIn) return 'signed-out';
-    this.ready('desktop');
+    this.ready();
     return 'switching';
   };
   disconnectRemote = async () => {
@@ -213,16 +200,16 @@ export class MachineStartupFixture {
     if (!environment.connection || environment.connection.phase !== 'ready') throw new Error('Connect SSH first');
     this.publish({ environment: { ...environment, connection: { ...environment.connection, connectEnrollment: true } } });
   }
-  updateConnections(connections: number | null | undefined): void {
+  waitForOthers(usage: EngineUsage | undefined): void {
     const environment = this.state.environment;
     if (!environment.connection) throw new Error('Select a remote server first');
     this.publish({ environment: { ...environment, connection: { ...environment.connection, phase: 'setting-up', stage: 'runtime', authenticated: true,
-      updateWaiting: connections === undefined ? undefined : { instance: '33333333-3333-4333-8333-333333333333', connections },
+      updateWaiting: usage,
     } } });
   }
-  ready(windowsSession?: 'desktop' | 'background'): void {
+  ready(windowsSession?: 'background'): void {
     const environment = this.state.environment;
-    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'ready', transport: 'healthy', application: 'ready', authenticated: true, generation: environment.connection.generation + 1, instanceId: 'test', retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, failure: null, windowsSession } } });
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'ready', transport: 'healthy', application: 'ready', authenticated: true, generation: environment.connection.generation + 1, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, failure: null, windowsSession } } });
     else this.setLocal({ phase: 'ready', version: 'a'.repeat(40), url: 'http://127.0.0.1:11111' });
   }
   challenge(kind: RemoteChallenge['kind'] = 'trust'): void {
@@ -238,24 +225,21 @@ export class MachineStartupFixture {
     if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', failure: { stage: 'authentication', code: safety ? 'host-trust' : 'authentication', message: safety ? 'The host key changed. Check it before connecting.' : 'Sign-in was refused. Check your SSH key and try again.', action: safety ? 'verify-host' : 'authenticate', transient: false } } } });
     else this.setLocal({ phase: 'failed', version: null, message: 'The engine download was interrupted. Open this machine to try again.' });
   }
+  blockSmartAppControl(): void {
+    const environment = this.state.environment;
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: {
+      ...environment.connection, phase: 'paused', stage: 'installation', retryAt: null, authenticated: true,
+      failure: { stage: 'installation', code: 'compatibility', message: 'Smart App Control blocked Elevenex. Windows couldn’t verify elevenex-engine.exe (error 4551).', action: 'review-smart-app-control', transient: false },
+    } } });
+  }
   /** A macOS connect blocked by Local Network privacy; production resumes once access is allowed. */
   blockLocalNetwork(): void {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', retryAt: null, failure: { stage: 'authentication', code: 'configuration', message: 'macOS is blocking local network access for Elevenex Desktop. SSH can’t reach this server, so no sign-in was requested. Turn on Elevenex Desktop in System Settings › Privacy & Security › Local Network; the connection resumes on its own.', action: 'allow-local-network', transient: false } } } });
   }
-  /** A Windows connect that found nobody signed in to the desktop. */
-  needsWindowsSignIn(): void {
+  transferEngine(stage: 'download' | 'upload', fraction: number): void {
     const environment = this.state.environment;
-    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', stage: 'runtime', authenticated: true, failure: { stage: 'runtime', code: 'compatibility', message: 'Nobody is signed in to Windows on this server. Sign in there to use apps, or start without apps.', action: 'choose-session', transient: false } } } });
-  }
-  /** A server that could not download the engine itself. */
-  needsEngineUpload(): void {
-    const environment = this.state.environment;
-    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', stage: 'download', authenticated: true, engineUpload: undefined, progress: null, failure: { stage: 'download', code: 'unavailable', message: 'This server couldn’t download the engine from GitHub. Check its internet access and try again, or download it on this computer and upload it.', action: 'choose-upload', transient: false } } } });
-  }
-  transferEngine(stage: 'download' | 'upload', fraction: number, engineUpload = false): void {
-    const environment = this.state.environment;
-    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'setting-up', stage, authenticated: true, failure: null, engineUpload: engineUpload ? true : undefined, progress: { receivedBytes: fraction * 50_000_000, totalBytes: 50_000_000 } } } });
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'setting-up', stage, authenticated: true, failure: null, progress: { receivedBytes: fraction * 9_000_000, totalBytes: 9_000_000 } } } });
   }
   stopRetries(): void {
     const environment = this.state.environment;
@@ -265,7 +249,7 @@ export class MachineStartupFixture {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, connection: { ...environment.connection, phase: 'recovering', retryAt: Date.now() + 4000, retryStoppedAt: undefined, unreachableSince: Date.now(), failure: null, transport: 'closed', application: 'unavailable' } } });
   }
-  reset(opened = false): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'downloading', version: 'a'.repeat(40), receivedBytes: 0, totalBytes: null } }); }
+  reset(opened = false): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'starting', version: null } }); }
 
   private publish(patch: Partial<MachineState>): void {
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };

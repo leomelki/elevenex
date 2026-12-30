@@ -2,10 +2,11 @@ name: Desktop CI
 
 on:
   pull_request:
+    paths-ignore: ['**/*.md']
   workflow_dispatch:
     inputs:
-      build-runtimes:
-        description: Build and verify unsigned runtime archives as well as desktop installers
+      build-engines:
+        description: Build and try the engines for servers as well as desktop installers
         type: boolean
         default: false
 
@@ -16,31 +17,67 @@ concurrency:
   group: desktop-ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Our own runners only get code from people who can push to this repository. A
+# fork could do anything to them, so its pull requests run on hosted ones.
 jobs:
-  release-scripts:
-    name: Release orchestration tests
-    runs-on: ubuntu-24.04
+  # First, because it has the most steps that wait for each other.
+  desktop:
+    name: Package
+    uses: ./.github/workflows/reusable-build-desktop.yml
+    with:
+      source-sha: ${{ github.sha }}
+      allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+  checks:
+    name: Check
+    uses: ./.github/workflows/reusable-check-desktop.yml
+    with:
+      source-sha: ${{ github.sha }}
+      allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+
+  engine:
+    name: Test the engine on ${{ matrix.name }}
+    runs-on: >-
+      ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        && matrix.local-runner || matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}' }
+          # Always hosted: Smart App Control on our own does not run what Rust compiles.
+          - { name: Windows, runner: windows-2022 }
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-js
+      # Its answers are checked with the desktop's own code.
+      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/setup-rust
         with:
-          node-version: 24.22.3
-      - run: node --test .github/scripts/*.test.cjs
+          cache: tests-${{ matrix.name }}
+      - run: node scripts/engine-test.mjs
+        env:
+          # Debug information doubles the time to link 69 programs.
+          CARGO_PROFILE_DEV_DEBUG: '0'
 
-  desktop:
-    name: Build and smoke-test desktop
-    uses: ./.github/workflows/reusable-build-desktop.yml
-    with:
-      source-sha: ${{ github.sha }}
-      allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' }}
-
-  runtimes:
-    name: Build and smoke-test runtimes
-    if: github.event_name == 'workflow_dispatch' && inputs.build-runtimes
-    uses: ./.github/workflows/reusable-build-runtime.yml
+  server-engines:
+    name: Build engines for servers
+    if: github.event_name == 'workflow_dispatch' && inputs.build-engines
+    uses: ./.github/workflows/reusable-build-engines.yml
     with:
       source-sha: ${{ github.sha }}
       release-tag: ${{ format('runtime-{0}', github.sha) }}
       allow-custom-runner: true
+
+  try-engines:
+    name: Try engines for servers
+    needs: server-engines
+    uses: ./.github/workflows/reusable-try-engines.yml
+    with:
+      source-sha: ${{ github.sha }}

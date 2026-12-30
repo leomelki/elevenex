@@ -1,40 +1,24 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServer } = require('node:http');
 const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { RemoteConnection } = require('../dist/remote/connection');
 const { RemoteSettingsStore, emptyWindow, emptyContext } = require('../dist/remote/store');
-const { backendRelease } = require('../dist/backend/release');
 const { failure } = require('../dist/remote/failure');
-const { queryDaemon, publishDaemon, verifyHealthRequest, healthResponseProof } = require('../dist/remote/runtime-control');
-const { RemoteArchiveCache } = require('../dist/remote/archives');
-const { getEventListeners } = require('node:events');
-const { ForwardedAgentProxy } = require('../dist/remote/agent-proxy');
 const { RemoteManager } = require('../dist/remote/manager');
 const { WaitingWritingStore } = require('../dist/remote/waiting-writing-store');
-const { createServer: createSocketServer, connect: connectSocket } = require('node:net');
-const version = 'a'.repeat(40);
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 async function until(check) {
   for (let attempt = 0; attempt < 500; attempt++) { if (check()) return; await delay(10); }
   assert.fail('Recovery condition did not become true');
 }
 
-test('transport loss reports recovery, wake and Retry now bypass backoff, and daemon changes advance generation', async t => {
-  let advertised = true;
-  const server = createServer((req, res) => {
-    assert.equal(req.headers.authorization, 'Bearer fixture');
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ backendSha: version, ...(advertised && { clientSessions: 1 }) }));
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+test('transport loss reports recovery, and wake and Retry now bypass backoff', async t => {
   const events = []; let attempts = 0; let active = 0; let maximumActive = 0;
-  let lose; let instance = 'original-daemon';
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  let lose;
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => events.push(connection.snapshot()), healthInterval: 60000, backoff: 30000, random: () => 0.5,
     connect: async options => {
       attempts++;
@@ -42,56 +26,46 @@ test('transport loss reports recovery, wake and Retry now bypass backoff, and da
       active++; maximumActive = Math.max(maximumActive, active);
       const exit = deferred(); lose = exit.resolve;
       options.progress('runtime');
-      return { instance, exited: exit.promise, health: async () => ({ ready: true, instance }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: 'Bearer fixture', close: async () => undefined }),
+      return { version: String(attempts), exited: exit.promise, ping: async () => undefined,
+        engine: async () => ({ port: 4321, headers: { Authorization: 'Bearer fixture' }, close: async () => undefined }),
         close: async () => { active--; exit.resolve(); } };
     },
   });
-  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(() => connection.dispose());
   connection.acquire(1, true); await until(() => connection.snapshot().phase === 'ready');
-  assert.equal(connection.snapshot().generation, 1);
-  assert.equal(connection.backendAccess().clientSessions, 1);
-  assert.equal(connection.snapshot().clientSessions, undefined);
-  advertised = false;
+  assert.deepEqual(connection.backendAccess(), { url: 'http://127.0.0.1:4321', headers: { Authorization: 'Bearer fixture' }, version: '1', generation: 1 });
+  assert.equal(JSON.stringify(connection.snapshot()).includes('fixture'), false, 'windows never see the credential');
   lose(); await until(() => connection.snapshot().retryAt !== null);
   const lost = connection.snapshot();
   assert.equal(lost.phase, 'recovering'); assert.equal(lost.application, 'unavailable');
   assert.equal(lost.failure.stage, 'transport'); assert.equal(lost.failure.action, 'retry');
-  assert.equal(connection.backendUrl(), undefined); assert.equal(connection.currentTransport(), undefined);
+  assert.equal(connection.backendAccess(), null); assert.equal(connection.currentTransport(), undefined);
   assert.ok(lost.retryAt > Date.now() + 20000);
   connection.networkChanged(); await until(() => attempts === 2 && connection.snapshot().retryAt !== null);
   assert.equal(connection.snapshot().failure.message, 'The network is still unavailable.');
   connection.retry(1); connection.retry(1); await until(() => connection.snapshot().phase === 'ready');
   assert.equal(attempts, 3); assert.equal(maximumActive, 1);
-  assert.equal(connection.backendAccess().clientSessions, undefined);
-  assert.equal(connection.snapshot().generation, 2); assert.equal(connection.snapshot().instanceId, 'original-daemon');
+  // Another engine may answer now. Whoever kept something of the last one can see it.
+  assert.equal(connection.backendAccess().version, '3'); assert.equal(connection.snapshot().generation, 2);
   assert.equal(connection.snapshot().retryAt, null); assert.equal(connection.snapshot().failure, null);
-  instance = 'replacement-daemon'; connection.networkChanged();
-  await until(() => connection.snapshot().retryAt !== null);
-  assert.equal(connection.snapshot().failure.stage, 'application');
-  connection.retry(1); await until(() => connection.snapshot().phase === 'ready');
-  assert.equal(connection.snapshot().generation, 3); assert.equal(connection.snapshot().instanceId, 'replacement-daemon');
   assert.ok(events.some(value => value.phase === 'recovering' && value.failure?.stage === 'transport'));
   await connection.release(1); const stopped = attempts; connection.networkChanged(); await delay(30);
   assert.equal(attempts, stopped); assert.equal(connection.snapshot().phase, 'disconnected');
 });
 
 test('delayed health keeps a transport that still delivers bytes, but a silent or prolonged delay reconnects', async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const open = delayedHealthWindow => {
     const state = { stalled: false, delivering: false, connects: 0, closes: 0 };
-    const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+    const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
       changed: () => undefined, healthInterval: 10, backoff: 60000, delayedHealthWindow,
       connect: async options => {
         state.connects++; const exit = deferred();
         options.progress('runtime');
-        return { instance: 'runtime', exited: exit.promise,
-          health: async () => { if (state.stalled && state.connects === 1) throw new Error('Health reply timed out'); return { ready: true, instance: 'runtime' }; },
+        return { exited: exit.promise,
+          ping: async () => { if (state.stalled && state.connects === 1) throw new Error('No answer'); },
           // Bulk frames queued ahead of the reply keep arriving after each check starts.
           receivedAt: () => state.delivering ? Date.now() + 1 : 0,
-          forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }),
+          engine: async () => ({ port: 1, headers: {}, close: async () => undefined }),
           close: async () => { state.closes++; exit.resolve(); } };
       },
     });
@@ -118,22 +92,19 @@ test('delayed health keeps a transport that still delivers bytes, but a silent o
 });
 
 test('a brief silence keeps the transport, while a longer one or a changed network reconnects', { timeout: 15000 }, async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const open = async silentHealthWindow => {
     const state = { silent: false, closes: 0, missed: 0 }; const events = [];
-    const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+    const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
       changed: () => events.push(connection.snapshot()), healthInterval: 10, healthTimeout: 200, backoff: 60000, silentHealthWindow,
       connect: async options => {
         const exit = deferred(); options.progress('runtime');
-        return { instance: 'runtime', exited: exit.promise, receivedAt: () => 0,
-          health: async signal => {
-            if (!state.silent) return { ready: true, instance: 'runtime' };
+        return { exited: exit.promise, receivedAt: () => 0,
+          ping: async signal => {
+            if (!state.silent) return undefined;
             state.missed++;
             return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
           },
-          forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }),
+          engine: async () => ({ port: 1, headers: {}, close: async () => undefined }),
           close: async () => { state.closes++; exit.resolve(); } };
       },
     });
@@ -145,7 +116,7 @@ test('a brief silence keeps the transport, while a longer one or a changed netwo
   brief.state.silent = true;
   await until(() => brief.state.missed >= 3);
   assert.equal(brief.connection.snapshot().phase, 'ready'); assert.equal(brief.connection.snapshot().transport, 'unresponsive');
-  assert.ok(brief.connection.backendUrl(), 'the workspace keeps its connection during a stall');
+  assert.ok(brief.connection.backendAccess(), 'the workspace keeps its connection during a stall');
   brief.state.silent = false;
   await until(() => brief.connection.snapshot().transport === 'healthy');
   assert.equal(brief.state.closes, 0); assert.equal(brief.connection.snapshot().generation, 1);
@@ -163,21 +134,19 @@ test('a brief silence keeps the transport, while a longer one or a changed netwo
 });
 
 test('a background reconnect without SSH progress alternates with an independent connection', { timeout: 10000 }, async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const attempts = []; let lose; let signingIn = false;
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => undefined, healthInterval: 60000, backoff: 1, connectStall: 100,
     connect: async options => {
       attempts.push(options.independent);
       if (signingIn) { options.authentication('key-accepted'); await delay(400, undefined, { signal: options.signal }); }
       else if (attempts.length > 1 && !options.independent) await delay(30000, undefined, { signal: options.signal });
       const exit = deferred(); lose = exit.resolve; options.progress('runtime');
-      return { instance: 'runtime', exited: exit.promise, health: async () => ({ ready: true, instance: 'runtime' }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => exit.resolve() };
+      return { exited: exit.promise, ping: async () => undefined,
+        engine: async () => ({ port: 1, headers: {}, close: async () => undefined }), close: async () => exit.resolve() };
     },
   });
-  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => { await connection.dispose(); });
   connection.acquire(1, true); await until(() => connection.snapshot().generation === 1);
   lose(); await until(() => connection.snapshot().generation === 2);
   assert.deepEqual(attempts, [false, false, true]);
@@ -186,25 +155,21 @@ test('a background reconnect without SSH progress alternates with an independent
 });
 
 test('transport exit cancels a pending health check and enters transport recovery', async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const exit = deferred(), checking = deferred();
-  let checks = 0;
   const connection = new RemoteConnection({
-    root: '', helper: '', host: { id: 'dev', name: 'Dev', host: 'dev' }, release: async () => release,
+    helper: '', host: { id: 'dev', name: 'Dev', host: 'dev' },
     changed: () => undefined, healthInterval: 5, backoff: 60_000,
     connect: async () => ({
-      instance: 'runtime', exited: exit.promise,
-      forward: async () => ({ port: server.address().port, close: async () => undefined }),
+      exited: exit.promise,
+      engine: async () => ({ port: 1, headers: {}, close: async () => undefined }),
       close: async () => exit.resolve(),
-      health: async signal => {
-        if (++checks === 1) return { ready: true, instance: 'runtime' };
+      ping: async signal => {
         checking.resolve(signal);
         return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
       },
     }),
   });
-  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => { await connection.dispose(); });
   connection.acquire(1, true);
   const probe = await checking.promise;
   exit.resolve();
@@ -214,11 +179,9 @@ test('transport exit cancels a pending health check and enters transport recover
 });
 
 test('Retry now during background authentication promotes exactly one interactive attempt', async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const firstAttempt = deferred(); const prompts = []; const attempts = [];
   let active = 0; let maximumActive = 0;
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => undefined, healthInterval: 10000,
     connect: async options => {
       active++; maximumActive = Math.max(maximumActive, active); attempts.push(options.interactive);
@@ -227,12 +190,12 @@ test('Retry now during background authentication promotes exactly one interactiv
         const challenge = { id: 'challenge', kind: 'credential', prompt: 'Password:', expiresAt: Date.now() + 10000 };
         prompts.push(challenge); assert.equal(await options.ask(challenge, options.signal), 'fixture-password');
         const exit = deferred();
-        return { instance: 'same-runtime', exited: exit.promise, health: async () => ({ ready: true, instance: 'same-runtime' }),
-          forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => exit.resolve() };
+        return { exited: exit.promise, ping: async () => undefined,
+          engine: async () => ({ port: 1, headers: {}, close: async () => undefined }), close: async () => exit.resolve() };
       } finally { active--; }
     },
   });
-  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => { await connection.dispose(); });
   connection.acquire(1, false); await until(() => attempts.length === 1);
   connection.retry(1); connection.retry(1); firstAttempt.resolve(); await until(() => connection.challengeFor(1) !== null);
   connection.answer(1, 'challenge', 'fixture-password'); await until(() => connection.snapshot().phase === 'ready');
@@ -241,10 +204,8 @@ test('Retry now during background authentication promotes exactly one interactiv
 });
 
 test('Retry now cancels stalled background authentication and waits for cleanup before prompting', { timeout: 5000 }, async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const cleaning = deferred(); const cleaned = deferred(); const attempts = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => undefined, healthInterval: 10000,
     connect: async options => {
       attempts.push(options.interactive);
@@ -253,11 +214,11 @@ test('Retry now cancels stalled background authentication and waits for cleanup 
         finally { cleaning.resolve(); await cleaned.promise; }
       }
       const exit = deferred();
-      return { instance: 'runtime', exited: exit.promise, health: async () => ({ ready: true, instance: 'runtime' }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => exit.resolve() };
+      return { exited: exit.promise, ping: async () => undefined,
+        engine: async () => ({ port: 1, headers: {}, close: async () => undefined }), close: async () => exit.resolve() };
     },
   });
-  t.after(async () => { cleaned.resolve(); await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => { cleaned.resolve(); await connection.dispose(); });
   connection.acquire(1, false); await until(() => attempts.length === 1);
   connection.retry(1); connection.retry(1);
   await Promise.race([cleaning.promise, delay(500).then(() => assert.fail('Retry now waited for the background authentication timeout'))]);
@@ -294,7 +255,7 @@ test('a layout saved by another desktop build resets that layout without hiding 
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'settings.json');
   const host = { id: 'host-1', name: 'Build box', host: 'build-box' };
-  const workspace = { panel: 'changes', panelOpen: true, wideReview: false, closed: false, focused: false, filter: null, projectCursor: null, taskCursor: null };
+  const workspace = { panel: 'changes', panelOpen: true, wideReview: false, closed: false, filter: null };
   const context = { ...emptyContext(), projectId: 4 };
   const window = { selection: { kind: 'remote', hostId: host.id }, connect: false, forwards: {}, contexts: {
     local: { ...context, workspace },
@@ -310,67 +271,9 @@ test('a layout saved by another desktop build resets that layout without hiding 
   await assert.rejects(new RemoteSettingsStore(path).load(), /could not be read/);
 });
 
-test('daemon discovery uses an available TCP port and never discloses its token to a stale endpoint', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ex-control-proof-')); const token = 'b'.repeat(64); const instance = 'fixture-instance';
-  const received = [];
-  const stale = createServer((req, res) => { received.push(req.headers); res.end(JSON.stringify({ version, instance, ready: true })); });
-  const real = createServer((req, res) => {
-    const nonce = verifyHealthRequest(req, token); if (nonce === null) return res.writeHead(403).end();
-    const body = JSON.stringify({ version, instance, ready: true }); res.setHeader('X-Elevenex-Proof', healthResponseProof(token, nonce, body)); res.end(body);
-  });
-  t.after(async () => { stale.closeAllConnections(); real.closeAllConnections(); await Promise.all([new Promise(resolve => stale.close(resolve)), new Promise(resolve => real.close(resolve))]); await rm(root, { recursive: true, force: true }); });
-  await new Promise(resolve => stale.listen(0, '127.0.0.1', resolve)); await new Promise(resolve => real.listen(0, '127.0.0.1', resolve));
-  await assert.rejects(queryDaemon(root, stale.address().port, token), /identity/);
-  assert.equal(received[0].authorization, undefined); assert.equal(JSON.stringify(received).includes(token), false);
-  await publishDaemon(root, real.address().port, instance);
-  assert.deepEqual(await queryDaemon(root, stale.address().port, token), { version, instance, ready: true });
-});
-
-test('hosts share one archive preparation, and cancelling a window leaves other hosts running', async t => {
-  const entered = deferred(); const finish = deferred(); let calls = 0; let workerSignal; let report;
-  const archive = { path: 'verified.tar.gz', digest: 'c'.repeat(64), bytes: 12 };
-  const cache = new RemoteArchiveCache('/unused', async (_root, _release, signal, progress) => { calls++; workerSignal = signal; report = progress; entered.resolve(); await finish.promise; return archive; });
-  t.after(() => cache.dispose());
-  const first = new AbortController(); const second = new AbortController(); const updates = [];
-  const one = cache.prepare(release, first.signal, () => undefined); const cancelled = assert.rejects(one, /abort/i);
-  const two = cache.prepare(release, second.signal, value => updates.push(value));
-  await entered.promise; first.abort(); await cancelled; assert.equal(workerSignal.aborted, false);
-  report({ receivedBytes: 6, totalBytes: 12 }); finish.resolve(); assert.deepEqual(await two, archive);
-  assert.equal(calls, 1); assert.deepEqual(updates, [{ receivedBytes: 6, totalBytes: 12 }]);
-  assert.equal(getEventListeners(first.signal, 'abort').length, 0); assert.equal(getEventListeners(second.signal, 'abort').length, 0);
-});
-
-test('archive work aborts after its last owner and a new owner can retry after cleanup', async t => {
-  const entered = deferred(); let calls = 0;
-  const cache = new RemoteArchiveCache('/unused', async (_root, _release, signal) => {
-    calls++; if (calls === 1) { entered.resolve(); await delay(30000, undefined, { signal }); }
-    return { path: 'complete', digest: 'd'.repeat(64), bytes: 1 };
-  }); t.after(() => cache.dispose());
-  const owner = new AbortController(); const first = cache.prepare(release, owner.signal, () => undefined); const cancelled = assert.rejects(first, /abort/i);
-  await entered.promise; owner.abort();
-  const second = cache.prepare(release, new AbortController().signal, () => undefined); await cancelled;
-  assert.equal((await second).path, 'complete'); assert.equal(calls, 2);
-  await cache.dispose(); await assert.rejects(cache.prepare(release, new AbortController().signal, () => undefined), /shutting down/);
-});
-
-test('a dead forwarded-agent lease falls back before consuming bytes and revocation affects only its lease', async t => {
-  if (process.platform === 'win32') return t.skip('POSIX remote agent socket');
-  const root = await mkdtemp('/tmp/ex-agent-proxy-'); let now = Date.now();
-  const realPath = join(root, 'real.sock'); const proxyPath = join(root, 'proxy.sock');
-  const clients = new Set(); const real = createSocketServer(socket => { clients.add(socket); socket.once('close', () => clients.delete(socket)); socket.pipe(socket); });
-  await new Promise(resolve => real.listen(realPath, resolve)); const proxy = new ForwardedAgentProxy(proxyPath, () => now); await proxy.listen();
-  t.after(async () => { await proxy.dispose(); for (const socket of clients) socket.destroy(); await new Promise(resolve => real.close(resolve)); await rm(root, { recursive: true, force: true }); });
-  proxy.renew('working', realPath); now++; proxy.renew('dead', join(root, 'missing.sock'));
-  const socket = connectSocket(proxyPath); socket.on('error', () => undefined);
-  const reply = new Promise(resolve => socket.once('data', resolve)); socket.write('one-sign-request'); assert.equal(String(await reply), 'one-sign-request');
-  proxy.renew('dead', null);
-  const again = new Promise(resolve => socket.once('data', resolve)); socket.write('second-request'); assert.equal(String(await again), 'second-request');
-  const closed = new Promise(resolve => socket.once('close', resolve)); proxy.renew('working', null); await closed;
-});
-
 test('a draft from an old environment is rejected without replacing the current input', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-context-scope-'));
-  const manager = new RemoteManager({ root, settingsPath: join(root, 'settings.json'), helper: '', release: async () => release,
+  const manager = new RemoteManager({ settingsPath: join(root, 'settings.json'), helper: '',
     connect: async () => { throw failure('authentication', 'authentication', 'Fixture key is locked.', 'authenticate'); } });
   t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   await manager.load(); manager.attach(1); const host = await manager.saveHost({ name: 'test', host: 'test' }, null);
@@ -383,7 +286,7 @@ test('a draft from an old environment is rejected without replacing the current 
 
 test('host progress and draft updates notify only windows in their scope', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-event-scope-')); const attempts = new Map();
-  const manager = new RemoteManager({ root, settingsPath: join(root, 'settings.json'), helper: '', release: async () => release,
+  const manager = new RemoteManager({ settingsPath: join(root, 'settings.json'), helper: '',
     connect: async options => { attempts.set(options.host.id, options); await delay(30000, undefined, { signal: options.signal }); throw new Error('Fixture connection unexpectedly completed'); } });
   t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   await manager.load(); manager.attach(1); manager.attach(2); manager.attach(3);
@@ -401,8 +304,8 @@ test('host progress and draft updates notify only windows in their scope', async
 
 test('transient recovery stops its clock, resumes on network change, and never wakes authentication failures', async t => {
   let now = 0, attempts = 0;
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'clock', name: 'clock', host: 'clock' },
-    release: async () => release, changed: () => undefined, backoff: 1, retryWindow: 10, now: () => now,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'clock', name: 'clock', host: 'clock' },
+    changed: () => undefined, backoff: 1, retryWindow: 10, now: () => now,
     connect: async () => { attempts++; now += 11; throw failure('transport', 'unavailable', 'Offline', 'retry', true); },
   });
   t.after(() => connection.dispose()); connection.acquire(1, false);
@@ -414,7 +317,7 @@ test('transient recovery stops its clock, resumes on network change, and never w
   await connection.release(1); const released = attempts; connection.networkChanged(); await delay(10); assert.equal(attempts, released);
 
   let signIns = 0;
-  const auth = new RemoteConnection({ root: '', helper: '', host: { id: 'auth', name: 'auth', host: 'auth' }, release: async () => release,
+  const auth = new RemoteConnection({ helper: '', host: { id: 'auth', name: 'auth', host: 'auth' },
     changed: () => undefined, connect: async () => { signIns++; throw failure('authentication', 'authentication', 'Needs you', 'authenticate'); } });
   t.after(() => auth.dispose()); auth.acquire(2, false); await until(() => auth.snapshot().phase === 'paused');
   auth.networkChanged(); await delay(20); assert.equal(signIns, 1); assert.equal(auth.snapshot().retryStoppedAt, undefined);
@@ -424,7 +327,7 @@ test('waiting writing survives relaunch in a private sidecar without changing le
   const { stat } = require('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'elevenex-waiting-writing-')), path = join(root, 'settings.json');
   t.after(() => rm(root, { recursive: true, force: true }));
-  const options = { root, helper: '', settingsPath: path, release: async () => release };
+  const options = { helper: '', settingsPath: path };
   const manager = new RemoteManager(options); t.after(() => manager.dispose()); await manager.load(); manager.attach(1, null);
   const initial = manager.waitingRead(1, { kind: 'local' });
   const input = { chat: [{ id: 'local-writing', taskId: 1, sessionId: 2, action: { type: 'send', text: 'A saved waiting message', queue: false }, label: 'A saved waiting message', turnId: null, status: 'waiting' }], tasks: [] };
@@ -455,7 +358,7 @@ function waitingFixture() {
 
 test('legacy host edits retain writing for a rename and invalidate every window on a destination change', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-waiting-host-edit-')), path = join(root, 'settings.json');
-  const manager = new RemoteManager({ root, helper: '', settingsPath: path, release: async () => release });
+  const manager = new RemoteManager({ helper: '', settingsPath: path });
   t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   await manager.load(); const host = await manager.saveHost({ name: 'Original', host: 'server-a' }, null);
   const selection = { kind: 'remote', hostId: host.id };
@@ -471,7 +374,7 @@ test('legacy host edits retain writing for a rename and invalidate every window 
 
 for (const changedDestination of [false, true]) test(`persisted writing verifies its destination after relaunch (changed: ${changedDestination})`, async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-waiting-binding-')), path = join(root, 'settings.json');
-  const options = { root, helper: '', settingsPath: path, release: async () => release };
+  const options = { helper: '', settingsPath: path };
   const manager = new RemoteManager(options);
   const managers = [manager];
   t.after(async () => { await Promise.all(managers.map(manager => manager.dispose())); await rm(root, { recursive: true, force: true }); });
@@ -500,7 +403,7 @@ for (const changedDestination of [false, true]) test(`persisted writing verifies
 
 test('version-1 remote writing requires inspection while local writing remains dispatchable', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-waiting-migration-')), path = join(root, 'settings.json');
-  const options = { root, helper: '', settingsPath: path, release: async () => release };
+  const options = { helper: '', settingsPath: path };
   const manager = new RemoteManager(options); await manager.load();
   const host = await manager.saveHost({ name: 'Original', host: 'server-a' }, null); manager.attach(1, null); await manager.dispose();
   await writeFile(`${path}.waiting-writing.json`, JSON.stringify({ version: 1, windows: [{ local: waitingFixture(), [host.id]: waitingFixture() }] }));
@@ -525,7 +428,7 @@ test('malformed persisted destination bindings fail closed', async t => {
 
 test('chat drafts survive immediate shutdown, move on creation, and isolate windows and conversations', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-chat-drafts-')), settingsPath = join(root, 'settings.json');
-  const options = { root, helper: '', settingsPath, release: async () => release };
+  const options = { helper: '', settingsPath };
   const first = new RemoteManager(options), second = new RemoteManager(options);
   t.after(async () => { await Promise.all([first.dispose(), second.dispose()]); await rm(root, { recursive: true, force: true }); });
   await first.load();
@@ -565,7 +468,7 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
 
 test('chat draft access checks machine configuration, target and text at runtime', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-chat-draft-bindings-')), settingsPath = join(root, 'settings.json');
-  const options = { root, helper: '', settingsPath, release: async () => release };
+  const options = { helper: '', settingsPath };
   const first = new RemoteManager(options), second = new RemoteManager(options);
   t.after(async () => { await Promise.all([first.dispose(), second.dispose()]); await rm(root, { recursive: true, force: true }); });
   await first.load();
@@ -595,7 +498,7 @@ test('chat draft access checks machine configuration, target and text at runtime
 test('a damaged chat draft file cannot erase saved data or block the existing journal', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-chat-drafts-damaged-')), settingsPath = join(root, 'settings.json');
   const path = `${settingsPath}.chat-drafts.json`;
-  const manager = new RemoteManager({ root, helper: '', settingsPath, release: async () => release });
+  const manager = new RemoteManager({ helper: '', settingsPath });
   t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   const damaged = '{"version":2}';
   await manager.load();
@@ -613,7 +516,7 @@ test('a damaged chat draft file cannot erase saved data or block the existing jo
 
 test('a sign-in stalled after key acceptance pauses once instead of raising unseen prompts', { timeout: 10000 }, async t => {
   const attempts = []; const events = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => events.push(connection.snapshot()), backoff: 1, authenticationTimeout: 4000,
     connect: async options => {
       attempts.push(options.interactive);
@@ -637,7 +540,7 @@ test('a sign-in stalled after key acceptance pauses once instead of raising unse
 
 test('a declined confirmation keeps the sign-in explanation, and brief signing stays silent', { timeout: 15000 }, async t => {
   const events = []; let attempts = 0;
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => events.push(connection.snapshot()),
     connect: async options => {
       attempts++;
@@ -658,7 +561,7 @@ test('a declined confirmation keeps the sign-in explanation, and brief signing s
 
 test('a sign-in stalled before any key is accepted remains a retried network timeout', { timeout: 10000 }, async t => {
   let attempts = 0; const failures = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => { const value = connection.snapshot().failure; if (value) failures.push(value); }, backoff: 1, authenticationTimeout: 50,
     connect: async options => { attempts++; options.authentication('authenticating'); await delay(30000, undefined, { signal: options.signal }); },
   });
@@ -671,7 +574,7 @@ test('a sign-in stalled before any key is accepted remains a retried network tim
 
 test('a passphrase prompt shown in the app is neither a slow sign-in notice nor its failure', { timeout: 10000 }, async t => {
   const events = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'test', name: 'test', host: 'test' },
     changed: () => events.push(connection.snapshot()), authenticationTimeout: 4000,
     connect: async options => {
       options.authentication('key-accepted');
@@ -700,18 +603,15 @@ test('a saved host starts with the shell it accepted last time and records a cha
   await writeFile(path, '{broken'); const damaged = new RemoteShellStore(path); await damaged.load();
   assert.equal(damaged.get(host), undefined, 'a damaged file only costs the detection');
 
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const first = []; const detected = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host, release: async () => release, changed: () => undefined, healthInterval: 60000,
+  const connection = new RemoteConnection({ helper: '', host, changed: () => undefined, healthInterval: 60000,
     remoteShell: 'windows', shellDetected: shell => detected.push(shell),
     connect: async options => {
       first.push(options.remoteShell);
       options.progress('runtime');
       // The host was reinstalled with Linux: the bootstrap fell back and reports posix.
-      return { instance: 'daemon', remoteShell: 'posix', exited: new Promise(() => undefined), health: async () => ({ ready: true, instance: 'daemon' }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => undefined };
+      return { remoteShell: 'posix', exited: new Promise(() => undefined), ping: async () => undefined,
+        engine: async () => ({ port: 1, headers: {}, close: async () => undefined }), close: async () => undefined };
     },
   });
   t.after(() => connection.dispose());

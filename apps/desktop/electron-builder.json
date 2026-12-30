@@ -3,8 +3,6 @@
   "productName": "Elevenex Desktop",
   "asar": true,
   "asarUnpack": [
-    "dist/backend/host.js",
-    "dist/backend/process-tree.js",
     "dist/remote/askpass-helper.js"
   ],
   "directories": {
@@ -14,6 +12,7 @@
   "files": [
     "dist/**/*.js",
     "dist/backend-release.json",
+    "dist/engines.json",
     "dist/code/*.css",
     "dist/browser/tokens.css",
     "dist/code/LICENSE.txt",
@@ -22,11 +21,29 @@
     "assets/icons/tray*.png",
     "package.json"
   ],
+  "extraResources": [
+    {
+      "from": ".stage/packaged-engine",
+      "to": "engine"
+    },
+    {
+      "from": ".stage/packaged-browser-host",
+      "to": "engine/browser-host"
+    },
+    {
+      "from": ".stage/packaged-browser-host/node_modules",
+      "to": "engine/browser-host/node_modules"
+    }
+  ],
   "npmRebuild": false,
   "mac": {
     "artifactName": "elevenex-new-desktop-macos-${arch}.${ext}",
     "icon": "assets/icons/icon.icns",
     "category": "public.app-category.developer-tools",
+    "signIgnore": [
+      "/Elevenex Agent\\.app",
+      "/Contents/Frameworks/Electron Framework\\.framework/(?:Versions/(?:A|Current)/)?Resources/[^/]+\\.lproj/locale\\.pak$"
+    ],
     "extendInfo": {
       "NSLocalNetworkUsageDescription": "Elevenex Desktop connects over SSH to servers and computers on your local network."
     },

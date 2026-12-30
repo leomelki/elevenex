@@ -57,11 +57,6 @@ export interface EventRowView {
   readonly session?: SessionAgentReference;
 }
 
-const LEFT_BEHIND: ActivityTag = {
-  text: "Left behind",
-  tone: "attention",
-  hint: "The work that launched it has finished. It keeps running until stopped.",
-};
 const compactNumber = new Intl.NumberFormat("en", {
   notation: "compact",
   maximumFractionDigits: 1,
@@ -105,24 +100,19 @@ export function formatUsage(item: Pick<SessionChatBackgroundWork, 'tokens' | 'to
 }
 
 export function workRowView(item: SessionChatBackgroundWork): WorkRowView {
-  const title = item.title || item.label;
-  const status = item.status ?? "running";
+  const { title, status } = item;
   const described = sessionWorkStatus(status);
   // Running and waiting are carried by the glyph and the section; other live
   // states (starting, paused) are rare enough to name.
-  const tag = item.orphaned
-    ? LEFT_BEHIND
-    : status === "running" || status === "waiting"
-      ? null
-      : { text: described.label, tone: "neutral" as const, hint: "" };
+  const tag = status === "running" || status === "waiting"
+    ? null
+    : { text: described.label, tone: "neutral" as const, hint: "" };
   return {
     item,
     title,
-    identity: item.title ? (item.agentName ?? item.role ?? "") : "",
+    identity: item.agentName ?? item.role ?? "",
     glyph: described.tone,
-    statusLabel: item.orphaned
-      ? `${described.label}, left behind`
-      : described.label,
+    statusLabel: described.label,
     tag,
     summary:
       (item.detail === title ? "" : item.detail) ||
@@ -148,9 +138,9 @@ function sessionWorkRow(work: DelegatedSessionWork): WorkRowView {
   const title = sessionAgentTitle(work.session);
   return {
     ...workRowView({
-      id: 'session:' + work.session.sessionId, kind: 'agent', title, label: title,
+      id: 'session:' + work.session.sessionId, kind: 'agent', title,
       detail: work.detail, status: work.status, startedAt: work.startedAt,
-      stoppable: false, orphaned: false,
+      stoppable: false, background: true,
     }),
     inspectable: true,
     session: work.session,
@@ -190,10 +180,6 @@ export function eventIcon(event: SessionChatWorkEvent): string {
       return "refresh";
     case "compaction":
       return "shrink";
-    case "transcript":
-      return "file";
-    case "plugin":
-      return "download";
     default:
       return "bulb";
   }

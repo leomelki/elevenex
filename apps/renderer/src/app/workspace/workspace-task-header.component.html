@@ -25,6 +25,7 @@
     (branchCopy)="copy($event)"
     (branchRename)="openGitDialog()"
     (gitAction)="gitAction($event)"
+    (gitActionIntent)="git.prepareCommit()"
     (changesRequested)="changesRequested.emit()">
     <ng-container gitStatus>
       @if (git.pullError(); as error) {
@@ -69,7 +70,7 @@
         <span class="git-loading" role="status">Checking Git status…</span>
       }
     </ng-container>
-    <ex-commit-panel gitPanel [open]="commitOpen()" [fileProvider]="commitProvider()" [initialWindow]="git.commitPreview()" [push]="pushAfter()" [busy]="git.busy() === 'commit'" [busyLabel]="git.state()?.busyLabel ?? (git.state()?.busy === 'push' ? 'Pushing…' : 'Committing…')" [submissionError]="git.error()" [blocked]="git.uncertain()" (errorDismissed)="git.error.set(null)" (statusRequested)="git.refresh()" (pushChange)="pushAfter.set($event)" (closeRequested)="commitOpen.set(false)" (commitRequested)="commit($event)" /></ex-task-header>
+    <ex-commit-panel gitPanel [open]="commitOpen()" [fileProvider]="commitProvider()" [initialWindow]="git.commitPreview()" [push]="pushAfter()" [busy]="git.busy() === 'commit'" [busyLabel]="git.state()?.busyLabel ?? (git.state()?.busy === 'push' ? 'Pushing…' : 'Committing…')" [submissionError]="git.error()" [blocked]="git.uncertain()" (errorDismissed)="git.dismissError()" (statusRequested)="git.refresh()" (pushChange)="pushAfter.set($event)" (closeRequested)="commitOpen.set(false)" (commitRequested)="commit($event)" /></ex-task-header>
 }
 <span class="visually-hidden" role="status">{{ git.busy() === 'sync' ? 'Pulling from upstream…' : '' }}</span>
 <ex-modal-layer [open]="gitDialogOpen()" (closeRequested)="!git.busy() && gitDialogOpen.set(false)">
@@ -81,5 +82,5 @@
   </form>
 </ex-modal-layer>
 @if (confirmingTask(); as task) {
-  <ex-close-task [open]="closing()" [title]="task.title" [sessions]="task.sessions" [running]="task.running" [unpushed]="task.unpushed" [uncommitted]="task.uncommitted ?? 0" [terminals]="task.terminals" [actions]="task.actions" [apps]="task.apps ?? 0" [busy]="closeBusy()" [error]="closeError()" (confirmed)="confirmClose($event)" (cancelled)="closing.set(false)" />
+  <ex-close-task [open]="closing()" [title]="task.title" [sessions]="task.sessions" [running]="task.running" [unpushed]="task.unpushed" [uncommitted]="task.uncommitted" [terminals]="task.terminals" [actions]="task.actions" [apps]="task.apps" [busy]="closeBusy()" [error]="closeError()" (confirmed)="confirmClose($event)" (cancelled)="closing.set(false)" />
 }

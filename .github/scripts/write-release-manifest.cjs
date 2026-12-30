@@ -11,12 +11,9 @@ async function main() {
   if (releaseTag !== (pullRequest ? `runtime-pr-${pullRequest}-${version}` : `runtime-${version}`)) {
     throw new Error('Release tag does not match its source commit.');
   }
-  const targets = [
-    { key: 'linux-x64', archive: 'elevenex-remote-runtime-linux-x64.tar.gz' },
-    { key: 'linux-arm64', archive: 'elevenex-remote-runtime-linux-arm64.tar.gz' },
-    { key: 'darwin-arm64', archive: 'elevenex-remote-runtime-darwin-arm64.tar.gz' },
-    { key: 'win32-x64', archive: 'elevenex-remote-runtime-win32-x64.zip' },
-  ];
+  // What desktops bring to servers, and what those fetch later.
+  const engines = ['linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64', 'windows-x64'].map(key => ({ key, archive: `elevenex-engine-${key}.gz` }));
+  const parts = [{ key: 'browser-host', archive: 'elevenex-browser-host.tar.gz' }];
   const desktop = [
     { key: 'macos-arm64', archive: 'elevenex-new-desktop-macos-arm64.dmg' },
     { key: 'macos-arm64', archive: 'elevenex-new-desktop-macos-arm64.zip' },
@@ -26,21 +23,8 @@ async function main() {
     { key: 'linux-arm64', archive: 'elevenex-new-desktop-linux-arm64.deb' },
     { key: 'windows-x64', archive: 'elevenex-new-desktop-windows-x64.exe' },
   ];
-  const backend = [
-    { key: 'macos-arm64', archive: 'elevenex-backend-macos-arm64.tar.gz' },
-    { key: 'linux-x64', archive: 'elevenex-backend-linux-x64.tar.gz' },
-    { key: 'linux-arm64', archive: 'elevenex-backend-linux-arm64.tar.gz' },
-    { key: 'windows-x64', archive: 'elevenex-backend-windows-x64.tar.gz' },
-  ];
   const files = await readdir(artifactsDir);
-  const components = files.some(name => /^elevenex-(?:ffmpeg|onnx)-/.test(name))
-    ? backend.flatMap(({ key }) => ['ffmpeg', 'onnx'].map(component => ({
-      key, component, archive: `elevenex-${component}-${key}.tar.gz`,
-    })))
-    : [];
-  const installer = `elevenex-connect-${releaseTag}.sh`;
-  const connect = files.includes(installer) ? [{ key: 'linux', archive: installer }] : [];
-  const assets = [...targets, ...desktop, ...backend, ...components, ...connect];
+  const assets = [...engines, ...parts, ...desktop];
   const expectedFiles = new Set(assets.flatMap(({ archive }) => [archive, `${archive}.sha256`]));
   for (const file of files) {
     if (!expectedFiles.has(file)) throw new Error(`Unexpected release asset: ${file}`);
@@ -57,10 +41,7 @@ async function main() {
   // Keep the manifest shape and filename published by the desktop previews.
   const desktopBuild = process.env.GITHUB_EVENT_NAME === 'push' && !pullRequest ? Number(process.env.GITHUB_RUN_NUMBER) : null;
   if (desktopBuild !== null && (!Number.isSafeInteger(desktopBuild) || desktopBuild < 1)) throw new Error('Invalid desktop build number');
-  const manifest = { version, ref, releaseTag, pullRequest, targets, desktopRuntime: [], desktop, backend,
-    ...(desktopBuild ? { desktopBuild } : {}),
-    ...(connect.length ? { connect } : {}),
-    ...(components.length ? { components } : {}), sourceMaps: null };
+  const manifest = { version, ref, releaseTag, pullRequest, engines, parts, desktop, ...(desktopBuild ? { desktopBuild } : {}) };
   await writeFile(join(artifactsDir, 'manifest-new-desktop.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 

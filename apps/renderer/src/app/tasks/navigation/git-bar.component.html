@@ -59,6 +59,8 @@
       [class.waiting]="job()?.waiting"
       cdkOverlayOrigin
       #jobOrigin="cdkOverlayOrigin"
+      (pointerenter)="actionIntent.emit()"
+      (focusin)="actionIntent.emit()"
     >
       <button
         exButton

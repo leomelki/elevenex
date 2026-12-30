@@ -1,79 +1,119 @@
-# Backend Git compatibility
+# Git compatibility
 
-The backend supports Git 2.25 and newer. Git runs on the backend host, including
-remote hosts; the Git installed on the desktop does not determine remote
-capabilities. Do not assume that a successful `rev-parse` exit means every option
-was recognized: older Git can echo unknown options into stdout.
+The engine runs the Git that is installed on the machine it works on. For a server
+that is the server's Git, not the desktop's. Everything is in `apps/engine/crates/git`;
+other crates never start Git themselves.
 
-Repository discovery canonicalizes Git's absolute or working-directory-relative
-paths in Node, preserves significant whitespace, and validates the output shape.
-Symlink aliases share the same repository identity and concurrency budget.
-New repository setup uses `init` and `symbolic-ref` so it does not depend on
-`init --initial-branch` or the person's default branch setting. Repository root
-paths containing line breaks are not supported by the line-based discovery and
-worktree-list formats used with older Git.
+## Versions
 
-Loose and packed refs retain the filesystem-based fast path and periodic Git
-verification. Reftable repositories use Git to resolve HEAD, remote symrefs and
-nested repository HEADs; their on-disk HEAD file is a placeholder. Its bounded
-cache checks both shared and per-worktree `reftable/tables.list` versions, so
-unchanged reads launch no Git processes within the verification window and ref
-updates invalidate immediately. Periodic verification remains in place for
-filesystems with coarse metadata, and errors never become permanently cached
-missing refs. It never decodes Git's binary tables. Its 4 MiB metadata budget
-does not reduce the existing review/status cache budgets. The local-ref cache
-owns its cleanup.
-SHA-256 object IDs are supported where
-the installed Git supports that repository format. Tests probe Git's supported
-formats and explicitly skip unsupported formats rather than changing Git's
-configuration.
+- Current, maintained releases come first, for correctness and for speed.
+- Git 2.25 is the oldest one that tasks are meant to work on. Where an older Git needs
+  another way, `Toolchain::since` chooses it, once per known version.
+- What has no safe, reasonably small fallback calls `Toolchain::require`, which tells the
+  person which version it needs and which one is there. Repositories with the `reftable`
+  format need 2.45.
+- The version is asked for once per engine. Do not probe again, and do not add a probe to
+  something that runs often.
 
-Every backend-owned Git process must use `isolateGitEnvironment` after building
-its environment. Repository, writable object-store and pathspec variables
-inherited from a parent hook, IDE or shell must not redirect work into another
-repository. Inherited command-scope configuration retains its original ordering
-and Git quoting, except `core.worktree` and command-scope includes that could
-reintroduce it indirectly. Invalid command configuration fails without printing
-potentially private values.
+## What Git may see
 
-System, global, XDG, repository and per-worktree configuration files, including
-their `include`/`includeIf` rules, continue to follow the installed Git version's
-rules. PATH, SSH, credentials, proxies, signing, index format, fsmonitor,
-untracked-cache and replacement-object policies remain available. Read-only
-`GIT_ALTERNATE_OBJECT_DIRECTORIES` caches remain available too. Existing
-operation-specific rules still apply, including lock-free background reads,
-disabled lazy fetch for reads and ignoring dirty nested working trees.
-Intentional operation-specific overrides, including temporary
-`GIT_INDEX_FILE` values, are applied after isolation. This rule does not change
-the environment of user-owned terminals or agent commands.
+`isolated` in `src/toolchain.rs` removes the variables that would point Git at another
+repository or index, which an engine can inherit from a hook or an IDE. Credentials, SSH
+settings, proxies and signing stay, and so does every configuration file: the engine never
+changes the settings, the index format or the ref format of a repository, and starts no
+maintenance or monitor. Git never waits for somebody to type.
 
-Run the portable regressions with:
+Reads run with `GIT_OPTIONAL_LOCKS=0` and take no lock of ours. Changes take the turn of
+their repository (`Exclusive`), shared by all of its worktrees.
+
+HEAD and refs are read from the disk, because a process costs 20 to 40 ms on Windows.
+Repositories with `reftable` are read through Git instead. Object ids may be SHA-256.
+
+## Busy repositories
+
+For a watched task, the checkout fingerprint covers its own HEAD, index and
+unfinished operation. File and configuration notifications invalidate the local
+summary. A change to the tracking ref alone refreshes the ahead and behind
+counts without scanning files. Unwatched checkouts and safety checks still
+read the checkout directly. On large Unix checkouts, status can reuse an
+engine-owned index copy once the real index is stable. If the copy cannot be
+prepared, status reads the real index without taking optional locks.
+
+The provisional review list and the exact snapshot use the same local scan.
+If HEAD moves while Git writes the tree, the engine scans again. Reviews and
+turn snapshots skip upstream counting. The task summary can count local edits
+and upstream commits concurrently and reuses the file metadata for its
+revision. Comparing the last commit needs no checkout scan. Only the branch
+comparison depends on the configured base, so a busy base does not invalidate
+local reviews or commit previews.
+
+When a large review takes time, the first page can show filenames while the
+snapshot is still running. Its `settling` and `uncounted` fields distinguish
+pending counts from zero changes. The desktop asks for exact counts against
+that same revision. Opening another page or filtering a commit preview
+cannot change the order of the selection. A review can list up to 20,000
+changed files, independently of how many files the repository tracks.
+
+Git 2.36 and later can buffer [object requests](https://git-scm.com/docs/git-cat-file)
+and answer a batch at a time. Older Git uses the streaming batch protocol.
+Both read and write concurrently so a small pipe cannot stall a large batch.
+The engine shares measurements by blob pair and limits how much file content
+each comparison batch can hold.
+
+The engine logs a `slow Git read` warning when a Git read through the command
+limiter takes at least ten seconds. `queue_ms` measures time waiting for a slot
+and `run_ms` measures time after admission. The warning records a fixed
+command label and omits repository paths, arguments, ref names and output.
+The [client deadlines](backend-client-architecture.md) give the 120-second
+Git status deadline time to report its own error.
+
+Worktrees share in-flight history walks and bounded results. Counts apply to
+one pair of commits and one shallow boundary. If the local branch was already
+behind, a short single-parent chain back to the old upstream can only add to
+the behind count. This shortcut skips shallow clones and grafted histories.
+For larger updates Git can compare the two upstream tips when the local
+commit was already contained in the old one. A rewrite or a merge that could
+include local work requires a fresh comparison.
+
+Branch searches reuse the worktree list across the local and remote pages.
+Packed and reftable lookups decode object IDs on demand. A linked worktree's
+reftable identifies its HEAD separately from the shared branch tips.
+File-backed reflogs are read backwards in blocks. Checkout history stops at
+the requested commit, 1,000 moves or 4 MiB, whichever comes first. If the
+start is beyond those limits the engine treats that history as unavailable.
+
+## Diagnosing a slow checkout
+
+Start with the command label and the two timings in the engine's `slow Git read`
+warning. A long queue means other reads occupied the available slots. For a
+long run, compare the same checkout on the machine that hosts the engine.
+
+- For `status`, compare a first scan with repeated scans. Git's
+  [untracked cache and filesystem monitor](https://git-scm.com/docs/git-status#_untracked_files_and_performance)
+  need time to warm up. Omitting untracked files would hide new work, so the
+  engine always includes them.
+- For `rev-list` or `merge-base`, check the repository's existing
+  [commit graph maintenance](https://git-scm.com/docs/git-maintenance).
+  Count the initial walk separately from updates after a fetch.
+- For `cat-file`, compare the cost of the first file with subsequent files.
+  A [partial clone](https://git-scm.com/docs/partial-clone) may need to
+  download objects before Git can return them.
+
+The engine leaves [sparse checkout and sparse index](https://git-scm.com/docs/git-sparse-checkout)
+choices to the repository owner. They affect which files are present and
+which other tools can use the checkout.
+
+## Checking it
 
 ```sh
-pnpm --dir apps/backend run test:git
+cd apps/engine
+cargo test -p git -p work -p review
+cargo test -p git --release --test large -- --ignored --nocapture
+cargo test -p review --release --test bench -- --ignored --nocapture
+cargo test -p work --release moving_upstream -- --ignored --nocapture
 ```
 
-The Git compatibility workflow runs these regressions on Linux, macOS and
-Windows, with Node 22/24, and builds isolated Git 2.25.1 and 2.56.0 binaries on
-Linux. It does not replace system Git. The wider task, branch, worktree, file and
-review integration suites remain available through the backend's regular Jest
-command.
-
-Compare compiled revisions with the existing performance tools:
-
-```sh
-node scripts/benchmark-backend-performance.cjs BEFORE_DIST AFTER_DIST artifacts/git-performance/backend
-node --expose-gc scripts/benchmark-change-review.cjs AFTER_DIST artifacts/git-performance/review.json
-```
-
-These create disposable repositories and keep network calls simulated or
-disabled. Set `ELEVENEX_BENCHMARK_SHELL` to a controlled login shell when a
-version manager or shell profile would otherwise select a different Git during
-the comparison. Use the same Git and harness for both revisions. Benchmark
-outputs belong under ignored `artifacts/`, not in this guide.
-
-Source installs need native addons built for the current OS, architecture and
-Node ABI. Do not reuse `node_modules` copied from another machine or Node major.
-After changing Node, use a compatible compiler and rebuild the installed
-`node-pty` and `better-sqlite3` packages with pnpm. A TypeScript build alone does
-not verify native addon loading or a packaged application's startup.
+The tests use real repositories and the Git on the `PATH`. Run them with an old release
+as well when you add or change a command: put the folder of that Git first on the `PATH`.
+Measure a new default on a disposable repository, with several worktrees and with agents
+working in them at the same time.

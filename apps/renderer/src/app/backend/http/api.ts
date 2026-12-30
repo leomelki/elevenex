@@ -2,6 +2,7 @@ import type { BackendApi } from '@elevenex/shared';
 import { HttpClient } from './client';
 import { createSessionChatApi } from './session-chat';
 import { sessionChatStream } from './session-chat-stream';
+import { readImported } from './imported';
 import { createWorkspaceApi } from './workspace';
 import { createTaskReviewApi } from './task-review';
 import { invalidResponse, requestBackendJson } from './transport';
@@ -18,7 +19,8 @@ export function createBackendApi(client: HttpClient): BackendApi {
         if (!value || typeof value !== 'object' || !('backendSha' in value)
             || typeof value.backendSha !== 'string' || !/^[a-f0-9]{40}$/.test(value.backendSha))
           throw invalidResponse();
-        return { backendSha: value.backendSha };
+        const imported = 'imported' in value ? readImported(value.imported) : undefined;
+        return { backendSha: value.backendSha, ...(imported ? { imported } : {}) };
       }, 20_000);
     },
   };

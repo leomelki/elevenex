@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict';
 
-/** A held preview proves the opening panel uses its preloaded page before revalidation. */
+/** The files are read when the pointer reaches the button. A held read proves that the panel begins with them. */
 export default async function* (capture) {
   await capture.evaluate(() => { if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace'; });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-machine-workspace', component => component.store.selectSession({ taskId: '11', sessionId: '101' }));
+  let edits = 0;
+  const edit = () => capture.component('ex-connected-workspace-demo', (demo, edits) =>
+    demo.fixture.setGitSummary({ ...demo.fixture.summary(11), changesRevision: String(edits).padStart(64, '0') }), ++edits);
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.viewport(1440, 960);
-    await capture.waitFor(() => {
-      const header = document.querySelector('ex-workspace-task-header');
-      return header && window.ng.getComponent(header).git.commitPreview()?.total === 48;
-    });
-    await capture.component('ex-workspace-task-header', component => {
-      const selected = component.store.selected();
-      return component.git.readCommitPreview(selected.scopeId, { taskId: selected.taskId, query: '', includeUnstaged: true, excluded: [], includedSecrets: [] });
-    });
+    // Reaching for the button is enough to have the files read.
+    await edit();
+    await capture.hover('ex-git-bar .primary');
+    await capture.waitFor(() => window.ng.getComponent(document.querySelector('ex-workspace-task-header')).git.commitPreview()?.total === 48);
     await capture.component('ex-workspace-task-header', component => component.bridge.setCommitPreviewHeld(true));
     try {
       // With the backend held, a ready panel proves opening reused the recent preload.
@@ -25,9 +24,8 @@ export default async function* (capture) {
       yield { name: `${theme}-recent-ready`, inspect: ['ex-commit-panel .box'] };
       await capture.press('Escape');
       await capture.waitFor(() => !document.querySelector('ex-commit-panel .commit-layer'));
-      // Exercise the real five-second expiry without replacing the product clock.
-      const beforeExpiry = await capture.evaluate(() => Date.now());
-      await capture.waitFor(start => Date.now() - start >= 5000, beforeExpiry);
+      // After an edit the same files are shown until they have been read again.
+      await edit();
       await capture.click('ex-git-bar .primary');
       await capture.waitFor(() => document.activeElement?.matches('ex-commit-panel .message input'));
       await capture.click('ex-commit-panel .summary');

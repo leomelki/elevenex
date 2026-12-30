@@ -10,8 +10,8 @@ in the Changes panel to continue reviewing that comparison separately.
   for a root commit.
 - **Branch changes** compares the working tree with the merge base of the
   detected upstream base. Local repositories can use the task's starting commit.
-- **Turn changes** uses the saved reply's diff. Provider edits and command
-  observations appear as separate sources where the capture supports them.
+- **Turn changes** uses the saved reply's diff. What the agent's own file tools
+  reported is a separate source, if there is any.
 
 One header row holds the comparison, its base and head, the file and line totals,
 and actions for diff layout and refresh. The file navigator follows the active diff.
@@ -35,7 +35,10 @@ use plain text, and each file window has a fixed token budget.
 
 Diff lint flags conflict markers and whitespace issues in displayed added lines,
 inline and as a per-file count. Run project scripts from the task's Terminal.
-Repository comparisons require an engine that advertises the task review capability.
+In a very large repository the list appears before Git has compared and counted everything.
+Files without counts say so, and the review reads the exact list by itself once it is there
+(`TaskReviewRead.exact`), keeping the file, the page and the marks. When too many files changed to
+list, the review says how many. A file with unresolved conflicts is marked **Conflict**.
 
 The scrollbar, navigator and file picker span the entire comparison from the
 first response. Wheel through diffs or jump straight to a file using the

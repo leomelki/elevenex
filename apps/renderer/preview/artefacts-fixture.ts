@@ -12,7 +12,7 @@ const chart = {
 } as const;
 const chartRow: TaskArtefact = {
   ...base, id: 'retry-latency', title: 'Retry latency by concurrency', folder: ['Release evidence', 'Performance'],
-  revision: 14, version: 2, versionLabel: 'Full concurrency run', entry: true, format: 'chart', bytes: JSON.stringify(chart).length,
+  revision: 2, versionLabel: 'Full concurrency run', entry: true, format: 'chart', bytes: JSON.stringify(chart).length,
   parts: chart.series.map((series, index) => ({ id: `series-${index}`, label: series.label })),
 };
 const notes = `# Retry handling
@@ -36,13 +36,13 @@ pnpm test retry --runInBand
 \`\`\``;
 const notesRow: TaskArtefact = {
   ...base, id: 'retry-notes', title: 'Release notes', folder: ['Release evidence', 'Notes'],
-  revision: 13, entry: true, format: 'markdown', bytes: new TextEncoder().encode(notes).length,
+  revision: 1, entry: true, format: 'markdown', bytes: new TextEncoder().encode(notes).length,
   parts: markdownArtefactSections(notes).flatMap(section => section.part ? [section.part] : []),
 };
 const text = 'Retry validation\n\n12 tests passed\n0 failed\n\nConcurrent duplicate requests share the original claim.';
 const testRow: TaskArtefact = {
   ...base, id: 'retry-tests', title: 'Regression run', folder: ['Release evidence', 'Performance'],
-  revision: 12, entry: false, format: 'text', bytes: text.length, parts: [],
+  revision: 1, entry: false, format: 'text', bytes: text.length, parts: [],
 };
 const latest: readonly TaskArtefactView[] = [
   { artefact: chartRow, payload: { kind: 'chart', chart } },
@@ -50,7 +50,7 @@ const latest: readonly TaskArtefactView[] = [
   { artefact: testRow, payload: { kind: 'text', text } },
 ];
 const firstChart: TaskArtefactView = {
-  artefact: { ...chartRow, revision: 10, version: 1, versionLabel: 'Initial benchmark' },
+  artefact: { ...chartRow, revision: 1, versionLabel: 'Initial benchmark' },
   payload: { kind: 'chart', chart: { ...chart, series: [{ ...chart.series[0], values: [44, 45, 51, 67, 101, 154, 226] }, chart.series[1]] } },
 };
 

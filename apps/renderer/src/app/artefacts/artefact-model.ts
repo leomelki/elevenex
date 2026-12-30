@@ -176,18 +176,13 @@ export function artefactPartLabel(view: TaskArtefactView, part: string): string 
   return series && label !== undefined ? `${series.label} · ${label}` : undefined;
 }
 
-/**
- * The compact ordinal such as `v3`, always shown. `revision` is a task-wide publish
- * sequence, so it names a version only when the catalogue supplies no ordinal.
- */
-export function artefactVersionOrdinal(artefact: Pick<TaskArtefact, 'revision' | 'version'>): string {
-  return artefact.version !== undefined && Number.isSafeInteger(artefact.version) && artefact.version > 0
-    ? `v${artefact.version}` : `rev ${artefact.revision}`;
+/** Which saved state of a document this is, such as `v3`. */
+export function artefactVersionOrdinal({ revision }: Pick<TaskArtefact, 'revision'>): string {
+  return `v${revision}`;
 }
 
-/** The ordinal with the optional publisher-supplied name, such as `v2 · Full concurrency run`. */
-export function artefactVersionLabel(artefact: Pick<TaskArtefact, 'revision' | 'version' | 'versionLabel'>): string {
+/** The same with the name its author gave it: `v2 · Full concurrency run`. */
+export function artefactVersionLabel(artefact: Pick<TaskArtefact, 'revision' | 'versionLabel'>): string {
   const name = artefact.versionLabel?.trim();
-  const ordinal = artefactVersionOrdinal(artefact);
-  return name ? `${ordinal} · ${name}` : ordinal;
+  return artefactVersionOrdinal(artefact) + (name ? ` · ${name}` : '');
 }

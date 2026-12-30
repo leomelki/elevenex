@@ -29,13 +29,13 @@ export function artefactAddress(value: unknown): TaskArtefactAddress {
   return { taskId, id, revision, part, page };
 }
 function metadata(value: unknown, task: number): TaskArtefact {
-  const { taskId, id, revision, title, folder, entry, format: kind, publishedAt, bytes, parts, sessionId, version, versionLabel } = object(value);
+  const { taskId, id, revision, title, folder, entry, format: kind, publishedAt, bytes, parts, sessionId, versionLabel } = object(value);
+  const most = kind === 'image' ? TASK_ARTEFACT_IMAGE_BYTES : kind === 'html' ? TASK_ARTEFACT_BUNDLE_BYTES : TASK_ARTEFACT_TEXT_BYTES;
   if (taskId !== task || !isTaskArtefactId(id) || !positive(revision) ||
       !Array.isArray(folder) || folder.length > 5 || typeof entry !== 'boolean' ||
-      !format(kind) || !positive(bytes) || bytes > (kind === 'image' ? TASK_ARTEFACT_IMAGE_BYTES : TASK_ARTEFACT_TEXT_BYTES) ||
+      !format(kind) || !positive(bytes) || bytes > most ||
       typeof publishedAt !== 'string' || publishedAt.length !== 24 || !Number.isFinite(Date.parse(publishedAt)) ||
-      !Array.isArray(parts) || parts.length > TASK_ARTEFACT_PART_LIMIT || (sessionId !== null && !positive(sessionId)) ||
-      (version !== undefined && !positive(version))) throw invalidResponse();
+      !Array.isArray(parts) || parts.length > TASK_ARTEFACT_PART_LIMIT || (sessionId !== null && !positive(sessionId))) throw invalidResponse();
   const parsedParts = parts.map(value => {
     const { id, label: name } = object(value);
     if (!isTaskArtefactPart(id)) throw invalidResponse();
@@ -45,21 +45,16 @@ function metadata(value: unknown, task: number): TaskArtefact {
   return {
     taskId, id, revision, title: label(title, 120), folder: folder.map(name => label(name, 60)),
     entry, format: kind, bytes, publishedAt, parts: parsedParts, sessionId,
-    ...(version === undefined ? {} : { version }),
     ...(versionLabel === undefined ? {} : { versionLabel: label(versionLabel, 80) }),
   };
 }
-export function artefactPage(value: unknown, taskId: number, after?: number, versionOf?: string): TaskArtefactPage {
+/** The documents of a task, or with `versionOf` the saved states of one. */
+export function artefactPage(value: unknown, taskId: number, versionOf?: string): TaskArtefactPage {
   const { taskId: owner, items, next } = object(value);
   if (owner !== taskId || !Array.isArray(items) || items.length > TASK_ARTEFACT_PAGE_SIZE) throw invalidResponse();
   const rows = items.map(item => metadata(item, taskId));
-  let upper = after ?? Infinity;
-  for (const artefact of rows) {
-    if (artefact.revision >= upper) throw invalidResponse();
-    upper = artefact.revision;
-  }
-  if ((versionOf === undefined ? new Set(rows.map(item => item.id)).size !== rows.length : rows.some(item => item.id !== versionOf)) ||
-      next !== null && (!positive(next) || rows.length !== TASK_ARTEFACT_PAGE_SIZE || next !== rows.at(-1)?.revision)) throw invalidResponse();
+  const keys = new Set(rows.map(item => versionOf === undefined ? item.id : item.revision));
+  if (keys.size !== rows.length || versionOf !== undefined && rows.some(item => item.id !== versionOf) || next !== null && !positive(next)) throw invalidResponse();
   return { taskId, items: rows, next };
 }
 function artefactBundle(value: unknown, entryBytes: number): TaskArtefactBundle {
@@ -102,9 +97,11 @@ export function artefactDocument(value: unknown, address: TaskArtefactAddress): 
     if (!match || match[0] !== content || match[1]!.length % 4 !== 0 || Buffer.byteLength(match[1]!, 'base64') !== artefact.bytes) throw invalidResponse();
     return { artefact, payload: { kind, url: content } };
   }
-  if (Buffer.byteLength(content) !== artefact.bytes || content.includes('\0')) throw invalidResponse();
+  const bytes = Buffer.byteLength(content);
+  if (bytes > TASK_ARTEFACT_TEXT_BYTES || content.includes('\0')) throw invalidResponse();
+  const bundle = raw['bundle'] === undefined ? undefined : artefactBundle(raw['bundle'], bytes);
+  if (bytes + (bundle?.files.reduce((sum, file) => sum + Buffer.byteLength(file.base64, 'base64'), 0) ?? 0) !== artefact.bytes) throw invalidResponse();
   if (kind === 'html') {
-    const bundle = raw['bundle'] === undefined ? undefined : artefactBundle(raw['bundle'], artefact.bytes);
     return { artefact, payload: { kind, markup: content, bundle } };
   }
   if (kind === 'chart') {

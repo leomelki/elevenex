@@ -41,7 +41,8 @@ export default async function* (capture) {
     yield { name: `${theme}-viewed-reply-releases-slot`, inspect };
 
     await setUp(true);
-    assert.deepEqual(await visible(), [200, 203, 201, 202, 204, 205, 206, 207]);
+    // The selected one stays, whatever else needs a place.
+    assert.deepEqual(await visible(), [200, 203, 201, 202, 204, 205, 206, 207, 234]);
     yield { name: `${theme}-priority-overflow`, inspect };
     const older = `${task} .earlier-more`;
     const olderLabel = () => capture.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-label'), older);
@@ -53,7 +54,7 @@ export default async function* (capture) {
     assert.equal(await olderLabel(), 'Load older sessions');
     await capture.evaluate(selector => document.querySelector(selector)?.focus(), older);
     await capture.press('Enter');
-    const firstNewOrdinary = theme === 'light' ? 210 : 208;
+    const firstNewOrdinary = 210;
     await capture.waitFor(selector => {
       const row = document.querySelector(selector);
       return !!row && !row.closest('[inert]');
@@ -68,7 +69,7 @@ export default async function* (capture) {
     await capture.evaluate(selector => document.querySelector(selector)?.focus(), `${task} .earlier-fewer`);
     await capture.press('Enter');
     await settled();
-    assert.deepEqual(await visible(), [200, 203, 201, 202, 204, 205, 206, 207]);
+    assert.deepEqual(await visible(), [200, 203, 201, 202, 204, 205, 206, 207, 234]);
     yield { name: `${theme}-show-fewer-keeps-priority`, inspect };
   }
 }

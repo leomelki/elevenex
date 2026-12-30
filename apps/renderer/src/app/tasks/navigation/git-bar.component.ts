@@ -82,6 +82,8 @@ export class GitBarComponent {
   protected readonly unreachableNote = signal('');
   private noteTimer?: ReturnType<typeof setTimeout>;
   readonly action = output<GitAction>();
+  /** The pointer or focus has reached the actions, so one of them may follow. */
+  readonly actionIntent = output<void>();
   readonly changesRequested = output<void>();
   readonly jobSessionRequested = output<string>();
   readonly jobCancelled = output<string>();

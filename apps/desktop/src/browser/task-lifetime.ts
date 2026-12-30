@@ -1,9 +1,12 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { BackendClient } from '../backend-client/client';
 import { requestBackendJson } from '../backend-client/transport';
 import { record } from './validation';
 
-const CHECK_INTERVAL_MS = 2000;
-const VERIFICATION_GRACE_MS = 30000;
+/** The engine answers within a minute, or as soon as the task is closed. */
+const ANSWER_MS = 90_000;
+const AGAIN_MS = 2000;
+const GRACE_MS = 30_000;
 
 /** Cached and detached tabs need a task lifetime even when the workspace UI is absent. */
 export function watchTaskBrowser(
@@ -14,30 +17,25 @@ export function watchTaskBrowser(
   retire: () => void,
 ): () => void {
   const lifetime = new AbortController();
-  let lastVerified = performance.now();
-  let timer = setTimeout(() => void check(), CHECK_INTERVAL_MS);
-  const stop = () => {
-    lifetime.abort();
-    clearTimeout(timer);
-  };
-  async function check(): Promise<void> {
-    const reply = await client.execute(windowId, scopeId, 'task-browser-lifetime:' + taskId, false, async (endpoint, signal) => {
-      const state = record(await requestBackendJson(endpoint, {
-        path: '/api/desktop-browser/tasks/' + taskId + '?lifecycle=1',
-        limit: 4096,
-      }, signal));
-      if (state['id'] !== taskId || state['state'] !== 'ready') throw new Error('Invalid browser task status');
-    }, CHECK_INTERVAL_MS, lifetime.signal);
-    if (lifetime.signal.aborted) return;
-    const now = performance.now();
-    if (reply.ok) lastVerified = now;
-    else if ((reply.error.code === 'http' && (reply.error.status === 400 || reply.error.status === 404)) ||
-      now - lastVerified >= VERIFICATION_GRACE_MS) {
-      stop();
-      retire();
-      return;
+  const follow = async (): Promise<void> => {
+    let failing: number | undefined;
+    while (!lifetime.signal.aborted) {
+      const reply = await client.execute(windowId, scopeId, 'task-browser-lifetime:' + taskId, false, async (endpoint, signal) =>
+        record(await requestBackendJson(endpoint, { path: `/api/desktop-browser/tasks/${taskId}/closed`, limit: 4096 }, signal))['closed'] === true,
+      ANSWER_MS, lifetime.signal);
+      if (lifetime.signal.aborted) return;
+      const now = performance.now();
+      if (reply.ok && !reply.value) { failing = undefined; continue; }
+      failing ??= now;
+      const gone = reply.ok || (reply.error.code === 'http' && (reply.error.status === 404 || reply.error.status === 409));
+      if (gone || now - failing >= GRACE_MS) {
+        lifetime.abort();
+        retire();
+        return;
+      }
+      await delay(AGAIN_MS, undefined, { signal: lifetime.signal }).catch(() => undefined);
     }
-    timer = setTimeout(() => void check(), CHECK_INTERVAL_MS);
-  }
-  return stop;
+  };
+  void follow();
+  return () => lifetime.abort();
 }

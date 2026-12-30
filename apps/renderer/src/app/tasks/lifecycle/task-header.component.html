@@ -102,6 +102,7 @@
           [actionsDisabled]="gitActionsDisabled()"
           [quietLabel]="showCloseAction() ? '' : gitQuietLabel()"
           (action)="gitAction.emit($event)"
+          (actionIntent)="gitActionIntent.emit()"
           (jobSessionRequested)="gitJobSessionRequested.emit($event)"
           (jobCancelled)="gitJobCancelled.emit($event)"
           (changesRequested)="changesRequested.emit()"

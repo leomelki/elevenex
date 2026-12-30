@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionChatItem, SessionChatState } from '@elevenex/shared';
+import type { SessionChatItem } from '@elevenex/shared';
 import { ChatTranscriptProjection, chatExchanges } from './session-chat-transcript';
 import { timelineRecord } from './session-chat-turn-timeline';
+import { chatState } from '../testing/samples';
 
-const state: SessionChatState = {
-  provider: 'codex', phase: 'running', canInterrupt: true, error: null,
-  model: null, models: [], reasoning: null, plan: false, permissionMode: null,
-  permissionModes: [], context: null, queue: [], queuePaused: false,
-  permission: null, question: null, activity: [],
-};
+const state = chatState({ phase: 'running', canInterrupt: true });
 const fresh = new Set<string>();
 const item = (id: string, kind: SessionChatItem['kind'], text = '', extra: Partial<SessionChatItem> = {}): SessionChatItem => ({
   id, kind, text, timestamp: '2026-11-18T12:00:00Z', toolId: null,
@@ -58,7 +54,7 @@ describe('incremental transcript projection', () => {
     });
 
     const revision = 'a'.repeat(64);
-    const saved = timelineRecord({ kind: 'call', id: 'call', toolKind: 'image_view', label: '/capture.png', resultId: 'result' }, revision);
+    const saved = timelineRecord({ kind: 'call', id: 'call', toolKind: 'image_view', toolName: 'view_image', label: '/capture.png', resultId: 'result' }, revision);
     const receipt = timelineRecord({ kind: 'media', id: 'result', callId: 'call', media }, revision);
     const [compact] = chatExchanges([prompt, saved, commentary, receipt, reply], state, fresh);
     expect(compact?.steps).toMatchObject([{ id: 'call', images }, { id: 'commentary' }]);
@@ -191,7 +187,7 @@ describe('incremental transcript projection', () => {
     const revision = 'a'.repeat(64);
     const earlier = item('commentary', 'assistant', 'Earlier explanation', { truncated: true });
     const reply = item('final', 'assistant', 'Final answer', { truncated: true });
-    const command = { ...tool('test'), receipt: { id: 'receipt', error: false } };
+    const command = { ...tool('test'), receipt: { id: 'receipt', error: false, toolDetails: { revision } } };
     const receipt = item('receipt', 'tool_result', '12 passed', { toolId: 'test', truncated: true });
     const prompt = item('prompt', 'user', 'Verify the change', { completedTurn: {
       revision, endId: 'receipt', reply: [reply], beforeReply: 1, total: 3,
@@ -201,7 +197,7 @@ describe('incremental transcript projection', () => {
     const [expanded] = projection.project([prompt], state, fresh, undefined, new Map([[prompt.id, work]]));
     expect(expanded).toMatchObject({
       answer: 'Final answer', answerId: 'final', answerBeforeStepId: 'test',
-      steps: [{ id: 'commentary' }, { id: 'test', status: 'done', fullContent: { outputId: 'receipt' } }],
+      steps: [{ id: 'commentary' }, { id: 'test', status: 'done' }],
     });
     const [closing] = projection.project([prompt], state, fresh, undefined, new Map([[prompt.id, { ...work, closing: true }]]));
     expect(closing?.steps).toBe(expanded?.steps);

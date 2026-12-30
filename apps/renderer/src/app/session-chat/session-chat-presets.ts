@@ -73,9 +73,6 @@ export class SessionChatPresets {
   readonly defaultPreset = computed(
     () => this.owner.store.state()?.presetDefault,
   );
-  readonly canEdit = computed(() =>
-    !!this.owner.store.state()?.presetEditing && !!this.defaultPreset(),
-  );
   readonly defaultOptions = computed(() =>
     this.presets().map((p) => ({
       id: p.id ?? "",
@@ -107,23 +104,6 @@ export class SessionChatPresets {
       fast: preset.fast,
     })),
   );
-  readonly visiblePresets = computed(() => {
-    const visible = this.presets().slice(0, 6);
-    if (this.canEdit()) return visible;
-    const pinned = [this.defaultPreset()?.id, this.selectedPreset()?.id].filter(
-      Boolean,
-    );
-    for (const id of pinned) {
-      const preset = this.presets().find((p) => p.id === id);
-      if (preset && !visible.some((p) => p.id === id)) {
-        const replace = visible
-          .map((p) => !pinned.includes(p.id))
-          .lastIndexOf(true);
-        if (replace >= 0) visible[replace] = preset;
-      }
-    }
-    return visible;
-  });
   readonly presetNames = computed(() =>
     this.presets().filter(preset => preset.id !== this.presetDraft()?.editing?.id)
       .map((preset) => preset.preset ?? ""),
@@ -142,7 +122,7 @@ export class SessionChatPresets {
     const id = this.tweakedPresetId();
     const saved = id ? this.presets().find((preset) => preset.id === id) : undefined;
     const state = this.owner.store.state();
-    if (!saved || !state || !this.canEdit()) return null;
+    if (!saved || !state) return null;
     const harness = this.owner.harnesses().find(item => item.id === state.provider);
     const fields = [
       { label: "Harness", from: saved.harnessLabel ?? saved.harness, to: harness?.label ?? state.provider, changed: saved.harness !== state.provider },
@@ -154,13 +134,13 @@ export class SessionChatPresets {
   });
 
   trackTweak(): void {
-    if (!this.owner.showWelcome() || !this.canEdit()) return;
+    if (!this.owner.showWelcome()) return;
     if (!this.drift()) this.tweakedPresetId.set(this.selectedPreset()?.id);
     this.changeNotice.set("");
   }
 
   setEditing(value: boolean): void {
-    if (value === this.editing() || (value && !this.canEdit())) return;
+    if (value === this.editing()) return;
     if (value) this.owner.closeAgent();
     this.editing.set(value);
     this.changeNotice.set("");
@@ -169,7 +149,7 @@ export class SessionChatPresets {
   openPresetEditor(id: string): void {
     const preset = this.presets().find(item => item.id === id);
     const revision = this.defaultPreset()?.revision;
-    if (!this.canEdit() || !preset || !revision) return;
+    if (!preset || !revision) return;
     this.openDraft(preset, { id, revision });
   }
 
@@ -186,7 +166,6 @@ export class SessionChatPresets {
       !value ||
       this.owner.blocked() ||
       this.owner.store.state()?.providerLocked !== false ||
-      this.owner.store.state()?.presets === undefined ||
       (!editing && this.presets().length >= 24)
     )
       return;
@@ -205,9 +184,7 @@ export class SessionChatPresets {
       },
       identity: this.owner.identity(),
       harnesses: this.owner.harnesses(),
-      ...(this.owner.store.state()?.presetCatalogs
-        ? { catalogProvider: this.catalogProvider(selection, id) }
-        : {}),
+      catalogProvider: this.catalogProvider(selection, id),
     });
     this.creatorOpen.set(true);
   }
@@ -253,7 +230,7 @@ export class SessionChatPresets {
             models: catalog.models.map((m) => ({
               id: m.id,
               label: m.label,
-              thinking: m.reasoningEfforts ?? [],
+              thinking: m.reasoningEfforts,
               supportsFastMode: m.supportsFastMode,
             })),
           },
@@ -299,7 +276,7 @@ export class SessionChatPresets {
       id: draft.id,
       name: value.preset ?? "",
       expectedProvider: draft.initial.harness,
-      ...(draft.catalogProvider ? { provider: value.harness } : {}),
+      provider: value.harness,
       model: value.model || null,
       reasoning: value.thinking || null,
       fast: !!value.fast,
@@ -312,7 +289,7 @@ export class SessionChatPresets {
     });
     const state = this.owner.store.state();
     const revision = this.defaultPreset()?.revision;
-    const updated = state?.presets?.find(preset => preset.id === draft.editing?.id);
+    const updated = state?.presets.find(preset => preset.id === draft.editing?.id);
     if (saved && applyEditedMix && draft.editing && this.presetDraft() === draft &&
       draft.identity === this.owner.identity() && !this.disposed && this.creatorOpen() &&
       revision && state && matchesMix(draft.initial, state) && updated &&
@@ -390,7 +367,7 @@ export class SessionChatPresets {
       return;
     }
     const state = this.owner.store.state();
-    if (!state || !(this.canEdit() ? this.presets() : this.visiblePresets()).some((preset) => preset.id === id))
+    if (!state || !this.presets().some((preset) => preset.id === id))
       return;
     const identity = this.owner.identity();
     if (
@@ -452,7 +429,7 @@ export class SessionChatPresets {
 
   async removePreset(id: string): Promise<void> {
     const settings = this.defaultPreset();
-    const saved = this.owner.store.state()?.presets?.find(preset => preset.id === id);
+    const saved = this.owner.store.state()?.presets.find(preset => preset.id === id);
     if (!this.editing() || !settings || !saved ||
       !await this.performEdit({ type: "preset-delete", id, expectedRevision: settings.revision })) return;
     const removal = this.owner.store.presetRemoval();
@@ -514,8 +491,8 @@ export class SessionChatPresets {
     const agent = this.owner.agent();
     if (!agent || !this.drift() || !name.trim() || this.presets().length >= 24) return;
     const id = crypto.randomUUID();
-    const { provider, ...fields } = this.presetFields(id, { ...agent, preset: name });
-    if (await this.performEdit({ type: "save-preset", ...fields, expectedProvider: provider })) {
+    const fields = this.presetFields(id, { ...agent, preset: name });
+    if (await this.performEdit({ type: "save-preset", ...fields, expectedProvider: fields.provider })) {
       this.owner.store.preferPreset(id);
       this.tweakedPresetId.set(undefined);
       this.owner.store.notice.set("Preset created");
@@ -532,7 +509,7 @@ export class SessionChatPresets {
   }
 
   private async performEdit(action: SessionChatAction): Promise<boolean> {
-    if (this.disposed || !this.canEdit() || this.owner.blocked() || !this.owner.showWelcome()) return false;
+    if (this.disposed || this.owner.blocked() || !this.owner.showWelcome()) return false;
     const identity = this.owner.identity();
     return await this.owner.store.perform(action) && identity === this.owner.identity() && !this.disposed;
   }
@@ -597,7 +574,7 @@ export class SessionChatPresets {
       ? event.code.slice(-1)
       : event.key;
     const preset = /^[1-9]$/.test(digit)
-      ? this.visiblePresets()[Number(digit) - 1]
+      ? this.presets()[Number(digit) - 1]
       : undefined;
     if (preset?.id) {
       event.preventDefault();

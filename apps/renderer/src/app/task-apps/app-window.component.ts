@@ -25,7 +25,7 @@ export class AppWindowComponent {
   constructor() {
     const destroy = inject(DestroyRef);
     const unavailable = () => { if (!destroy.destroyed) this.message.set('This app window is unavailable. Open Apps from the task.'); };
-    if (!this.bridge.taskAppWindowContext) { unavailable(); return; }
+
     void this.bridge.taskAppWindowContext().then(context => {
       if (!context) { unavailable(); return; }
       if (!destroy.destroyed) this.context.set(context);

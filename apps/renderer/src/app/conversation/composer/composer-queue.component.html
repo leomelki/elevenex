@@ -11,7 +11,8 @@
       <ex-icon name="layers" [size]="13" /><ex-ticker
         [value]="items().length"
       />
-      {{ waitingFor() ? 'waiting locally' : 'queued' }} <span>· {{ waitingFor() ? 'for ' + waitingFor() : 'after this turn' }}</span>
+      queued <span role="status">· {{ held() ? 'on hold, ' + held() : 'after this turn' }}</span>
+      @if (held()) { <button exButton variant="secondary" size="sm" class="resume" [disabled]="disabled()" (click)="resumed.emit()">Resume queue</button> }
     </header> }
     <div class="items">
       @for (item of items(); track item.renderId ?? item.id; let index = $index) {

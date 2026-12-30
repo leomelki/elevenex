@@ -25,7 +25,6 @@ export class WorkspacePanelsComponent implements OnChanges {
   /** An all-task collection or a target lookup state occupies the current tool's viewport. */
   readonly overview = input(false);
   readonly appsVisible = input(false);
-  readonly artefactsVisible = input(false);
   readonly artefactsUnread = input(false);
   readonly panel = model('changes');
   readonly unreachable = input<string>();
@@ -43,7 +42,7 @@ export class WorkspacePanelsComponent implements OnChanges {
     { id: 'apps', label: 'Apps', icon: 'window', panelId: 'workspace-panel-apps' },
   ];
   protected readonly tabs = computed(() => this.panels.filter(tab =>
-    (tab.id !== 'apps' || this.appsVisible()) && (tab.id !== 'artefacts' || this.artefactsVisible()))
+    tab.id !== 'apps' || this.appsVisible())
     .map(tab => tab.id === 'artefacts' ? { ...tab, badge: this.artefactsUnread() } : tab));
   protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels.find(tab => tab.id === 'changes')!);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -66,7 +65,6 @@ export class WorkspacePanelsComponent implements OnChanges {
   ngOnChanges(changes: SimpleChanges): void {
     const removed = [
       ...(changes['appsVisible']?.previousValue && !this.appsVisible() ? ['workspace-panel-apps'] : []),
-      ...(changes['artefactsVisible']?.previousValue && !this.artefactsVisible() ? ['workspace-panel-artefacts'] : []),
     ];
     if (!removed.length) return;
     const document = this.root.ownerDocument;

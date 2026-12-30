@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BackendResult, WorkspaceSession } from '@elevenex/shared';
 import { WorkspaceSessionCreation } from './workspace-session-creation';
+import { workspaceSession } from '../testing/samples';
 
-const session: WorkspaceSession = { id: 20, taskId: 1, repoId: 2, name: 'Explore', provider: 'codex', status: 'created', updatedAt: '' };
+const session = workspaceSession(20, 1, { name: 'Explore', canDelete: true });
 function setup() {
   let finish!: (reply: BackendResult<WorkspaceSession>) => void;
   const bridge = { workspaceCreateSession: vi.fn(() => new Promise<BackendResult<WorkspaceSession>>(resolve => { finish = resolve; })) };

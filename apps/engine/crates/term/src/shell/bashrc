@@ -1,0 +1,93 @@
+# Bash reads this instead of ~/.bashrc. It tells the terminal where commands
+# begin and end, and changes nothing the user has set up.
+_elevenex_token=$ELEVENEX_TERMINAL_TOKEN
+_elevenex_cwd=$ELEVENEX_TERMINAL_CWD
+unset ELEVENEX_TERMINAL_TOKEN ELEVENEX_TERMINAL_CWD
+[[ -r ~/.bashrc ]] && builtin source ~/.bashrc
+builtin cd -- "$_elevenex_cwd" || exit 1
+unset _elevenex_cwd
+if [[ ${ELEVENEX_TERMINAL_SHELL_INTEGRATION-} == 0 ]]; then
+  builtin printf '\033]133;X;%s\007' "$_elevenex_token"
+  unset _elevenex_token
+  return
+fi
+
+# Bash cannot say which command it runs. The history can, if it has exactly one
+# new entry since the last prompt; otherwise the command stays unknown.
+_elevenex_last=0
+_elevenex_running=1
+_elevenex_history() {
+  local HISTTIMEFORMAT= line
+  line=$(builtin history 1)
+  _elevenex_number=0
+  _elevenex_command=
+  line=${line#"${line%%[![:space:]]*}"}
+  local number=${line%%[!0-9]*}
+  if [[ -n $number && $line == "$number  "* ]]; then
+    _elevenex_number=$number
+    _elevenex_command=${line#"$number  "}
+  fi
+  export -n _elevenex_number _elevenex_command
+}
+_elevenex_escape() {
+  local LC_ALL=C value=$1
+  (( ${#value} > $2 )) && value=
+  value=${value//\\/\\\\}
+  value=${value//;/\\x3b}
+  value=${value//$'\n'/\\x0a}
+  _elevenex_escaped=${value//$'\t'/\\x09}
+  export -n _elevenex_escaped
+}
+_elevenex_report() {
+  _elevenex_history
+  local command=
+  (( _elevenex_number == _elevenex_last + 1 )) && command=$_elevenex_command
+  _elevenex_escape "$command" 4096
+  builtin printf '\033]133;H;%s;%s\007' "$_elevenex_token" "$_elevenex_escaped"
+}
+_elevenex_start() {
+  _elevenex_running=1
+  _elevenex_report
+  builtin printf '\033]133;C;%s\007' "$_elevenex_token"
+}
+_elevenex_done() {
+  local result=$?
+  _elevenex_report
+  builtin printf '\033]133;D;%s;%s\007' "$_elevenex_token" "$result"
+  return "$result"
+}
+_elevenex_ready() {
+  local result=$?
+  _elevenex_history
+  _elevenex_last=$_elevenex_number
+  _elevenex_running=0
+  _elevenex_escape "$PWD" 8192
+  builtin printf '\033]133;P;%s;%s\007' "$_elevenex_token" "$_elevenex_escaped"
+  # The very last thing of the prompt itself, so that whatever a hook asks for
+  # in between is not taken for input to the shell.
+  local mark=$'\\[\033]133;B;'"$_elevenex_token"$'\007\\]'
+  PS1="${PS1%"$mark"}$mark"
+  export -n PS1
+  return "$result"
+}
+_elevenex_history
+_elevenex_last=$_elevenex_number
+
+# PS0 is printed before a command since Bash 4.4. Before that a DEBUG trap does
+# it, unless the user has one or it would fire inside functions.
+if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )); then
+  PS0='$(_elevenex_start)'"${PS0-}"
+elif [[ -z $(trap -p DEBUG) && $- != *T* ]] && ! shopt -q extdebug; then
+  trap '[[ $_elevenex_running == 0 ]] && _elevenex_start' DEBUG
+fi
+if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) &&
+   [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then
+  PROMPT_COMMAND=(_elevenex_done "${PROMPT_COMMAND[@]}" _elevenex_ready)
+else
+  PROMPT_COMMAND="_elevenex_done; ${PROMPT_COMMAND:-:}
+_elevenex_ready"
+fi
+# In case the user's files export everything.
+export -n PS0 _elevenex_token _elevenex_last _elevenex_running
+export -n -f _elevenex_history _elevenex_escape _elevenex_report
+export -n -f _elevenex_start _elevenex_done _elevenex_ready

@@ -1,103 +1,81 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, rm } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { BackendManager } = require('../dist/backend/manager');
-const { backendRelease } = require('../dist/backend/release');
 const { version } = require('./backend-fixtures.cjs');
 
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
-function deferred() {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return { promise, resolve };
-}
-async function setup(t, overrides = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'elevenex-manager-'));
-  let launches = 0;
-  let stops = 0;
+function setup(t, launch) {
   const exits = [];
-  const manager = new BackendManager({ root, release: async () => release,
-    install: async (_root, _release, _signal, progress) => {
-      progress('downloading', { receivedBytes: 1, totalBytes: 2 });
-      progress('extracting');
-      return { directory: root, executable: process.execPath, entry: 'fixture.cjs' };
-    },
-    start: async () => {
-      launches++;
-      const exited = deferred();
-      exits.push(exited);
-      return { url: 'http://127.0.0.1:12345', exited: exited.promise, stop: async () => { stops++; exited.resolve({ code: 0, signal: null }); } };
-    }, ...overrides,
+  let launches = 0, stops = 0;
+  const manager = new BackendManager(async signal => {
+    launches++;
+    await launch?.(signal, launches);
+    const exited = Promise.withResolvers();
+    exits.push(exited);
+    return { url: 'http://127.0.0.1:12345', version, key: 'k'.repeat(63) + launches, exited: exited.promise,
+      stop: async () => { stops++; exited.resolve(); } };
   });
-  t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
+  t.after(() => manager.dispose());
   return { manager, exits, launches: () => launches, stops: () => stops };
 }
+const settled = manager => new Promise(resolve => {
+  const stop = manager.subscribe(status => {
+    if (status.phase === 'ready' || status.phase === 'failed') { stop(); resolve(status); }
+  });
+});
 
 test('startup is shared across windows, status is replayable and listeners unsubscribe', async t => {
-  const { manager, launches, stops } = await setup(t);
+  const { manager, launches, stops } = setup(t);
   const phases = [];
   const unsubscribe = manager.subscribe(status => phases.push(status.phase));
+  assert.equal(manager.key(), undefined);
   const first = manager.start();
   assert.equal(first, manager.start());
   assert.equal((await first).phase, 'ready');
-  assert.deepEqual(phases, ['checking', 'checking', 'downloading', 'extracting', 'starting', 'ready']);
+  assert.deepEqual(phases, ['starting', 'ready']);
   assert.equal((await manager.start()).phase, 'ready');
   assert.equal(launches(), 1);
-  const snapshot = manager.snapshot();
+  const key = manager.key(), snapshot = manager.snapshot();
   snapshot.phase = 'failed';
   assert.equal(manager.snapshot().phase, 'ready');
   unsubscribe();
   await manager.restart();
+  assert.notEqual(manager.key(), key);
   assert.equal(launches(), 2);
   assert.equal(stops(), 1);
-  assert.equal(phases.length, 6);
+  assert.equal(phases.length, 2);
 });
 
-test('failed downloads can be retried and errors remain bounded', async t => {
-  let attempt = 0;
-  const { manager } = await setup(t, { install: async () => {
-    if (!attempt++) throw new Error('offline'.repeat(3000));
-    return { directory: '', executable: '', entry: '' };
-  } });
+test('a failed start can be tried again and its message is bounded', async t => {
+  const { manager } = setup(t, async (_signal, attempt) => { if (attempt === 1) throw new Error('no disk'.repeat(3000)); });
   const failed = await manager.start();
   assert.equal(failed.phase, 'failed');
   assert.equal(failed.message.length, 12_288);
   assert.equal((await manager.start()).phase, 'ready');
 });
 
-test('disposing during a download aborts it without launching a backend', async t => {
-  const entered = deferred();
-  const { manager, launches } = await setup(t, { install: async (_root, _release, signal) => {
-    entered.resolve();
-    await delay(30_000, undefined, { signal });
-    throw new Error('unreachable');
-  } });
+test('quitting during a start ends it', async t => {
+  const entered = Promise.withResolvers();
+  const { manager, exits } = setup(t, async signal => { entered.resolve(); await delay(30_000, undefined, { signal }); });
   void manager.start();
   await entered.promise;
   const first = manager.dispose();
   assert.equal(first, manager.dispose());
   await first;
   assert.equal(manager.snapshot().phase, 'stopped');
-  assert.equal(launches(), 0);
+  assert.equal(exits.length, 0);
   assert.equal((await manager.start()).phase, 'stopped');
 });
 
-test('backend restart requests are supervised and loops stop after a bounded budget', async t => {
-  const { manager, exits, launches } = await setup(t);
+test('a crashed engine is started again until it crashes too often', async t => {
+  const { manager, exits, launches } = setup(t);
   await manager.start();
   for (let index = 0; index < 4; index++) {
-    const changed = new Promise(resolve => {
-      const stop = manager.subscribe(status => {
-        if (status.phase === 'ready' || status.phase === 'failed') { stop(); resolve(status); }
-      });
-    });
-    exits[index].resolve({ code: 75, signal: null });
-    const status = await changed;
-    assert.equal(status.phase, index === 3 ? 'failed' : 'ready');
+    const changed = settled(manager);
+    exits[index].resolve();
+    assert.equal((await changed).phase, index === 3 ? 'failed' : 'ready');
   }
   assert.equal(launches(), 4);
+  assert.equal(manager.key(), undefined);
   assert.equal((await manager.start()).phase, 'ready');
 });

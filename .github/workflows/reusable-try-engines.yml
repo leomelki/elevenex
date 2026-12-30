@@ -1,0 +1,55 @@
+name: Reusable server engine trial
+
+# Apart from the build, so that packaging the desktop does not wait for it.
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        description: Exact commit the engines were built from in this run
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    name: Run it on ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: linux-x64 }
+          - { runner: ubuntu-24.04-arm, target: linux-arm64 }
+          - { runner: macos-15, target: macos-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-engine-${{ matrix.target }}
+          path: engines
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-browser-host
+          path: engines
+      - name: Install, start, reach and remove it as a desktop does
+        run: sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz
+      - name: On a distribution without glibc
+        if: runner.os == 'Linux'
+        run: docker run --rm -v "$PWD:/work:ro" -w /work alpine:3 sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz
+      # Hosted Ubuntu has Chrome, and a rule that allows its sandbox. Other servers have
+      # neither, and do not let our Chromium have one.
+      - name: Take Chrome away
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: sudo rm -rf /opt/google/chrome
+      # The images have neither, and one of them not even the same C library.
+      - name: Open a page as an agent does
+        run: >-
+          sh scripts/try-browser.sh engines/elevenex-engine-${{ matrix.target }}.gz engines/elevenex-browser-host.tar.gz
+          ${{ runner.os == 'Linux' && 'alpine:3 debian:11-slim ubuntu:22.04 almalinux:8 amazonlinux:2 fedora:latest busybox:latest' || '' }}

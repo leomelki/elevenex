@@ -9,7 +9,7 @@
         <div class="waiting-task" role="status"><ex-icon name="chat" [size]="13" /><span>New session in {{ item.taskName }} · {{ item.status === 'waiting' ? 'when ' + machine().name + ' is back' : item.error || 'Creating…' }}</span><button exButton size="sm" variant="ghost" [disabled]="item.status === 'sending'" (click)="focusWriting(); store.removeWaitingSession(item.id)">{{ item.status === 'unknown' ? 'I checked · dismiss' : 'Remove' }}</button></div>
       }
       @for (item of store.waitingTasks(); track item.id) {
-        <div class="waiting-task" role="status"><ex-icon name="layers" [size]="13" /><span><b>{{ item.draft.title }}</b> · {{ item.status === 'waiting' ? 'waits for ' + machine().name + ' · nothing created yet' : item.status === 'sending' ? 'Creating…' : item.error }}</span>@if (item.status === 'unknown' && store.taskRequestsAvailable()) { <button exButton size="sm" variant="ghost" [disabled]="store.offline()" (click)="store.checkWaitingTask(item.id)">Check creation</button> }@if (item.status === 'waiting') { <button exButton size="sm" variant="ghost" (click)="focusWriting(); store.editWaitingTask(item.id)">Edit</button> }<button exButton size="sm" variant="ghost" [disabled]="item.status === 'sending'" (click)="focusWriting(); store.removeWaitingTask(item.id)">{{ item.status === 'unknown' ? 'I checked · dismiss' : 'Remove' }}</button></div>
+        <div class="waiting-task" role="status"><ex-icon name="layers" [size]="13" /><span><b>{{ item.draft.title }}</b> · {{ item.status === 'waiting' ? 'waits for ' + machine().name + ' · nothing created yet' : item.status === 'sending' ? 'Creating…' : item.error }}</span>@if (item.status === 'unknown') { <button exButton size="sm" variant="ghost" [disabled]="store.offline()" (click)="store.checkWaitingTask(item.id)">Check creation</button> }@if (item.status === 'waiting') { <button exButton size="sm" variant="ghost" (click)="focusWriting(); store.editWaitingTask(item.id)">Edit</button> }<button exButton size="sm" variant="ghost" [disabled]="item.status === 'sending'" (click)="focusWriting(); store.removeWaitingTask(item.id)">{{ item.status === 'unknown' ? 'I checked · dismiss' : 'Remove' }}</button></div>
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
@@ -24,9 +24,9 @@
             }
           </div>
         }
-        <ex-session-chat [workspaceUnavailable]="store.selectedTask()?.state === 'failed' || store.selectedTask()?.state === 'preparing' || store.selectedTask()?.state === 'released' || store.selectedTask()?.state === 'releasing' || store.selectedTask()?.state === 'finishing'" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [streamAvailable]="store.chatStreamAvailable()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
+        <ex-session-chat [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
           [sessionTitle]="store.selectedSession()?.name ?? ''" [agentFocus]="agentFocus()"
-          [artefactsAvailable]="store.taskArtefactsAvailable()" (artefactRequested)="openChatArtefact($event)"
+          (artefactRequested)="openChatArtefact($event)"
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
@@ -34,9 +34,9 @@
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {
           <ex-workspace-task-header #closeRecovery [closeRecovery]="task" />
-          <ex-workspace-task-setup [task]="task" [busy]="store.busy() || store.offline()" [uncertain]="store.mutationUncertain()" [error]="store.error()" (closeRequested)="closeRecovery.close()" (refreshRequested)="store.refresh()" />
+          <ex-workspace-task-setup [task]="task" [busy]="store.busy()" [disabled]="store.offline() || store.loading()" [uncertain]="store.mutationUncertain()" [error]="store.error()" (closeRequested)="closeRecovery.close()" (refreshRequested)="store.refresh()" />
         } @else {
-          <ex-workspace-task-setup [task]="task" [busy]="store.busy()" [paused]="store.preparationPaused()" [uncertain]="store.mutationUncertain()" [error]="store.error()" (retryRequested)="store.retryPreparation($event)" (refreshRequested)="store.reconcilePreparation()" />
+          <ex-workspace-task-setup [task]="task" [busy]="store.busy()" [disabled]="store.offline() || store.loading()" [uncertain]="store.mutationUncertain()" [error]="store.error()" (retryRequested)="store.retryPreparation($event)" (refreshRequested)="store.refresh()" />
         }
       } @else {
         <section class="empty-state">
@@ -70,7 +70,7 @@
     }
     <ex-workspace-panels shellPanel [externalNavigation]="true" [overview]="overview()" [codeActions]="workspaceCode.actions() ?? null"
       [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()"
-      [panel]="panel()" [appsVisible]="appsVisible()" [artefactsVisible]="store.taskArtefactsAvailable()"
+      [panel]="panel()" [appsVisible]="appsVisible()"
       [wide]="shell.panelWide()" [expandable]="!shell.compact()" (wideChange)="nav.setWide($event)" (closed)="closePanel()">
       <ng-container panelTarget>
         @if (panelTask() && (nav.pinned() || !nav.chatMatches())) {
@@ -99,16 +99,16 @@
         [panelResizing]="shell.panelResizing()" [connected]="!store.offline()" [wide]="shell.panelWide()" (wideChange)="nav.setWide($event)" />
       <ng-container workspaceTerminal #workspaceTerminal>
         @defer (when terminalVisible()) {
-          <ex-task-terminal [restoreOnly]="store.restoreTerminal()" (restored)="store.restoreTerminal.set(false)" [sessionId]="panelSession()?.sessionId ?? null" [sessionTitle]="panelSession() ? store.selectedSession()?.name ?? '' : ''" [link]="access.terminalLink()" (linkHandled)="access.consumeTerminal()" [machineId]="machine().id" [selection]="terminalSelection()" [available]="!store.offline()" [visible]="terminalVisible()" [askAvailable]="!!panelSession() && store.selectedSession()?.status !== 'archived'" [browserState]="terminalBrowserState()" (question)="askTerminal($event)" (browserRequested)="openTerminalPort($event)" (browserCopyRequested)="openTerminalPort($event, true)" (lastClosed)="closePanel()" />
+          <ex-task-terminal [restoreOnly]="store.restoreTerminal()" (restored)="store.restoreTerminal.set(false)" [sessionId]="panelSession()?.sessionId ?? null" [sessionTitle]="panelSession() ? store.selectedSession()?.name ?? '' : ''" [link]="access.terminalLink()" (linkHandled)="access.consumeTerminal()" [machineId]="machine().id" [selection]="terminalSelection()" [available]="!store.offline()" [changes]="store.terminalChanges" [visible]="terminalVisible()" [askAvailable]="!!panelSession() && store.selectedSession()?.status !== 'archived'" [browserState]="terminalBrowserState()" (question)="askTerminal($event)" (browserRequested)="openTerminalPort($event)" (browserCopyRequested)="openTerminalPort($event, true)" (lastClosed)="closePanel()" />
         }
       </ng-container>
       <div workspaceChanges #workspaceChanges class="review-content">
         @if (selectedReview(); as target) {
           @if (shell.panelPresent() && panel() === 'changes' && active()) {
-            <ex-session-chat-review [initialComparison]="access.detail().comparison" [initialPath]="access.detail().path" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="store.taskReviewAvailable() && panelTask()?.state === 'ready'" [taskName]="panelTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()" (wideChange)="nav.setWide($event)" (exitRequested)="nav.setWide(false)" />
+            <ex-session-chat-review [initialComparison]="access.detail().comparison" [initialPath]="access.detail().path" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="panelTask()?.state === 'ready'" [taskName]="panelTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()" (wideChange)="nav.setWide($event)" (exitRequested)="nav.setWide(false)" />
           }
         } @else {
-          <p class="review-hint">{{ panelTask() ? 'Open Review beneath a reply for its recorded changes. Repository comparisons require a ready task and a compatible engine.' : 'Choose a task to review its changes.' }}</p>
+          <p class="review-hint">{{ panelTask() ? 'Open Review beneath a reply for its recorded changes. Repository comparisons need a task that is ready.' : 'Choose a task to review its changes.' }}</p>
         }
       </div>
       <div workspaceArtefacts #workspaceArtefacts class="review-content">
@@ -123,7 +123,7 @@
         }
       </div>
       <div workspaceApps #workspaceApps class="review-content">
-        <ex-task-apps [available]="store.taskAppsAvailable()" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" (linkHandled)="access.consumeApp($event)" [monitor]="active() && nav.open() && !overview()" [viewerVisible]="active() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
+        <ex-task-apps [changes]="store.appChanges" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" (linkHandled)="access.consumeApp($event)" [monitor]="active() && nav.open() && !overview()" [viewerVisible]="active() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
       </div>
       <ex-task-browser [tabLink]="access.tabLink()" (tabLinkHandled)="access.consumeTab()" [windowContext]="browserWindowContext()" workspaceBrowser #workspaceBrowser [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [sessionId]="panelSession()?.sessionId ?? null" [active]="active() && nav.open() && panel() === 'browser' && !store.offline()" (attentionRequested)="browserAttention()" (contextRequested)="browserContext($event)" />
     </ex-workspace-panels>

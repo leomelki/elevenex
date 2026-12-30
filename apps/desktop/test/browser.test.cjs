@@ -55,12 +55,11 @@ test('force recovery is a strict human command, never an agent command', () => {
   assert.throws(() => agentCommand({ kind: 'recover', tabId: id, generation: 1 }));
 });
 
-test('older remote hosts do not acquire the optional recovery capability', () => {
+test('what a browser can do does not depend on what it says', () => {
   const { remoteBrowserState } = require('../dist/browser/remote-state');
   const state = { taskId: 1, revision: 1, surfaceEpoch: 0, controlsFocus: 0, active: null, tabs: [], picked: null, picking: false, pickerMessage: null, feedback: false, ports: [], privacy: 'content-withheld' };
-  assert.equal(remoteBrowserState(state, 'scope', 1).canRecover, undefined);
-  assert.equal(remoteBrowserState({ ...state, canRecover: true }, 'scope', 1).canRecover, true);
-  assert.equal(remoteBrowserState({ ...state, canRecover: 'true' }, 'scope', 1).canRecover, undefined);
+  const { canRecover, streamVersion, pointerLock } = remoteBrowserState({ ...state, canRecover: false, pointerLock: true }, 'scope', 1);
+  assert.deepEqual([canRecover, streamVersion, pointerLock], [true, 1, undefined]);
 });
 
 test('tab moves validate stable anchors and remain unavailable to agent commands', () => {
@@ -134,9 +133,8 @@ test('task navigation persistence bounds tabs and strips credential-bearing quer
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('cached browser lifetime retries a failed check, retires a closed task and cancels pending checks', async context => {
+test('cached browser lifetime asks again after a failure, retires a closed task and cancels its question', async context => {
   const { watchTaskBrowser } = require('../dist/browser/task-lifetime');
-  context.mock.timers.enable({ apis: ['setTimeout'] });
   const checks = [];
   const client = {
     execute(window, scope, key, mutation, _operation, _timeout, signal) {
@@ -146,81 +144,48 @@ test('cached browser lifetime retries a failed check, retires a closed task and 
       return check.promise;
     },
   };
+  const until = async count => { while (checks.length < count) await new Promise(resolve => setTimeout(resolve, 20)); };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
   const retire = context.mock.fn();
   const stop = watchTaskBrowser(client, 1, 'scope', 2, retire);
-  context.mock.timers.tick(2000);
-  context.mock.timers.tick(2000);
-  assert.equal(checks.length, 1, 'The next check waits for its predecessor');
-  checks[0].resolve({ ok: false, error: { code: 'transport' } });
-  await checks[0].promise;
+  checks[0].resolve({ ok: true, value: false });
+  await until(2);
+  checks[1].resolve({ ok: false, error: { code: 'transport' } });
+  await settle();
+  assert.equal(checks.length, 2, 'A failure is not asked about at once');
+  await until(3);
   assert.equal(retire.mock.callCount(), 0);
-  context.mock.timers.tick(2000);
-  checks[1].resolve({ ok: false, error: { code: 'http', status: 400 } });
-  await checks[1].promise;
+  checks[2].resolve({ ok: true, value: true });
+  await settle();
   assert.equal(retire.mock.callCount(), 1);
-  assert.equal(checks[1].signal.aborted, true);
   stop();
-  context.mock.timers.tick(2000);
-  assert.equal(checks.length, 2);
 
   const cancel = watchTaskBrowser(client, 1, 'scope', 2, retire);
-  context.mock.timers.tick(2000);
   cancel();
-  assert.equal(checks[2].signal.aborted, true);
-  checks[2].resolve({ ok: false, error: { code: 'http', status: 404 } });
-  await checks[2].promise;
+  assert.equal(checks[3].signal.aborted, true);
+  checks[3].resolve({ ok: false, error: { code: 'http', status: 404 } });
+  await settle();
   assert.equal(retire.mock.callCount(), 1, 'A late result cannot retire a replacement');
+  watchTaskBrowser(client, 1, 'scope', 2, retire);
+  checks[4].resolve({ ok: false, error: { code: 'http', status: 409 } });
+  await settle();
+  assert.equal(retire.mock.callCount(), 2);
 });
 
 test('a cached browser expires if its task stays unreachable', async context => {
   const { watchTaskBrowser } = require('../dist/browser/task-lifetime');
-  context.mock.timers.enable({ apis: ['setTimeout'] });
-  let elapsed = 0;
+  let elapsed = 100_000;
   context.mock.getter(globalThis, 'performance', () => ({ now: () => elapsed }));
   const retire = context.mock.fn();
   const client = { execute: async () => ({ ok: false, error: { code: 'timeout' } }) };
   const stop = watchTaskBrowser(client, 1, 'scope', 2, retire);
   try {
-    elapsed = 29000;
-    context.mock.timers.tick(2000);
-    await Promise.resolve();
-    assert.equal(retire.mock.callCount(), 0);
-    elapsed = 31000;
-    context.mock.timers.tick(2000);
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(retire.mock.callCount(), 0, 'It counts from the first failure, not from the last answer');
+    elapsed += 31_000;
+    await new Promise(resolve => setTimeout(resolve, 2100));
     assert.equal(retire.mock.callCount(), 1);
-  } finally {
-    stop();
-  }
-});
-
-test('automation expiry and disposal revoke a late action before input and stop polling', async context => {
-  const { BrowserAutomation } = require('../dist/browser/automation');
-  context.mock.timers.enable({ apis: ['setTimeout'] });
-  const lease = new BrowserDriverLease('agent', 2);
-  let release; const delayed = new Promise(resolve => { release = resolve; });
-  let accepted = 0, reads = 0;
-  const task = { scopeId: 'scope', taskId: 1, setPorts: () => undefined,
-    revoke: () => lease.takeOver(),
-    agent: async (input, session, signal) => {
-      assert.equal(input.kind, 'click');
-      const abort = () => { if (lease.driver === 'agent' && lease.generation === 1) lease.takeOver(); };
-      signal.addEventListener('abort', abort, { once: true });
-      try { await delayed; lease.assert(1, session); accepted++; return { tabs: [], observation: 'withheld', message: '' }; }
-      finally { signal.removeEventListener('abort', abort); }
-    },
-  };
-  const client = { state: () => ({ scope: { id: 'scope' } }), cancel: () => undefined,
-    execute: async () => ({ ok: true, value: { ports: [], command: ++reads === 1 ? { id, sessionId: 2, input: { kind: 'click', tabId: id, generation: 1, x: 1, y: 1, step: 'Test' } } : null } }),
-  };
-  const automation = new BrowserAutomation(1, client);
-  const settle = async () => { for (let n = 0; n < 12; n++) await Promise.resolve(); };
-  automation.select(task); context.mock.timers.tick(0); await settle();
-  assert.equal(reads, 1); context.mock.timers.tick(2000); await settle();
-  assert.equal(lease.driver, 'you');
-  release(); await settle(); assert.equal(accepted, 0, 'Expired DOM work must never dispatch late input');
-  context.mock.timers.tick(400); await settle(); assert.equal(reads, 2, 'Timed-out observation must not block reconciliation');
-  automation.dispose(); const previous = reads; context.mock.timers.tick(10000); await settle(); assert.equal(reads, previous);
+  } finally { stop(); }
 });
 
 test('public proxy destinations reject private, rebound and reserved addresses', () => {
@@ -455,40 +420,97 @@ test('site workflow replies and relative input are human-only bounded intents', 
   assert.throws(() => streamInput({ ...relative, deltaY: 10001 }));
 });
 
-test('code mailbox keeps polling during concurrent scripts and cancels revoked IDs', async context => {
+async function engine(context, refuse) {
+  const { WebSocketServer } = require('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient: (_info, done) => done(!refuse, refuse) });
+  await new Promise(resolve => server.once('listening', resolve));
+  context.after(() => { for (const socket of server.clients) socket.terminate(); server.close(); });
+  const connections = [], waiting = [];
+  server.on('connection', (socket, request) => {
+    const heard = [];
+    const connection = { socket, request, heard, say: message => socket.send(JSON.stringify(message)),
+      until: async wanted => { for (;;) { const found = heard.find(wanted); if (found) return found; await new Promise(resolve => setTimeout(resolve, 5)); } } };
+    socket.on('message', data => heard.push(JSON.parse(data)));
+    connections.push(connection); waiting.shift()?.(connection);
+  });
+  const client = { scope: 'scope', state: () => ({ scope: { id: client.scope } }),
+    execute: async (_window, _scope, _key, _mutation, operation, _timeout, signal) => {
+      try { return { ok: true, value: await operation({ url: `http://127.0.0.1:${server.address().port}`, headers: { 'X-Elevenex-Key': 'key' } }, signal) }; }
+      catch (error) { return { ok: false, error: error.detail ?? { code: 'transport' } }; }
+    } };
+  return { client, connections, next: () => connections.length ? Promise.resolve(connections.at(-1)) : new Promise(resolve => waiting.push(resolve)), after: () => new Promise(resolve => waiting.push(resolve)) };
+}
+function agentBrowser(context) {
+  const jobs = [], listeners = new Set();
+  return { scopeId: 'scope', taskId: 1, jobs, listeners, requests: [], ports: [],
+    setPorts(ports) { this.ports = ports; }, revoke: context.mock.fn(), suspend: context.mock.fn(), destroy: context.mock.fn(),
+    humanResults() { return this.requests; }, watch(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    code: (session, command, signal) => new Promise((resolve, reject) => jobs.push({ session, command, signal, resolve, reject })) };
+}
+const job = (id, session = 2) => ({ type: 'run', id, sessionId: session, code: 'return 42', timeoutMs: 15000 });
+const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
+
+test('agent code runs side by side over one connection and answers with its result or reason', async context => {
   const { BrowserAutomation } = require('../dist/browser/automation');
-  context.mock.timers.enable({ apis: ['setTimeout'] });
-  const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
-  const started = [], signals = [], completions = [];
-  let reads = 0, running = [], currentScope = 'scope';
-  const task = { scopeId: 'scope', taskId: 1, setPorts: () => {}, revoke: () => {},
-    code: (session, command, signal) => {
-      started.push(session); signals.push(signal);
-      return new Promise(resolve => completions.push(() => resolve({ sandboxId: 'test', value: command.code, logs: [], images: [] })));
-    },
-  };
-  const client = { state: () => ({scope: {id: currentScope}}), cancel: () => {},
-    execute: async () => {
-      const index = reads++;
-      const id = ids[index];
-      if (id) running.push(id);
-      return {ok: true, value: {ports: [], running, command: id ? {id, sessionId: index + 2, input: {kind: 'code', code: 'return 42', timeoutMs: 15000}} : null}};
-    },
-  };
-  const settle = async () => { for (let n = 0; n < 20; n++) await Promise.resolve(); };
-  const automation = new BrowserAutomation(1, client);
-  try {
-    automation.select(task); context.mock.timers.tick(0); await settle();
-    context.mock.timers.tick(150); await settle();
-    assert.deepEqual(started, [2, 3], 'Two sessions execute without waiting for the first script');
-    running = [ids[1]]; context.mock.timers.tick(150); await settle();
-    assert.equal(signals[0].aborted, true); assert.equal(signals[1].aborted, false);
-    assert.ok(reads >= 3, 'Heartbeats continue while code is running');
-    currentScope = 'new-scope'; context.mock.timers.tick(150); await settle();
-    assert.equal(signals[1].aborted, true, 'Scope changes cancel all remaining code');
-  } finally {
-    automation.dispose(); for (const complete of completions) complete(); await settle();
-  }
+  const { client, next } = await engine(context), task = agentBrowser(context), automation = new BrowserAutomation(1, client);
+  context.after(() => automation.dispose());
+  automation.select(task);
+  const connection = await next();
+  assert.match(connection.request.url, /^\/api\/desktop-browser\/tasks\/1\/jobs\?desktop=[a-f0-9-]{36}$/);
+  assert.equal(connection.request.headers['x-elevenex-key'], 'key');
+  connection.say({ type: 'ports', ports: [3000] });
+  connection.say(job(ids[0], 2)); connection.say(job(ids[1], 3)); connection.say({ type: 'reset', id: ids[2], sessionId: 3 });
+  while (task.jobs.length < 3) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(task.ports, [3000]);
+  assert.deepEqual(task.jobs.map(({ session, command }) => [session, command.code, command.reset]), [[2, 'return 42', undefined], [3, 'return 42', undefined], [3, '', true]]);
+  task.jobs[1].resolve({ value: 42 }); task.jobs[2].reject(new Error('Reset'));
+  assert.deepEqual((await connection.until(message => message.type === 'done')).result, { value: 42 });
+  assert.equal((await connection.until(message => message.type === 'failed')).message, 'Reset');
+  connection.say({ type: 'cancel', id: ids[0] });
+  while (!task.jobs[0].signal.aborted) await new Promise(resolve => setTimeout(resolve, 5));
+
+  const request = { id: 'r', status: 'pending' };
+  task.requests = [request]; for (const listener of task.listeners) { listener(); listener(); }
+  await connection.until(message => message.type === 'requests');
+  task.requests = [{ ...request, status: 'completed' }]; for (const listener of task.listeners) listener();
+  await connection.until(message => message.type === 'requests' && message.requests[0].status === 'completed');
+  assert.equal(connection.heard.filter(message => message.type === 'requests').length, 2, 'Only news is told');
+});
+
+test('a lost connection stops the code, takes control and is made again without running anything twice', async context => {
+  const { BrowserAutomation } = require('../dist/browser/automation');
+  const { client, next, after } = await engine(context), task = agentBrowser(context), automation = new BrowserAutomation(1, client);
+  context.after(() => automation.dispose());
+  automation.select(task);
+  const first = await next();
+  first.say(job(ids[0]));
+  while (!task.jobs.length) await new Promise(resolve => setTimeout(resolve, 5));
+  task.requests = [{ id: 'r', status: 'pending' }];
+  const again = after();
+  first.socket.terminate();
+  const second = await again;
+  assert.equal(task.jobs[0].signal.aborted, true);
+  assert.equal(task.revoke.mock.callCount(), 1);
+  assert.equal(second.request.url, first.request.url, 'The engine knows the browser again');
+  await second.until(message => message.type === 'requests');
+  assert.equal(task.jobs.length, 1);
+
+  automation.deactivate(task);
+  await new Promise(resolve => second.socket.once('close', resolve));
+  assert.equal(task.suspend.mock.callCount(), 1);
+  assert.equal(task.listeners.size, 0);
+});
+
+test('a browser goes with its task', async context => {
+  const { BrowserAutomation } = require('../dist/browser/automation');
+  const { client, next } = await engine(context), task = agentBrowser(context), automation = new BrowserAutomation(1, client);
+  automation.select(task);
+  (await next()).socket.close();
+  while (!task.destroy.mock.callCount()) await new Promise(resolve => setTimeout(resolve, 5));
+  const refused = await engine(context, 409), other = agentBrowser(context);
+  new BrowserAutomation(1, refused.client).select(other);
+  while (!other.destroy.mock.callCount()) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(refused.connections.length, 0);
 });
 
 test('local-tab intents remain human-only and reject unknown locations', () => {

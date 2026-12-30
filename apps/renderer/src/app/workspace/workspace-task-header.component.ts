@@ -86,9 +86,8 @@ export class WorkspaceTaskHeaderComponent {
   protected readonly commitProvider = computed<CommitFileProvider | undefined>(() => {
     const selected = this.commitTask();
     if (!selected) return undefined;
-    const scopeId = selected.scopeId, taskId = selected.taskId, available = this.store.commitPanelAvailable();
+    const scopeId = selected.scopeId, taskId = selected.taskId;
     return async (query, signal) => {
-      if (!available) throw new Error('Update this machine’s engine to use the commit panel.');
       if (signal.aborted) throw new Error('The file check was cancelled.');
       const result = await this.git.readCommitPreview(scopeId, { taskId, ...query });
       if (signal.aborted || this.store.taskSelection()?.scopeId !== scopeId || this.store.taskSelection()?.taskId !== taskId) throw new Error('The selected task changed.');
@@ -98,7 +97,7 @@ export class WorkspaceTaskHeaderComponent {
   protected readonly gitDialogOpen = signal(false);
   protected readonly gitDraft = signal('');
   private dialogTask?: number;
-  protected readonly confirmingTask = signal<{ readonly key: string; readonly title: string; readonly sessions: number; readonly running: number; readonly unpushed: number; readonly uncommitted?: number; readonly terminals: number; readonly actions: number; readonly apps?: number } | null>(null);
+  protected readonly confirmingTask = signal<{ readonly key: string; readonly title: string; readonly sessions: number; readonly running: number; readonly unpushed: number; readonly uncommitted: number; readonly terminals: number; readonly actions: number; readonly apps: number } | null>(null);
   protected readonly project = computed(() => this.store.activeProject() === 'all'
     ? this.store.projects().find(project => project.id === String(this.store.selectedTask()?.projectId))
     : undefined);
@@ -135,7 +134,7 @@ export class WorkspaceTaskHeaderComponent {
       if (epoch !== this.epoch || this.taskKey() !== key) return;
       if (preview.ok) {
         const value = preview.value;
-        if (!value.running && !value.terminals && !value.actions && !value.apps && !value.unpushed && value.uncommitted === 0) await this.store.closeTask();
+        if (!value.running && !value.terminals && !value.actions && !value.apps && !value.unpushed && !value.uncommitted) await this.store.closeTask();
         else { this.confirmingTask.set({ key, title: task.name, ...value }); this.closing.set(true); }
       }
       else this.store.error.set(preview.error.message);
@@ -167,7 +166,7 @@ export class WorkspaceTaskHeaderComponent {
   protected gitAction(action: GitAction): void {
     if (this.store.selectedTask()?.state !== 'ready') return;
     if (this.git.busy() === 'sync' || this.git.uncertain()) return;
-    if (this.store.offline()) { this.git.error.set(`This git action needs ${this.store.machine()?.name ?? 'the machine'}. Nothing was sent.`); return; }
+    if (this.store.offline()) { this.git.refuse(`This git action needs ${this.store.machine()?.name ?? 'the machine'}. Nothing was sent.`); return; }
     if (action === 'commit' || action === 'commit-push') { if (action === 'commit-push') this.pushAfter.set(true); this.commitOpen.update(open => !open); }
     else if (action === 'push') void this.git.perform({ type: action });
   }

@@ -36,7 +36,7 @@ export interface SessionAgentSender {
   readonly purpose: 'assignment' | 'message';
   readonly messageId?: string;
   readonly startsTurn?: true;
-  /** Present on Elevenex-generated delegation updates. Older engines send only text. */
+  /** Present on Elevenex-generated delegation updates. */
   readonly updates?: readonly SessionAgentUpdate[];
 }
 

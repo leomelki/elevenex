@@ -16,10 +16,11 @@ export interface TaskReviewRead {
   readonly requestId: string;
   readonly offset: number;
   readonly revision?: string;
-  readonly forceLoad?: boolean;
+  /** Wait until everything is compared and counted. The answer may have another revision. */
+  readonly exact?: boolean;
   readonly query?: string;
 }
-export interface TaskReviewFileRead extends Omit<TaskReviewRead, 'query'> {
+export interface TaskReviewFileRead extends Omit<TaskReviewRead, 'query' | 'exact'> {
   readonly path: string;
   readonly revision: string;
   readonly forceFileLoad?: boolean;
@@ -47,6 +48,9 @@ export interface TaskReviewFile {
   readonly del: number;
   readonly binary?: boolean;
   readonly large?: boolean;
+  /** Its lines are not counted yet. */
+  readonly uncounted?: boolean;
+  readonly conflicted?: boolean;
 }
 export interface TaskReviewPage {
   readonly taskId: number;
@@ -60,7 +64,12 @@ export interface TaskReviewPage {
   readonly lineTotals: { readonly add: number; readonly del: number };
   readonly offset: number;
   readonly nextOffset: number | null;
-  readonly guard?: { readonly count: number; readonly canLoad: boolean };
+  /** Files that `lineTotals` does not have yet. */
+  readonly uncounted?: number;
+  /** Git is still comparing. All files are here, a renamed one under both names. */
+  readonly settling?: boolean;
+  /** So many files changed that none is listed. */
+  readonly tooMany?: number;
 }
 export interface TaskReviewFilePage {
   readonly fileRevision: string;

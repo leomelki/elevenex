@@ -5,7 +5,7 @@ import { join } from 'node:path';
 export interface DesktopProfile {
   /** Electron profile directory under the platform application-data directory. */
   readonly userDataName: string;
-  /** Local backend data and runtimes, plus remote archive caches. */
+  /** What the local engine keeps, and archives for remote machines. */
   readonly root: string;
 }
 

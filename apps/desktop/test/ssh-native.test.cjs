@@ -1,14 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { access, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises');
+const { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer, connect: connectSocket } = require('node:net');
 const { join } = require('node:path');
 const { userInfo } = require('node:os');
 const { spawnSsh, shellQuote } = require('../dist/remote/ssh');
 const { sshFailure } = require('../dist/remote/failure');
 const { connectRemote } = require('../dist/remote/bootstrap');
-const { backendRelease } = require('../dist/backend/release');
+const { engineId } = require('../dist/remote/release');
 
 async function run(executable, args, env = process.env) {
   return new Promise((done, failed) => {
@@ -41,14 +41,11 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   const blocker = createServer(); await new Promise(done => blocker.listen(0, '127.0.0.1', done)); const conflictPort = blocker.address().port;
   const reservation = createServer(); await new Promise(done => reservation.listen(0, '127.0.0.1', done)); const port = reservation.address().port; await new Promise(done => reservation.close(done));
   const sessions = []; const transports = []; let server; let agent; let master; let serverLog = '';
-  const remoteRoot = join(root, 'home/.elevenex/desktop-remote');
   const stopServer = async () => { if (!server || server.exitCode !== null || server.signalCode !== null) return; const exited = new Promise(done => server.once('close', done)); server.kill('SIGTERM'); await exited; };
   t.after(async () => {
     if (master && master.exitCode === null && master.signalCode === null) { const exited = new Promise(resolve => master.once('close', resolve)); master.kill('SIGTERM'); await exited; }
     for (const transport of transports) await transport.close();
     for (const session of sessions) await session.stop(); await stopServer(); agent?.kill('SIGTERM');
-    const processes = await run('ps', ['-axo', 'pid=,command=']);
-    for (const line of processes.split('\n')) if (line.includes(` daemon ${remoteRoot} `) || line.includes(` handoff ${remoteRoot} `)) process.kill(Number(line.trim().split(/\s+/)[0]), 'SIGTERM');
     await new Promise(done => setTimeout(done, 200)); await new Promise(done => blocker.close(done)); await rm(root, { recursive: true, force: true });
   });
   await mkdir(join(root, 'home'));
@@ -94,21 +91,28 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   assert.equal((await connect('printf PICKED_KEY_OK', true, () => 'fixture-passphrase',
     { identityFile: pickedIdentity, host: 'jump', user: userInfo().username, port })).output, 'PICKED_KEY_OK');
   await writeConfig();
-  const version = 'a'.repeat(40); const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
-  const installation = join(remoteRoot, 'runtimes', `${release.tag}-${release.target}`);
-  await mkdir(join(installation, 'backend/node/bin'), { recursive: true }); await symlink(process.execPath, join(installation, 'backend/node/bin/node'));
-  await writeFile(join(installation, 'installation.sha256'), 'verified-fixture');
-  await writeFile(join(installation, 'backend/main.cjs'), `const http=require('http');const server=http.createServer((req,res)=>{if(req.url==='/agent')require('child_process').execFile('ssh-add',['-l'],{env:process.env},(error,stdout,stderr)=>res.end(stdout+stderr));else if(req.url==='/api/info')res.end(JSON.stringify({backendSha:${JSON.stringify(version)}}));else res.writeHead(404).end();});server.listen(process.env.ELEVENEX_DESKTOP_SOCKET);process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`);
-  const options = { host: { id: 'fixture', name: 'fixture', host: 'target', configFile: config }, root, helper: require.resolve('../dist/remote/askpass-helper.js'),
-    release, interactive: true, ask: async value => value.kind === 'credential' ? 'fixture-passphrase' : 'yes', progress: () => undefined };
-  const coldStart = performance.now(); const initialRuntime = await connectRemote({ ...options, signal: AbortSignal.timeout(10000) }); transports.push(initialRuntime);
-  const coldMilliseconds = performance.now() - coldStart;
-  const backend = await initialRuntime.forward(0, 0); assert.equal(backend.reachable, true);
-  assert.equal((await fetch(`http://127.0.0.1:${backend.port}/api/info`, { headers: { Authorization: backend.authorization } }).then(res => res.json())).backendSha, version);
-  await initialRuntime.close();
-  const warmStart = performance.now(); const warmRuntime = await connectRemote({ ...options, signal: AbortSignal.timeout(10000) }); transports.push(warmRuntime);
-  assert.equal(warmRuntime.instance, initialRuntime.instance); await warmRuntime.close();
-  t.diagnostic(`Real loopback SSH, one jump and encrypted keys: ${Math.round(coldMilliseconds)} ms new daemon; ${Math.round(performance.now() - warmStart)} ms warm reconnect (fixture backend, programmatic passphrase).`);
+  // Stands in for the engine: its bridge leads to a server that says which SSH agent it has.
+  const file = { digest: 'a'.repeat(64), packed: 'b'.repeat(64), bytes: 1, built: 1 };
+  const installation = join(root, 'home/.elevenex/server/engines', engineId(file));
+  await mkdir(installation, { recursive: true });
+  await writeFile(join(installation, 'elevenex-engine'), `#!/bin/sh\nexec ${shellQuote(process.execPath)} -e ${shellQuote(`
+    const { bridge } = require(${JSON.stringify(require.resolve('./bridge-fixture.cjs'))});
+    const server = require('http').createServer((_request, response) => require('child_process').execFile('ssh-add', ['-l'], (_error, stdout, stderr) => response.end(stdout + stderr)));
+    process.stdin.once('end', () => process.exit(0));
+    server.listen(0, '127.0.0.1', () => bridge(process.stdin, process.stdout, target => target === 'engine' ? require('net').connect(server.address().port, '127.0.0.1') : undefined)
+      .news({ news: 'ready', protocol: 1, version: 'a'.repeat(40), background: false }));`)}\n`, { mode: 0o755 });
+  const options = { host: { id: 'fixture', name: 'fixture', host: 'target', configFile: config }, helper: require.resolve('../dist/remote/askpass-helper.js'),
+    engines: async () => file, files: { path: async () => assert.fail('The engine is there already') },
+    interactive: true, ask: async value => value.kind === 'credential' ? 'fixture-passphrase' : 'yes', progress: () => undefined };
+  const agentOf = async more => {
+    const transport = await connectRemote({ ...options, interactive: false, signal: AbortSignal.timeout(10000), ...more }); transports.push(transport);
+    const engine = await transport.engine();
+    try { return await fetch(`http://127.0.0.1:${engine.port}/`, { headers: engine.headers }).then(response => response.text()); }
+    finally { await transport.close(); }
+  };
+  const start = performance.now(); const initial = await connectRemote({ ...options, signal: AbortSignal.timeout(10000) }); transports.push(initial);
+  assert.equal(initial.version, 'a'.repeat(40)); await initial.close();
+  t.diagnostic(`Real loopback SSH, one jump and encrypted keys: ${Math.round(performance.now() - start)} ms.`);
   challenges.length = 0;
   const badKey = await connect('true', true, () => 'wrong-fixture-passphrase'); assert.equal(sshFailure(badKey.diagnostics, 'authentication').failure.code, 'authentication'); assert.equal(challenges.length, 2, 'configured password prompt count is retained');
   await writeFile(config, (await readFile(config, 'utf8')) + 'Host *\n BatchMode yes\n'); challenges.length = 0;
@@ -205,10 +209,7 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   assert.ok(challenges.some(value => value.kind === 'confirmation'));
   assert.match(await run('ssh-add', ['-l'], { ...process.env, SSH_AUTH_SOCK: agentPath }), /ED25519/);
   await writeConfig(agentPath, 'key.pub', agentPath);
-  const forwardedRuntime = await connectRemote({ ...options, interactive: false, signal: AbortSignal.timeout(10000) }); transports.push(forwardedRuntime);
-  const forwardedBackend = await forwardedRuntime.forward(0, 0);
-  assert.match(await fetch(`http://127.0.0.1:${forwardedBackend.port}/agent`, { headers: { Authorization: forwardedBackend.authorization } }).then(res => res.text()), /ED25519/);
-  await forwardedRuntime.close();
+  assert.match(await agentOf(), /ED25519/);
   await writeConfig(agentPath, 'key.pub', 'yes');
   assert.match((await connect('ssh-add -l', false)).output, /ED25519/, 'ForwardAgent yes uses the configured identity agent');
   const agentVariable = 'ELEVENEX_FIXTURE_FORWARD_AGENT';
@@ -226,18 +227,10 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   assert.match((await connect('ssh-add -l', false, undefined, { host: 'jump' })).output, /ED25519/, 'jump hosts retain their own ForwardAgent setting');
   assert.equal((await connect('test -z "$SSH_AUTH_SOCK" && printf TARGET_AGENT_DISABLED', false)).output, 'TARGET_AGENT_DISABLED');
   await writeConfig(agentPath, 'key.pub', 'no');
-  const unforwardedRuntime = await connectRemote({ ...options, interactive: false, signal: AbortSignal.timeout(10000) }); transports.push(unforwardedRuntime);
-  const unforwardedBackend = await unforwardedRuntime.forward(0, 0);
-  assert.doesNotMatch(await fetch(`http://127.0.0.1:${unforwardedBackend.port}/agent`, { headers: { Authorization: unforwardedBackend.authorization } }).then(res => res.text()), /ED25519/);
-  await unforwardedRuntime.close();
+  assert.doesNotMatch(await agentOf(), /ED25519/);
   // A shell startup file (or server environment) may set its own agent socket.
   // Preserve the account environment as normal SSH does, without an app veto.
-  const shellAgentRuntime = await connectRemote({ ...options, interactive: false, signal: AbortSignal.timeout(10000),
-    spawn: (host, command, ...args) => spawnSsh(host, `SSH_AUTH_SOCK=${shellQuote(agentPath)} ${command}`, ...args),
-  }); transports.push(shellAgentRuntime);
-  const shellAgentBackend = await shellAgentRuntime.forward(0, 0);
-  assert.match(await fetch(`http://127.0.0.1:${shellAgentBackend.port}/agent`, { headers: { Authorization: shellAgentBackend.authorization } }).then(res => res.text()), /ED25519/);
-  await shellAgentRuntime.close();
+  assert.match(await agentOf({ spawn: (host, command, ...args) => spawnSsh(host, `SSH_AUTH_SOCK=${shellQuote(agentPath)} ${command}`, ...args) }), /ED25519/);
   await writeFile(config, (await readFile(config, 'utf8')) + 'Host *\n Ciphers aes128-ctr\n');
   challenges.length = 0;
   const incompatibleConnection = await connect('printf UNEXPECTED_CIPHER_SUCCESS', false);
@@ -249,24 +242,7 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   const serverConfig = await readFile(join(root, 'sshd'), 'utf8');
   await writeFile(join(root, 'sshd'), serverConfig.replace('AllowTcpForwarding yes', 'AllowTcpForwarding no').replace('AllowAgentForwarding yes', 'AllowAgentForwarding no')); await startServer();
   await writeConfig(agentPath, 'key.pub', 'yes');
-  const restricted = await connectRemote({ ...options, interactive: false, host: { ...options.host, host: 'jump' }, signal: AbortSignal.timeout(10000) }); transports.push(restricted);
-  const restrictedBackend = await restricted.forward(0, 0);
-  assert.equal((await fetch(`http://127.0.0.1:${restrictedBackend.port}/api/info`, { headers: { Authorization: restrictedBackend.authorization } }).then(res => res.json())).backendSha, version);
-  assert.doesNotMatch(await fetch(`http://127.0.0.1:${restrictedBackend.port}/agent`, { headers: { Authorization: restrictedBackend.authorization } }).then(res => res.text()), /ED25519/, 'server forwarding restrictions do not prevent SSH/backend readiness');
-  await restricted.close();
-  // Cross-revision replacement also uses stdio when TCP forwarding is denied.
-  const updatedVersion = 'b'.repeat(40);
-  const updatedRelease = backendRelease({ version: updatedVersion, tag: `runtime-${updatedVersion}` }, process.platform, process.arch);
-  const updatedInstallation = join(remoteRoot, 'runtimes', `${updatedRelease.tag}-${updatedRelease.target}`);
-  await mkdir(join(updatedInstallation, 'backend/node/bin'), { recursive: true });
-  await symlink(process.execPath, join(updatedInstallation, 'backend/node/bin/node'));
-  await writeFile(join(updatedInstallation, 'installation.sha256'), 'verified-fixture');
-  await writeFile(join(updatedInstallation, 'backend/main.cjs'), `const http=require('http');const server=http.createServer((req,res)=>req.url==='/api/info'?res.end(JSON.stringify({backendSha:${JSON.stringify(updatedVersion)}})):res.writeHead(404).end());server.listen(process.env.ELEVENEX_DESKTOP_SOCKET);process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`);
-  const updated = await connectRemote({ ...options, release: updatedRelease, host: { ...options.host, host: 'jump' }, signal: AbortSignal.timeout(10000) }); transports.push(updated);
-  const updatedBackend = await updated.forward(0, 0);
-  assert.notEqual(updated.instance, initialRuntime.instance);
-  assert.equal((await fetch(`http://127.0.0.1:${updatedBackend.port}/api/info`, { headers: { Authorization: updatedBackend.authorization } }).then(res => res.json())).backendSha, updatedVersion);
-  await updated.close();
+  assert.doesNotMatch(await agentOf({ host: { ...options.host, host: 'jump' } }), /ED25519/, 'what the server forbids does not keep the engine from working');
   await stopServer(); await rm(join(root, 'host')); await rm(join(root, 'host.pub'));
   await writeFile(join(root, 'sshd'), serverConfig);
   await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(root, 'host')]); await startServer();

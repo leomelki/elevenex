@@ -29,10 +29,7 @@ export class WorkspacePanelNavigation {
   readonly taskId = computed(() => this.chosen()?.taskId ?? this.mainTask());
   readonly tool = computed<PanelTool>(() => {
     const fallback = this.workspace.panel();
-    const tool = this.chosen()?.tool ?? fallback ?? 'changes';
-    if (tool === 'artefacts' && !this.workspace.taskArtefactsAvailable() ||
-        tool === 'apps' && !this.workspace.taskAppsAvailable()) return 'changes';
-    return tool;
+    return this.chosen()?.tool ?? fallback ?? 'changes';
   });
   readonly chatMatches = computed(() => this.taskId() !== null && this.taskId() === this.mainTask());
   readonly targets = computed<readonly PanelTarget[]>(() => {
@@ -53,11 +50,10 @@ export class WorkspacePanelNavigation {
   });
   readonly searchTasks = computed(() => {
     const scope = this.workspace.scopeId(), project = this.workspace.activeProject(), closed = this.workspace.closed();
-    const search = this.api.workspaceSearchTasks;
-    if (!scope || !search || !this.workspace.taskSearchAvailable() || this.workspace.offline()) return null;
+    if (!scope || this.workspace.offline()) return null;
     return async (query: string, signal: AbortSignal): Promise<readonly PanelTarget[]> => {
       if (signal.aborted) return [];
-      const reply = await search(scope, { projectId: project === 'all' ? null : Number(project), state: closed ? 'finished' : 'active', query });
+      const reply = await this.api.workspaceSearchTasks(scope, { projectId: project === 'all' ? null : Number(project), state: closed ? 'finished' : 'active', query });
       if (signal.aborted || this.workspace.scopeId() !== scope || this.workspace.activeProject() !== project || this.workspace.closed() !== closed) return [];
       if (!reply.ok) throw new Error(reply.error.message);
       return reply.value.map(task => ({ id: task.id, label: task.name, detail: task.branchName }));
@@ -94,36 +90,24 @@ export class WorkspacePanelNavigation {
       }));
     });
     effect(onCleanup => {
-      this.retryIndex();
+      this.retryIndex(); this.workspace.readings();
       const key = this.missingTask();
       if (!key) { this.lookup.set(null); return; }
-      let live = true, reading = false, dirty = false;
-      const current = () => live && this.missingTask() === key;
-      const refresh = async () => {
-        if (!current()) return;
-        if (reading) { dirty = true; return; }
-        reading = true;
-        try {
-          do {
-            dirty = false;
-            const result = await this.api.workspaceTask(key.scope, key.id).catch(() => null);
-            if (!current()) return;
-            if (dirty) continue;
-            if (!result?.ok) {
-              this.lookup.set({ key, error: result?.error.message ?? 'Could not load this task.' });
-            } else if (result.value.id !== key.id || (key.project !== 'all' && String(result.value.projectId) !== key.project)) {
-              this.lookup.set({ key, error: 'This task belongs to another project.' });
-            } else {
-              this.lookup.set({ key, task: result.value });
-            }
-          } while (dirty);
-        } finally { reading = false; }
-      };
-      // Only the visible off-page target needs an extra read. Retain the last
-      // value during refresh, and coalesce concurrent invalidations into one pass.
       if (!this.open()) return;
-      const subscription = this.workspace.panelRefreshes.subscribe(() => { void refresh(); });
-      untracked(() => { void refresh(); });
+      let live = true, told = false;
+      const accept = (task: WorkspaceTask) => {
+        if (task.id !== key.id) return;
+        told = true;
+        this.lookup.set(key.project === 'all' || String(task.projectId) === key.project
+          ? { key, task } : { key, error: 'This task belongs to another project.' });
+      };
+      // It is outside the page. Read it once, then follow it like the others.
+      const subscription = this.workspace.taskChanges.subscribe(accept);
+      void this.api.workspaceTask(key.scope, key.id).catch(() => null).then(result => {
+        if (!live || told || untracked(this.missingTask) !== key) return;
+        if (result?.ok) accept(result.value);
+        else this.lookup.set({ key, error: result?.error.message ?? 'Could not load this task.' });
+      });
       onCleanup(() => { live = false; subscription.unsubscribe(); });
     });
     this.workspace.panelRequests.pipe(takeUntilDestroyed()).subscribe(tool => {

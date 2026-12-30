@@ -1,6 +1,6 @@
 import type { DesktopClientSession, DesktopClientSessionRequest } from '@elevenex/shared';
 import type { BackendClient, BackendLease } from './client';
-import { BackendRequestError, backendOperationUrl, invalidResponse, readResponseJson, type BackendEndpoint } from './transport';
+import { backendOperationUrl, invalidResponse, readResponseJson, type BackendEndpoint } from './transport';
 
 type Role = { readonly role: 'workspace' } | { readonly role: 'review'; readonly taskId: number };
 const sessionsPath = '/api/desktop-client/sessions';
@@ -15,8 +15,6 @@ interface WindowSession {
   readonly request: DesktopClientSessionRequest;
   readonly lease: BackendLease;
   denied?: boolean;
-  supported?: Promise<boolean>;
-  probeRetryAt?: number;
   pending?: Promise<DesktopClientSession>;
   current?: DesktopClientSession;
   previous?: string;
@@ -24,37 +22,23 @@ interface WindowSession {
   timer?: NodeJS.Timeout;
 }
 
-async function exchange({ endpoint, signal }: BackendLease, request?: DesktopClientSessionRequest) {
+async function exchange({ endpoint, signal }: BackendLease, request: DesktopClientSessionRequest) {
   const started = Date.now();
-  const response = await fetch(backendOperationUrl(endpoint, request ? sessionsPath : '/api/info'), {
-    method: request ? 'POST' : 'GET',
-    headers: {
-      ...endpoint.headers, Accept: 'application/json',
-      ...(request && { 'Content-Type': 'application/json' }),
-    },
+  const response = await fetch(backendOperationUrl(endpoint, sessionsPath), {
+    method: 'POST',
+    headers: { ...endpoint.headers, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
     redirect: 'error', credentials: 'omit', cache: 'no-store',
   });
   try {
-    if (!request && (response.status >= 500 || response.status === 408 || response.status === 429))
-      throw new Error('Backend discovery temporarily unavailable.');
-    if (response.status !== 200 && !(request && response.status === 201)) throw invalidResponse();
+    if (response.status !== 200) throw invalidResponse();
     const value = await readResponseJson(response, 4096);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
     return { value, started, date: response.headers.get('date') };
   } finally {
     if (response.body && !response.body.locked) await response.body.cancel().catch(() => undefined);
   }
-}
-
-async function supportsSessions(lease: BackendLease): Promise<boolean> {
-  if (lease.endpoint.clientSessions === 1) return true;
-  const { value } = await exchange(lease);
-  if (!('backendSha' in value) || value.backendSha !== lease.endpoint.version) throw invalidResponse();
-  if (!('clientSessions' in value)) return false;
-  if (value.clientSessions !== 1) throw invalidResponse();
-  return true;
 }
 
 // Scope invalidation has already aborted its lease. Bound this final request
@@ -71,19 +55,7 @@ async function revoke(endpoint: BackendEndpoint, token: string): Promise<void> {
   }
 }
 
-function capability(entry: WindowSession): Promise<boolean> {
-  if (entry.supported && (!entry.probeRetryAt || Date.now() < entry.probeRetryAt)) return entry.supported;
-  entry.probeRetryAt = undefined;
-  entry.supported = supportsSessions(entry.lease).catch(error => {
-    // Invalid identity, authorization and protocol errors stay pinned. Only
-    // a later caller can retry an interrupted probe. Never retry its operation.
-    if (!(error instanceof BackendRequestError)) entry.probeRetryAt = Date.now() + 2_000;
-    throw error;
-  });
-  return entry.supported;
-}
-
-/** One pinned capability decision per window scope. */
+/** One short-lived credential per window scope. The window never sees it. */
 export class DesktopClientSessions {
   private readonly windows = new Map<number, WindowSession>();
   private disposed = false;
@@ -93,14 +65,13 @@ export class DesktopClientSessions {
     private readonly role: (windowId: number, scopeId: string) => Role,
   ) {}
 
-  async resolve(windowId: number, scopeId: string): Promise<DesktopClientSession | null> {
+  async resolve(windowId: number, scopeId: string): Promise<DesktopClientSession> {
     if (this.disposed) throw invalidResponse();
     let entry = this.windows.get(windowId);
-    // A stale caller must never disturb a newer grant. lease() validates
-    // cold scopes and check() re-resolves the target after discovery.
+    // A stale caller must never disturb a newer grant.
     if (entry && entry.request.scopeId !== scopeId) throw invalidResponse();
     if (!entry) {
-      const request: DesktopClientSessionRequest = { version: 1, scopeId, ...this.role(windowId, scopeId) };
+      const request: DesktopClientSessionRequest = { scopeId, ...this.role(windowId, scopeId) };
       const result = this.client.lease(windowId, scopeId, 'session');
       if (!result.ok) throw invalidResponse();
       const lease = result.value;
@@ -114,9 +85,7 @@ export class DesktopClientSessions {
       }, { once: true });
       entry = owner;
     }
-    const supported = await capability(entry);
     this.check(entry);
-    if (!supported) return null;
     if (entry.current && entry.deadline && Date.now() + minimumRemaining < entry.deadline) return entry.current;
     return this.renew(entry);
   }
@@ -167,8 +136,7 @@ export class DesktopClientSessions {
       throw invalidResponse();
     try {
       this.check(entry);
-      if (!('version' in value) || value.version !== 1 || !('expiresAt' in value) ||
-          typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt)) throw invalidResponse();
+      if (!('expiresAt' in value) || typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt)) throw invalidResponse();
       // The remote clock can differ. HTTP Date has one-second precision.
       const remaining = value.expiresAt - (date === null ? started : Date.parse(date));
       const deadline = started + Math.min(lifetime, remaining - 1000);
@@ -178,7 +146,7 @@ export class DesktopClientSessions {
       // fifteen-minute lifetime, only one prior token overlaps a normal renewal.
       if (entry.previous) void revoke(entry.lease.endpoint, entry.previous);
       entry.previous = entry.current?.token;
-      entry.current = { version: 1, token: value.token, expiresAt: value.expiresAt };
+      entry.current = { token: value.token, expiresAt: value.expiresAt };
       entry.deadline = deadline;
       clearTimeout(entry.timer);
       entry.timer = setTimeout(() => {

@@ -1,0 +1,28 @@
+{
+  "name": "@elevenex/browser-host",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runs task browsers for the Elevenex engine",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "stage": "node build.mjs --stage",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@elevenex/browser-agent": "workspace:*",
+    "@elevenex/browser-inspection": "workspace:*",
+    "@elevenex/browser-network": "workspace:*",
+    "@elevenex/shared": "workspace:*",
+    "ffmpeg-static": "5.3.0",
+    "patchright": "1.64.3",
+    "patchright-core": "1.64.3",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

@@ -17,11 +17,12 @@ const work = (
 ): SessionChatBackgroundWork => ({
   id: "subagent:a",
   kind: "agent",
-  label: "Review concurrency · reviewer",
+  title: "Review concurrency",
+  status: "running",
+  background: true,
   detail: "Checking retry-claims.ts",
   startedAt: "2026-11-11T10:00:00.000Z",
   stoppable: true,
-  orphaned: false,
   ...patch,
 });
 const event = (
@@ -55,9 +56,10 @@ describe("session activity model", () => {
       running: [
         work({ id: "subagent:w", status: "waiting" }),
         work({ id: "subagent:r", status: "running" }),
-        work({ id: "task:t", kind: "task", status: undefined }),
+        work({ id: "task:t", kind: "task" }),
       ],
       recent: [],
+      totalRunning: 3,
     });
     expect(sections.needsYou.map((row) => row.item.id)).toEqual(["subagent:w"]);
     expect(sections.running.map((row) => row.item.id)).toEqual([
@@ -66,7 +68,7 @@ describe("session activity model", () => {
     ]);
   });
 
-  it("splits a reported role from the title and falls back to the label", () => {
+  it("names the agent, or its role, beside the title", () => {
     expect(
       workRowView(
         work({
@@ -82,11 +84,7 @@ describe("session activity model", () => {
     expect(
       workRowView(work({ title: "Review concurrency", role: "reviewer" })),
     ).toMatchObject({ title: "Review concurrency", identity: "reviewer" });
-    // Older engines only send the joined label; never guess by parsing it.
-    expect(workRowView(work({ role: "reviewer" }))).toMatchObject({
-      title: "Review concurrency · reviewer",
-      identity: "",
-    });
+    expect(workRowView(work())).toMatchObject({ title: "Review concurrency", identity: "" });
     expect(
       workRowView(
         work({
@@ -104,10 +102,6 @@ describe("session activity model", () => {
       glyph: "attention",
       tag: null,
       summary: "Waiting for your decision",
-    });
-    expect(workRowView(work({ orphaned: true })).tag).toMatchObject({
-      text: "Left behind",
-      tone: "attention",
     });
     expect(workRowView(work({ status: "pending" })).tag).toMatchObject({
       text: "Starting",

@@ -2,7 +2,7 @@ import { sign } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { Identity } from './identity';
 
-type Role = 'desktop' | 'server' | null;
+type Role = 'desktop' | null;
 
 /** One signed publication per watch and permission change. The incoming lease
  * belongs to that exact acknowledgement and never covers outgoing sessions. */

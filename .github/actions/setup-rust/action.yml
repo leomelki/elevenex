@@ -1,0 +1,33 @@
+name: Set up Rust for the engine
+description: Install the pinned Rust and keep what it compiles for the next run.
+
+inputs:
+  cache:
+    description: Name for what is compiled. Builds with other settings or for another platform need another name.
+    required: true
+  target:
+    description: Rust's name of another platform to compile for
+    default: ''
+  compiler:
+    description: "What else has to be compiled here on Linux: `musl` for a Linux without glibc, `windows` for Windows"
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      shell: bash
+      env:
+        CACHE: ${{ inputs.cache }}
+        TARGET: ${{ inputs.target }}
+        COMPILER: ${{ inputs.compiler }}
+      run: bash "$GITHUB_ACTION_PATH/install.sh"
+    # Runners of our own keep these folders on disk instead.
+    - uses: actions/cache@v4
+      if: runner.environment == 'github-hosted'
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          apps/engine/target
+        key: engine-${{ inputs.cache }}-${{ hashFiles('apps/engine/Cargo.lock', 'apps/engine/Cargo.toml', 'scripts/browser-runtime.json', 'scripts/musl.mjs', '.github/actions/setup-rust/install.sh') }}

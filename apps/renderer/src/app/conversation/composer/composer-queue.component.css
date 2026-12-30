@@ -17,6 +17,9 @@ header {
 header span {
   color: var(--ink-muted);
 }
+.resume {
+  margin-left: auto;
+}
 .items {
   max-height: 180px;
   overflow: auto;

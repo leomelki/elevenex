@@ -1,0 +1,225 @@
+name: Reusable server engine build
+
+# What desktops bring to other machines: the engine as one file, and the parts
+# that an engine fetches there when they are needed. The same files go into the
+# desktops themselves.
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        description: Exact commit to build
+        type: string
+        required: true
+      release-tag:
+        description: Release that will have these files
+        type: string
+        required: true
+      allow-custom-runner:
+        description: Whether this commit may be built on runners of our own
+        type: boolean
+        default: false
+    secrets:
+      WINDOWS_CERT_BASE64:
+        required: false
+      WINDOWS_CERT_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  ELEVENEX_BACKEND_VERSION: ${{ inputs.source-sha }}
+  ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag }}
+
+jobs:
+  browser-host:
+    name: Browser host
+    # This portable JS archive unblocks every compiler. Windows is usually idle
+    # while both Linux runners are doing PR builds.
+    runs-on: ${{ inputs.allow-custom-runner && (vars.WINDOWS_INSTALLER_RUNNER_LABEL || vars.BUILD_RUNNER_LABEL) || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      digest: ${{ steps.browser.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - run: pnpm --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - run: node scripts/browser-host.mjs engines
+      - id: browser
+        run: |
+          read -r digest _ < engines/elevenex-browser-host.tar.gz.sha256
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elevenex-browser-host
+          path: engines/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  # Windows signing can start as soon as the cross-compiler finishes. Do not
+  # put this target in the matrix that includes both builds on the one Mac.
+  windows-build:
+    name: Engine for ${{ matrix.target }}
+    needs: browser-host
+    runs-on: ${{ inputs.allow-custom-runner && matrix.local-runner || matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      matrix:
+        include:
+          - { target: windows-x64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: x86_64-pc-windows-gnullvm, compiler: windows }
+    steps: &compile
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: release-${{ matrix.target == 'macos-arm64' && 'macos-both' || matrix.target }}
+          target: ${{ matrix.triple }}
+          compiler: ${{ matrix.compiler }}
+      # Engines embed only the URL and checksum. The archive is for publication.
+      - name: Compile and stage engine
+        env:
+          BROWSER_HOST_SHA256: ${{ needs.browser-host.outputs.digest }}
+        run: |
+          [[ "$BROWSER_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo 'Missing browser host digest'; exit 1; }
+          mkdir -p engines
+          printf '%s  elevenex-browser-host.tar.gz\n' "$BROWSER_HOST_SHA256" > engines/elevenex-browser-host.tar.gz.sha256
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            exec bash .github/scripts/build-macos-engines.sh
+          else
+            node scripts/server-engine.mjs "${{ matrix.target }}" ${{ matrix.compiler == 'windows' && '--stage-windows' || '--release' }} engines
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.compiler == 'windows'
+        with:
+          name: unsigned-engine-${{ matrix.target }}
+          path: engines/elevenex-engine.exe
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: matrix.compiler != 'windows'
+        with:
+          name: elevenex-engine-${{ matrix.target }}
+          path: engines/elevenex-engine-${{ matrix.target }}.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      # What the desktop has to know about it. Not part of the release.
+      - uses: actions/upload-artifact@v4
+        if: matrix.compiler != 'windows'
+        with:
+          name: server-engine-${{ matrix.target }}
+          path: engines/${{ matrix.target }}.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: elevenex-engine-macos-x64
+          path: engines/elevenex-engine-macos-x64.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: server-engine-macos-x64
+          path: engines/macos-x64.json
+          if-no-files-found: error
+          retention-days: 7
+
+  engine:
+    name: Engine for ${{ matrix.name || matrix.target }}
+    needs: browser-host
+    runs-on: ${{ inputs.allow-custom-runner && matrix.local-runner || matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: x86_64-unknown-linux-musl, compiler: musl }
+          - { target: linux-arm64, runner: ubuntu-24.04, local-runner: '${{ vars.BUILD_RUNNER_LABEL }}', triple: aarch64-unknown-linux-musl, compiler: musl }
+          - target: macos-arm64
+            name: macos-arm64 and macos-x64
+            runner: macos-15
+            local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
+            triple: x86_64-apple-darwin
+    steps: *compile
+
+  windows:
+    name: Sign, try and pack the Windows engine
+    needs: windows-build
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-engine-windows-x64
+          path: engines
+      # Only this step on a disposable hosted runner sees the certificate.
+      # Sign the binary itself before either the desktop or the server gets it.
+      - name: Sign the engine when configured
+        shell: powershell
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (!$env:CERTIFICATE) {
+            'Windows engine is unsigned because WINDOWS_CERT_BASE64 is unset. Smart App Control may block it.' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            exit 0
+          }
+          $file = 'engines/elevenex-engine.exe'
+          $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:CERTIFICATE), $env:PASSWORD)
+          try {
+            Set-AuthenticodeSignature -LiteralPath $file -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com' | Out-Null
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or $signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) {
+              throw "Invalid or untimestamped Windows engine signature ($($signature.Status))"
+            }
+          } finally { $cert.Dispose() }
+      - name: Check that the engine runs and matches the release
+        shell: powershell
+        run: |
+          $about = & .\engines\elevenex-engine.exe version | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $about.version -ne $env:ELEVENEX_BACKEND_VERSION) { throw 'Wrong Windows engine' }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node source/scripts/server-engine.mjs windows-x64 --pack-windows engines
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elevenex-engine-windows-x64
+          path: engines/elevenex-engine-windows-x64.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-engine-windows-x64
+          path: engines/windows-x64.json
+          if-no-files-found: error
+          retention-days: 7

@@ -7,9 +7,10 @@ import { MachineLauncherService } from './machine-launcher.service';
 import { MachineActionsService } from './machine-actions.service';
 import { SshSetupService } from './ssh-setup.service';
 import { machineHomeStatus } from '../machine-home-status';
-import { machineCards, presentMachines, remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
+import { describeUsage, machineCards, presentMachines, remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
+import { SmartAppControlDialogComponent } from './smart-app-control-dialog.component';
 
 async function flush(): Promise<void> { await Promise.resolve(); await Promise.resolve(); TestBed.tick(); }
 function setup() {
@@ -289,11 +290,10 @@ describe('Production machine application', () => {
     expect(select).not.toHaveBeenCalled(); expect(ssh.open()).toBe(false);
   });
 
-  it('retains failed download progress, prioritizes it on Home, and clears the error on retry', async () => {
+  it('shows on Home why the engine did not start, and clears it on retry', async () => {
     const { platform, launcher } = setup(); await flush();
-    expect(launcher.machines()[0]?.busy?.progress).toBe(.42);
+    expect(launcher.machines()[0]?.busy).toBeDefined();
     platform.fail(); await flush();
-    expect(launcher.machines()[0]?.error?.progress).toBe(.42);
     expect(machineHomeStatus(launcher.machines())?.text).toBe("Couldn't download the engine");
     expect(machineHomeStatus(launcher.machines())?.tone).toBe('warn');
     await launcher.choose('local'); await flush();
@@ -346,6 +346,86 @@ describe('Production machine application', () => {
     expect(launcher.error()).toBe('');
   });
 
+  it('reviews Smart App Control before retrying and retires the command when the server recovers', async () => {
+    const { platform, launcher, connection } = setup(), actions = TestBed.inject(MachineActionsService);
+    await flush();
+    const host = await connection.addHost({ name: 'Builder', host: 'win' });
+    await launcher.choose(host.id);
+    platform.blockSmartAppControl(); await flush();
+    const machine = actions.machines().find(item => item.id === host.id)!;
+    expect(machine.error?.action).toBe('Review');
+    expect(machineHomeStatus(actions.machines())?.icon).toBe('shield');
+    const retry = vi.spyOn(platform, 'retryRemote');
+    // Whoever asked for the machine sees it at once, and again from its card.
+    expect(actions.detailsOpen()).toBe(true);
+    actions.detailsOpen.set(false); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+    actions.openCard({ machine, newWindow: false });
+    expect(actions.detailsOpen()).toBe(true);
+    expect(actions.details()?.blocked?.address).toBe('win');
+    expect(retry).not.toHaveBeenCalled();
+    platform.ready(); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+    actions.retryBlocked();
+    expect(retry).not.toHaveBeenCalled();
+    platform.blockSmartAppControl(); await flush();
+    actions.showDetails(host.id);
+    actions.retryBlocked(); await flush();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(actions.detailsOpen()).toBe(false);
+    for (let step = 0; step < 4; step++) await flush();
+    platform.blockSmartAppControl(); await flush();
+    expect(actions.detailsOpen()).toBe(true);
+  });
+
+  it('interrupts nobody when Smart App Control blocks a lost machine, but answers a retry from its workspace', async () => {
+    const { platform, launcher, connection } = setup(), actions = TestBed.inject(MachineActionsService);
+    await flush();
+    const host = await connection.addHost({ name: 'Builder', host: 'win' });
+    await launcher.choose(host.id);
+    launcher.pendingId.set(null); launcher.currentId.set(host.id); launcher.open.set(true);
+    platform.ready(); await flush();
+    platform.blockSmartAppControl(); await flush();
+    expect(launcher.current()?.error?.smartAppControl).toBe(true);
+    expect(actions.detailsOpen()).toBe(false);
+    await launcher.retry(); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+    platform.blockSmartAppControl(); await flush();
+    expect(actions.detailsOpen()).toBe(true);
+    // Another problem has its own words.
+    actions.detailsOpen.set(false); await launcher.retry(); await flush();
+    platform.ready(); await flush();
+    platform.blockSmartAppControl(); await flush();
+    expect(actions.detailsOpen()).toBe(false);
+  });
+
+  it('copies only the reviewed command, keeps SSH data out and recovers from clipboard errors', async () => {
+    const { platform } = setup();
+    const copy = vi.spyOn(platform, 'writeClipboardText').mockRejectedValueOnce(new Error('Busy')).mockResolvedValue(undefined);
+    const fixture = TestBed.createComponent(SmartAppControlDialogComponent);
+    fixture.componentRef.setInput('address', 'untrusted-host');
+    fixture.componentRef.setInput('active', true);
+    fixture.detectChanges();
+    const dialog: HTMLElement = fixture.nativeElement;
+    expect(dialog.querySelector('details')?.open).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+    dialog.querySelector('summary')!.click();
+    const button = dialog.querySelector('button')!;
+    button.click(); await flush();
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('manually');
+    button.click(); await flush();
+    expect(button.textContent).toContain('Copied');
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+    const text = copy.mock.calls[1]![0];
+    expect(text).toBe(dialog.querySelector('pre')?.textContent);
+    expect(text).not.toContain('untrusted-host');
+    expect(text).toContain('SSH_CONNECTION');
+    expect(text).toContain('Read-Host');
+    fixture.componentRef.setInput('active', false); fixture.detectChanges();
+    button.click();
+    expect(copy).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a failed server actionable after another machine is selected, until it retries', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' });
@@ -358,16 +438,12 @@ describe('Production machine application', () => {
     expect(machine?.error).toBeUndefined(); expect(machine?.busy).toBeDefined();
   });
 
-  it('asks how to start a Windows server nobody is signed in to, and switches it to the desktop only once signed in', async () => {
+  it('says when a Windows server has no screen for apps, and restarts it only once somebody is signed in', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'Gaming PC', host: 'pc' });
-    await launcher.choose(host.id); platform.needsWindowsSignIn(); await flush();
-    const paused = launcher.machines().find(machine => machine.id === host.id)!;
-    expect(paused.error?.action).toBe('Choose how to start');
-    await connection.startWithoutApps(host.id); await flush();
+    await launcher.choose(host.id); platform.ready('background'); await flush();
     const background = launcher.machines().find(machine => machine.id === host.id)!;
     expect(background.backgroundSession).toBe(true); expect(background.status).toContain('Windows sign-in');
-    await expect(connection.startWithoutApps(host.id)).rejects.toThrow(/Stale/);
     const signedOut = connection.useDesktopSession(host.id); await vi.advanceTimersByTimeAsync(600);
     expect(await signedOut).toBe('signed-out');
     platform.desktopSignedIn = true;
@@ -376,21 +452,26 @@ describe('Production machine application', () => {
     expect(launcher.machines().find(machine => machine.id === host.id)!.backgroundSession).toBeUndefined();
   });
 
-  it('uploads the engine only after the person chooses it, and shows the upload as its own step', async () => {
+  it('shows the upload of the engine as its own step', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'Offline box', host: 'offline' });
     const remote = () => connection.state()!.environment.connection!;
     await launcher.choose(host.id); platform.transferEngine('download', 0.5); await flush();
     expect(remoteEngineSteps(remote()).map(step => step.id)).toEqual(['download', 'installation', 'runtime', 'application']);
-    platform.needsEngineUpload(); await flush();
-    expect(launcher.machines().find(machine => machine.id === host.id)!.error?.action).toBe('Choose how to install');
-    await connection.uploadEngine(host.id); await flush();
-    expect(launcher.machines().find(machine => machine.id === host.id)!.busy?.step).toBe('Downloading to this computer');
-    platform.transferEngine('upload', 0.25, true); await flush();
+    platform.transferEngine('upload', 0.25); await flush();
     expect(launcher.machines().find(machine => machine.id === host.id)!.busy).toMatchObject({ step: 'Uploading the engine', progress: 0.25 });
     expect(remoteEngineSteps(remote()).map(step => [step.id, step.state, step.progress])).toEqual([
       ['download', 'done', undefined], ['upload', 'active', 0.25], ['installation', 'todo', undefined], ['runtime', 'todo', undefined], ['application', 'todo', undefined]]);
-    await expect(connection.uploadEngine(host.id)).rejects.toThrow(/Stale/);
+  });
+
+  it('says what an update of the engine would interrupt', () => {
+    const usage = { desktops: 0, agents: 0, terminals: 0, apps: 0 };
+    expect(describeUsage({ ...usage, desktops: 1 }).now).toMatch(/^Another computer is connected\. The update starts by itself/);
+    expect(describeUsage({ ...usage, terminals: 1 }).now).toMatch(/^One terminal is running\. /);
+    expect(describeUsage({ ...usage, desktops: 2, agents: 2, terminals: 1 }).now).toMatch(/^2 other computers are connected, and 2 agents and one terminal are running\. /);
+    expect(describeUsage(usage).now).toMatch(/^It is about to be free\. /);
+    // Nobody can wait for that one, and it cannot say what it does.
+    expect(describeUsage({ ...usage, earlier: true }).now).toContain('does not stop by itself');
   });
 
   it('accepts explicit SSH destinations and rejects command syntax and invalid ports', () => {

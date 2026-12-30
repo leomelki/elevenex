@@ -1,16 +1,218 @@
-# Remote development backend
+# Servers
 
-Electron main manages the desktop's SSH connections and remote backend
-lifecycle. The renderer accesses them through typed IPC.
+A server is a computer that runs the engine for somebody who sits elsewhere. The
+app brings one file to it, starts it and talks to it through one channel: the
+standard input and output of a program that SSH started, or a connection of
+[Elevenex Connect](src/connect/README.md). The engine is the same program that
+runs inside the app, see its [architecture](../engine/ARCHITECTURE.md#servers).
 
-## Ownership and transport
+A server needs SSH (or Connect), Git, and the agents you want to use. Nothing is
+compiled there and nothing has to be installed first. The Linux engine is a static
+file for x64 and arm64 and runs on every distribution, also on Alpine.
 
-`remote/manager.ts` owns saved hosts, window environment selections, drafts and
-forwarding leases. Each saved host has one `RemoteConnection` coordinator. It
-owns authentication, setup, readiness, health checks and recovery; forwards do
-not run competing SSH reconnect loops. Separate aliases pointing at the same
-remote account can have separate transports, but the remote daemon's kernel
-lock still permits only one backend/database owner.
+## Bringing the engine
+
+`remote/install.ts` is one script for POSIX shells and one for Windows PowerShell
+5.1. The command line is only `sh -c 'IFS= read -r script; eval "$script"'`; the
+script itself is the first line of the input. It must stay inert for every shell
+that may parse it first: the account's login shell (sh, bash, dash, zsh, ksh, fish,
+csh/tcsh, BusyBox) and, on Windows hosts, cmd.exe or PowerShell. cmd acts on `<`,
+`>`, `|` and `&` before it runs anything, so a redirection there would hide the
+"sh not found" that selects PowerShell. `read` stops exactly at the end of the line,
+where `head -c` may read further and swallow what follows.
+
+```text
+ app                                     server
+  │ script ───────────────────────────►  which system is this?
+  │ ◄──────────────────────── platform
+  │ version, checksums, address ──────►  is that version here?  yes: start its bridge
+  │ ◄─────────────── download / upload   no: fetch it from GitHub, or else from the app
+  │ file (only for an upload) ────────►  check, unpack, check, try, move into place
+  │ ◄───────────────────────────ready
+  │ ◄══ the bridge of the engine has the connection now ══►
+```
+
+- The app knows the checksum of every engine that was published with it
+  (`dist/engines.json`, `remote/release.ts`). The server checks the packed file and
+  the program. It never trusts a checksum from the place the file came from.
+- A server downloads from GitHub itself, with curl, wget or PowerShell. If it cannot, the app
+  downloads and uploads without asking. Its copy serves other servers as well.
+- A version is complete or not there: it is tried (`version`) in a new folder and
+  renamed. Nothing else is changed, so several apps can do this at once.
+- What went wrong has a word (`failed:space`, `failed:run`, …) and `setup.ts` a
+  sentence for it.
+
+Output of the account's start-up files may come before the script's; its lines carry
+a random number. Terminal styling is removed before they are read. The shell that a
+saved host accepted is remembered in `remote-settings.json.remote-shells.json`,
+keyed by a digest of its host, user, port and config file, so a Windows host is
+not first sent the POSIX command (an extra login, agent approval or OTP) on each
+launch. It is a hint only: the other shell is still tried when it fails.
+
+### What is where
+
+`~/.elevenex/server`, on Windows `%LOCALAPPDATA%\Elevenex\server`:
+
+| Path | What it is |
+| --- | --- |
+| `engines/<protocol>-<time>-<digest>/` | One version, never changed. `browser-host/` and `app-host/` appear when an agent first needs them |
+| `current` | Leads to the newest version, for people and services |
+| `data/` | Projects, tasks, conversations: of the one engine that runs at a time |
+| `run/` | The key, the socket (on Windows a named pipe), and what is needed while an engine starts |
+| `connect/` | Identity and service for [Elevenex Connect](../../docs/linux-server.md) |
+
+Development uses `server-dev/<number of the checkout>` instead and never touches the
+data that people work with.
+
+To take it all off a server, run
+`~/.elevenex/server/current/elevenex-engine uninstall`. It refuses while somebody
+uses the engine (`--anyway`) and keeps `data/` (`--with-data` deletes it as well).
+
+## Which engine runs
+
+The engine belongs to the server, not to a connection. **Losing SSH, sleep, closing
+windows and quitting the app leave agents and terminals running.** It stops by itself
+ten minutes after the last app, busy agent, terminal and task app is gone, and starts
+again in a moment when somebody connects. A restart of the server ends it.
+
+Apps of different versions share an engine if they speak the same protocol
+(`ENGINE_PROTOCOL`). A newer app starts a newer engine only when nobody uses the
+running one. With another protocol it cannot share: the app then says what is in use
+and waits until it is free, or stops it when a person chooses **Update now**. An app
+that is too old is told so; an engine never makes room for an older one, which could
+not read its data. Versions that nobody used for a week are deleted.
+
+Development wants exactly the engine that was just built (`bridge --exact`).
+
+If the earlier Node server is still running, the bridge asks before taking over its
+projects. **Cancel connection** leaves it running. **Update now** interrupts its
+agents and terminals. The bridge checks the supervisor for this account and installation
+again before stopping it. This includes a Node process started by an earlier update
+(`handoff` on Linux and macOS) and both desktop and background supervisors on Windows.
+Windows uses PowerShell and CIM to identify the process.
+
+The importer reads the previous `desktop-remote/data/elevenex.db` beside the new
+`server` directory and leaves the original in place. If it cannot get exclusive
+access, startup stops. Close any earlier Elevenex clients, check which process still
+has that database open on the server, and reconnect once it has stopped. Do not
+delete the database or its WAL files.
+
+`run/key` is the secret of a server: whoever can read it can use the engine. Both
+sides prove that they know it without sending it. There is no TCP listener for apps.
+Agents reach their tools on a loopback port with a token for one conversation each.
+
+**An SSH agent** that a connection forwards is lent to the engine under one path that
+never changes (`run/agent.sock`). When that app leaves, the agent of another
+connected app takes its place. Without any, Git over SSH has to wait for one.
+
+### Windows servers
+
+Smart App Control and other Windows application policies can block an unsigned
+`elevenex-engine.exe`, even when the previous Node runtime ran successfully. Check
+**Event Viewer → Applications and Services Logs → Microsoft → Windows → CodeIntegrity →
+Operational** for event 3077 naming that executable. Use a release signed by a publisher
+the server trusts. The installer reports the Windows error number when available.
+
+On error 4551, the Windows installer looks for about a second for the Code Integrity
+block event of this launch. If it names Smart App Control, or if there is none to read
+and Smart App Control is on, the app opens a dialog that says so. The event data stays
+on the server. If another policy blocked the launch, Elevenex keeps the general Windows
+diagnostic.
+
+Smart App Control asks Microsoft about every unsigned build. A new one is usually
+unknown and blocked, and can be allowed a few hours later with nothing changed on the
+server. So one version can work there while the next does not. Only a signature is reliable.
+
+The dialog suggests trying again later. An administrator can
+also reveal and copy the [Windows policy change](https://learn.microsoft.com/windows/security/threat-protection/windows-defender-application-control/windows-defender-application-control)
+for an interactive PowerShell session over SSH. Check the computer name before
+confirming. Turning off Smart App Control affects every app on the server and
+older Windows installations may need a reset to restore it. Elevenex never
+executes the command. **Try again** only reconnects.
+
+Whatever sshd starts ends with the connection and has no screen. The Task Scheduler
+therefore starts the engine on the desktop of the signed-in account, also a locked or
+disconnected one, so that task apps can open windows. The task has no triggers and
+stores no password; `uninstall` deletes it.
+
+When nobody is signed in, WMI starts the engine in the background. Agents, terminals
+and files work, but apps cannot open windows, and credentials that need a sign-in,
+such as the Windows Credential Manager, may be unavailable. The title-bar island then
+shows a lock and the machine details say "Running without Windows sign-in". After
+signing in, **Switch to desktop session** starts the engine again where it has a
+screen. That interrupts running agents, terminals and other connected computers.
+
+### Browser and apps
+
+An agent that asks for a browser makes the engine fetch the
+[browser host](../browser-host/README.md) that was published with it, about 4 MB, and what
+that runs on: 23 to 30 MB for macOS and Windows, 61 MB for Linux, kept for later engines.
+Then it downloads Chromium, unless the server has Chrome. The server needs nothing else and
+nobody has to install anything, see
+[what a machine needs](../browser-host/README.md#what-a-machine-needs).
+`elevenex-engine try-browser` tries it out.
+
+[Task apps](../../docs/task-apps.md)
+work on Linux servers with `python3`, `xvfb`, `dbus` and `ffmpeg`, and not yet on macOS
+and Windows servers.
+
+## One channel for everything
+
+`remote/link.ts` and `crates/remote` carry many streams over the one connection: the
+engine's HTTP, SSE and WebSocket traffic, forwarded ports and pages of a browser. The
+frame format is described in `crates/remote/src/frame.rs`.
+
+- **Typing does not wait for a download.** Each side measures how fast the line is and
+  has only as much under way as it can take. The queue stays on our side, where a
+  terminal's bytes overtake a file's. Each stream has a window of 512 KiB, so one that
+  nobody reads stops only itself.
+- Confirmations travel with other data where possible. SSH's connection uses Nagle's
+  algorithm, and a small packet of their own would hold back the next answer by 40 ms.
+- A link that breaks loses its bytes. Streams of the engine continue at a cursor: the
+  chat by event, a terminal by byte. Nothing that changes something is ever sent twice.
+
+`remote/transport.ts` gives the rest of the app a loopback port for the engine. Every
+connection to it has to begin with the secret of this app, so other programs on the
+computer cannot use it. Forwarded ports bind **127.0.0.1 only** and lead only to
+loopback ports of the server.
+
+Terminal-created automatic forwards use `remote/terminal-forwards.ts` instead.
+The desktop hashes the saved host ID, exact numeric loopback target and remote
+port with SHA-256; the first unsigned big-endian 32 bits select a preferred port
+in 20000–29999. Initial allocation tries up to 64 consecutive candidates with
+wraparound, skipping saved/in-flight assignments and retrying only `EADDRINUSE`.
+It binds the actual tunnel, without a separate availability-check socket.
+This range is an allocation policy, not a system reservation.
+
+The successful assignment and automatic definitions (including their IPv4/IPv6
+target) are atomically persisted in `remote-settings.json.terminal-forwards.json`
+beside the existing settings. The original settings format is unchanged for
+older releases. Persistence failure closes the new listener; corrupt sidecars
+require repair rather than silently changing established URLs. Missing sidecars
+are supported. Existing auto forwards adopt stable allocation on their next
+explicit terminal opening; manually chosen local ports and generic port-0
+forwards retain their defaults.
+
+Assignments survive reconnects, desktop/website restarts and removal/recreation
+of a terminal's saved forward, provided its saved host and remote endpoint stay
+the same. An occupied established local port reports a conflict without remapping;
+Retry reuses that port, or remove the forward and add an explicit local port.
+Assignments are device-local, and changing the remote listening port identifies
+a different service. Multiple windows opening the same endpoint share one
+listener with independent leases; the last owner closes it. Explicit retry
+recreates the shared listener and updates every owner. A target change replaces
+only that window's lease. Connection replacement awaits old listener cleanup,
+and callbacks from retired attempts cannot update the new listener.
+
+Host progress reaches only windows selecting that host; draft and forward
+updates reach only their owning window. Unrelated windows do not repeatedly
+receive cloned context snapshots during a download or typing burst.
+
+## Using OpenSSH
+
+`remote/manager.ts` owns saved hosts, what each window has selected, drafts and
+forwards. Each saved host has one `RemoteConnection`, which owns signing in, setup,
+health and recovery.
 
 `remote/ssh.ts` launches the installed **OpenSSH client** and lets it resolve its
 normal user and system configuration. There is no app implementation or whitelist
@@ -46,23 +248,6 @@ On Windows the app runs the first native Win32 `ssh.exe` on PATH, then
 example Git for Windows' `usr\bin`), which cannot reach the Windows agent pipe
 used by 1Password, Bitwarden or the OpenSSH agent service, and never runs an
 `ssh.exe` from the working directory.
-
-The POSIX command line is only `sh -c 'set -e; IFS= read -r loader; eval "$loader"'`.
-The real loader is the first line of stdin, followed by the compressed bootstrap.
-The command line must stay inert for every shell that may parse it first: the
-account's login shell (sh, bash, dash, zsh, ksh, fish, csh/tcsh, BusyBox) and,
-on Windows hosts, cmd.exe or PowerShell. cmd applies `<`, `>`, `|` and `&` to
-the whole line before running anything, so a redirection there would report
-"path not found" instead of the localized "sh not found" that selects the
-PowerShell bootstrap. Since `ssh -v` echoes the command, it also carries no
-`EX11_` markers that could be mistaken for remote output. The loader is read
-with the shell's `read`, which stops exactly at the newline on a pipe; `head -c`
-can over-read (BusyBox does) and swallow the bootstrap behind it.
-Terminal styling is removed from SSH output before classification. The shell a
-saved host accepted is remembered in `remote-settings.json.remote-shells.json`,
-keyed by a digest of its host, user, port and config file, so a Windows host is
-not first sent the POSIX command (an extra login, agent approval or OTP) on each
-launch. It is a hint only: the other shell is still tried when it fails.
 
 `-v` is also the only place OpenSSH says that a configured agent socket is
 missing or broken; without it, the failure reads as a bad key file (with a
@@ -126,118 +311,6 @@ into the bridge's protocol stream. User-owned proxy programs retain their own
 process behavior. App deadlines and cancellation still bound operations even
 when an SSH configuration requests a longer wait.
 
-One SSH stdio channel runs an uploaded Node bridge. It multiplexes bounded TCP
-streams, so initialization does not depend on SSH TCP forwarding permissions,
-SOCKS, ControlMaster, tmux, a remote login Node installation, or remote internet
-access. Managed forwards bind **127.0.0.1 only** and target remote loopback only.
-Authenticated conversation event streams use the bridge's existing binary frame
-capability when advertised. The HTTP stream and SSH byte credits are unchanged;
-bridges without the capability still use JSON with base64 payloads.
-For generic forwards, port 0 requests an OS-allocated local port. Both an occupied local port and an
-unreachable remote service have distinct status. A remote-service probe verifies
-TCP acceptance, not the arbitrary service's application protocol. Retry forward
-rebinds/rechecks it; connection recovery recreates forwards once per generation.
-
-Terminal-created automatic forwards use `remote/terminal-forwards.ts` instead.
-The desktop hashes the saved host ID, exact numeric loopback target and remote
-port with SHA-256; the first unsigned big-endian 32 bits select a preferred port
-in 20000–29999. Initial allocation tries up to 64 consecutive candidates with
-wraparound, skipping saved/in-flight assignments and retrying only `EADDRINUSE`.
-It binds the actual tunnel, without a separate availability-check socket.
-This range is an allocation policy, not a system reservation.
-
-The successful assignment and automatic definitions (including their IPv4/IPv6
-target) are atomically persisted in `remote-settings.json.terminal-forwards.json`
-beside the existing settings. The original settings format is unchanged for
-older releases. Persistence failure closes the new listener; corrupt sidecars
-require repair rather than silently changing established URLs. Missing sidecars
-are supported. Existing auto forwards adopt stable allocation on their next
-explicit terminal opening; manually chosen local ports and generic port-0
-forwards retain their defaults.
-
-Assignments survive reconnects, desktop/website restarts and removal/recreation
-of a terminal's saved forward, provided its saved host and remote endpoint stay
-the same. An occupied established local port reports a conflict without remapping;
-Retry reuses that port, or remove the forward and add an explicit local port.
-Assignments are device-local, and changing the remote listening port identifies
-a different service. Multiple windows opening the same endpoint share one
-listener with independent leases; the last owner closes it. Explicit retry
-recreates the shared listener and updates every owner. A target change replaces
-only that window's lease. Connection replacement awaits old listener cleanup,
-and callbacks from retired attempts cannot update the new listener.
-
-`wire.ts` bounds frames to 96 KiB, data chunks to 64 KiB, aggregate pending output
-to 4 MiB and concurrent stream channels to 64 per transport. Each channel has a
-512 KiB byte-credit window in each direction. Readable-mode pumping splits large
-prefetched chunks, preserves TCP half-closes, and respects shared transport
-backpressure. A stalled channel cannot consume another channel's credits or
-block a separate service. Removing a forward
-closes its accepted sockets; disconnecting one window cannot close another
-window's listeners or shared connection lease.
-
-Host progress reaches only windows selecting that host; draft and forward
-updates reach only their owning window. Unrelated windows do not repeatedly
-receive cloned context snapshots during a download or typing burst.
-
-## Setup and remote work lifetime
-
-Linux glibc and macOS hosts use a POSIX shell, uname, Git, tar, gzip, head with
-`-c`, mktemp, and sha256sum or shasum. The release must ship a matching
-x64/arm64 backend with a bundled Node and native modules compatible with the
-host. Alpine/musl requires a different runtime. Home paths longer than the
-Unix socket limit require a shorter remote home.
-
-Windows SSH hosts use Windows PowerShell 5.1 with its built-in `Add-Type`
-compiler, built-in tar.exe, Task Scheduler, and Git on PATH. PowerShell
-downloads the x64/arm64 archive from GitHub on the first connection, or receives
-it over SSH when that choice was made. The Windows host verifies the digest
-before publishing the runtime in the account's private
-`%LOCALAPPDATA%\Elevenex\desktop-remote` directory. Checkout builds use
-`desktop-remote\dev\<namespace>`. Reparse points and unexpected permissions
-on runtime paths can prevent startup.
-
-Apps need the engine to run in the SSH user's Windows desktop session. Setup
-registers an on-demand **Elevenex Desktop <user SID> <production or development
-namespace>** task with a limited interactive token. It stores no password and
-has no login or startup trigger. When that account has a console or Remote
-Desktop session, including a locked or disconnected one, the scheduler starts
-the engine there without opening a console window. On Windows 10 1809 and
-later the task runs the bundled, signed `node.exe` through
-`%SystemRoot%\System32\conhost.exe --headless`, so Smart App Control and App
-Control policies, which block executables built on the machine, do not stop
-the engine. Older builds fall back to a small launcher compiled with `Add-Type`
-in the private runtime directory, which application control must permit. An
-existing task's action is updated when the task is idle. The machine bridge
-uses an authenticated private pipe.
-
-When nobody is signed in, the connection pauses and asks. **Start without sign-in**
-launches the same engine through WMI as that account in session 0, outside the
-SSH session's job so that it survives disconnection. Agents, terminals and files
-work, but apps report that they need a Windows sign-in, and credentials that
-require an interactive logon, such as Windows Credential Manager, may be
-unavailable, as they are for SSH commands. Other tools that rely on the signed-in
-desktop, such as some SSH agents, may also stop responding. While the engine runs
-this way, the title-bar island shows a lock and the machine details say
-"Running without Windows sign-in"; signing in to Windows later does not move a
-running engine. The choice lasts for that connection;
-each new connect asks again. After signing in, **Switch to desktop session** in
-Apps, or in the machine details opened from the title bar, checks for the sign-in, stops the background engine with a signed,
-instance-bound request, and reconnects to the desktop-session engine. The switch
-interrupts running agents, terminals and other connected desktops. Signing out
-of Windows ends a desktop-session engine; the next connection asks again. This registration is specific to that Windows
-account and namespace. To remove it, finish or stop owned work first, close
-the machine connection, and delete the corresponding task in Windows Task
-Scheduler. The runtime root also contains user data and task history. Keep or
-back up those files when removing cached binaries.
-
-Repository operations use the remote machine's Git and its existing authentication
-and configuration. Current, maintained Git is the primary performance and
-correctness target; Git 2.25 has inexpensive, tested fallbacks for basic discovery
-and task setup. Modern installations retain newer command forms and native
-reftable handling. Discovery resolves physical paths without requiring
-`rev-parse --path-format`; version probes are cached and stay out of status reads.
-See [the Git support and tuning policy](../backend/src/config/README.md#git-versions-and-performance).
-
 Use a modern OpenSSH client (9+). macOS, Linux and Windows 11 clients have been
 verified against macOS, Linux and Windows hosts. Linux uses the same POSIX
 launcher. On Windows:
@@ -254,225 +327,49 @@ launcher. On Windows:
   which OpenSSH rejects as "Bad owner or permissions". A user-chosen key or config
   file with such permissions gets a message that names the cause.
 
-Release-platform certification remains outstanding.
+Git on the server is the server's own, with its own credentials and configuration. See
+[the Git support and tuning policy](../../docs/git-compatibility.md).
 
-The **server downloads** the selected desktop release's
-`elevenex-backend-<target>.tar.gz` and checksum from GitHub itself. POSIX hosts use
-Node 22+ from PATH with the client's downloader and archive validators, or `curl`
-when there is no suitable Node; Windows hosts use PowerShell. All are HTTPS only
-and verify the published checksum. The Node and Windows installers also check every
-redirect against the client's host allowlist. A download may be slow, but fails after
-45 seconds without data. Failures are retried up to three times. No download errors or
-signed release URLs are copied into diagnostics. Bundled Node is included in every
-installed runtime.
+## Developing for servers
 
-If the server cannot download the engine, bootstrap exits with `EX11_DOWNLOAD` and the
-connection pauses to ask. **Try again** repeats the server download. **Upload from this
-computer** makes the client download and validate the archive, then stream it over the
-authenticated SSH channel into a private remote staging directory. The choice lasts
-until the server is ready or disconnected. Uploading is a separate stage with progress
-reported by the server; it times out after two minutes without new bytes, not after
-a fixed duration. Development runtimes exist only on the client and are always uploaded.
+`pnpm desktop:dev` is all you need. When you connect to a server, the app builds the
+engine of this checkout for it, uploads it and starts it. That takes some minutes the
+first time and seconds afterwards; edits in `apps/engine` reach the server with the next
+connection. Engines for Linux, x64 and arm64, are built on every system, without Docker.
+The first time needs the target and internet access:
 
-An application-owned client archive cache
-coalesces downloads, hashing and extraction across hosts. Cancelling one host
-only releases its own lease; preparation aborts after its last owner leaves.
-The remote independently verifies transferred bytes, tests bundled Node, and
-atomically publishes the immutable installation. A healthy remote cache skips
-both paths. No previous version or user data is removed during an update.
+```sh
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+```
 
-### Offline component setup
+They link against musl with Rust's own linker and need any `clang` for the C code of
+SQLite and ring. `scripts/musl.mjs` finds one and fetches the headers. Build macOS
+engines on macOS. Windows engines can also be cross-compiled with llvm-mingw.
 
-The desktop engine archive in a published release carries a
-`backend/runtime-components.json` manifest with the target, release tag and
-SHA-256 of each separate component. The engine host normally downloads these
-assets directly from the release. FFmpeg starts downloading in the background
-during engine startup. ONNX Runtime downloads on first use of offline dictation.
-Engine readiness is independent of both transfers.
-
-On a host without GitHub access, download the matching
-`elevenex-ffmpeg-<target>.tar.gz` and, if using offline dictation,
-`elevenex-onnx-<target>.tar.gz` from that release on a connected machine.
-Place each archive under `data/runtime-component-archives/` in the remote
-engine root as `<sha256>.tar.gz`, using the corresponding checksum from the
-manifest. For an ordinary SSH installation, the engine root is
-`~/.elevenex/desktop-remote`. Keep the archive intact. The engine verifies it
-before extraction, installs it under `data/runtime-components/`, and reuses the
-installed component across updates. Development and older combined runtimes
-use their bundled dependencies.
-Interrupted downloads/uploads clean their own staging files;
-SIGKILL/power loss can leave harmless `.install-*` directories for later manual
-cleanup. Damaged published caches require moving that version aside, rather
-than risking replacement of code another client may be running.
-
-### Checkout development builds
-
-`pnpm desktop:dev` compiles the checkout backend and attempts the existing curated
-runtime assembly (bundled Node, native module validation, approved assets and
-dependencies). The launcher stores a host-platform archive and checksum beside
-its local development backend. Only unpackaged launches with the development
-backend setting use it. Main validates the source revision, target, archive hash
-and safe extraction before transferring it; packaged launches ignore the setting.
-Custom builds skip server/client release downloads entirely.
-
-POSIX runtime assembly also boots the final pruned backend with bundled Node,
-an isolated temporary home/database and the private remote socket. It must serve
-`/api/info` at the exact build revision within 30 seconds before an archive is
-published. Linux cross-builds run this check inside the target container. The
-probe cleans up its process group and temporary data on success, failure or
-cancellation; it does not exercise the destination server's configuration.
-
-Linux standalone archives, including release builds, use the same portable
-container builder automatically. It bundles Node 24.22.3 independently of the
-client's Node major and compiles SQLite/PTY in manylinux 2.28 (AlmaLinux 8).
-The final ELF files must not require newer symbols than GLIBC 2.28,
-GLIBCXX 3.4.25 or CXXABI 1.3.11. This prevents newer build hosts from silently
-raising the server baseline (Bookworm-built PTYs can require GLIBC 2.34).
-Changing the builder changes the development fingerprint, so the normal explicit
-connect/retry installs the corrected archive without deleting remote data.
-The SSH host needs neither a compiler nor a separately installed Node. Optional
-browser downloads have their own OS requirements; Alpine/musl is not covered.
-
-By default the archive matches the launcher's OS and architecture. On a Mac,
-`pnpm desktop:dev --linux` explicitly builds a Linux ARM64 archive with Docker;
-add `--x64` for Linux x64. macOS native binaries never enter the Linux archive.
-An explicit Linux build must succeed before Electron opens. Local development
-still works if default host-platform archive assembly is unavailable; the
-terminal reports why.
-
-Dirty and untracked backend sources contribute to the development revision;
-the generated revision file itself does not. Development runtime caches, daemon
-ownership, sockets and data use `~/.elevenex/desktop-remote-dev/<workspace-id>/`,
-separate from release data. Regular dev derives its workspace ID from the local
-checkout path. `pnpm desktop:dev:shared --linux` uses a fixed ID and builds once
-per launch. Pass `--workspace <32-character-id>` with the same value on both
-computers to reuse an existing development database. Shared Linux builds use the
-target architecture, pinned runtime and checkout sources for the engine revision.
-Git CRLF and LF checkout endings produce the same revision for those text sources.
-Identical builds reuse their installation. An explicit
-open or Retry waits for that workspace's daemon to become idle before handing
-off to the requested revision. Background recovery follows an accepted update
-for its revision and never initiates a handoff.
-
-Validation on 2026-11-02: desktop lint, build, type checks, 129 desktop tests,
-7 capture-tool tests and 605 renderer tests passed (two Vitest workers), together
-with native Electron smoke. A real macOS ARM64 development archive was assembled,
-validated, transferred through the native bootstrap in an isolated local server
-environment, and started with bundled Node; authenticated HTTP reported the
-expected development revision. Its daemon and temporary data were cleaned up.
-Server-download regressions use controlled HTTPS responses with the real
-validators; separate loopback OpenSSH regressions cover the transport. This is
-not a live customer server, external GitHub download, packaged-app launch or
-cross-platform runtime certification. No renderer UI changed in this work.
-
-The new remote data root is `~/.elevenex/desktop-remote/`, separate from both
-legacy remote data and local desktop data:
-
-| Location | Lifetime |
+| Command | What it does |
 | --- | --- |
-| `runtimes/<release>-<target>/` | Immutable backend and bundled Node caches |
-| `clients/<source-hash>/` | Immutable bridge/supervisor code |
-| `data/` | Database, tasks, sessions, agent workspaces and app-owned caches |
-| `b-<instance-hash>`, `agent.sock` | Private, mode-0600 backend instance socket and stable agent proxy |
-| `control-token` | Mode-0600 daemon authentication token; never renderer-visible |
-| `daemon.json` | Atomic mode-0600 discovery record for the current control listener |
-| `handoff-<revision>.json` | Private prepared runtime/shim descriptor, atomically published before handoff |
+| `node scripts/server-engine.mjs linux-x64` | Builds and packs one engine, and prints what the app has to know |
+| `sh scripts/try-server-engine.sh <file.gz>` | On the system it is for: installs, starts, reaches and removes it in a folder of its own |
+| `node scripts/browser-host.mjs <folder>` | Packs the browser host that engines of a release fetch |
+| `node scripts/browser-runtime.mjs <folder>` | Packs what it runs on, which is published once for many releases. `--check` compares |
+| `sh scripts/try-browser.sh <engine.gz> <browser-host.tar.gz> [image …]` | Opens a page like an agent, here and in containers |
 
-The release daemon reserves a deterministic remote loopback UDP port in 20000–39999
-as its kernel database ownership lock. Each development checkout derives its own
-port in 10000–19999 from its namespace. During a handoff from a development daemon
-using the old account-wide port, the replacement acquires the checkout's port
-before announcing readiness. If an older discovery record is unreachable, a
-cold start must acquire its account-wide lock before migrating the checkout.
-The HTTP control listener uses an
-OS-allocated TCP port recorded in `daemon.json`, so an unrelated TCP service
-cannot prevent setup. Requests and responses authenticate with fresh nonces,
-timestamps and HMAC proofs; the token is never sent to a stale/reused TCP port.
-Neither listener is an exposed backend API. The
-reservation is separate from health traffic so a retained supervisor handle
-cannot swallow health requests. A conflicting service is never killed or adopted.
-An unrelated UDP reservation on the ownership port still requires intervention;
-it is never treated as permission to start a second database owner.
-The backend itself uses the private Unix socket through the opt-in
-`ELEVENEX_DESKTOP_SOCKET` setting. Existing launchers continue to use TCP.
-This requires a backend release containing this change; the earlier local-only
-lifecycle release is not a remote-socket-compatible runtime.
+`reusable-build-engines.yml` builds the engines before packaging the desktop so the app
+can contain the checksums. For Windows, Linux stages the executable with
+`--stage-windows`. A hosted Windows runner signs it when the release has
+`WINDOWS_CERT_BASE64` (a base64-encoded code-signing PFX) and `WINDOWS_CERT_PASSWORD`.
+It verifies the signature and timestamp, runs `version`, then uses `--pack-windows`
+to compress and hash the final executable. Without a certificate the release is
+unsigned and can be blocked on protected machines. Development builds are unsigned.
 
-The existing backend process-tree supervisor is reused. It must acquire the
-daemon's kernel lock handle **before** spawning a backend, and retains it until
-cleanup completes if the daemon dies. This prevents a replacement daemon from
-racing an orphan database owner. Exit code 75 and unexpected backend exits get
-bounded daemon-owned restart attempts. Daemon and connection recovery own
-different resources and never launch a second backend over a live lock.
+## Checks
 
-**SSH loss, sleep, window closure, intentional disconnect and application quit
-leave remote backend work running.** Tasks, sessions and active agent runs belong
-to the remote backend, not the tunnel. Forwarded-agent access is a short-lived
-lease refreshed by bridge health checks and removed on disconnect/expiry; it
-is not permanently captured by the daemon. After all clients disconnect,
-operations that need a client-provided agent must wait for a new client whose
-SSH configuration or remote account environment supplies a socket.
-An account's explicit `SSH_AUTH_SOCK` in its shell startup files takes precedence
-over the managed proxy in backend subprocess environments. This keeps agents and
-Git aligned with the account's interactive terminal configuration; accounts
-without that setting retain the stable forwarded-agent proxy. Explicit
-launcher/application sockets and local/legacy runtime precedence are preserved.
-The stable agent proxy tries another live lease if an agent socket has died,
-before consuming any authentication/signing bytes. It never retries a signing
-request after connecting. Revoking one lease closes only that lease's clients;
-agent connection attempts and idle time are bounded.
-Backend/daemon crashes or host reboots can interrupt agents; this layer does not
-invent automatic agent-run resumption.
-
-### Updating a remote backend
-
-Explicitly opening a server or choosing Retry prepares this desktop's backend
-revision. If another revision has active Elevenex connections, the desktop shows
-the count and checks again over the existing SSH connection until the last one
-closes. **Force update** can interrupt those connections and their agents and
-terminals. **Cancel connection** stops waiting. The count covers Elevenex
-transports. Other SSH sessions and background work after disconnect are outside
-this count. An engine that supports handoff but cannot report connections requires
-an explicit force. The daemon rechecks active leases before accepting a normal
-handoff so a connection opened during preparation can keep using the engine.
-Download, checksum, extraction and bundled Node checks finish before shutdown.
-The authenticated handoff is bound to the exact
-daemon instance, source revision and target revision. The daemon accepts only
-an already installed runtime and uploaded shim beneath its own root. No process
-discovery, PID file, broad kill command or public shutdown API is involved.
-
-The old daemon gracefully stops its supervised backend tree, with the existing
-forced cleanup for processes that ignore termination. It cleans its sockets,
-then launches the prepared replacement using its bundled Node and transfers the
-same UDP ownership reservation. The reservation remains held throughout the
-handoff, so an older desktop cannot reclaim the database in between versions.
-The new daemon adopts it before publishing health or starting a backend.
-An accepted handoff finishes independently of the requesting SSH connection.
-User data and previous version caches remain in place. Agents and terminals
-are interrupted; this does not migrate or automatically resume live processes.
-
-Concurrent requests for the same target join the accepted handoff. A competing
-target pauses instead of stopping the replacement, and background restoration
-or reconnects never initiate cross-revision replacement. An older desktop that
-finds a different revision pauses and offers explicit Retry. Use matching
-desktop builds when sharing a server. An explicit Retry can intentionally select
-an older revision; database schema compatibility still depends on that release.
-
-The bridge pins the backend's instance-specific socket and health identity, so
-retired bridges cannot send requests to a replacement, even at the same revision.
-Existing scoped clients invalidate their generations and reconcile on reconnect.
-Startup verifies the exact revision end to end. Failure is bounded and reported;
-there is no automatic fallback to old code after possible database migrations.
-A lost shutdown reply is reconciled through health/ownership without replaying
-the destructive request.
-
-**One-time migration for older daemons:** a daemon without the handoff capability
-cannot safely be stopped through its health-only protocol. The desktop reports
-this specifically and leaves it running. Finish remote work, identify the exact
-`runtime.js daemon <root> <installation> <revision>` process with
-`ps -ax -o pid,command`, send **that verified process** SIGTERM, then Retry.
-Never use a stale PID file or kill all Node processes. Subsequent revision changes
-use automatic handoff. This migration also applies to older development daemons.
+`cargo test -p remote -p server` covers the link, versions taking turns, the idle rule
+and what happens when a connection breaks, with real processes. `tests/service.rs` adds a
+server to an account; it runs on Linux only. In `apps/desktop/test`, `remote-link` and
+`remote-install` cover the app's side, and `ssh-native` runs a real sshd with disposable
+keys where there is one: trust, changed keys, passphrases, agents, jump hosts, forwards
+and configuration. None of them uses personal SSH credentials.
 
 ## IPC integration
 
@@ -502,16 +399,11 @@ await window.elevenex.selectEnvironment({ kind: 'local' });
 stop();
 ```
 
-`environmentBackendStatus()` resolves the selected environment's existing backend
-endpoint; `backendStatus/retryBackend/restartBackend` retain their local-only
-compatibility. The tunnel transparently carries the existing HTTP/WebSocket
-backend protocols, so files, Git and agent execution stay on the remote host.
-The privileged local backend tunnel also requires a fresh capability header,
-available only to main-process adapters through `RemoteManager.backendAccess`.
-An untrusted website probing loopback receives 403; IPC snapshots never contain
-this header. Explicit development-service forwards do not inject this backend
-credential. Normal backend HTTP connections close after their authenticated
-request; an authenticated WebSocket upgrade retains its stream.
+`environmentBackendStatus()` is the state of the engine of the selected machine;
+`backendStatus/retryBackend/restartBackend` are about the local one. Main reaches the
+engine of a server through `RemoteManager.backendAccess`: a loopback port and headers
+with the secret of this app. An untrusted website that tries the port receives 403, and
+the headers never appear in an IPC snapshot. Forwards of other ports do not carry them.
 Production CSP still disallows arbitrary loopback HTTP/WebSocket access. The
 [scoped backend client](../../docs/backend-client-architecture.md) uses this
 system transport from main through focused typed domain adapters; its first
@@ -531,8 +423,8 @@ interactive prompts. Intentional disconnect and pause persist until explicit
 connect/retry. Closing a window retains its saved restore intent.
 
 The connection snapshot distinguishes authentication, setup stage, transport
-health and application readiness. `ready` requires a bridge health reply **and**
-an end-to-end `/api/info` response at the exact expected revision. Neither a live
+health and application readiness. `ready` requires the `ready` of a bridge that speaks
+this app's protocol **and** an answer of the engine itself. Neither a live
 SSH process nor an open listener qualifies. Health checks also run immediately
 after native resume/unlock notifications. Timeouts bound SSH authentication,
 setup stages, downloads, bridge requests and application health.
@@ -568,8 +460,7 @@ AddKeysToAgent ask, and informational agent/security-key notifications. A PIN
 prompt can coexist with a notification. Closing an SSH helper cancels its stale
 challenge; informational notifications require no credential response.
 
-Every successful reconnection increments `generation`; a restarted daemon also
-changes `instanceId`. Consumers must discard asynchronous results from an older
+Every successful reconnection increments `generation`. Consumers must discard asynchronous results from an older
 selection/generation and reconcile selected task/session IDs and incremental
 cursors before resuming interaction. Reconnect never recreates a task/session,
 replays a command or resubmits an agent prompt. A lost reply to a mutation has an
@@ -583,57 +474,5 @@ entries. Raw SSH/agent/backend output and credentials are deliberately excluded.
 OpenSSH's bounded stderr tail is classified in memory; its configured LogLevel
 is retained. QUIET logging can therefore reduce available failure detail. Raw
 messages never enter IPC or saved logs.
-For compatibility errors, verify the installed bundled Node with `--version`,
-remote Git and the selected release's platform prerequisites in a terminal.
-
-## Verification and limits
-
-`pnpm desktop:test` includes server download retries, checksum/path rejection,
-retry cancellation, native shell direct-install/client-transfer fallback, and
-native subprocess bootstrap/cache reuse, interrupted
-upload cleanup, binary tunneling/backpressure, OpenSSH config evaluation,
-authentication/trust failure classification, stale replies, cancellation,
-concurrent-window leases/challenges, forward conflicts and restore/draft tests.
-Manager race tests cover rapid A → local → A switches, host edits while a
-selection is saving, retired-connection cleanup, shutdown and failed settings
-writes. Stream tests cover 2 MiB responses after EOF, oversized prefetched
-chunks, full channel capacity, stalled peers, shared output backpressure and
-delayed acknowledgements.
-The existing backend tests continue to check process-tree cleanup and revision
-readiness. IPC tests cover sender ownership, runtime validation, event cleanup
-and negative TypeScript contracts. The native Electron smoke verifies the real
-sandboxed preload and multiple-window isolation using an isolated backend and
-protocol fixture, not a packaged or fully rendered product.
-
-Where `/usr/sbin/sshd` is available for a non-root listener, a permanent native
-test uses disposable keys, an isolated known_hosts file and an owned ssh-agent.
-It covers real host trust, changed keys, wrong passphrases, background agent
-authentication, jump aliases, custom agent sockets, conflicting configured
-local/remote/SOCKS forwards, forward conflicts, LocalCommand, MD5 fingerprints,
-configured trust and password-prompt policies, literal config/identity paths,
-explicit user/port/key overrides, incompatible cipher rejection, full runtime
-bootstrap with server TCP forwarding disabled, the authenticated backend tunnel,
-and the persistent backend's agent access/revocation. Forwarding regressions cover
-yes/no/unset settings, custom sockets, environment references, Match final and
-different rules on the jump and target.
-Native tests also verify existing master reuse and survival after app cleanup,
-AddKeysToAgent confirmations and native default config discovery. Hardware-key
-notifications and overlapping PIN requests have broker-level regression tests;
-no physical security key or privileged tunnel/X11 server is certified by them.
-It never uses personal SSH credentials or writes its runtime into the real home
-directory.
-
-On the development macOS host, that loopback SSH fixture with one jump and
-programmatic encrypted-key unlocks measured approximately **0.7–1.1 seconds**
-for a new daemon and **0.5–0.6 seconds** for a warm reconnect. The fixture backend
-is small and its runtime is already cached; these figures exclude a real release
-download and human input. A separate 4 MiB stream fixture with 40 ms ACK delay
-took approximately **0.3 seconds**, demonstrating pipelining rather than WAN
-throughput. These are diagnostic measurements, not performance promises.
-
-No live customer SSH server, real MFA provider, Windows/Linux client launch, or
-download of a newly published socket-capable runtime is asserted by these tests.
-Release CI must publish and certify the matching platform archives. Packaging
-and the product renderer build also still need the separately documented design
-token inputs. No UI, dependency upgrades, SSH library, remote package manager,
-or frontend network permission is added by this implementation.
+If the engine of a server does not start, `data/logs` in its folder says why, and
+`~/.elevenex/server/current/elevenex-engine version` whether it runs there at all.

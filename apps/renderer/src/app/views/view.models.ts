@@ -5,7 +5,8 @@ export interface ViewTab {
   readonly title: string;
   readonly tip?: string;
   readonly icon?: string;
-  readonly status?: 'idle' | 'running' | 'serving' | 'failed';
+  /** `attention` needs a decision of the person. */
+  readonly status?: 'idle' | 'running' | 'serving' | 'failed' | 'attention';
   /** Accessible name for the steady `serving` dot; defaults to “Server running”. */
   readonly statusLabel?: string;
   readonly unread?: boolean;
@@ -68,6 +69,8 @@ export interface ChangeFile {
   readonly oldPath?: string;
   readonly binary?: boolean;
   readonly large?: boolean;
+  readonly uncounted?: boolean;
+  readonly conflicted?: boolean;
   readonly viewed?: boolean;
   readonly changedSinceViewed?: boolean;
   readonly rev?: string | number;

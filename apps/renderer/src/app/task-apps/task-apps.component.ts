@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import type { Observable } from 'rxjs';
 import { NgTemplateOutlet } from '@angular/common';
-import type { TaskAppRun } from '@elevenex/shared';
+import type { TaskAppAction, TaskAppRun, TaskAppState } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -8,42 +9,52 @@ import { ButtonComponent, FoldComponent, IconButtonComponent, IconComponent, Too
 import { ViewTabsComponent, type ViewTab } from '../views';
 import { AppStreamComponent } from './app-stream.component';
 import { TaskAppSetupComponent } from './task-app-setup.component';
-import {
-  actionProblem as describeAction, clientOutdated, hostName, logsProblem as describeLogs, macName, readProblem as describeRead,
-  type ActionKind, type AppPlace, type AppProblem,
-} from './app-recovery';
+import { actionProblem, hostName, readProblem, type AppPlace, type AppProblem, type Failure } from './app-recovery';
 
 interface AppTarget { readonly scopeId: string; readonly taskId: number }
 interface RunLink extends AppTarget { readonly runId: string }
-interface RunSnapshot extends AppTarget { readonly runs: readonly TaskAppRun[] }
-/** A failed action stays visible only while the run is still in the state it failed in. */
-interface ActionFailure { readonly problem: AppProblem; readonly status: TaskAppRun['status'] }
-const recentTaskLimit = 4;
-const labels: Record<TaskAppRun['status'], string> = {
-  requested: 'Awaiting launch', starting: 'Starting', running: 'Running', stopping: 'Stopping', exited: 'Exited', failed: 'Failed',
+interface Snapshot extends AppTarget { readonly runs: readonly TaskAppRun[] }
+/** A failed action stays visible only while the app is still in the state it failed in. */
+interface ActionFailure { readonly problem: AppProblem; readonly state: TaskAppState }
+
+const RECENT_TASKS = 4;
+/** Ended apps that keep a tab: the last ones are looked at again, older ones hardly ever. */
+const ENDED_TABS = 2;
+/** Text kept of an output that is followed. */
+const LONGEST_LOG = 256 * 1024;
+/** Output is not announced, so an open log looks for more. */
+const LOG_PAUSE = 1000;
+/** A window of its own gets no announcements either. */
+const LIST_PAUSE = 2500;
+
+const labels: Record<TaskAppState, string> = {
+  asking: 'Awaiting launch', starting: 'Starting', running: 'Running', stopping: 'Stopping',
+  exited: 'Exited', stopped: 'Stopped', declined: 'Declined', failed: 'Failed', lost: 'Ended with the engine',
 };
-/** Steady dot while running, spinner while changing state; finished runs stay quiet. */
-const tabStatus: Record<TaskAppRun['status'], ViewTab['status']> = {
-  requested: 'idle', starting: 'running', running: 'serving', stopping: 'running', exited: 'idle', failed: 'failed',
+/** Steady dot while running, spinner while changing state; ended apps stay quiet. */
+const tabStatus: Record<TaskAppState, ViewTab['status']> = {
+  asking: 'idle', starting: 'running', running: 'serving', stopping: 'running',
+  exited: 'idle', stopped: 'idle', declined: 'idle', failed: 'failed', lost: 'idle',
 };
 function isActive(run: TaskAppRun): boolean {
-  return run.status !== 'exited' && run.status !== 'failed';
+  return run.state === 'asking' || run.state === 'starting' || run.state === 'running' || run.state === 'stopping';
 }
 /** Invisible characters that could disguise an argument; shown as escapes instead. */
 const hiddenCharacters = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 /** Arguments made only of these characters read unambiguously without quotes. */
 const plainArgument = /^[\w./:=@%+,-]+$/;
 /**
- * One readable command line that still preserves argument boundaries: any argument that is
- * empty or contains spaces, quotes or other characters is JSON-quoted, which also escapes controls.
+ * One readable line that still shows where arguments begin and end: any that is empty or
+ * contains spaces, quotes or other characters is quoted as JSON, which also escapes controls.
  */
-function formatCommand(executable: string, args: readonly string[]): string {
-  return [executable, ...args]
+function formatCommand(command: readonly string[]): string {
+  return command
     .map(part => plainArgument.test(part) ? part : JSON.stringify(part))
     .join(' ')
     .replace(hiddenCharacters, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
+/** The Apps panel: what agents started for a task, what they ask to start, and the picture of one of them. */
 @Component({
   selector: 'ex-task-apps',
   imports: [AppStreamComponent, TaskAppSetupComponent, ButtonComponent, FoldComponent, IconButtonComponent, IconComponent, NgTemplateOutlet, TooltipDirective, ViewTabsComponent],
@@ -54,314 +65,253 @@ export class TaskAppsComponent {
   readonly taskId = input<number | null>(null);
   readonly machine = input('');
   readonly remote = input(false);
-  readonly available = input(true);
+  /** Tasks whose apps changed. Without it the list is read every few seconds. */
+  readonly changes = input<Observable<number> | null>(null);
   readonly monitor = input(true);
   readonly viewerVisible = input(true);
   readonly link = input<RunLink | null>(null);
   readonly linkHandled = output<RunLink>();
+  /** This window shows only one app. */
   readonly standalone = input(false);
   /** A Windows engine without the desktop session: apps cannot start until it switches. */
   readonly backgroundSession = input(false);
+  /** The task has no apps to show. */
   readonly idle = output<void>();
   readonly desktopSessionRequested = output<void>();
-  readonly labels = labels;
-  private readonly snapshot = signal<RunSnapshot | null>(null, { equal: sameBackendData });
-  private readonly currentSnapshot = computed(() => {
+
+  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly visibility = inject(WindowVisibilityService);
+  private readonly snapshot = signal<Snapshot | null>(null, { equal: sameBackendData });
+  private readonly current = computed(() => {
     const snapshot = this.snapshot();
     return snapshot && this.matches(snapshot) ? snapshot : null;
   });
-  readonly runs = computed(() => this.currentSnapshot()?.runs ?? []);
-  private readonly dismissedSetup = signal('');
-  readonly hasActiveApp = computed(() => this.runs().some(isActive) ||
-    (!!this.run()?.setupIssue && this.run()?.runId !== this.dismissedSetup()));
+  readonly runs = computed(() => this.current()?.runs ?? []);
+  readonly hasActiveApp = computed(() => this.runs().some(isActive));
   readonly selected = signal('');
-  readonly run = computed(() => this.runs().find(item => item.runId === this.selected()));
+  readonly run = computed(() => this.runs().find(run => run.id === this.selected()));
   readonly tabs = computed<readonly ViewTab[]>(() => {
-    // A separate window belongs to one run, so it shows only that run's tab.
-    const runs = this.standalone() ? this.runs().filter(item => item.runId === this.selected()) : this.runs();
-    return runs.map(item => ({
-      id: item.runId, title: item.name, tip: `${item.name} · ${this.statusLabel(item)}`,
-      icon: item.status === 'requested' ? 'hand' : 'window', status: tabStatus[item.status], statusLabel: this.statusLabel(item),
+    let ended = 0;
+    const shown = this.runs().filter(run => run.id === this.selected() || !this.standalone() && (isActive(run) || ended++ < ENDED_TABS));
+    return shown.map(run => ({
+      id: run.id, title: run.name, tip: `${run.name} · ${this.stateLabel(run)}`,
+      icon: run.state === 'asking' ? 'hand' : 'window', status: tabStatus[run.state], statusLabel: this.stateLabel(run),
     }));
   });
-  readonly requestedCommand = computed(() => {
-    const proposal = this.run()?.pendingLaunch;
-    return proposal ? formatCommand(proposal.executable, proposal.args) : '';
-  });
-  readonly loading = computed(() => this.monitor() && (!this.currentSnapshot() || (this.reading() && !this.run())));
+  readonly command = computed(() => formatCommand(this.run()?.command ?? []));
+  readonly loading = computed(() => this.monitor() && !this.current());
   readonly place = computed<AppPlace>(() => ({ machine: this.machine(), remote: this.remote() }));
   readonly host = computed(() => hostName(this.place()));
   readonly readFailure = signal<AppProblem | null>(null);
   private readonly actionFailure = signal<ActionFailure | null>(null);
-  /** The status refresh after an action can make its failure obsolete, for example a stop that did finish. */
   readonly actionProblem = computed(() => {
     const failure = this.actionFailure();
-    return failure && this.run()?.status === failure.status ? failure.problem : null;
+    return failure && this.run()?.state === failure.state ? failure.problem : null;
   });
-  readonly logsFailure = signal<AppProblem | null>(null);
-  readonly setupFeedback = signal('');
-  readonly setupHelperPath = signal('');
+  readonly feedback = signal('');
   readonly actual = signal(false);
+  /** It is shown in a window of its own. */
   readonly detached = signal(false);
   readonly logsOpen = signal(false);
   readonly logs = signal<string | null>(null);
-  readonly busy = signal(false);
-  readonly checkingLaunch = signal(false);
-  readonly bridge = inject(ELEVENEX_BRIDGE);
-  private readonly visibility = inject(WindowVisibilityService);
-  private readonly recentTasks = new Map<number, { readonly snapshot: RunSnapshot; readonly selected: string }>();
-  private cacheScope: string | null = null;
+  readonly logsFailure = signal<AppProblem | null>(null);
+  readonly busy = signal<TaskAppAction | 'pop-out' | null>(null);
+
+  private readonly recent = new Map<number, { readonly snapshot: Snapshot; readonly selected: string }>();
   private target: AppTarget | null = null;
   private lastLink: RunLink | null = null;
+  /** Of the task that is shown. Replies for an earlier one are dropped. */
   private generation = 0;
+  private reading = false;
+  private readAgain = false;
   private timer?: ReturnType<typeof setTimeout>;
-  private readonly reading = signal(false);
-  private pendingRead = false;
-  private logGeneration = 0;
-  private disposed = false;
-  private requestedRun = '';
-  private checkedLaunch: RunLink | null = null;
+  private logTimer?: ReturnType<typeof setTimeout>;
+  private logPosition: number | null = null;
+  private logReading = 0;
 
   constructor() {
-    let wasMonitoring = false;
+    let monitored = false;
     effect(() => {
-      const scopeId = this.scopeId(), taskId = this.taskId(), available = this.available();
-      const monitor = this.monitor() && !this.visibility.hidden(), link = this.link();
-      const resumed = monitor && !wasMonitoring;
-      wasMonitoring = monitor;
-      const target = scopeId && taskId && available ? { scopeId, taskId } : null;
+      const scopeId = this.scopeId(), taskId = this.taskId(), link = this.link();
+      const monitor = this.monitor() && !this.visibility.hidden();
       untracked(() => {
-        const changed = this.target?.scopeId !== target?.scopeId || this.target?.taskId !== target?.taskId;
-        if (scopeId !== this.cacheScope) {
-          this.cacheScope = scopeId;
-          this.recentTasks.clear();
-        }
-        if (changed) this.switchTask(target);
-        const linkChanged = this.lastLink !== link;
-        if (changed || linkChanged) {
-          this.lastLink = link;
-          const selected = this.selected();
-          if (changed) this.requestedRun = '';
-          if (link && this.matches(link)) {
-            if (linkChanged || !selected || selected === link.runId) {
-              this.requestedRun = link.runId;
-              this.select(link.runId);
-            }
-            this.linkHandled.emit(link);
-          }
+        const resumed = monitor && !monitored;
+        monitored = monitor;
+        const changed = this.target?.scopeId !== (scopeId && taskId ? scopeId : undefined) || this.target?.taskId !== taskId;
+        if (changed) this.show(scopeId && taskId ? { scopeId, taskId } : null);
+        const linked = link !== null && link !== this.lastLink && this.matches(link);
+        this.lastLink = link;
+        if (linked) {
+          this.select(link.runId);
+          this.linkHandled.emit(link);
         }
         if (!monitor) clearTimeout(this.timer);
-        else if (resumed || changed || (linkChanged && link && this.requestedRun)) void this.refresh();
+        else if (resumed || changed || linked) void this.refresh();
+      });
+    });
+    effect(cleanUp => {
+      const changes = this.changes()?.subscribe(task => { if (task === this.taskId()) void this.refresh(); });
+      cleanUp(() => changes?.unsubscribe());
+    });
+    effect(() => {
+      const following = this.logsOpen() && this.viewerVisible() && !this.visibility.hidden() && !!this.run();
+      untracked(() => {
+        this.logReading++;
+        clearTimeout(this.logTimer);
+        if (following) void this.readLogs();
       });
     });
     inject(DestroyRef).onDestroy(() => {
-      this.disposed = true; this.generation++;
+      this.generation++;
+      this.logReading++;
       clearTimeout(this.timer);
+      clearTimeout(this.logTimer);
     });
   }
 
   private matches(target: AppTarget): boolean {
-    return target.scopeId === this.scopeId() && target.taskId === this.taskId() && this.available();
+    return target.scopeId === this.scopeId() && target.taskId === this.taskId();
   }
 
-  private switchTask(target: AppTarget | null): void {
+  private show(target: AppTarget | null): void {
     this.generation++;
     clearTimeout(this.timer);
-    this.reading.set(false);
-    this.pendingRead = false;
+    this.reading = this.readAgain = false;
     const previous = this.snapshot();
-    if (previous && previous.scopeId === this.cacheScope && previous.runs.some(isActive)) {
-      this.recentTasks.set(previous.taskId, { snapshot: previous, selected: this.selected() });
-      if (this.recentTasks.size > recentTaskLimit) this.recentTasks.delete(this.recentTasks.keys().next().value!);
+    if (target?.scopeId !== this.target?.scopeId) this.recent.clear();
+    else if (previous?.runs.some(isActive)) {
+      this.recent.set(previous.taskId, { snapshot: previous, selected: this.selected() });
+      if (this.recent.size > RECENT_TASKS) this.recent.delete(this.recent.keys().next().value!);
     }
-    const cached = target && this.recentTasks.get(target.taskId);
-    if (target) this.recentTasks.delete(target.taskId);
+    const known = target && this.recent.get(target.taskId);
+    if (target) this.recent.delete(target.taskId);
     this.target = target;
-    this.dismissedSetup.set('');
-    this.snapshot.set(cached?.snapshot ?? null);
-    this.select(cached?.selected ?? '');
+    this.snapshot.set(known?.snapshot ?? null);
+    this.select(known?.selected ?? '');
     this.readFailure.set(null);
-    this.actionFailure.set(null);
   }
 
   async refresh(): Promise<void> {
-    const target = this.target;
-    if (this.disposed || !target || !this.matches(target) || !this.monitor() || this.visibility.hidden()) return;
-    if (!this.bridge.taskAppsRead) { this.readFailure.set(clientOutdated()); return; }
-    if (this.reading()) { this.pendingRead = true; return; }
-    const generation = this.generation;
-    const current = () => generation === this.generation && this.matches(target);
-    const requestedRun = this.requestedRun;
-    const checkedLaunch = this.checkedLaunch;
-    this.reading.set(true);
+    const target = this.target, generation = this.generation;
+    if (!target || !this.monitor() || this.visibility.hidden()) return;
+    if (this.reading) { this.readAgain = true; return; }
+    this.reading = true;
     clearTimeout(this.timer);
+    const current = () => generation === this.generation && this.matches(target);
+    let failure: Failure | null = null;
     try {
-      const reply = await this.bridge.taskAppsRead(target.scopeId, target.taskId);
+      const reply = await this.bridge.taskAppList(target.scopeId, target.taskId);
       if (!current()) return;
-      if (!reply.ok) { this.readFailure.set(describeRead(reply.error, this.place())); return; }
-      this.readFailure.set(null);
-      const previousIssue = this.run()?.setupIssue;
-      this.snapshot.set({ ...target, runs: reply.value });
-      if (previousIssue !== this.run()?.setupIssue) {
-        this.setupFeedback.set('');
-        this.setupHelperPath.set('');
-      }
-      if (!this.requestedRun && !reply.value.some(run => run.runId === this.selected())) {
-        const run = reply.value.find(run => run.status === 'running' || run.status === 'starting') ??
-          reply.value.find(isActive) ?? reply.value[0];
-        if (this.selected() !== (run?.runId ?? '')) this.select(run?.runId ?? '');
-      }
-      // Only a read started after the launch reply can say whether the launch happened.
-      if (checkedLaunch && this.checkedLaunch === checkedLaunch) {
-        this.checkedLaunch = null;
-        this.checkingLaunch.set(false);
-        if (this.run()?.runId === checkedLaunch.runId && this.run()?.status === 'requested') this.setupFeedback.set(
-          this.run()?.setupIssue ? 'Still blocked. Finish the steps above, then launch again.' : 'Not launched yet. Try again.',
-        );
-      }
-      // An older read must not dismiss a launch link that asked for a fresh read.
-      if (this.monitor() && !this.hasActiveApp() && !this.pendingRead && this.requestedRun === requestedRun) this.idle.emit();
-      if (!this.visibility.hidden() && this.viewerVisible() && this.logsOpen() && this.run()) await this.readLogs();
-    } catch { if (current()) this.readFailure.set(describeRead('interrupted', this.place())); }
-    finally {
-      if (current()) {
-        this.reading.set(false);
-        if (this.pendingRead) { this.pendingRead = false; void this.refresh(); }
-        else if (this.monitor() && !this.visibility.hidden() && !this.readFailure()) this.timer = setTimeout(() => void this.refresh(), 2500);
-      }
-    }
+      if (reply.ok) this.take({ ...target, runs: reply.value }); else failure = reply.error;
+    } catch { failure = 'interrupted'; }
+    if (!current()) return;
+    this.reading = false;
+    // What is known stays on the screen while a connection is restored.
+    this.readFailure.set(failure && !this.current() ? readProblem(failure, this.place()) : null);
+    if (this.readAgain) {
+      this.readAgain = false;
+      void this.refresh();
+    } else if (!this.changes()) this.timer = setTimeout(() => void this.refresh(), LIST_PAUSE);
   }
+
+  private take(snapshot: Snapshot): void {
+    const before = this.run();
+    this.snapshot.set(snapshot);
+    if (before?.problem !== this.run()?.problem) this.feedback.set('');
+    // Follow the agent to the next app once the one that was looked at has ended.
+    const shown = this.run(), next = snapshot.runs.find(isActive);
+    const moveOn = shown ? !!next && !isActive(shown) && !!before && isActive(before) : !this.linked();
+    if (moveOn && !this.standalone()) this.select((next ?? snapshot.runs[0])?.id ?? '');
+    if (!snapshot.runs.length && !this.linked()) this.idle.emit();
+  }
+  /** Somebody followed a link to an app that is not in the list. */
+  private linked(): boolean { return !!this.lastLink && this.lastLink.runId === this.selected(); }
 
   select(id: string): void {
-    this.logGeneration++;
+    if (id === this.selected()) return;
     this.selected.set(id);
-    this.checkedLaunch = null;
-    this.checkingLaunch.set(false);
-    this.busy.set(false); this.actionFailure.set(null); this.detached.set(false); this.actual.set(false);
-    this.setupFeedback.set('');
-    this.setupHelperPath.set('');
-    this.logsOpen.set(false); this.logs.set(null); this.logsFailure.set(null);
+    this.busy.set(null);
+    this.actionFailure.set(null);
+    this.detached.set(false);
+    this.actual.set(false);
+    this.feedback.set('');
+    this.logsOpen.set(false);
+    this.logs.set(null);
+    this.logPosition = null;
+    this.logsFailure.set(null);
   }
 
-  choose(id: string): void { this.requestedRun = ''; this.dismissedSetup.set(''); this.select(id); }
-
-  statusLabel(run: TaskAppRun): string {
-    return run.setupIssue && (run.status === 'requested' || run.status === 'failed') ? 'Setup required' : labels[run.status];
+  stateLabel(run: TaskAppRun): string {
+    if (run.state === 'asking' && run.problem) return 'Setup required';
+    return run.state === 'exited' && run.exitCode ? `Exited with code ${run.exitCode}` : labels[run.state];
   }
 
-  dismissSetup(): void {
-    this.dismissedSetup.set(this.selected());
-    const active = this.runs().find(isActive);
-    if (active) this.choose(active.runId);
-    else this.idle.emit();
-  }
-
-  toggleLogs(): void {
-    this.logsOpen.update(open => !open);
-    if (this.logsOpen()) void this.readLogs();
-    else this.logGeneration++;
-  }
-
-  private async readLogs(): Promise<void> {
-    const scope = this.scopeId(), task = this.taskId(), run = this.run();
-    if (!scope || !task || !run) return;
-    const generation = ++this.logGeneration;
-    const place = this.place();
-    const settle = (output: string | null, failure: AppProblem | null) => {
-      if (this.disposed || generation !== this.logGeneration) return;
-      if (output !== null) this.logs.set(output);
-      this.logsFailure.set(failure);
-    };
+  async readLogs(): Promise<void> {
+    const { scopeId, taskId } = this.target ?? {}, run = this.run();
+    if (!scopeId || !taskId || !run) return;
+    const reading = ++this.logReading;
+    let failure: Failure | null = null, more = false;
     try {
-      if (!this.bridge.taskAppOutput) { settle(null, describeLogs('unsupported', place)); return; }
-      const result = await this.bridge.taskAppOutput(scope, task, run.runId);
-      if (result.ok) settle(result.value, null); else settle(null, describeLogs(result.error, place));
-    } catch { settle(null, describeLogs('interrupted', place)); }
+      const reply = await this.bridge.taskAppOutput(scopeId, taskId, run.id, this.logPosition);
+      if (reading !== this.logReading) return;
+      if (reply.ok) {
+        const { text, next, gap } = reply.value;
+        this.logs.update(known => (gap || known === null ? text : known + text).slice(-LONGEST_LOG));
+        this.logPosition = next;
+        more = reply.value.more;
+      } else failure = reply.error;
+    } catch { failure = 'interrupted'; }
+    if (reading !== this.logReading) return;
+    this.logsFailure.set(failure && readProblem(failure, this.place()));
+    if (!failure && (more || isActive(this.run() ?? run))) this.logTimer = setTimeout(() => void this.readLogs(), more ? 0 : LOG_PAUSE);
   }
 
-  retryLogs(): void { if (this.logsOpen()) void this.readLogs(); }
-
+  async act(action: TaskAppAction): Promise<void> {
+    const run = this.run();
+    if (!run) return;
+    this.feedback.set('');
+    await this.carryOut(action, run, async (scope, task) => {
+      const reply = await this.bridge.taskAppAct(scope, task, run.id, action);
+      if (reply.ok && action === 'help') {
+        const what = run.problem?.startsWith('macos-') ? 'the Elevenex Agent window' : 'Settings';
+        this.feedback.set(this.remote() ? `Sent to ${this.host()}. Continue on its screen.` : `Look for ${what}.`);
+      }
+      if (reply.ok && reply.value) {
+        const started = reply.value;
+        this.snapshot.update(known => known && { ...known, runs: [started, ...known.runs.filter(other => other.id !== started.id)] });
+        this.select(started.id);
+      }
+      return reply.ok ? null : reply.error;
+    });
+    if (action !== 'help') void this.refresh();
+  }
+  async popOut(): Promise<void> {
+    const run = this.run();
+    if (run) await this.carryOut('pop-out', run, async (scope, task) => {
+      await this.bridge.taskAppPopOut(scope, task, run.id);
+      this.detached.set(true);
+      return null;
+    });
+  }
+  private async carryOut(action: TaskAppAction | 'pop-out', run: TaskAppRun, work: (scope: string, task: number) => Promise<Failure | null>): Promise<void> {
+    const target = this.target, generation = this.generation;
+    if (!target || this.busy()) return;
+    this.busy.set(action);
+    this.actionFailure.set(null);
+    let failure: Failure | null;
+    try { failure = await work(target.scopeId, target.taskId); }
+    catch { failure = 'interrupted'; }
+    if (generation !== this.generation || this.selected() !== run.id) return;
+    this.busy.set(null);
+    if (failure) this.actionFailure.set({ problem: actionProblem(action, failure, run.name, this.place()), state: run.state });
+  }
   dismissAction(): void { this.actionFailure.set(null); }
 
-  async act(action: 'approve' | 'stop' | 'setup-settings'): Promise<void> {
-    const scope = this.scopeId(), task = this.taskId(), run = this.run(), generation = this.generation;
-    if (!scope || !task || !run || this.busy()) return;
-    this.busy.set(true); this.actionFailure.set(null); this.setupFeedback.set('');
-    this.checkingLaunch.set(action === 'approve');
-    const current = () => generation === this.generation && this.run()?.runId === run.runId;
-    const place = this.place();
-    const kind: ActionKind = action === 'approve' ? 'launch' : action === 'setup-settings' ? 'open-setup' : run.status === 'requested' ? 'decline' : 'stop';
-    const surface = run.setupIssue?.startsWith('macos-') ? 'Elevenex Agent setup' : 'System Settings';
-    const fail = (failure: Parameters<typeof describeAction>[1]) =>
-      this.actionFailure.set({ problem: describeAction(kind, failure, { name: run.name, place, surface }), status: run.status });
-    try {
-      const invoke = action === 'approve' ? this.bridge.taskAppApprove
-        : action === 'stop' ? this.bridge.taskAppStop : this.bridge.taskAppOpenSetupSettings;
-      if (action === 'approve' && (run.status !== 'requested' || !run.pendingLaunch)) return;
-      if (!invoke) { fail('unsupported'); return; }
-      const result = await invoke.call(this.bridge, scope, task, run.runId);
-      if (!current()) return;
-      if (!result.ok) fail(result.error);
-      // Keep showing progress until a fresh read reconciles the launch.
-      else if (action === 'approve') this.checkedLaunch = { scopeId: scope, taskId: task, runId: run.runId };
-      // The host's screen is out of sight, so only say that it was asked.
-      else if (action === 'setup-settings' && this.run()?.setupIssue === run.setupIssue) {
-        const target = run.setupIssue?.startsWith('macos-') ? 'the Elevenex Agent window' : 'Settings';
-        this.setupFeedback.set(place.remote ? `Sent to ${hostName(place)}. Continue on its screen.` : `Look for ${target}.`);
-      }
-    } catch { if (current()) fail('interrupted'); }
-    finally {
-      if (current()) {
-        if (!this.checkedLaunch) this.checkingLaunch.set(false);
-        this.busy.set(false);
-        void this.refresh();
-      }
-    }
-  }
-
-  async revealSetupHelper(): Promise<void> {
-    const scope = this.scopeId(), task = this.taskId(), run = this.run(), generation = this.generation;
-    if (!scope || !task || !run || this.busy() || !this.bridge.taskAppRevealSetupHelper) return;
-    this.busy.set(true); this.actionFailure.set(null); this.setupFeedback.set('');
-    const current = () => generation === this.generation && this.run()?.runId === run.runId;
-    const place = this.place(), mac = macName(place);
-    const fail = (failure: Parameters<typeof describeAction>[1]) =>
-      this.actionFailure.set({ problem: describeAction('reveal-agent', failure, { name: run.name, place }), status: run.status });
-    try {
-      const result = await this.bridge.taskAppRevealSetupHelper(scope, task, run.runId);
-      if (!current() || this.run()?.setupIssue !== run.setupIssue) return;
-      if (result.ok) {
-        this.setupHelperPath.set(result.value.path);
-        this.setupFeedback.set(!result.value.revealed ? `Finder didn't open on ${mac}. Use the path instead.`
-          : place.remote ? `Sent to ${mac}. Continue in Finder there.` : 'Look for the Finder window.');
-      } else fail(result.error);
-    } catch { if (current()) fail('interrupted'); }
-    finally { if (current()) this.busy.set(false); }
-  }
-
-  async copySetup(text: string, success?: string): Promise<void> {
-    const generation = this.generation, run = this.run();
-    if (!run) return;
-    let message: string;
-    try {
-      await this.bridge.writeClipboardText(text);
-      message = success ?? (this.remote() ? `Steps copied. Send them to someone at ${this.host()}.` : 'Steps copied.');
-    } catch { message = 'Couldn\'t copy. Select the text instead.'; }
-    if (generation === this.generation && this.run()?.runId === run.runId && this.run()?.setupIssue === run.setupIssue)
-      this.setupFeedback.set(message);
-  }
-
-  async popOut(): Promise<void> {
-    const scope = this.scopeId(), task = this.taskId(), run = this.run(), generation = this.generation;
-    if (!scope || !task || !run || this.busy() || !this.bridge.taskAppPopOut) return;
-    this.busy.set(true); this.actionFailure.set(null);
-    const current = () => generation === this.generation && this.run()?.runId === run.runId;
-    try {
-      await this.bridge.taskAppPopOut(scope, task, run.runId);
-      if (current()) this.detached.set(true);
-    } catch {
-      if (current()) this.actionFailure.set({ problem: describeAction('open-window', 'interrupted', { name: run.name, place: this.place() }), status: run.status });
-    }
-    finally { if (current()) this.busy.set(false); }
+  async copySetup(text: string): Promise<void> {
+    const id = this.selected();
+    let message = this.remote() ? `Steps copied. Send them to someone at ${this.host()}.` : 'Steps copied.';
+    try { await this.bridge.writeClipboardText(text); }
+    catch { message = 'Couldn\'t copy. Select the text instead.'; }
+    if (id === this.selected()) this.feedback.set(message);
   }
 }

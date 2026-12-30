@@ -1,0 +1,42 @@
+if [[ -n $ELEVENEX_TERMINAL_ZDOTDIR ]]; then
+  ZDOTDIR=$ELEVENEX_TERMINAL_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+typeset -g +x _elevenex_token=$ELEVENEX_TERMINAL_TOKEN _elevenex_cwd=$ELEVENEX_TERMINAL_CWD
+unset ELEVENEX_TERMINAL_TOKEN ELEVENEX_TERMINAL_CWD ELEVENEX_TERMINAL_ZDOTDIR
+[[ -r ${ZDOTDIR:-$HOME}/.zshrc ]] && builtin source ${ZDOTDIR:-$HOME}/.zshrc
+builtin cd -- $_elevenex_cwd || exit 1
+unset _elevenex_cwd
+if [[ ${ELEVENEX_TERMINAL_SHELL_INTEGRATION-} == 0 ]]; then
+  builtin printf '\033]133;X;%s\007' $_elevenex_token
+  unset _elevenex_token
+  return
+fi
+
+function _elevenex_escape() {
+  builtin emulate -L zsh
+  local LC_ALL=C value=$1
+  (( ${#value} > $2 )) && value=
+  value=${value//\\/\\\\}
+  value=${value//;/\\x3b}
+  value=${value//$'\n'/\\x0a}
+  typeset -g _elevenex_escaped=${value//$'\t'/\\x09}
+}
+function _elevenex_preexec() {
+  _elevenex_escape "$1" 4096
+  builtin printf '\033]133;E;%s;%s\007\033]133;C;%s\007' "$_elevenex_token" "$_elevenex_escaped" "$_elevenex_token"
+}
+function _elevenex_precmd() {
+  local result=$?
+  _elevenex_escape "$PWD" 8192
+  builtin printf '\033]133;D;%s;%s\007\033]133;P;%s;%s\007' "$_elevenex_token" "$result" "$_elevenex_token" "$_elevenex_escaped"
+  # The very last thing of the prompt itself; see bashrc.
+  local mark=$'%{\033]133;B;'$_elevenex_token$'\007%}'
+  PROMPT=${PROMPT%"$mark"}$mark
+  typeset -g +x PROMPT
+  return $result
+}
+builtin autoload -Uz add-zsh-hook
+add-zsh-hook preexec _elevenex_preexec
+add-zsh-hook precmd _elevenex_precmd

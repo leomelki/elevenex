@@ -35,19 +35,22 @@ export default async function* (capture) {
     await capture.hover(`${archived} .select`); await capture.click(`${archived} .restore`); await finish();
     await capture.waitFor(selector => !!document.querySelector(selector) && !document.querySelector(selector).closest('[inert]'), normal);
     await capture.waitFor(() => document.activeElement?.closest('[data-session-id]')?.dataset.sessionId === '102');
-    assert.equal(await owner(component => component.store.selectedSession()?.status), 'stopped');
+    assert.equal(await owner(component => component.store.selectedSession()?.status), 'done');
     assert.equal(await capture.evaluate(() => document.querySelector('[data-task-id="11"]').textContent.includes('finished')), false);
     yield {name:`${theme}-restored-normal`, inspect};
     await capture.viewport(1000,760); await capture.reducedMotion(true); await finish();
     assert.equal(await capture.evaluate(() => !!document.querySelector('[data-task-id="11"] ex-archived-sessions')), false);
     yield {name:`${theme}-narrow-no-archives`, inspect};
   }
+  await capture.evaluate(() => { location.href = '/connected-workspace?archives=1'; });
+  await capture.waitFor(() => location.search === '?archives=1' && document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-connected-workspace-demo', component => component.fixture.archivedHistory());
   await owner(component => component.store.refresh()); await finish();
   const taskToggle = '[data-task-id="11"] header .toggle';
   await capture.click(taskToggle); await finish();
   await capture.evaluate(selector => document.querySelector(selector).focus(), taskToggle);
-  await capture.press('Tab');
+  // Past the task's tools.
+  await capture.press('Tab'); await capture.press('Tab');
   assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), toggle), true);
   assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), toggle), 'false');
   assert.equal(await capture.evaluate(() => document.querySelector('[data-task-id="11"] ex-archived-sessions').getBoundingClientRect().height), 0);

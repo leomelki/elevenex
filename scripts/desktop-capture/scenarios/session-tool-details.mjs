@@ -48,7 +48,7 @@ export default async function* (capture) {
         completedTurn: { revision: 'c'.repeat(64), endId: answer.id, reply: [answer],
           beforeReply: 2, total: 2, counts: { run: 1 }, failures: 0, duration: 18 },
       })], state: { ...initial.value.state, providerLocked: true } });
-      chat.seedTurnWork(101, 'tool-history', evidence.map(({ record, revision }, index) => ({
+      chat.seedTurnTimeline(101, 'tool-history', evidence.map(({ record, revision }, index) => ({
         ...record, text: '', input: '', execution: undefined,
         toolDetails: index ? { revision, meta: 'Exit 0' } : { revision, summary },
       })));

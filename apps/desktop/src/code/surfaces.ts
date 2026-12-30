@@ -1,7 +1,7 @@
 import { codeTransferDialogs } from './transfer-dialogs';
 import { BrowserWindow, nativeTheme, dialog, shell, type WebContents } from 'electron';
 import { createHash } from 'node:crypto';
-import type { BackendResult, CodeAction, CodeBounds, CodePresentation, CodeOpenFile, CodeSurfaceState, CodeTarget, CodeWindowContext, EnvironmentSelection } from '@elevenex/shared';
+import type { BackendResult, CodeAction, CodePresentation, CodeOpenFile, CodeSurfaceState, CodeTarget, CodeWindowContext, EnvironmentSelection } from '@elevenex/shared';
 import type { BackendClient } from '../backend-client/client';
 import type { BackendGateway } from '../backend-client/gateway';
 import { requestBackendJson } from '../backend-client/transport';
@@ -10,7 +10,7 @@ import { CodeProtocol } from './protocol';
 import { CodeFrame } from './frame';
 import { CodeFrameRouter } from './frame-router';
 import type { ArtefactFrames } from '../artefacts/frames';
-import { descriptor, isTaskRelativeFile, type WorkspaceDescriptor } from './validation';
+import { descriptor, type WorkspaceDescriptor } from './validation';
 interface Surface {
   readonly key: string; readonly environment: EnvironmentSelection; readonly configurationIdentity: string; readonly frame: CodeFrame; readonly host: CodeProtocol;
   state: CodeSurfaceState; startup?: ReturnType<typeof setTimeout>; wasReady?: boolean; failedStartup?: boolean; crashed?: boolean; closing?: Promise<boolean>; owner: number; target: CodeTarget; used: number; reconcileExplorer?: boolean; layoutRevision?: number; compact?: boolean; presentation?: Promise<unknown>;
@@ -74,7 +74,7 @@ export class CodeSurfaces {
     const context = this.windowContexts.get(windowId), initialScope = this.client.state(windowId).scope;
     if (context && target.taskId !== context.context.target.taskId) return failure('This window belongs to another task.');
     if (context && initialScope?.id === target.scopeId && context.configurationIdentity !== this.client.configurationIdentity(windowId, target.scopeId)) { context.unbound = true; return failure('The machine settings changed. Copy retained edits before closing this editor.'); }
-    const result = await this.client.execute(windowId, target.scopeId, `code:describe:${target.taskId}`, false, async (endpoint, signal) => descriptor(await requestBackendJson(endpoint, { path: `/api/code-workspaces/${target.taskId}${context?.storageIdentity ? '?taskIncarnation=' + context.storageIdentity : ''}`, conflictMessages: { 'workspace-changed': 'Task identity changed.', 'workspace-unavailable': 'Task workspace is unavailable.' } }, signal), target.taskId));
+    const result = await this.client.execute(windowId, target.scopeId, `code:describe:${target.taskId}`, false, async (endpoint, signal) => descriptor(await requestBackendJson(endpoint, { path: `/api/code-workspaces/${target.taskId}${context?.storageIdentity ? '?taskIncarnation=' + context.storageIdentity : ''}` }, signal), target.taskId));
     if (!result.ok) { if (context && result.error.message === 'Task identity changed.') context.unbound = true; return result; }
     const scope = this.client.state(windowId).scope;
     if (this.desired.get(windowId) !== desire || scope?.id !== target.scopeId) return failure('Code selection changed.');
@@ -126,10 +126,6 @@ export class CodeSurfaces {
       return { ok: true, value: surface.state };
     } catch (error) { return failure(error instanceof Error ? error.message.slice(0, 300) : 'Editor could not start. Try again.'); }
   }
-  async layout(windowId: number, target: CodeTarget, bounds: CodeBounds | null): Promise<void> {
-    // Compatibility for existing desktop consumers; native geometry is retired.
-    return this.present(windowId, target, { visible: !!bounds && bounds.width >= 320 && bounds.height >= 160, compact: !!bounds && bounds.width < 600 });
-  }
   async present(windowId: number, target: CodeTarget, presentation: CodePresentation): Promise<void> {
     const surface = this.owned(windowId, target, true);
     if (!surface || surface.detached && surface.detached.webContents.id !== windowId) return;
@@ -154,7 +150,9 @@ export class CodeSurfaces {
     try { await surface.presentation; } catch (error) { surface.compact = undefined; if (starting || presentation.viewportWidth !== undefined) throw error; return; }
     if (revision !== surface.layoutRevision || this.owned(windowId, target, true) !== surface) return;
     if (presentation.viewportWidth !== undefined || starting) {
-      await surface.frame.settleLayout(presentation.viewportWidth);
+      const settled = surface.frame.settleLayout(presentation.viewportWidth);
+      // The first time nothing was resized, and only unfinished paints would show.
+      await (presentation.viewportWidth === undefined ? settled.catch(() => undefined) : settled);
       if (revision !== surface.layoutRevision || this.owned(windowId, target, true) !== surface) return;
     }
     surface.host.active = true; surface.visible = true;
@@ -205,11 +203,10 @@ export class CodeSurfaces {
     if (!await surface.host.whenReady()) return failure('Editor is still opening. Try opening the file again.');
     if (!currentSelection()) return failure('Code selection changed.');
     try {
-      const workspace = surface.host.workspace;
-      if (file.fromChanges ? workspace.literalFileLinks : file.fromChat && workspace.fileLinks) {
+      if (linked) {
         const result = await surface.host.links.resolve({ windowId, ...target, generation }, file.path, file.fromChanges);
         if (!currentSelection()) return failure('Code selection changed.');
-        if (!result.ok) return failure(result.error.status === 404 ? 'The linked path was not found on this machine.' : 'The linked file or folder could not be opened.');
+        if (!result.ok) return failure(result.error.status === 404 ? 'The linked path was not found on this machine.' : result.error.reason ? result.error.message : 'The linked file or folder could not be opened.');
         const link = result.value;
         if (link.kind === 'external') {
           const id = surface.host.links.grant(link);
@@ -218,10 +215,7 @@ export class CodeSurfaces {
           await surface.frame.command('elevenex.code.open-file', link.path.slice(1), link.line, link.column);
         }
       } else {
-        // Older engines can still open plain task-relative links.
-        const path = file.fromChat ? decodeURIComponent(file.path).replace(/^\.\//, '') : file.path;
-        if (linked && !isTaskRelativeFile(path)) return failure('This path requires file link support on the task machine.');
-        await surface.frame.command('elevenex.code.open-file', path, file.line ?? 1, file.column ?? 1);
+        await surface.frame.command('elevenex.code.open-file', file.path, file.line ?? 1, file.column ?? 1);
       }
       if (!currentSelection()) return failure('Code selection changed.');
       return { ok: true, value: { accepted: true } };

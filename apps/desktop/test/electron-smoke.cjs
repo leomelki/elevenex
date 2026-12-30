@@ -1,303 +1,63 @@
-// Run with Electron after building. This exercises the real sandboxed preload
-// and app:// handler, rather than Node mocks. Not part of the headless unit suite.
-const { app, BrowserWindow, Menu, nativeTheme, nativeImage, clipboard, ClipboardItem } = require('electron');
-const { installHttpClient, clientFixture } = require('./http-smoke.cjs');
+const { createRequire } = require('node:module');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { dirname, join } = require('node:path');
 const assert = require('node:assert/strict');
-process.on('uncaughtException', error => { console.error('Uncaught smoke error:', error); app.exit(1); });
-const { mkdtempSync } = require('node:fs');
-const { rm } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
-const { createServer } = require('node:http');
-const { WebSocketServer } = require('../../backend/node_modules/ws');
-const { URL } = require('node:url');
-const { BackendManager } = require('../dist/backend/manager');
-const { backendRelease } = require('../dist/backend/release');
-const outputRow = {
-  id: 'output', kind: 'tool_result', text: '', timestamp: '', toolId: 'command',
-  toolKind: null, toolName: null, input: '', error: false, truncated: false,
-};
-const chatTool = {
-  taskId: 1, sessionId: 2,
-  item: { id: 'command', revision: 'b'.repeat(64), record: {
-    id: 'command', kind: 'tool_use', text: '', timestamp: '', toolId: 'command',
-    toolKind: 'bash', toolName: 'Command', input: '{"command":"pnpm test"}', error: false, truncated: false,
-  } },
-  result: { id: 'output', revision: 'c'.repeat(64), record: {
-    ...outputRow, text: 'Tests passed', execution: { exitCode: 0 },
-  } },
-};
-const chatWork = {
-  taskId: 1, sessionId: 2, turnId: 'prompt', revision: 'a'.repeat(64), offset: 1, total: 2, nextOffset: null,
-  items: [{ ...outputRow, toolDetails: { revision: chatTool.result.revision },
-    invocation: { id: chatTool.item.id, toolKind: 'bash', toolDetails: { revision: chatTool.item.revision, summary: 'pnpm test' } } }],
-};
-const chatTimeline = {
-  taskId: chatWork.taskId, sessionId: chatWork.sessionId, turnId: chatWork.turnId, revision: chatWork.revision,
-  offset: 0, total: 2, nextOffset: null, timeline: [
-    { id: 'command', kind: 'call', toolKind: 'bash', label: 'pnpm test', resultId: 'output' }, null,
-  ],
-};
-const savedChatTool = {
-  ...chatTool, turnId: chatWork.turnId,
-  item: { ...chatTool.item, revision: chatWork.revision },
-  result: { ...chatTool.result, revision: chatWork.revision },
-};
-const chatStreamCursor = 'a'.repeat(36) + ':1:0';
-const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 'Original text',
-  revision: 'd'.repeat(64), laterPrompts: 1, keepsContext: false };
-const chatDelivery = { taskId: 1, sessionId: 2, deliveryId: '12345678-1234-4234-8234-123456789abc', status: 'accepted' };
-const chatActions = [];
-const testAppRun = { runId: '50cbfe13-ccf4-4920-864b-b3a14cde5593', taskId: 1, name: 'Electron', startedAt: 12, mode: 'stream', status: 'requested', setupIssue: 'macos-screen-recording', pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
-const artefactContent = '# Benchmark';
-const artefact = { taskId: 1, id: 'benchmark', revision: 4, title: 'Benchmark', folder: ['Release'], entry: true,
-  format: 'markdown', bytes: Buffer.byteLength(artefactContent), publishedAt: '2026-11-29T12:30:00.000Z', parts: [], sessionId: 2 };
-let approvedApps = 0;
-let settingsOpened = 0;
-let helperReveals = 0;
+const { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeImage, nativeTheme, net } = require('electron');
 
-// Replace only the composition boundary in this test process. Native IPC and
-// preload are real; download/process behavior has separate integration tests.
-// No test hooks, fixture paths or switches enter the production bridge.
-const backendRoot = mkdtempSync(join(tmpdir(), 'elevenex-electron-backend-'));
-app.setPath('appData', backendRoot);
-const revision = 'a'.repeat(40);
-let backendUrl;
-const deletedUnusedSessions = [];
-let taskKeptOpen = false;
-const terminalRows = new Map();
-const terminalOwners = [];
-let terminalCleanupCount = 0;
-require('../dist/backend/application').createApplicationBackend = () => new BackendManager({
-  root: backendRoot,
-  release: async () => backendRelease({ version: revision, tag: `runtime-${revision}` }, process.platform, process.arch),
-  install: async () => ({ directory: backendRoot, entry: '', executable: '' }),
-  start: async () => {
-    let holdBrowserAuthorization = false;
-    const browserAuthorizations = new Set();
-    let holdBrowserTask = false;
-    let browserTaskThreeClosed = false;
-    const browserTaskReads = new Set();
-    const browserTask = response => {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ id: 1, repoId: 1, state: 'ready', identity: 'c'.repeat(64) }));
-    };
-    const authorizeBrowser = response => {
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ taskId: 1, sessionId: 2, available: true }));
-    };
-    const handleSession = clientFixture(revision);
-    const http = createServer((request, response) => {
-      if (handleSession(request, response)) return;
-      const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
-      if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
-        assert.equal(request.method, 'GET');
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ taskId: 1, items: [{ ...artefact, version: 2 }, { ...artefact, revision: 2, version: 1 }], next: null }));
-        return;
-      }
-      if (pathname === '/api/desktop-workspace/tasks/1/artefacts' || pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark') {
-        const list = !pathname.endsWith('/benchmark');
-        assert.equal(request.method, 'GET');
-        assert.equal(searchParams.get('revision'), list ? null : '4');
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(list ? { taskId: 1, items: [artefact], next: null } : { artefact, content: artefactContent }));
-        return;
-      }
-      if (pathname === '/api/task-apps/1/' + testAppRun.runId + '/setup-settings') {
-        assert.equal(request.method, 'POST');
-        settingsOpened++;
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ opened: true }));
-        return;
-      }
-      if (pathname === '/api/task-apps/1/' + testAppRun.runId + '/setup-helper') {
-        assert.equal(request.method, 'POST');
-        helperReveals++;
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ path: '/runtime/bin/Elevenex Agent.app', revealed: true }));
-        return;
-      }
-      if (pathname === '/api/task-apps/1/' + testAppRun.runId + '/approve') {
-        assert.equal(request.method, 'POST');
-        approvedApps++;
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ approved: true })); return;
-      }
-      if (pathname === '/api/desktop-workspace/tasks/1/sessions/2/delete') {
-        assert.equal(request.method, 'POST');
-        request.resume(); deletedUnusedSessions.push(2);
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ accepted: true })); return;
-      }
-      if (pathname === '/api/desktop-workspace/tasks/1/keep-open') {
-        assert.equal(request.method, 'POST');
-        taskKeptOpen = true;
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({
-          id: 1, projectId: 1, repoId: 1, name: 'Review', branchName: 'review',
-          stage: 'active', state: 'ready', archivedAt: null, updatedAt: new Date().toISOString(),
-        }));
-        return;
-      }
-      if (pathname === '/hold-browser-task') { holdBrowserTask = true; response.end(); return; }
-      if (pathname === '/browser-task-pending') { response.end(String(browserTaskReads.size)); return; }
-      if (pathname === '/release-browser-task') {
-        holdBrowserTask = false;
-        for (const pending of browserTaskReads) browserTask(pending);
-        browserTaskReads.clear(); response.end(); return;
-      }
-      if (pathname === '/api/desktop-browser/tasks/1' && !searchParams.has('lifecycle') && holdBrowserTask) {
-        browserTaskReads.add(response);
-        response.once('close', () => browserTaskReads.delete(response));
-        return;
-      }
-      if (pathname === '/close-browser-task-three') { browserTaskThreeClosed = true; response.end(); return; }
-      if (pathname === '/api/desktop-browser/tasks/3' && browserTaskThreeClosed) {
-        response.writeHead(400, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ message: 'Task is not active' }));
-        return;
-      }
-      if (pathname === '/hold-browser-authorization') { holdBrowserAuthorization = true; response.end(); return; }
-      if (pathname === '/browser-authorization-pending') { response.end(String(browserAuthorizations.size)); return; }
-      if (pathname === '/release-browser-authorization') {
-        holdBrowserAuthorization = false;
-        for (const pending of browserAuthorizations) authorizeBrowser(pending);
-        browserAuthorizations.clear(); response.end(); return;
-      }
-      if (pathname === '/browser-test') {
-        response.writeHead(200, { 'content-type': 'text/html', 'access-control-allow-origin': '*' });
-        response.end('<!doctype html><html><body style="margin:20px"><h1>Task browser native test</h1><div id="scroll-target" style="height:80px;overflow:auto"><div style="height:500px">Nested scroll area</div></div><button style="margin:60px" onclick="window.clicks++">Pick this</button><input type="password"><input autocomplete="cc-number"><iframe src="about:blank"></iframe><script>window.clicks=0</script></body></html>'); return;
-      }
-      if (request.method === 'POST' && pathname === '/api/desktop-browser/authorize') {
-        request.resume();
-        if (holdBrowserAuthorization) {
-          browserAuthorizations.add(response);
-          response.once('close', () => browserAuthorizations.delete(response));
-        } else authorizeBrowser(response);
-        return;
-      }
-      if (request.method === 'POST' && pathname === '/api/desktop-browser/poll') {
-        request.resume(); response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ command: null, ports: [] })); return;
-      }
-      if (pathname === '/api/desktop-workspace/tasks/1/terminals') {
-        response.setHeader('content-type', 'application/json');
-        if (request.method === 'GET') {
-          response.end(JSON.stringify({ taskId: 1, terminals: [...terminalRows.values()], scripts: [], limit: 16 }));
-        } else {
-          assert.equal(request.method, 'POST');
-          let body = '';
-          request.on('data', chunk => { body += chunk; });
-          request.on('end', () => {
-            const { owner } = JSON.parse(body);
-            assert.match(owner, /^[a-f\d-]{36}$/);
-            terminalOwners.push(owner);
-            const terminal = { id: terminalOwners.length, taskId: 1, title: 'shell', cwd: '/task', branch: 'work', generation: owner, sequence: 0, alive: true, status: 'idle', command: '', exitCode: null, port: null, canRerun: false };
-            terminalRows.set(terminal.id, terminal);
-            response.end(JSON.stringify(terminal));
-          });
-        }
-        return;
-      }
-      if (pathname.startsWith('/api/desktop-workspace/terminal-owners/')) {
-        assert.equal(request.method, 'DELETE');
-        const owner = pathname.split('/').at(-1);
-        assert.equal(owner, terminalOwners.at(-1));
-        terminalCleanupCount++;
-        terminalRows.clear();
-        response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify({ accepted: true }));
-        return;
-      }
-      if (request.method === 'POST' && pathname === '/api/desktop-workspace/tasks/1/sessions/2/chat/attachments') {
-        request.resume();
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ id: '11111111-1111-4111-8111-111111111111', offset: 3, path: '/private/chat-attachments/2/11111111-1111-4111-8111-111111111111/notes.txt' }));
-        return;
-      }
-      if (request.method === 'POST' && pathname === '/api/desktop-workspace/tasks/1/sessions/2/chat') {
-        let body = '';
-        request.on('data', chunk => { body += chunk; });
-        request.on('end', () => {
-          chatActions.push(JSON.parse(body));
-          response.writeHead(200, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ accepted: true }));
+/**
+ * The built app with a real engine: the security settings of its windows, the
+ * bridge, what survives a restart of the engine, and an orderly end. What a
+ * person does with a task is in scripts/desktop-capture/scenarios/real-engine.mjs.
+ *   ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> electron test/electron-smoke.cjs [--browser]
+ */
+process.env.ELEVENEX_DESKTOP_DEV_ENGINE ??= join(dirname(require.resolve('../package.json')), '../engine/target/debug', process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine');
+const root = require('./disposable-folder.cjs')('electron-smoke');
+process.env.ELEVENEX_TASK_APP_RUNTIME_DIR = root;
+app.setPath('appData', root);
+
+const repository = join(root, 'repository');
+mkdirSync(repository);
+writeFileSync(join(repository, 'README.md'), '# Example\n');
+for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.name', 'Test'], ['config', 'user.email', 'test@example.com'], ['config', 'commit.gpgsign', 'false'], ['add', '.'], ['commit', '-q', '-m', 'Begin']])
+  execFileSync('git', args, { cwd: repository, stdio: 'ignore' });
+
+// The app gets the engine it would get anyway; this only sees each one end.
+const engines = [];
+const engineModule = require('../dist/backend/engine');
+const { startEngine } = engineModule;
+engineModule.startEngine = async (...args) => {
+  const engine = await startEngine(...args);
+  engines.push(engine);
+  return engine;
+};
+
+const renderer = createRequire(require.resolve('../../renderer/package.json'));
+const { build } = createRequire(renderer.resolve('@angular/build/package.json'))('esbuild');
+/** The page's own HTTP client, for this test only: the bridge does not offer it. */
+async function installHttpClient(window) {
+  const bundle = await build({
+    bundle: true, write: false, platform: 'browser', format: 'iife',
+    stdin: {
+      resolveDir: dirname(renderer.resolve('./src/app/backend/http/api.ts')),
+      contents: `
+        import { createBackendApi } from './api';
+        import { HttpClient } from './client';
+        import { desktopTransport } from './desktop-transport';
+        const client = new HttpClient(desktopTransport());
+        const stop = window.elevenex.onBackendClientChanged(state => client.select(state.scope));
+        addEventListener('pagehide', () => { stop(); client.dispose(); }, { once: true });
+        window.smokeReady = window.elevenex.backendClientState().then(state => {
+          client.select(state.scope);
+          window.smokeApi = Object.fromEntries(Object.entries(createBackendApi(client))
+            .map(([key, call]) => [key, async (...args) => call(...args)]));
         });
-        return;
-      }
-      if (pathname === '/api/desktop-workspace/tasks/1/sessions/2/chat/events') {
-        assert.equal(request.headers.accept, 'text/event-stream');
-        assert.equal(searchParams.get('loadingMode'), 'progressive');
-        const page = {
-          taskId: 1, sessionId: 2, cursor: chatStreamCursor, reset: true, before: null, next: null, items: [], events: [],
-          state: {
-            provider: 'codex', phase: 'idle', canInterrupt: false, error: null, model: null, models: [],
-            reasoning: null, plan: false, permissionMode: null, permissionModes: [], context: null,
-            queue: [], queuePaused: false, permission: null, question: null, activity: [],
-          },
-        };
-        response.writeHead(200, { 'content-type': 'text/event-stream' });
-        response.write(`id: ${chatStreamCursor}\nevent: chat\ndata: ${JSON.stringify({ after: null, page })}\n\n`);
-        return;
-      }
-      const responses = {
-        '/api/info': { backendSha: revision },
-        '/api/desktop-workspace/tasks/1/review/files': { taskId: 1, comparison: 'last-commit', revision: 'd'.repeat(64), offset: 0,
-          nextOffset: null, branch: 'main', base: null, head: revision, total: 1, lineTotals: { add: 1, del: 0 },
-          files: [{ path: 'example.ts', status: 'A', add: 1, del: 0 }] },
-        '/api/desktop-workspace/tasks/1/review/file': { taskId: 1, comparison: 'last-commit', revision: 'd'.repeat(64), fileRevision: 'f'.repeat(64),
-          path: 'example.ts', offset: 0, nextOffset: null,
-          ...(searchParams.get('edge') === 'end' && searchParams.get('skip') === '0' && searchParams.get('count') === '1' &&
-            searchParams.get('fileRevision') === 'f'.repeat(64)
-            ? { lines: [{ id: 'context:1:1', kind: 'context', oldNumber: 1, newNumber: 1, text: '// Existing line' }] }
-            : { gaps: [{ row: 0, count: 1, placement: 'first' }], lines: [{ id: '1', kind: 'add', newNumber: 2, text: 'const check = true;  ' }] }) },
-        '/api/task-apps/1': [testAppRun],
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/agent': { agentId: 'child', label: 'Reviewer', status: 'waiting', prompt: '', model: null, context: null, items: [], before: null, availability: 'starting', message: 'Waiting for the first message' },
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/media': { itemId: 'image', mediaId: '0', source: 'data:image/png;base64,iVBORw0KGgo=' },
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/catalog': { provider: 'claude', label: 'Claude Code', models: [{ id: 'sonnet', label: 'Sonnet', reasoningEfforts: ['high'], supportsFastMode: false }], model: 'sonnet', reasoning: 'high', fast: false, reasoningAvailable: true, fastAvailable: false, error: null },
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/slash': {
-          taskId: 1, sessionId: 2, provider: 'claude',
-          items: [{ label: '/review', token: '/review', kind: 'skill', description: 'Review changes' }],
-        },
-        '/api/desktop-workspace/revision': { revision: 0, version: 1 },
-        '/api/desktop-workspace/projects': { items: [], nextCursor: null },
-        '/api/desktop-workspace/tasks': { items: [], nextCursor: null },
-        '/api/desktop-browser/tasks/1': { id: 1, repoId: 1, state: 'ready', identity: 'c'.repeat(64) },
-        '/api/desktop-browser/tasks/3': { id: 3, repoId: 1, state: 'ready', identity: 'd'.repeat(64) },
-        '/api/desktop-browser/tasks/4': { id: 4, repoId: 1, state: 'ready', identity: 'e'.repeat(64) },
-        '/api/desktop-browser/tasks/5': { id: 5, repoId: 1, state: 'ready', identity: 'f'.repeat(64) },
-        '/api/desktop-browser/tasks/6': { id: 6, repoId: 1, state: 'ready', identity: 'a'.repeat(64) },
-        '/api/desktop-workspace/tasks/1/git': { taskId: 1, branch: 'work', upstream: null, ahead: 0, behind: 0, files: 1, additions: 3, deletions: 1, conflicted: false, changesRevision: 'b'.repeat(64) },
-        '/api/desktop-workspace/folders': [],
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/changes': { turnId: 'reply', revision: 'a'.repeat(64), offset: 0, files: [], total: 0, nextOffset: null, content: null },
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/turn-work': searchParams.has('timeline') ? chatTimeline : chatWork,
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/tool-details': searchParams.has('turnId') ? savedChatTool : chatTool,
-        '/api/desktop-workspace/tasks/1/sessions/2/chat/prompt-edit': chatPromptEdit,
-        ['/api/desktop-workspace/tasks/1/sessions/2/chat/delivery/' + chatDelivery.deliveryId]: chatDelivery,
-      };
-      assert.equal(request.method, 'GET');
-      assert.ok(Object.hasOwn(responses, pathname), `Unexpected smoke endpoint: ${pathname}`);
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(responses[pathname]));
-    });
-    const browserSocket = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
-    http.on('upgrade', (request, socket, head) => {
-      if (request.url !== '/browser-socket') { socket.destroy(); return; }
-      browserSocket.handleUpgrade(request, socket, head, peer => peer.on('message', (message, binary) => peer.send(message, { binary })));
-    });
-    await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
-    backendUrl = `http://127.0.0.1:${http.address().port}`;
-    let stopped;
-    const exited = new Promise(resolve => { stopped = resolve; });
-    return { url: backendUrl, exited, stop: async () => {
-      for (const socket of browserSocket.clients) socket.terminate();
-      await new Promise(resolve => browserSocket.close(resolve));
-      assert.equal(terminalRows.size, 0, 'terminal cleanup must precede engine shutdown');
-      await new Promise(resolve => { http.close(resolve); http.closeAllConnections(); });
-      stopped({ code: 0, signal: null });
-    } };
-  },
-});
+      `,
+    },
+  });
+  await window.webContents.executeJavaScript(bundle.outputFiles[0].text + '\nwindow.smokeReady');
+}
 
 const timeout = setTimeout(() => { console.error('Electron smoke test timed out'); for(const window of BrowserWindow.getAllWindows())window.destroy(); app.exit(1); }, 180000);
 function nextWindow() {
@@ -314,7 +74,7 @@ require('../dist/main.js');
 void (async () => {
   const window = await firstWindow;
   assert.equal(app.name, 'Elevenex Desktop Development');
-  assert.equal(app.getPath('userData'), join(backendRoot, 'Elevenex Desktop Development'));
+  assert.equal(app.getPath('userData'), root);
   assert.equal(app.getPath('sessionData'), app.getPath('userData'));
   assert.equal(app.hasSingleInstanceLock(), true);
   for (const [file, size] of [['icon.png', 512], ['trayTemplate.png', 22], ['trayTemplate@2x.png', 22]]) {
@@ -383,7 +143,12 @@ void (async () => {
   await window.webContents.executeJavaScript('window.elevenex.selectEnvironment({kind:"local"})');
   assert.notEqual(await window.webContents.executeJavaScript('window.elevenex.backendStatus().then(status => status.phase)'), 'idle');
   const backend = await window.webContents.executeJavaScript('window.elevenex.retryBackend()');
-  assert.deepEqual(backend, { phase: 'ready', version: revision, url: backendUrl });
+  assert.equal(backend.phase, 'ready');
+  assert.match(backend.version, /^[a-f0-9]{40}$/);
+  assert.equal(new URL(backend.url).hostname, '127.0.0.1');
+  // Not even another program on this computer gets in without the key, and the page is never told it.
+  assert.equal((await net.fetch(`${backend.url}/api/desktop-workspace/projects`)).status, 403);
+  assert.ok(!('key' in backend));
   const machine = await window.webContents.executeJavaScript('window.elevenex.machineState()');
   assert.equal(machine.hasOpenedMachine, false);
   assert.equal(machine.connect.phase, 'signed-out');
@@ -408,139 +173,16 @@ void (async () => {
   await installHttpClient(window);
   const firstScope = await window.webContents.executeJavaScript('window.elevenex.backendClientState()');
   assert.equal(firstScope.scope.environment.kind, 'local');
-  const chatStream = await window.webContents.executeJavaScript(`(async () => {
-    const scope = ${JSON.stringify(firstScope.scope.id)};
-    const watch = { taskId: 1, sessionId: 2, watchId: 'native-stream', loadingMode: 'progressive' };
-    const subscribe = window.smokeApi.sessionChatStream;
-    const invalid = await subscribe(scope, { ...watch, after: 'bad cursor' }, () => true).started;
-    const stale = await subscribe('b'.repeat(36), watch, () => true).started;
-    let timer;
-    let subscription;
-    const first = new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('Chat stream smoke timed out')), 10000);
-      subscription = subscribe(scope, watch, event => {
-        if (event.type === 'page') resolve(event);
-        if (event.type === 'closed') reject(new Error(event.error.message));
-        return true;
-      });
-    });
-    try {
-      return { rejected: invalid.error?.code === 'invalid-response', stale: stale.error?.code,
-        started: await subscription.started, event: await first };
-    } finally {
-      clearTimeout(timer);
-      subscription.close();
-    }
-  })()`);
-  assert.equal(chatStream.rejected, true);
-  assert.equal(chatStream.stale, 'stale-scope');
-  assert.equal(chatStream.started.ok, true);
-  assert.equal(chatStream.event.watchId, 'native-stream');
-  assert.equal(chatStream.event.page.cursor, chatStreamCursor);
-  assert.equal(chatStream.event.page.sessionId, 2);
-  const { taskId, sessionId, turnId, revision: turnRevision, offset } = chatWork;
-  const workRequest = { taskId, sessionId, turnId, revision: turnRevision, offset, requestId: 'activity', deferToolDetails: true, limit: 512 };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(workRequest)})`),
-  { ok: true, value: chatWork });
-  const toolRequest = { taskId, sessionId, item: { id: chatTool.item.id, revision: chatTool.item.revision },
-    result: { id: chatTool.result.id, revision: chatTool.result.revision }, requestId: 'tool-details' };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(toolRequest)})`),
-  { ok: true, value: chatTool });
-  const timelineRequest = { ...workRequest, requestId: 'timeline', offset: 0, timeline: true };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(timelineRequest)})`),
-  { ok: true, value: chatTimeline });
-  const savedToolRequest = { ...toolRequest, turnId, item: { id: 'command', revision: turnRevision }, result: { id: 'output', revision: turnRevision } };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(savedToolRequest)})`),
-  { ok: true, value: savedChatTool });
-  const deliveryRead = { taskId, sessionId, deliveryId: chatDelivery.deliveryId, requestId: 'receipt' };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatDelivery(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(deliveryRead)})`),
-  { ok: true, value: chatDelivery });
-  const editRead = { taskId, sessionId, itemId: chatPromptEdit.itemId, requestId: 'read-edit' };
-  const editAction = { type: 'edit-prompt', itemId: chatPromptEdit.itemId, revision: chatPromptEdit.revision, text: 'Revised text' };
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.smokeApi.sessionChatPromptEdit(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(editRead)})`),
-  { ok: true, value: chatPromptEdit });
-  const sendAction = { type: 'send', text: 'Explain the deployment', queue: false };
-  try {
-    for (const [action, theme] of [[sendAction, 'dark'], [editAction, 'light']]) {
-      nativeTheme.themeSource = theme;
-      assert.deepEqual(await window.webContents.executeJavaScript(
-        `window.smokeApi.sessionChatCommand(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify({ taskId, sessionId, action })})`),
-      { ok: true, value: { accepted: true } });
-    }
-  } finally { nativeTheme.themeSource = 'system'; }
-  assert.deepEqual(chatActions, [
-    { ...sendAction, artefactTheme: 'dark' }, { ...editAction, artefactTheme: 'light' },
-  ]);
-  console.log('Artefact theme smoke passed: native theme forwarded on send and edit.');
-  const deletedUnused = await window.webContents.executeJavaScript(`window.smokeApi.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:2})`);
-  assert.deepEqual(deletedUnused, {ok:true,value:{accepted:true}});
-  assert.deepEqual(deletedUnusedSessions, [2]);
-  const kept = await window.webContents.executeJavaScript(`window.smokeApi.workspaceKeepTaskOpen('${firstScope.scope.id}', 1)`);
-  assert.equal(kept.ok, true);
-  assert.equal(kept.value.temporary, undefined);
-  assert.equal(taskKeptOpen, true);
-  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:0}).then(()=>false,()=>true)`), true);
-  console.log('Unstarted session deletion passed through the scoped renderer fetch');
-  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactList('${firstScope.scope.id}', 1)`),
-    { ok: true, value: { taskId: 1, items: [artefact], next: null } });
-  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactOpen('${firstScope.scope.id}', { taskId: 1, id: 'benchmark', revision: 4 }, crypto.randomUUID())`),
-    { ok: true, value: { artefact, payload: { kind: 'markdown', text: artefactContent } } });
-  const savedVersions = await window.webContents.executeJavaScript(`window.elevenex.taskArtefactVersions('${firstScope.scope.id}', 1, 'benchmark')`);
-  assert.deepEqual(savedVersions.value.items.map(item => item.version), [2, 1]);
-  console.log('Task artefact catalogue, versions and pinned revision passed through native preload and scoped HTTP.');
-  const appRuns = await window.webContents.executeJavaScript(`window.elevenex.taskAppsRead('${firstScope.scope.id}', 1)`);
-  assert.deepEqual(appRuns, { ok: true, value: [testAppRun] });
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppOpenSetupSettings('stale',1,'${testAppRun.runId}').then(r => r.error.code)`), 'stale-scope');
-  assert.equal(settingsOpened, 0);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppOpenSetupSettings('${firstScope.scope.id}',1,'${testAppRun.runId}').then(r => r.ok)`), true);
-  assert.equal(settingsOpened, 1);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppRevealSetupHelper('stale',1,'${testAppRun.runId}').then(r => r.error.code)`), 'stale-scope');
-  assert.equal(helperReveals, 0);
-  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskAppRevealSetupHelper('${firstScope.scope.id}',1,'${testAppRun.runId}').then(r => r.value)`),
-    { path: '/runtime/bin/Elevenex Agent.app', revealed: true });
-  assert.equal(helperReveals, 1);
-  assert.equal(approvedApps, 0);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppApprove('stale',1,'${testAppRun.runId}').then(r => r.error.code)`), 'stale-scope');
-  assert.equal(approvedApps, 0);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppApprove('${firstScope.scope.id}',1,'${testAppRun.runId}').then(r => r.ok)`), true);
-  assert.equal(approvedApps, 1);
-  console.log('Task Apps run metadata, stale-scope rejection and explicit launch approval passed through native IPC.');
-  const reviewReady = nextWindow();
-  await window.webContents.executeJavaScript(`window.elevenex.taskReviewOpenWindow('${firstScope.scope.id}', {taskId:1, taskName:'Example task', comparison:'last-commit', repositoryAvailable:true})`);
-  const reviewWindow = await reviewReady;
-  assert.equal(new URL(reviewWindow.webContents.getURL()).pathname, '/review-window');
-  await installHttpClient(reviewWindow);
-  const reviewInfo = await reviewWindow.webContents.executeJavaScript(`(async () => {
-    const until = Date.now() + 10000;
-    while (!document.querySelector('ex-diff-file .lint-note')) {
-      if (Date.now() > until) throw new Error('Standalone review did not load the changed line');
-      await new Promise(done => setTimeout(done, 25));
-    }
-    document.querySelector('.context-action').click();
-    while (!document.querySelector('[data-line-id="context:1:1"]')) {
-      if (Date.now() > until) throw new Error('Review did not expand unchanged context');
-      await new Promise(done => setTimeout(done, 25));
-    }
-    const {scope} = await window.elevenex.backendClientState();
-    const context = await window.elevenex.taskReviewWindow(scope.id);
-    const input = { taskId: 1, requestId: 'native-review', comparison: 'last-commit', offset: 0, revision: 'd'.repeat(64) };
-    const rejectedPath = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'../other'}).then(() => false, () => true);
-    const rejectedTask = await window.smokeApi.taskReviewList(scope.id, {...input, taskId:2}).then(result => !result.ok && ['transport', 'http'].includes(result.error.code));
-    const wrongFile = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'different.ts'});
-    return { taskId:context.taskId, scope:scope.id, rejectedPath, rejectedTask, wrongFile:wrongFile.error?.code };
-  })()`);
-  assert.notEqual(reviewInfo.scope, firstScope.scope.id);
-  assert.equal(reviewInfo.taskId, 1);
-  assert.ok(reviewInfo.rejectedPath && reviewInfo.rejectedTask);
-  assert.equal(reviewInfo.wrongFile, 'invalid-response');
-  reviewWindow.destroy();
-  console.log('Standalone Changes review and context expansion passed through app:// and scoped HTTP.');
+  /** A call of the page: `smokeApi` over HTTP, `elevenex` over the bridge. */
+  const ask = (api, method, ...args) => window.webContents.executeJavaScript(`window.${api}.${method}(...${JSON.stringify(args)})`);
+  const must = async (api, method, ...args) => {
+    const reply = await ask(api, method, ...args);
+    assert.equal(reply.ok, true, `${method}: ${JSON.stringify(reply)}`);
+    return reply.value;
+  };
+  const refused = (api, method, ...args) => assert.rejects(ask(api, method, ...args), undefined, `${method} must refuse ${JSON.stringify(args)}`);
+  const scope = firstScope.scope.id;
+
   await window.webContents.executeJavaScript(`
     window.httpMeasures = [];
     window.httpObserver = new PerformanceObserver(list => {
@@ -548,11 +190,17 @@ void (async () => {
     });
     window.httpObserver.observe({ type: 'measure' });
   `);
-  const gitSummary = await window.webContents.executeJavaScript(`window.smokeApi.workspaceGit('${firstScope.scope.id}', 1)`);
-  assert.equal(gitSummary.ok, true); assert.equal(gitSummary.value.changesRevision, 'b'.repeat(64));
-  assert.deepEqual(await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('${firstScope.scope.id}')`), {
-    ok: true, value: { backendSha: revision },
+  const project = await must('smokeApi', 'workspaceCreateProject', scope, { name: 'Example', path: repository });
+  assert.equal((await must('smokeApi', 'backendInfo', scope)).backendSha, backend.version);
+  const task = await must('smokeApi', 'workspaceCreateTask', scope, {
+    requestId: 'smoke-task', repoId: project.repositories.items[0].id, name: 'Look around', branchName: 'look-around', mode: 'new',
   });
+  const taskId = task.id;
+  for (let state = task.state; state !== 'ready';) {
+    assert.notEqual(state, 'failed');
+    await new Promise(done => setTimeout(done, 50));
+    state = (await must('smokeApi', 'workspaceTask', scope, taskId)).state;
+  }
   const samples = await window.webContents.executeJavaScript(`(async () => {
     const until = performance.now() + 3000;
     while (!window.httpMeasures.some(sample => sample.route === '/api/info') && performance.now() < until)
@@ -560,44 +208,48 @@ void (async () => {
     window.httpObserver.disconnect();
     return window.httpMeasures;
   })()`);
-  assert.ok(samples.some(sample => sample.route === '/api/desktop-workspace/tasks/:id/git' && sample.status === 200));
   assert.ok(samples.some(sample => sample.route === '/api/info' && sample.bytes > 0));
-  assert.ok(!JSON.stringify(samples).includes(firstScope.scope.id));
-  const childAgent = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: 'child', requestId: 'smoke-agent' })`);
-  assert.equal(childAgent.ok, true); assert.equal(childAgent.value.status, 'waiting');
-  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: '../escape', requestId: 'smoke-agent-invalid' }).then(() => false, () => true)`), true);
-  const uploadedFile = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatUpload('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-upload', id: '11111111-1111-4111-8111-111111111111', name: 'notes.txt', size: 3, offset: 0, data: 'YWJj' })`);
-  assert.equal(uploadedFile.ok, true);
-  assert.equal(uploadedFile.value.offset, 3);
-  const chatImage = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatMedia('${firstScope.scope.id}', { taskId: 1, sessionId: 2, itemId: 'image', mediaId: '0', requestId: 'smoke-media' })`);
-  assert.equal(chatImage.ok, true); assert.equal(chatImage.value.source, 'data:image/png;base64,iVBORw0KGgo=');
-  const presetCatalog = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatCatalog('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-catalog', provider: 'claude' })`);
-  assert.equal(presetCatalog.ok, true);
-  assert.equal(presetCatalog.value.models[0].id, 'sonnet');
-  const slash = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatSlash('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-slash', provider: 'claude' })`);
-  assert.equal(slash.ok, true);
-  assert.equal(slash.value.items[0].token, '/review');
-  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('').then(reply => reply.error.code === 'stale-scope')`), true);
-  const changes = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-review', turnId: 'reply', offset: 0 })`);
-  assert.equal(changes.ok, true); assert.equal(changes.value.turnId, 'reply'); assert.equal(changes.value.total, 0);
-  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'invalid-review', turnId: 'reply', offset: -1 }).then(() => false, () => true)`), true);
-  console.log('Renderer HTTP, timing, validation and redaction checks passed.');
-  let reconnectingBrowserPage;
-  if (!process.argv.includes('--backend-http')) {
-    await require('./browser-picker-native.cjs')();
-    await require('./browser-order-native.cjs')();
-    await require('./browser-machine-native.cjs')();
-    await require('./browser-local-native.cjs')();
-    const browserSite = await require('./browser-site.cjs')();
-    window.once('closed', () => { void browserSite.close(); });
-    await require('./browser-code-native.cjs')();
-    await require('./browser-playwright-native.cjs')();
-    reconnectingBrowserPage = await require('./browser-native.cjs')(window, firstScope.scope.id, browserSite.url, backendUrl);
+  assert.ok(!JSON.stringify(samples).includes(scope), 'measures must not name the scope');
+  console.log('A project and a task were created through app://.');
+
+  // What the bridge offers for a task: its own scope only, and checked arguments.
+  const nobody = '00000000-0000-4000-8000-000000000000';
+  assert.deepEqual((await must('elevenex', 'taskArtefactList', scope, taskId)).items, []);
+  assert.deepEqual(await must('elevenex', 'taskAppList', scope, taskId), []);
+  for (const [method, ...args] of [['taskTerminalList', taskId], ['taskArtefactList', taskId], ['taskAppList', taskId], ['taskAppAct', taskId, nobody, 'allow']])
+    assert.equal((await ask('elevenex', method, nobody, ...args)).error.code, 'stale-scope', method);
+  await refused('elevenex', 'taskTerminalList', scope, 0);
+  await refused('elevenex', 'taskTerminalCreate', scope, { taskId, command: 'whoami' });
+  await refused('elevenex', 'taskReviewOpenWindow', scope, { taskId, taskName: 'Example', comparison: 'everything', repositoryAvailable: true });
+  assert.equal((await ask('smokeApi', 'backendInfo', '')).error.code, 'stale-scope');
+
+  const reviewReady = nextWindow();
+  await ask('elevenex', 'taskReviewOpenWindow', scope, { taskId, taskName: 'Look around', comparison: 'last-commit', repositoryAvailable: true });
+  const review = await reviewReady;
+  assert.equal(new URL(review.webContents.getURL()).pathname, '/review-window');
+  assert.equal(review.webContents.getLastWebPreferences().sandbox, true);
+  const reviewed = await review.webContents.executeJavaScript(`(async () => {
+    const until = Date.now() + 10000;
+    while (!document.querySelector('ex-diff-file')) {
+      if (Date.now() > until) throw new Error('The window for changes did not show the file');
+      await new Promise(done => setTimeout(done, 25));
+    }
+    const { scope } = await window.elevenex.backendClientState();
+    return { scope: scope.id, ...await window.elevenex.taskReviewWindow(scope.id) };
+  })()`);
+  assert.equal(reviewed.taskId, taskId);
+  assert.notEqual(reviewed.scope, scope, 'every window has a scope of its own');
+  review.destroy();
+  console.log('Scopes, arguments and the window for changes passed.');
+
+  if (process.argv.includes('--browser')) {
+    for (const part of ['picker', 'order', 'machine', 'local', 'code', 'playwright']) await require(`./browser-${part}-native.cjs`)();
+    console.log('The pages of the task browser passed.');
   }
   window.webContents.on('console-message', details => {
     if (details.level === 'error') console.error('Renderer failed', details.message.slice(0, 1000));
   });
-  // The detached review owned focus. Workspace preparation awaits two painted frames.
+  // Workspace preparation awaits two painted frames.
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -606,7 +258,6 @@ void (async () => {
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     const until = Date.now() + 10000;
     window.painted = 0; requestAnimationFrame(() => { window.painted++; requestAnimationFrame(() => window.painted++); });
-    window.httpMeasures.length = 0; window.httpObserver.observe({ type: 'measure' });
     const open = () => {
       const card = document.querySelector('[data-machine="local"]');
       if (card && !card.disabled) { card.click(); resolve(); }
@@ -618,25 +269,25 @@ void (async () => {
   const workspace = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     const until = Date.now() + 30000;
     const inspect = () => {
-      const project = document.querySelector('ex-workspace-onboarding ex-new-project');
+      const task = document.querySelector('ex-machine-workspace ex-task-group');
       const shell = document.querySelector('ex-machine-workspace ex-app-shell');
       const opened = document.querySelector('ex-machine-launch .launch.open ex-machine-workspace:not([inert])');
-      if (project && shell && opened) resolve({ titles: document.querySelectorAll('ex-title-bar').length,
-        display: getComputedStyle(shell).display, cardDisplay: getComputedStyle(project).display,
+      if (task && shell && opened) resolve({ titles: document.querySelectorAll('ex-title-bar').length,
+        display: getComputedStyle(shell).display, task: getComputedStyle(task).display,
         inert: document.querySelector('.workspace-frame').hasAttribute('inert') });
-      else if (Date.now() > until) reject(new Error('Connected workspace did not render ' + JSON.stringify({ project: !!project, shell: !!shell, opened: !!opened, last: window.httpMeasures.slice(-3), visibility: document.visibilityState, painted: window.painted })));
+      else if (Date.now() > until) reject(new Error('Connected workspace did not render ' + JSON.stringify({ task: !!task, shell: !!shell, opened: !!opened, visibility: document.visibilityState, painted: window.painted })));
       else setTimeout(inspect, 25);
     };
     inspect();
   })`);
-  assert.deepEqual(workspace, { titles: 1, display: 'flex', cardDisplay: 'block', inert: true });
+  assert.deepEqual(workspace, { titles: 1, display: 'flex', task: 'block', inert: false });
   await window.webContents.executeJavaScript(`window.smokeClientEvents = [];
     window.smokeStopClient = window.elevenex.onBackendClientChanged(state => window.smokeClientEvents.push(state)); void 0;`);
   const remote = await window.webContents.executeJavaScript(`(async () => {
     const hosts = await window.elevenex.remoteHosts();
     const state = await window.elevenex.environmentStatus();
     const invalid = await window.elevenex.saveRemoteHost({name:'bad',host:'-oProxyCommand=evil'},null).then(()=>false,()=>true);
-    const workspace = {panel:'browser',panelOpen:true,wideReview:false,closed:false,focused:false,filter:null,projectCursor:null,taskCursor:null};
+    const workspace = {panel:'browser',panelOpen:true,wideReview:false,closed:false,filter:null};
     await window.elevenex.saveEnvironmentContext({projectId:null,taskId:null,sessionId:null,draft:'unsent',cursor:'cursor',workspace}, {kind:'local'});
     const saved = await window.elevenex.environmentStatus();
     const invalidLayout = await window.elevenex.saveEnvironmentContext({...saved.context,workspace:{...workspace,panel:'invalid'}}, {kind:'local'}).then(()=>false,()=>true);
@@ -653,17 +304,6 @@ void (async () => {
   await window.webContents.executeJavaScript('window.smokeBackendUnsubscribe()');
   const restartedScope = await window.webContents.executeJavaScript('window.elevenex.backendClientState()');
   assert.notEqual(restartedScope.scope.id, firstScope.scope.id);
-  if (reconnectingBrowserPage) {
-    const browserUntil = Date.now() + 3000;
-    while (!reconnectingBrowserPage.isDestroyed() && Date.now() < browserUntil) await new Promise(resolve => setTimeout(resolve, 25));
-    assert.equal(reconnectingBrowserPage.isDestroyed(), true, 'Scope change must destroy native pages and release observations');
-    const restoredBrowser = await window.webContents.executeJavaScript(`window.elevenex.taskBrowserRead('${restartedScope.scope.id}', 1)`);
-    assert.equal(restoredBrowser.ok, true);
-    assert.equal(restoredBrowser.value.tabs.length, 1);
-    assert.equal(restoredBrowser.value.tabs[0].driver, 'you');
-    assert.equal(restoredBrowser.value.tabs[0].url.includes('private-query'), false);
-    await window.webContents.executeJavaScript(`window.elevenex.taskBrowserHide('${restartedScope.scope.id}', 1)`);
-  }
   assert.equal((await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('${firstScope.scope.id}')`)).error.code, 'stale-scope');
   const clientEvents = await window.webContents.executeJavaScript('window.smokeClientEvents');
   assert.ok(clientEvents.some(state => state.scope === null));
@@ -679,6 +319,13 @@ void (async () => {
   await window.webContents.executeJavaScript('window.smokeUnsubscribe()');
   nativeTheme.themeSource = 'system';
 
+  const devTools = Menu.getApplicationMenu().items.find(item => item.label === 'View').submenu.items.find(item => item.role === 'toggledevtools');
+  for (const change of ['devtools-opened', 'devtools-closed']) {
+    const changed = once(window.webContents, change);
+    devTools.click({}, window, window.webContents);
+    await changed;
+  }
+
   const secondWindow = nextWindow();
   const newWindow = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items.find(item => item.label === 'New Window');
   assert.equal(newWindow.accelerator, 'CmdOrCtrl+Shift+N');
@@ -689,9 +336,12 @@ void (async () => {
   assert.equal((await window.webContents.executeJavaScript('window.elevenex.environmentStatus()')).context.draft, 'unsent');
   await installHttpClient(second);
   assert.equal((await second.webContents.executeJavaScript(`window.smokeApi.backendInfo('${restartedScope.scope.id}')`)).error.code, 'stale-scope');
-  assert.equal((await window.webContents.executeJavaScript(`window.elevenex.taskTerminalCreate('${restartedScope.scope.id}', {taskId:1})`)).ok, true);
+
+  // Closing one of several windows ends no shell. The last one, or the app, ends them all.
+  const terminal = await must('elevenex', 'taskTerminalCreate', restartedScope.scope.id, { taskId, size: { cols: 80, rows: 24 } });
   second.destroy();
-  assert.equal(terminalCleanupCount, 0, 'closing one of several windows must retain shells');
+  await new Promise(done => setTimeout(done, 200));
+  assert.deepEqual((await must('elevenex', 'taskTerminalList', restartedScope.scope.id, taskId)).terminals.map(row => row.id), [terminal.id]);
 
   const journal = await window.webContents.executeJavaScript('window.elevenex.workspaceWaitingRead({kind:"local"})');
   assert.match(journal.identity, /^[a-f0-9]{64}$/);
@@ -733,55 +383,25 @@ void (async () => {
   assert.equal(assets.iconType, 'image/svg+xml');
   assert.equal(assets.favicon, 200);
   if (process.platform === 'darwin') {
-    const closed = new Promise(resolve => window.once('closed', resolve));
+    const closed = new Promise(done => window.once('closed', done));
     window.close();
     await closed;
-    assert.equal(terminalCleanupCount, 1);
-    assert.equal(terminalRows.size, 0);
     const reopened = nextWindow();
     newWindow.click();
-    const freshWindow = await reopened;
-    const freshScope = await freshWindow.webContents.executeJavaScript('window.elevenex.backendClientState()');
-    const freshList = await freshWindow.webContents.executeJavaScript(`window.elevenex.taskTerminalList('${freshScope.scope.id}', 1)`);
-    assert.deepEqual(freshList.value.terminals, []);
-    assert.equal((await freshWindow.webContents.executeJavaScript(`window.elevenex.taskTerminalCreate('${freshScope.scope.id}', {taskId:1})`)).ok, true);
-    assert.notEqual(terminalOwners[0], terminalOwners[1]);
+    const fresh = await reopened;
+    const terminals = await fresh.webContents.executeJavaScript(`(async () => {
+      const { scope } = await window.elevenex.backendClientState();
+      return window.elevenex.taskTerminalList(scope.id, ${taskId});
+    })()`);
+    assert.deepEqual(terminals.value.terminals, []);
   }
-  app.once('will-quit', () => assert.equal(terminalCleanupCount, process.platform === 'darwin' ? 2 : 1));
-  console.log('Electron smoke passed: sandbox, connected deferred workspace, scoped backend HTTP client/lifecycle IPC/events, runtime validation, native theme, multiple windows and app:// history/CSP. Backend runtime is a test fixture.');
-  if (process.platform === 'win32') {
-    // Chromium holds profile files until Electron exits on Windows. The cleanup process gets
-    // only this test's mkdtemp path and a bounded retry for handles closing during shutdown.
-    app.once('quit', () => {
-      const cleanupScript = `
-        const path = require('node:path');
-        const folder = path.resolve(process.argv[1]);
-        const temporary = path.resolve(require('node:os').tmpdir());
-        if (path.dirname(folder) !== temporary || !/^elevenex-electron-backend-[A-Za-z0-9]{6}$/.test(path.basename(folder))) {
-          throw new Error('Unexpected smoke profile directory');
-        }
-        const delay = require('node:timers/promises').setTimeout;
-        const parent = Number(process.argv[2]);
-        async function removeProfile() {
-          for (let attempt = 0; attempt < 200; attempt++) {
-            try { process.kill(parent, 0); }
-            catch (error) {
-              if (error.code !== 'ESRCH') throw error;
-              return require('node:fs/promises').rm(folder, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
-            }
-            await delay(50);
-          }
-          throw new Error('Electron is still using the smoke profile');
-        }
-        removeProfile().catch(error => { console.error(error); process.exitCode = 1; });
-      `;
-      const cleanup = require('node:child_process').spawn(process.execPath, ['-e', cleanupScript, backendRoot, String(process.pid)],
-        { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: true });
-      cleanup.unref();
-    });
-  } else {
-    await rm(backendRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
+  // Two engines so far: the first one and the one after the restart. Neither may outlive the app.
+  assert.equal(engines.length, 2);
+  await engines[0].exited;
+  let ended = false;
+  void engines[1].exited.then(() => { ended = true; });
+  app.once('will-quit', () => assert.equal(ended, true, 'the engine ends before the app'));
+  console.log('Electron smoke passed: sandbox, bridge, scopes, native theme, several windows, app:// history and CSP, restart of the engine.');
   clearTimeout(timeout);
   app.quit();
 })().catch((error) => {

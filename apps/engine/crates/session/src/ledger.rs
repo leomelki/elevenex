@@ -1,0 +1,396 @@
+//! The record of work handed from one conversation to another.
+//!
+//! A row is one assignment and what is owed back for it. Its outcome is owed to
+//! the caller from the moment `settled_at` is set until `reported_at` is. Both
+//! are written in the transaction of the event itself, so an outcome is told
+//! once or, if a crash comes first, still owed.
+
+use crate::{
+    Envelope, Update,
+    envelope::{Outcome as Told, UPDATES},
+    prompt::Request,
+};
+use base::{Error, Millis, SessionId, clip};
+use rustc_hash::FxHashSet;
+use store::{Connection, Outcome, Transaction, params};
+
+/// Kept of a final reply. Read the conversation for the rest.
+pub(crate) const RESULT_BYTES: usize = 16_000;
+/// Shared by all replies in one message.
+const NEWS_BYTES: usize = 8_000;
+/// Assignments one conversation may have outstanding.
+const OUTSTANDING: i64 = 64;
+
+pub(crate) fn open(
+    db: &Transaction<'_>,
+    child: SessionId,
+    prompt: &str,
+    request: &Request,
+) -> Outcome<()> {
+    let caller = request.caller.get();
+    let owed: i64 = db
+        .prepare_cached(
+            "SELECT count(*) FROM delegation WHERE caller_id = ?1 AND reported_at IS NULL",
+        )?
+        .query_row([caller], |row| row.get(0))?;
+    if owed >= OUTSTANDING {
+        return Err(Error::conflict(
+            "Too much delegated work is outstanding. Collect results before assigning more.",
+        )
+        .code("too-many-assignments")
+        .into());
+    }
+    db.prepare_cached(
+        "INSERT INTO delegation (child_id, caller_id, request_id, digest, prompt_id, assignment,
+                                 notify, state, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, 'starting', ?7)",
+    )?
+    .execute(params![
+        child.get(),
+        caller,
+        request.id,
+        request.digest,
+        prompt,
+        clip(&request.text, 1000).text,
+        Millis::now().0,
+    ])?;
+    Ok(())
+}
+
+/// One piece of delegated work and what became of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub id: i64,
+    pub child: SessionId,
+    /// `None` once the caller is deleted.
+    pub caller: Option<SessionId>,
+    pub prompt: String,
+    /// The beginning of what was asked.
+    pub text: String,
+    /// `None` until the child has the assignment and is finished with it.
+    pub outcome: Option<Told>,
+    /// The child's final reply or why it failed, at most 16 KB, and the
+    /// transcript item it is from.
+    pub result: Option<String>,
+    pub item: Option<String>,
+    pub created_at: Millis,
+    pub settled_at: Option<Millis>,
+    /// When the caller learned of the outcome.
+    pub reported_at: Option<Millis>,
+}
+
+/// The assignment an earlier call with this request id made. The same id with
+/// other inputs is a mistake of the caller.
+pub(crate) fn requested(
+    db: &Connection,
+    caller: SessionId,
+    request: &str,
+    digest: &str,
+) -> Outcome<Option<Assignment>> {
+    let found =
+        select(db, "WHERE caller_id = ?1 AND request_id = ?2", params![caller.get(), request])?;
+    let Some(found) = found.into_iter().next() else { return Ok(None) };
+    let same: bool = db
+        .prepare_cached("SELECT digest = ?2 FROM delegation WHERE id = ?1")?
+        .query_row(params![found.id, digest], |row| row.get(0))?;
+    if !same {
+        return Err(Error::conflict("This requestId was already used with different inputs.")
+            .code("request-conflict")
+            .into());
+    }
+    Ok(Some(found))
+}
+
+/// What a child was given, by anyone or by one caller. Newest first, at most 32.
+pub(crate) fn assignments(
+    db: &Connection,
+    child: SessionId,
+    caller: Option<SessionId>,
+) -> Outcome<Vec<Assignment>> {
+    select(
+        db,
+        "WHERE child_id = ?1 AND (?2 IS NULL OR caller_id = ?2) ORDER BY id DESC LIMIT 32",
+        params![child.get(), caller.map(SessionId::get)],
+    )
+}
+
+fn select(
+    db: &Connection,
+    filter: &str,
+    params: impl store::rusqlite::Params,
+) -> Outcome<Vec<Assignment>> {
+    let sql = format!(
+        "SELECT id, child_id, caller_id, prompt_id, assignment, state, result, result_item,
+                created_at, settled_at, reported_at FROM delegation {filter}"
+    );
+    let read = |row: &store::Row<'_>| {
+        let settled_at = row.get::<_, Option<i64>>(9)?.map(Millis);
+        Ok(Assignment {
+            id: row.get(0)?,
+            child: SessionId::from_row(row.get(1)?),
+            caller: row.get::<_, Option<i64>>(2)?.map(SessionId::from_row),
+            prompt: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            text: row.get(4)?,
+            outcome: settled_at.is_some().then_some(told(&row.get::<_, String>(5)?)),
+            result: row.get(6)?,
+            item: row.get(7)?,
+            created_at: Millis(row.get(8)?),
+            settled_at,
+            reported_at: row.get::<_, Option<i64>>(10)?.map(Millis),
+        })
+    };
+    Ok(db.prepare_cached(&sql)?.query_map(params, read)?.collect::<Result<_, _>>()?)
+}
+
+/// The agent has the assignment.
+pub(crate) fn begin(db: &Transaction<'_>, child: SessionId, prompt: &str) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET state = 'running'
+         WHERE child_id = ?1 AND prompt_id = ?2 AND state = 'starting'",
+    )?
+    .execute(params![child.get(), prompt])?;
+    Ok(())
+}
+
+/// The assignment never reached the agent, or nobody can tell. Returns whom to
+/// tell; `knows` caused this and is not told.
+pub(crate) fn refuse(
+    db: &Transaction<'_>,
+    child: SessionId,
+    prompt: &str,
+    outcome: Told,
+    why: &str,
+    knows: Option<SessionId>,
+) -> Outcome<Vec<SessionId>> {
+    let mut statement = db.prepare_cached(
+        "UPDATE delegation SET state = ?3, result = ?4, settled_at = ?5,
+                reported_at = CASE WHEN caller_id = ?6 THEN ?5 END
+         WHERE child_id = ?1 AND prompt_id = ?2 AND state = 'starting' RETURNING caller_id",
+    )?;
+    let knows = knows.map(SessionId::get);
+    let now = Millis::now().0;
+    let mut told =
+        callers(&mut statement, params![child.get(), prompt, state(outcome), why, now, knows])?;
+    told.retain(|caller| Some(caller.get()) != knows);
+    Ok(told)
+}
+
+/// A failed assignment is tried again and will have a new outcome.
+pub(crate) fn retry(db: &Transaction<'_>, child: SessionId, prompt: &str) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET state = 'starting', result = NULL, settled_at = NULL,
+                reported_at = NULL, reported_in = NULL
+         WHERE child_id = ?1 AND prompt_id = ?2 AND state = 'failed'",
+    )?
+    .execute(params![child.get(), prompt])?;
+    Ok(())
+}
+
+/// The child is blocked on this decision, or on none any more.
+pub(crate) fn block(
+    db: &Transaction<'_>,
+    child: SessionId,
+    ask: Option<&str>,
+) -> Outcome<Vec<SessionId>> {
+    let mut statement = db.prepare_cached(
+        "UPDATE delegation SET state = CASE WHEN ?2 IS NULL THEN 'running' ELSE 'waiting' END,
+                ask_id = ?2
+         WHERE child_id = ?1 AND state IN ('running', 'waiting') AND ask_id IS NOT ?2
+         RETURNING caller_id",
+    )?;
+    let told = callers(&mut statement, params![child.get(), ask])?;
+    Ok(if ask.is_some() { told } else { vec![] })
+}
+
+/// What the child said while background work keeps it from being finished.
+pub(crate) fn note(
+    db: &Transaction<'_>,
+    child: SessionId,
+    reply: &(String, String),
+) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET result_item = ?2, result = ?3
+         WHERE child_id = ?1 AND state IN ('running', 'waiting')",
+    )?
+    .execute(params![child.get(), reply.0, kept(&reply.1)])?;
+    Ok(())
+}
+
+/// The child is finished with everything it was given. Returns whom to tell;
+/// `knows` caused this and is not told.
+pub(crate) fn settle(
+    db: &Transaction<'_>,
+    child: SessionId,
+    outcome: Told,
+    reply: Option<&(String, String)>,
+    knows: Option<SessionId>,
+) -> Outcome<Vec<SessionId>> {
+    let mut statement = db.prepare_cached(
+        "UPDATE delegation SET state = ?2, ask_id = NULL, reported_in = NULL, settled_at = ?5,
+                result_item = coalesce(?3, result_item), result = coalesce(?4, result),
+                reported_at = CASE WHEN caller_id = ?6 THEN ?5 END
+         WHERE child_id = ?1 AND state IN ('running', 'waiting') RETURNING caller_id",
+    )?;
+    let mut told = callers(
+        &mut statement,
+        params![
+            child.get(),
+            state(outcome),
+            reply.map(|(item, _)| item).filter(|item| !item.is_empty()),
+            reply.map(|(_, text)| kept(text)),
+            Millis::now().0,
+            knows.map(SessionId::get),
+        ],
+    )?;
+    told.retain(|caller| Some(*caller) != knows);
+    Ok(told)
+}
+
+/// Collect news for a caller and mark it as told in this prompt. Children in
+/// `except` are left out: a call is waiting for them and will return it.
+pub(crate) fn news(
+    db: &Transaction<'_>,
+    caller: SessionId,
+    except: &FxHashSet<SessionId>,
+    prompt: &str,
+) -> Outcome<Option<Envelope>> {
+    let mut found: Vec<(Update, Option<String>)> = Vec::new();
+    {
+        let mut statement = db.prepare_cached(
+            "SELECT d.id, d.child_id, s.name, d.state, d.result, d.ask_id
+             FROM delegation d JOIN session s ON s.id = d.child_id
+             WHERE d.caller_id = ?1 AND d.reported_at IS NULL AND d.notify = 1
+               AND (d.settled_at IS NOT NULL OR (d.ask_id IS NOT NULL AND d.ask_id IS NOT d.ask_told))
+             ORDER BY d.id",
+        )?;
+        let mut rows = statement.query([caller.get()])?;
+        while let Some(row) = rows.next()?
+            && found.len() < UPDATES
+        {
+            let child = SessionId::from_row(row.get(1)?);
+            if except.contains(&child) {
+                continue;
+            }
+            let outcome = told(&row.get::<_, String>(3)?);
+            let reply = match outcome {
+                Told::Decision => None,
+                _ => row.get::<_, Option<String>>(4)?,
+            };
+            let update = Update {
+                session: child,
+                title: row.get(2)?,
+                outcome,
+                assignment: row.get(0)?,
+                cut: false,
+                reply: reply.unwrap_or_default(),
+            };
+            found.push((update, row.get(5)?));
+        }
+    }
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let speaking = found.iter().filter(|(update, _)| !update.reply.is_empty()).count();
+    let share = NEWS_BYTES / speaking.max(1);
+    let mut updates = Vec::with_capacity(found.len());
+    for (mut update, ask) in found {
+        let (id, now) = (update.assignment, Millis::now().0);
+        if update.outcome == Told::Decision {
+            db.prepare_cached(
+                "UPDATE delegation SET ask_told = ?2, reported_in = ?3 WHERE id = ?1",
+            )?
+            .execute(params![id, ask, prompt])?;
+        } else {
+            db.prepare_cached(
+                "UPDATE delegation SET reported_at = ?2, reported_in = ?3 WHERE id = ?1",
+            )?
+            .execute(params![id, now, prompt])?;
+        }
+        let part = clip(&update.reply, share);
+        update.cut = part.cut;
+        update.reply = part.text.trim_end().to_owned();
+        updates.push(update);
+    }
+    Ok(Some(Envelope { updates, ..Envelope::default() }))
+}
+
+/// The message with the news was refused. It is owed again.
+pub(crate) fn give_back(db: &Transaction<'_>, caller: SessionId, prompt: &str) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET reported_at = NULL, reported_in = NULL, ask_told = NULL
+         WHERE caller_id = ?1 AND reported_in = ?2",
+    )?
+    .execute(params![caller.get(), prompt])?;
+    // Without a body it is neither queued nor shown as undelivered.
+    db.prepare_cached("UPDATE prompt SET body = NULL WHERE id = ?1")?.execute([prompt])?;
+    Ok(())
+}
+
+/// The caller has learned of this outcome from a tool's reply.
+pub(crate) fn collect(db: &Transaction<'_>, id: i64) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET reported_at = ?2, reported_in = NULL WHERE id = ?1 AND settled_at IS NOT NULL
+           AND reported_at IS NULL",
+    )?
+    .execute([id, Millis::now().0])?;
+    Ok(())
+}
+pub(crate) fn collect_ask(
+    db: &Transaction<'_>,
+    caller: SessionId,
+    child: SessionId,
+    ask: &str,
+) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET ask_told = ?3, reported_in = NULL
+         WHERE caller_id = ?1 AND child_id = ?2 AND ask_id = ?3",
+    )?
+    .execute(params![caller.get(), child.get(), ask])?;
+    Ok(())
+}
+
+fn callers(
+    statement: &mut store::rusqlite::CachedStatement<'_>,
+    params: impl store::rusqlite::Params,
+) -> Outcome<Vec<SessionId>> {
+    let rows = statement.query_map(params, |row| row.get::<_, Option<i64>>(0))?;
+    let mut callers = Vec::new();
+    for caller in rows {
+        callers.extend(caller?.map(SessionId::from_row));
+    }
+    callers.sort_unstable();
+    callers.dedup();
+    Ok(callers)
+}
+
+fn kept(text: &str) -> &str {
+    clip(text, RESULT_BYTES).text
+}
+fn state(outcome: Told) -> &'static str {
+    match outcome {
+        Told::Done => "done",
+        Told::Failed => "failed",
+        Told::Cancelled => "cancelled",
+        Told::Decision => "waiting",
+    }
+}
+pub(crate) fn told(state: &str) -> Told {
+    match state {
+        "done" => Told::Done,
+        "failed" => Told::Failed,
+        "cancelled" => Told::Cancelled,
+        _ => Told::Decision,
+    }
+}
+
+/// Nothing of what this child was given matters any more, finished or not.
+pub(crate) fn cancel(db: &Transaction<'_>, child: SessionId) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET ask_id = NULL, reported_at = ?2,
+                state = CASE WHEN settled_at IS NULL THEN 'cancelled' ELSE state END,
+                settled_at = coalesce(settled_at, ?2)
+         WHERE child_id = ?1 AND reported_at IS NULL",
+    )?
+    .execute([child.get(), Millis::now().0])?;
+    Ok(())
+}

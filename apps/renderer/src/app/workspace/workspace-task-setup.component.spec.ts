@@ -2,8 +2,9 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceTask } from '@elevenex/shared';
 import { WorkspaceTaskSetupComponent } from './workspace-task-setup.component';
+import { workspaceTask } from '../testing/samples';
 
-const failed: WorkspaceTask = { id: 1, projectId: 2, repoId: 3, name: 'Continue existing work', branchName: 'feature/existing', stage: 'active', state: 'failed', archivedAt: null, updatedAt: '', setupIssue: { code: 'external-checkout', message: 'This branch is already checked out in another workspace.', workspacePath: '/work/existing', canUseSnapshot: true } };
+const failed = workspaceTask(1, { name: 'Continue existing work', branchName: 'feature/existing', state: 'failed', setupIssue: { code: 'external-checkout', message: 'This branch is already checked out in another workspace.', workspacePath: '/work/existing', canUseSnapshot: true } });
 
 describe('Saved task setup recovery', () => {
   it('offers close recovery without a setup retry', () => {
@@ -18,15 +19,6 @@ describe('Saved task setup recovery', () => {
     expect(buttons[0]?.textContent).toContain('Retry close');
     buttons[0]?.click();
     expect(retry).toHaveBeenCalledOnce();
-  });
-  it('offers preparation for a released workspace instead of an endless progress state', () => {
-    const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
-    fixture.componentRef.setInput('task', { ...failed, state: 'released', setupIssue: undefined });
-    const retry = vi.fn(); fixture.componentInstance.retryRequested.subscribe(retry); fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('ex-progress-line')).toBeNull();
-    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
-    const button: HTMLButtonElement = fixture.nativeElement.querySelector('.actions button');
-    expect(button.textContent).toContain('Prepare workspace'); button.click(); expect(retry).toHaveBeenCalledWith(undefined);
   });
   it.each([
     ['prepare', 'Prepare workspace', undefined],
@@ -82,6 +74,18 @@ describe('Saved task setup recovery', () => {
     expect(retry).toHaveBeenLastCalledWith('use-existing');
     buttons.find(button => button.textContent?.includes('Use committed revision'))?.click();
     expect(retry).toHaveBeenLastCalledWith('snapshot');
+  });
+  it('keeps recovery choices visible while offline without reporting a write in progress', () => {
+    const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
+    fixture.componentRef.setInput('task', failed);
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('button:disabled')).toHaveLength(2);
+    expect(root.querySelector('[role="status"]')).toBeNull();
+    fixture.componentRef.setInput('disabled', false);
+    fixture.detectChanges();
+    expect(root.querySelectorAll('button:enabled')).toHaveLength(2);
   });
   it('disables recovery while busy and offers only reconciliation after an uncertain write', () => {
     const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
@@ -166,14 +170,13 @@ describe('Task workspace setup progress', () => {
     expect(root.textContent).toContain('Use existing workspace');
   });
 
-  it('keeps the indeterminate line for runtimes without steps and never animates a paused setup', () => {
+  it('shows an indeterminate line until the first step', () => {
     const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
     fixture.componentRef.setInput('task', { ...preparing, setupStep: undefined }); fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     expect(root.querySelector('ex-step-list')).toBeNull();
     expect(root.querySelector('ex-progress-line')).not.toBeNull();
-    fixture.componentRef.setInput('task', preparing); fixture.componentRef.setInput('paused', true); fixture.detectChanges();
-    expect(root.querySelector('ex-step-list')).toBeNull();
-    expect(root.textContent).toContain('Refresh setup');
+    fixture.componentRef.setInput('task', preparing); fixture.detectChanges();
+    expect(root.querySelector('ex-step-list')).not.toBeNull();
   });
 });

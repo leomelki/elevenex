@@ -22,7 +22,8 @@
             } @else {
               @if (connection.state()?.environment.connection?.failure?.code === 'host-trust') { <p>Check the fingerprint with your administrator and repair your OpenSSH known_hosts file. Elevenex cannot safely accept a replacement key here.</p> }
               @if (connection.state()?.environment.connection?.failure?.action === 'allow-local-network') { <button exButton size="sm" variant="primary" (click)="openLocalNetworkSettings()">Open Local Network settings</button> }
-              <button exButton size="sm" [disabled]="connection.state()?.environment.connection?.phase === 'awaiting-input'" (click)="retry()">{{ connection.state()?.environment.connection?.phase === 'paused' ? 'Try again' : 'Try now' }}</button>
+              @if (machine.error?.smartAppControl) { <button exButton size="sm" (click)="reconnect()">Review options</button> }
+              @else { <button exButton size="sm" [disabled]="connection.state()?.environment.connection?.phase === 'awaiting-input'" (click)="retry()">{{ connection.state()?.environment.connection?.phase === 'paused' ? 'Try again' : 'Try now' }}</button> }
             }
           </div>
         }
@@ -34,7 +35,7 @@
       <ex-machine-launch [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)">
+          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (actionRequested)="actions.openCard($event)" (addServer)="ssh.begin($event)">
             <div machineAccount>
               @if (account.trigger(); as trigger) {
                 <button exButton class="connect" [variant]="trigger.primary ? 'primary' : 'secondary'" aria-haspopup="dialog"
@@ -74,7 +75,13 @@
  </div>
 <ex-machine-menu-popup [request]="actions.menu()" (closed)="actions.menu.set(null)" (action)="menuAction($event.event, $event.action)" />
 <ex-modal-layer [open]="actions.detailsOpen()" [from]="actions.details()?.from ?? null" (closeRequested)="actions.detailsOpen.set(false)">
-  @if (actions.details(); as details) { <ex-machine-error-dialog [name]="details.name" [message]="details.message" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" /> }
+  @for (details of actions.details() ? [actions.details()!] : []; track details.id) {
+    @if (details.blocked; as machine) {
+      <ex-smart-app-control-dialog [address]="machine.address ?? machine.name" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" (retry)="actions.retryBlocked()" />
+    } @else {
+      <ex-machine-error-dialog [name]="details.name" [message]="details.message" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" />
+    }
+  }
 </ex-modal-layer>
 <ex-toast-stack [notices]="actions.notices()" (actionSelected)="actions.undo($event)" (dismissed)="actions.dismiss($event)" />
 <ex-modal-layer [open]="actions.editOpen()" [from]="actions.draft()?.from ?? null" (closeRequested)="actions.cancel()">
@@ -89,48 +96,13 @@
 <ex-modal-layer [open]="!!waitingUpdate()" (closeRequested)="respondToUpdate(false)">
   @if (retainedUpdate(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-update-title" [attr.inert]="waitingUpdate() ? null : ''">
-      <h2 id="engine-update-title">Engine update on {{ pending.name }}</h2>
-      <p role="status">
-        @if (pending.connections === null) { This engine cannot report active connections. }
-        @else if (pending.connections === 1) { One connection is active. The update will start when it closes. }
-        @else if (pending.connections === 257) { At least 257 connections are active. The update will start when they close. }
-        @else { {{ pending.connections }} connections are active. The update will start when they close. }
-      </p>
-      <p>Forcing the update disconnects everyone using this engine and stops running agents, terminals and apps.</p>
+      <h2 id="engine-update-title">{{ pending.name }} is still used by an older version</h2>
+      <p role="status">{{ pending.usage.now }}</p>
+      <p>{{ pending.usage.update }}</p>
       @if (updateActionError()) { <p role="alert">{{ updateActionError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate(false)">Cancel connection</button>
-        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate(true)">Force update</button>
-      </div>
-    </section>
-  }
-</ex-modal-layer>
-<ex-modal-layer [open]="!!sessionChoice()" (closeRequested)="chooseSession('cancel')">
-  @if (retainedSessionChoice(); as pending) {
-    <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="windows-sign-in-title" [attr.inert]="sessionChoice() ? null : ''">
-      <h2 id="windows-sign-in-title">Nobody is signed in to Windows on {{ pending.name }}</h2>
-      <p>Sign in on that PC, then try again.</p>
-      <p>Or start now. Agents, terminals and files still work.</p>
-      @if (sessionChoiceError()) { <p role="alert">{{ sessionChoiceError() }}</p> }
-      <div class="update-actions">
-        <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('cancel')">Cancel</button>
-        <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('retry')">Try again</button>
-        <button exButton variant="primary" [disabled]="sessionChoiceBusy()" (click)="chooseSession('without-apps')">Start without sign-in</button>
-      </div>
-    </section>
-  }
-</ex-modal-layer>
-<ex-modal-layer [open]="!!uploadChoice()" (closeRequested)="chooseUpload('cancel')">
-  @if (retainedUploadChoice(); as pending) {
-    <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-upload-title" [attr.inert]="uploadChoice() ? null : ''">
-      <h2 id="engine-upload-title">{{ pending.name }} couldn’t download the engine</h2>
-      <p>Check that it can reach GitHub, then try again.</p>
-      <p>Or download it on this computer and upload it over SSH. This can take several minutes on a slow connection.</p>
-      @if (uploadChoiceError()) { <p role="alert">{{ uploadChoiceError() }}</p> }
-      <div class="update-actions">
-        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('cancel')">Cancel</button>
-        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('retry')">Try again</button>
-        <button exButton variant="primary" [disabled]="uploadChoiceBusy()" (click)="chooseUpload('upload')">Upload from this computer</button>
+        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate(true)">Update now</button>
       </div>
     </section>
   }

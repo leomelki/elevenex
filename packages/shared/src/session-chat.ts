@@ -8,19 +8,8 @@ export interface SessionChatTarget {
 }
 export interface SessionChatRead extends SessionChatTarget {
   readonly requestId: string;
-  /** Omitted by older clients: 80-item pages. Window mode requests up to 320. */
-  readonly loadingMode?: 'window' | 'progressive';
-  /** Request a larger compact snapshot on a cursorless progressive open. */
-  readonly opening?: true;
-  /** Versioned fingerprints for a cached opening. Valid only with opening. */
+  /** Versioned fingerprints for a cached opening. Valid only without a position. */
   readonly known?: string;
-  /** Older engines can ignore this option and return ordinary transcript items. */
-  readonly summarizeCompleted?: true;
-  /** Include small recent saved turns in the completed view. */
-  readonly summarizeRecent?: true;
-  /** Tool rows include display headings and versioned references to their evidence. */
-  readonly deferToolDetails?: true;
-  readonly after?: string;
   readonly before?: string;
   /** Exclusive item cursor for continuing toward the live end of history. */
   readonly following?: string;
@@ -28,8 +17,6 @@ export interface SessionChatRead extends SessionChatTarget {
 
 export interface SessionChatWatch extends SessionChatTarget {
   readonly watchId: string;
-  readonly loadingMode: 'window' | 'progressive';
-  readonly opening?: true;
   readonly known?: string;
   /** The last applied live cursor for this session and view. */
   readonly after?: string;
@@ -44,11 +31,6 @@ export type SessionChatStreamEvent = SessionChatTarget & {
   | { readonly type: 'closed'; readonly error: import('./backend-client').BackendClientError }
 );
 
-/** One application event in the desktop chat SSE protocol. */
-export interface SessionChatStreamPage {
-  readonly after: string | null;
-  readonly page: SessionChatStreamUpdate;
-}
 export type SessionChatStreamUpdate = Omit<SessionChatPage, 'state'> & {
   /** Present on connection and every reset, then only when state changes. */
   readonly state?: SessionChatState;
@@ -65,7 +47,7 @@ export interface SessionChatMention {
 }
 export type AssistantMessagePhase = "commentary" | "final";
 
-/** Display semantics for provider activity. The record text remains readable on older desktops. */
+/** Display semantics for provider activity. The record text can be read without them. */
 export const SESSION_CHAT_NOTICE_KINDS = [
   'skill', 'interruption', 'background', 'compaction', 'permission', 'hook', 'retry', 'notification', 'model', 'agent',
 ] as const;
@@ -82,8 +64,8 @@ export const SESSION_CHAT_INBOUND_DELIVERIES = [
 ] as const;
 /**
  * A harness subagent's message delivered to this conversation. The record text
- * stays `title`, a blank line, then the body, so older desktops still read it;
- * a leading line equal to `name` is the sender's label rather than its words.
+ * is `title`, a blank line, then the body. A leading line equal to `name` is the
+ * sender's label rather than its words.
  */
 export interface SessionChatInbound {
   /** The sender's display name, when the harness reports a readable one. */
@@ -107,7 +89,7 @@ export interface SessionChatRecord {
     | "tool_result"
     | "system"
     | "error";
-  /** Provider-reported phase of an assistant message. Older engines may omit it. */
+  /** Provider-reported phase of an assistant message. */
   readonly assistantPhase?: AssistantMessagePhase;
   readonly notice?: SessionChatNotice;
   /** Attachment references only; bytes are fetched separately for the selected chat. */
@@ -141,7 +123,7 @@ export interface SessionChatRecord {
   /** Present on tool rows whose input and text are available through the detail read. */
   readonly toolDetails?: SessionChatToolHeading;
   /** Result identity and outcome, including when a page only contains the call. */
-  readonly receipt?: { readonly id: string; readonly error: boolean; readonly toolDetails?: SessionChatToolHeading };
+  readonly receipt?: { readonly id: string; readonly error: boolean; readonly toolDetails: SessionChatToolHeading };
   /** The matching call's heading on a deferred result that may be paged separately. */
   readonly invocation?: {
     readonly id: string;
@@ -208,19 +190,6 @@ export interface SessionChatTurnWorkRead extends SessionChatTarget {
   readonly turnId: string;
   readonly revision: string;
   readonly offset: number;
-  readonly deferToolDetails?: true;
-  /** Prefer a compact timeline. Engines can return an ordinary work page instead. */
-  readonly timeline?: true;
-  /** Optional larger batch for ordinary work pages. */
-  readonly limit?: number;
-}
-export interface SessionChatTurnWorkPage extends SessionChatTarget {
-  readonly turnId: string;
-  readonly revision: string;
-  readonly offset: number;
-  readonly total: number;
-  readonly nextOffset: number | null;
-  readonly items: readonly SessionChatRecord[];
 }
 
 export interface SessionChatTurnToolRow {
@@ -228,13 +197,12 @@ export interface SessionChatTurnToolRow {
   readonly kind: 'call' | 'result';
   readonly id: string;
   readonly toolKind: string | null;
+  readonly toolName: string | null;
+  /** What it worked on, or its name where there is nothing better to say. */
   readonly label: string;
-  /** The ordinary heading when it differs from the original compact label. */
-  readonly fullLabel?: string;
   readonly resultId?: string;
   readonly error?: true;
   readonly meta?: string;
-  readonly fullMeta?: string;
   readonly media?: readonly SessionChatMediaReference[];
 }
 
@@ -246,22 +214,20 @@ export interface SessionChatTurnMediaRow {
 }
 
 /** A paired result already represented by its call occupies a null slot, so
- * offsets and the saved reply boundary use the same coordinates in both formats. */
+ * that offsets and the saved reply boundary count every record. */
 export type SessionChatTurnTimelineRow = SessionChatTurnToolRow | SessionChatTurnMediaRow | SessionChatRecord | null;
-export interface SessionChatTurnTimelinePage extends Omit<SessionChatTurnWorkPage, 'items'> {
+/** The hidden work of a finished turn, or as much of it as fits. */
+export interface SessionChatTurnWorkReply extends SessionChatTarget {
+  readonly turnId: string;
+  readonly revision: string;
+  readonly offset: number;
+  readonly total: number;
+  readonly nextOffset: number | null;
   readonly timeline: readonly SessionChatTurnTimelineRow[];
 }
-export type SessionChatTurnWorkReply = SessionChatTurnWorkPage | SessionChatTurnTimelinePage;
 
-export const SESSION_CHAT_TURN_WORK_LIMIT = 40;
-export const SESSION_CHAT_TURN_WORK_MAX_LIMIT = 512;
-export const SESSION_CHAT_TURN_WORK_BATCH_BYTES = 1024 * 1024;
-export const SESSION_CHAT_TURN_TIMELINE_BYTES = 512 * 1024;
-export const SESSION_CHAT_TURN_TIMELINE_SLOTS = 8192;
 export const SESSION_CHAT_FULL_TIMELINE_BYTES = 4 * 1024 * 1024;
 export const SESSION_CHAT_FULL_TIMELINE_SLOTS = 32_768;
-export const SESSION_CHAT_TURN_TOOL_LABEL_LIMIT = 120;
-export const SESSION_CHAT_TURN_TOOL_META_LIMIT = 40;
 export const SESSION_CHAT_TOOL_LABEL_LIMIT = 500;
 export const SESSION_CHAT_TOOL_META_LIMIT = 100;
 export const SESSION_CHAT_TURN_REPLY_LIMIT = 8;
@@ -317,9 +283,8 @@ export interface SessionChatPlanUsage {
   readonly updatedAt: string;
 }
 /**
- * Provider-reported allowance metered per model, such as Antigravity's.
- * Separate from `planUsage` so desktops that validate that field strictly
- * ignore it; a model absent from `models` has no reported quota state.
+ * Provider-reported allowance metered per model, such as Antigravity's. A model
+ * absent from `models` has no reported quota state.
  */
 export interface SessionChatModelQuota {
   readonly provider: string;
@@ -337,6 +302,13 @@ export interface SessionChatModelQuota {
   }[];
   readonly updatedAt: string;
 }
+export interface SessionChatUndelivered {
+  readonly id: string;
+  readonly text: string;
+  readonly sender?: SessionAgentSender;
+  readonly state: 'failed' | 'unconfirmed';
+  readonly reason: string;
+}
 export interface SessionChatState {
   /** Changes after the engine replaces saved history in this conversation. */
   readonly historyRewrite?: string;
@@ -346,57 +318,55 @@ export interface SessionChatState {
   readonly activePromptId?: string;
   /** The provider has opened a run and has yet to publish its first row. */
   readonly awaitingPrompt?: true;
-  /** Present on engines supporting mark-seen; null means no unseen completion. */
-  readonly unseenCompletionAt?: string | null;
-  /** Explicit send can resolve at most eight session identities into context. */
-  readonly sessionMentions?: boolean;
-  readonly attachments?: boolean;
-  readonly browserElements?: boolean;
-  /** Bounded saved starting configurations; omitted by older engines. */
-  readonly presets?: readonly SessionChatPreset[];
-  readonly presetCatalogs?: boolean;
-  readonly presetEditing?: boolean;
-  readonly presetDefault?: SessionChatPresetDefault;
+  /** When a turn ended that nobody has seen; null if there is none. */
+  readonly unseenCompletionAt: string | null;
+  /** The agent can be shown pictures. */
+  readonly images: boolean;
+  readonly presets: readonly SessionChatPreset[];
+  readonly presetDefault: SessionChatPresetDefault;
   readonly provider: string;
-  readonly providers?: readonly {
+  readonly providers: readonly {
     readonly id: string;
     readonly label: string;
   }[];
-  /** Omitted by older engines, which do not support harness selection. */
-  readonly providerLocked?: boolean;
-  /** Optional capabilities keep older engines usable without speculative controls. */
-  readonly controls?: {
+  /** The conversation has begun, so its harness is fixed. */
+  readonly providerLocked: boolean;
+  readonly controls: {
     readonly plan: boolean;
     readonly reasoning: boolean;
     readonly fast: boolean;
   };
-  readonly fast?: boolean;
+  readonly fast: boolean;
   readonly phase: "idle" | "running" | "waiting" | "error";
   readonly canInterrupt: boolean;
-  readonly canSteer?: boolean;
+  readonly canSteer: boolean;
   readonly error: string | null;
   readonly model: string | null;
   readonly models: readonly {
     readonly id: string;
     readonly label: string;
-    readonly reasoningEfforts?: readonly string[];
-    readonly supportsFastMode?: boolean;
+    readonly reasoningEfforts: readonly string[];
+    readonly supportsFastMode: boolean;
   }[];
   readonly reasoning: string | null;
   readonly plan: boolean;
   readonly permissionMode: string | null;
   readonly permissionModes: readonly string[];
+  /** Codex cannot restrict the current turn. The selection applies to the next turn. */
+  readonly fullAutoUntilTurnEnd?: true;
   readonly context: {
     readonly tokens: number;
     readonly limit: number;
     readonly percentage: number;
   } | null;
-  /** Optional for compatibility with engines predating subscription usage. */
-  readonly planUsage?: SessionChatPlanUsage | null;
-  /** Optional; omitted by engines and providers without per-model quota. */
-  readonly modelQuota?: SessionChatModelQuota | null;
+  readonly planUsage: SessionChatPlanUsage | null;
+  readonly modelQuota: SessionChatModelQuota | null;
   readonly queue: readonly { readonly id: string; readonly text: string; readonly sender?: SessionAgentSender }[];
-  readonly queuePaused: boolean;
+  /** Why nothing in the queue starts by itself: the turn before was stopped, it
+   * failed, or the conversation was put away meanwhile. */
+  readonly queueHeld?: 'stopped' | 'failed' | 'waiting';
+  /** Messages that the agent does not have, or that nobody knows whether it has. */
+  readonly undelivered?: readonly SessionChatUndelivered[];
   /** Queue entries handed off to the harness, awaiting native transcript items. */
   readonly dispatchingPrompts?: readonly Pick<SessionChatItem, "id" | "text" | "timestamp" | "media" | "mentions" | "sender">[];
   readonly permission: {
@@ -411,24 +381,15 @@ export interface SessionChatState {
     readonly message: string;
     readonly questions: readonly SessionChatQuestion[];
     readonly url: string | null;
-    /** Present when the engine recognizes a one-shot form confirmation or
-     * cannot offer an answer for this elicitation. Older engines omit it. */
+    /** A one-shot confirmation, or something that cannot be answered here. */
     readonly decision?:
       | { readonly kind: "confirm"; readonly title: string; readonly source: string; readonly description: string }
       | { readonly kind: "unsupported" };
   } | null;
-  /**
-   * Legacy flat list kept for older desktops. Engines derive it from `work`;
-   * renderers that understand `work` ignore it.
-   */
-  readonly activity: readonly {
-    readonly id: string;
-    readonly label: string;
-    readonly detail: string;
-  }[];
-  /** Background work and noteworthy runtime events. Omitted by older engines. */
-  readonly work?: SessionChatWork;
-  readonly nativeAgentInspection?: boolean;
+  /** Background work and noteworthy runtime events. */
+  readonly work: SessionChatWork;
+  /** Agents that this one started can be opened, also finished ones. */
+  readonly nativeAgentInspection: boolean;
   readonly delegation?: SessionAgentContext;
 }
 /** Live delegated agents and authoritative background tasks. */
@@ -436,13 +397,10 @@ export interface SessionChatBackgroundWork {
   /** Stable runtime key (`task:<id>` or `subagent:<id>`), also the stop target. */
   readonly id: string;
   readonly kind: "agent" | "task";
-  /** Display label; includes the role so older desktops keep showing it. */
-  readonly label: string;
-  /** Primary task title, or the label without its role on older engines. */
-  readonly title?: string;
+  readonly title: string;
   /** Agent nickname, displayed secondarily when a task title is available. */
   readonly agentName?: string;
-  /** Harness agent type, such as `reviewer`. Omitted by older engines. */
+  /** Harness agent type, such as `reviewer`. */
   readonly role?: string;
   /** Latest summary, message or tool; empty when unreported. */
   readonly detail: string;
@@ -450,13 +408,11 @@ export interface SessionChatBackgroundWork {
   readonly startedAt: string | null;
   /** The harness can stop this item without interrupting the conversation. */
   readonly stoppable: boolean;
-  /** Launched by work that already finished, so nothing waits for its result. */
-  readonly orphaned: boolean;
   readonly tokens?: number;
   readonly toolUses?: number;
-  readonly status?: SessionChatWorkStatus;
-  /** False for foreground delegated agents. Omitted by older engines. */
-  readonly background?: boolean;
+  readonly status: SessionChatWorkStatus;
+  /** False for foreground delegated agents. */
+  readonly background: boolean;
   readonly agentId?: string;
   readonly parentToolUseId?: string;
   readonly inspectable?: boolean;
@@ -478,8 +434,7 @@ export interface SessionChatAgentRead extends SessionChatTarget {
 }
 export interface SessionChatAgentPage {
   readonly agentId: string;
-  readonly label: string;
-  readonly title?: string;
+  readonly title: string;
   readonly agentName?: string;
   readonly role?: string;
   readonly status: SessionChatWorkStatus;
@@ -492,7 +447,7 @@ export interface SessionChatAgentPage {
   readonly message: string;
   /**
    * Present only when the engine observed agent records that this inspector
-   * cannot read. Absent means complete or unknown (older engines).
+   * cannot read.
    */
   readonly history?: "partial";
   /** Latest provider-reported text when the retained transcript lacks the handback. */
@@ -506,9 +461,7 @@ export interface SessionChatWorkEvent {
     | "hook"
     | "retry"
     | "compaction"
-    | "notification"
-    | "transcript"
-    | "plugin";
+    | "notification";
   readonly tone: "info" | "success" | "warning" | "danger";
   readonly title: string;
   readonly detail: string;
@@ -516,39 +469,39 @@ export interface SessionChatWorkEvent {
   readonly at: string | null;
   readonly agentId?: string;
   readonly agentStatus?: SessionChatWorkStatus;
+  /** What the agent ran with, if it was seen while it did. */
   readonly model?: string;
   readonly effort?: string;
-  readonly parentToolUseId?: string;
 }
 export interface SessionChatWork {
   /** At most 16 live items; waiting work first, then oldest first. */
   readonly running: readonly SessionChatBackgroundWork[];
   /** At most 12 events, newest first. Routine successes are never included. */
   readonly recent: readonly SessionChatWorkEvent[];
-  readonly totalRunning?: number;
-  /** Separate from legacy native work so older IPC validators remain compatible. */
+  readonly totalRunning: number;
+  /** Conversations that this one gave work. */
   readonly sessions?: readonly DelegatedSessionWork[];
   readonly totalSessionsRunning?: number;
 }
 export type SessionChatEvent =
   | { readonly type: "item"; readonly item: SessionChatItem }
-  | { readonly type: "delta"; readonly id: string; readonly text: string }
-  | { readonly type: "reset" };
+  | { readonly type: "delta"; readonly id: string; readonly text: string };
 export interface SessionChatPage extends SessionChatTarget {
-  /** This engine supports conditional openings against saved and live history. */
+  /** The rows of this opening can be kept and compared with the next one. */
   readonly cacheVersion?: 1;
   /** In a conditional reset, items contains only the rows outside these ranges. */
   readonly reuse?: readonly SessionChatReuse[];
   readonly cursor: string;
   /** A reset replaces the visible tail after reconnect, log expiry or transcript rewrite. */
   readonly reset: boolean;
-  /** Prompt preceding a page that starts mid-turn; outside the contiguous item window. */
+  /** Prompt preceding a page that starts mid-turn; outside the contiguous item
+   * window. Left out of increments, which do not begin anywhere. */
   readonly leadingPrompt?: SessionChatItem | null;
   readonly items: readonly SessionChatItem[];
   readonly events: readonly SessionChatEvent[];
   readonly before: string | null;
-  /** Omitted by older engines. Null means this page reaches the live end. */
-  readonly next?: string | null;
+  /** Null means this page reaches the live end. */
+  readonly next: string | null;
   readonly state: SessionChatState;
 }
 export interface SessionChatPresetDefault {
@@ -625,8 +578,7 @@ export type SessionChatAction =
     }
   | {
       readonly type: "save-preset";
-      /** Optional for compatibility: omitted means the current conversation harness. */
-      readonly provider?: string;
+      readonly provider: string;
       readonly makeDefault?: boolean;
       readonly expectedDefaultRevision?: string;
       readonly id: string;
@@ -648,7 +600,10 @@ export type SessionChatAction =
   | { readonly type: "stop-background"; readonly id: string }
   | { readonly type: "background-agent"; readonly id: string }
   | { readonly type: "cancel-queued" | "steer-queued"; readonly id: string }
+  | { readonly type: "reorder-queue"; readonly ids: readonly string[] }
   | { readonly type: "resume-queue" }
+  /** Repeats a message that was not delivered, also if the agent may have it. */
+  | { readonly type: "send-again"; readonly id: string }
   | {
       readonly type: "permission";
       readonly id: string;
@@ -737,7 +692,7 @@ export interface SessionChatChangedFile {
   readonly add: number;
   readonly del: number;
 }
-export type SessionChatChangeSource = "net" | "provider" | "command";
+export type SessionChatChangeSource = "net" | "provider";
 
 export interface SessionChatChangeSummary {
   readonly files: readonly SessionChatChangedFile[];

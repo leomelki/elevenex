@@ -14,8 +14,6 @@ export interface BackendTarget extends BackendEndpoint {
   readonly identity: string;
   readonly environment: EnvironmentSelection;
   readonly configurationIdentity?: string;
-  /** Verified during this remote transport generation's readiness check. */
-  readonly clientSessions?: 1;
 }
 
 export interface BackendLease {

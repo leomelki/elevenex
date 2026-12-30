@@ -1,8 +1,8 @@
-import { isWorkspaceProjectImage, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from '@elevenex/shared';
+import { isWorkspaceProjectImage, WORKSPACE_BRANCH_REF_LIMIT } from '@elevenex/shared';
 import { parseAgentReference, parseAgentSelection, parseChildSummary } from '@elevenex/shared/backend-http';
 import type {
+  WorkspaceActivity,
   WorkspaceAppearance,
-  WorkspaceRevision,
   WorkspacePage,
   WorkspaceProject,
   WorkspaceProjectActivity,
@@ -10,6 +10,7 @@ import type {
   WorkspaceProjectDetail,
   WorkspaceRepository,
   WorkspaceTask,
+  WorkspaceTaskPage,
   WorkspaceTaskSetupIssue,
   WorkspaceSession,
   WorkspaceStage,
@@ -84,51 +85,35 @@ export function appearance(value: unknown): WorkspaceAppearance {
   };
 }
 
-const capabilities = [
-  'taskSearch', 'revisionWait', 'chatStream', 'taskApps', 'agentTerminals', 'taskArtefacts',
-  'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory',
-  'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages',
-] as const satisfies readonly (keyof WorkspaceRevision)[];
+/** One of these words. */
+function word<const T extends string>(value: unknown, words: readonly T[]): T {
+  const found = words.find(word => word === value);
+  if (found === undefined) throw invalidResponse();
+  return found;
+}
 
-export function parseRevision(value: unknown): WorkspaceRevision {
-  const response = object(value);
-  if (response['version'] !== 1) throw invalidResponse();
-  const revision = count(response['revision']);
-  const parseOpens = (rawOpens: unknown) => {
-    if (rawOpens !== undefined && (!Array.isArray(rawOpens) || rawOpens.length > 16)) throw invalidResponse();
-    return Array.isArray(rawOpens) ? rawOpens.map(value => {
-      const row = object(value);
-      const runId = row['runId'];
-      const eventRevision = count(row['revision']);
-      if (typeof runId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId) || eventRevision > revision)
-        throw invalidResponse();
-      return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
-    }) : undefined;
-  };
-  const appOpens = parseOpens(response['appOpens']);
-  const terminalOpens = parseOpens(response['terminalOpens']);
-  const rawArtefacts = response['artefactChanges'];
-  if (rawArtefacts !== undefined && (!Array.isArray(rawArtefacts) || rawArtefacts.length > 128)) throw invalidResponse();
-  let previous = 0;
-  const artefactChanges = rawArtefacts?.map(value => {
-    const row = object(value);
-    const change = count(row['revision']);
-    if (change <= previous || change > revision) throw invalidResponse();
-    previous = change;
-    return { taskId: id(row['taskId']), revision: change };
-  });
-  const supported: Partial<Record<typeof capabilities[number], true>> = {};
-  for (const capability of capabilities) {
-    if (response[capability] === undefined) continue;
-    if (response[capability] !== true) throw invalidResponse();
-    supported[capability] = true;
-  }
-  return {
-    revision, version: 1, ...supported,
-    ...(terminalOpens?.length ? { terminalOpens } : {}),
-    ...(appOpens?.length ? { appOpens } : {}),
-    ...(artefactChanges?.length ? { artefactChanges } : {}),
-  };
+export function list<T>(value: unknown, most: number, parse: (value: unknown) => T): readonly T[] {
+  if (!Array.isArray(value) || value.length > most) throw invalidResponse();
+  return value.map(parse);
+}
+
+/** The field if it was sent. */
+export function optional<K extends string, T>(
+  raw: Record<string, unknown>, name: K, parse: (value: unknown) => T,
+): { readonly [name in K]?: T } {
+  return raw[name] === undefined ? {} : { [name]: parse(raw[name]) } as { readonly [name in K]?: T };
+}
+
+/** Flags are sent only when they are set. */
+function flag<K extends string>(raw: Record<string, unknown>, name: K): { readonly [name in K]?: true } {
+  if (raw[name] === undefined || raw[name] === false) return {};
+  if (raw[name] !== true) throw invalidResponse();
+  return { [name]: true } as { readonly [name in K]?: true };
+}
+
+export function uuid(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) throw invalidResponse();
+  return value;
 }
 
 function project(value: unknown): WorkspaceProject {
@@ -148,13 +133,15 @@ function projectActivity(value: unknown): WorkspaceProjectActivity {
   return { running: count(raw['running']), attention: count(raw['attention']) };
 }
 
+export function activity(value: unknown): WorkspaceActivity {
+  const raw = object(value);
+  const projects = Object.entries(object(raw['projects'])).map(([project, counts]) => [project, projectActivity(counts)] as const);
+  return { ...projectActivity(raw), projects: Object.fromEntries(projects) };
+}
+
 export function parseWorkspaceProjectPage(value: unknown): WorkspaceProjectPage {
   const raw = object(value);
-  if (raw['totalActivity'] === undefined) return parseWorkspacePage(raw, project);
-  return {
-    ...parseWorkspacePage(raw, item => ({ ...project(item), activity: projectActivity(object(item)['activity']) })),
-    totalActivity: projectActivity(raw['totalActivity']),
-  };
+  return { ...parseWorkspacePage(raw, project), earlier: boolean(raw['earlier']), activity: activity(raw['activity']), changes: workspacePosition(raw['changes']) };
 }
 
 function repository(value: unknown): WorkspaceRepository {
@@ -174,66 +161,62 @@ export function savedCommitId(value: unknown): string {
 }
 
 function setupIssue(value: unknown): WorkspaceTaskSetupIssue {
-  const raw = object(value), code = raw['code'];
-  if (code !== 'external-checkout' && code !== 'branch-in-use' && code !== 'environment-busy' && code !== 'other') throw invalidResponse();
-  const path = raw['workspacePath'];
-  const recovery = raw['workspaceRecovery'];
-  if (recovery !== undefined && recovery !== 'prepare' && recovery !== 'restore-branch' && recovery !== 'new-workspace') throw invalidResponse();
-  if (path !== undefined && /[\0\r\n]/.test(text(path, 4096))) throw invalidResponse();
-  if (raw['closeFailed'] !== undefined && raw['closeFailed'] !== true) throw invalidResponse();
+  const raw = object(value);
   return {
-    code,
+    code: word(raw['code'], ['external-checkout', 'branch-in-use', 'other']),
     message: required(raw['message'], 500),
     canUseSnapshot: boolean(raw['canUseSnapshot']),
-    ...(raw['closeFailed'] === true ? { closeFailed: true } : {}),
-    ...(raw['canExceedWorktreeLimit'] === undefined ? {} : { canExceedWorktreeLimit: boolean(raw['canExceedWorktreeLimit']) }),
-    ...(raw['savedCommit'] === undefined ? {} : { savedCommit: savedCommitId(raw['savedCommit']) }),
-    ...(raw['canUseSavedRef'] === undefined ? {} : { canUseSavedRef: boolean(raw['canUseSavedRef']) }),
-    ...(path === undefined ? {} : { workspacePath: text(path, 4096) }),
-    ...(recovery === undefined ? {} : { workspaceRecovery: recovery }),
+    ...flag(raw, 'canExceedWorktreeLimit'),
+    ...flag(raw, 'canUseSavedRef'),
+    ...flag(raw, 'closeFailed'),
+    ...optional(raw, 'savedCommit', savedCommitId),
+    ...optional(raw, 'workspacePath', value => text(value)),
+    ...optional(raw, 'workspaceRecovery', value => word(value, ['prepare', 'restore-branch', 'new-workspace'])),
   };
 }
 
 export function parseWorkspaceTask(value: unknown): WorkspaceTask {
-  const raw = object(value),
-    state = raw['state'];
-  if (
-    state !== 'preparing' &&
-    state !== 'ready' &&
-    state !== 'failed' &&
-    state !== 'finishing' &&
-    state !== 'releasing' &&
-    state !== 'released' &&
-    state !== 'finished'
-  )
-    throw invalidResponse();
-  if (raw['temporary'] !== undefined && raw['temporary'] !== true) throw invalidResponse();
-  const setupStep = raw['setupStep'];
-  if (setupStep !== undefined && setupStep !== 'queued' && setupStep !== 'fetching' && setupStep !== 'waiting' &&
-    setupStep !== 'checkout' && setupStep !== 'sessions') throw invalidResponse();
+  const raw = object(value);
+  const position = raw['position'];
+  if (typeof position !== 'number' || !Number.isFinite(position)) throw invalidResponse();
   return {
-    ...(raw['temporary'] === true ? { temporary: true as const } : {}),
-    ...(raw['projectName'] === undefined
-      ? {}
-      : { projectName: text(raw['projectName'], 100) }),
-    ...(raw['projectRepositoryCount'] === undefined
-      ? {}
-      : { projectRepositoryCount: id(raw['projectRepositoryCount']) }),
-    ...(raw['repoName'] === undefined
-      ? {}
-      : { repoName: text(raw['repoName'], 256) }),
     id: id(raw['id']),
     repoId: id(raw['repoId']),
     projectId: id(raw['projectId']),
     name: text(raw['name'], 160),
     branchName: text(raw['branchName'], 240),
-    state,
-    ...(raw['setupIssue'] === undefined ? {} : { setupIssue: setupIssue(raw['setupIssue']) }),
-    ...(setupStep === undefined ? {} : { setupStep }),
     stage: stage(raw['stage']),
+    state: word(raw['state'], ['preparing', 'ready', 'failed', 'finishing', 'finished']),
+    projectName: text(raw['projectName'], 100),
+    repoName: text(raw['repoName'], 256),
+    projectRepositoryCount: count(raw['projectRepositoryCount']),
+    position,
     archivedAt: nullable(raw['archivedAt'], 64),
     updatedAt: text(raw['updatedAt'], 64),
+    ...flag(raw, 'temporary'),
+    ...optional(raw, 'setupStep', value => word(value, ['queued', 'fetching', 'waiting', 'checkout', 'sessions'])),
+    ...optional(raw, 'setupIssue', setupIssue),
+    ...optional(raw, 'keptWorkspace', value => {
+      const kept = object(value);
+      return { path: text(kept['path']), reason: text(kept['reason']) };
+    }),
   };
+}
+
+/** Where the stream of changes goes on. */
+export function workspacePosition(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\w-]{1,64}:\d{1,16}$/.test(value)) throw invalidResponse();
+  return value;
+}
+export function parseWorkspaceTaskPage(value: unknown): WorkspaceTaskPage {
+  const raw = object(value);
+  const page = parseWorkspacePage(raw, value => {
+    const sessions = object(object(value)['sessions']), task = parseWorkspaceTask(value);
+    const items = list(sessions['items'], 1000, session);
+    if (items.some(item => item.taskId !== task.id)) throw invalidResponse();
+    return { ...task, sessions: { items, nextCursor: cursor(sessions['nextCursor']), archived: boolean(sessions['archived']) } };
+  });
+  return { ...page, state: word(raw['state'], ['active', 'finished']), earlier: boolean(raw['earlier']), changes: workspacePosition(raw['changes']) };
 }
 
 export function count(value: unknown): number {
@@ -274,8 +257,8 @@ export function gitSummary(value: unknown): WorkspaceGitSummary {
     additions: count(raw['additions']),
     deletions: count(raw['deletions']),
     conflicted: boolean(raw['conflicted']),
-    ...(raw['commitPhase'] === undefined ? {} : { commitPhase: commitPhase(raw['commitPhase']) }),
-    ...(raw['changesRevision'] === undefined ? {} : { changesRevision: changesRevision(raw['changesRevision']) }),
+    changesRevision: changesRevision(raw['changesRevision']),
+    ...optional(raw, 'commitPhase', value => word(value, ['writing', 'committing', 'pushing'])),
   };
 }
 
@@ -284,62 +267,47 @@ function changesRevision(value: unknown): string {
   return value;
 }
 
-function commitPhase(value: unknown): 'writing' | 'committing' | 'pushing' {
-  if (value !== 'writing' && value !== 'committing' && value !== 'pushing') throw invalidResponse();
-  return value;
-}
-
 export function session(value: unknown): WorkspaceSession {
   const raw = object(value);
-  const sessionId = id(raw['id']), taskId = id(raw['taskId']);
-  const delegatedBy = raw['delegatedBy'] === undefined ? undefined : parseAgentReference(raw['delegatedBy']);
-  if (delegatedBy && (delegatedBy.sessionId === sessionId || delegatedBy.taskId !== taskId)) throw invalidResponse();
-  if (raw['parentWaiting'] !== undefined && (raw['parentWaiting'] !== true || !delegatedBy)) throw invalidResponse();
+  const sessionId = id(raw['id']);
+  const delegatedBy = optional(raw, 'delegatedBy', parseAgentReference);
+  if (delegatedBy.delegatedBy?.sessionId === sessionId || raw['parentSessionId'] === sessionId) throw invalidResponse();
   return {
     id: sessionId,
-    taskId,
-    repoId: id(raw['repoId']),
+    taskId: id(raw['taskId']),
     name: text(raw['name'], 160),
-    status: text(raw['status'], 64),
-    ...(raw['turnStatus'] === undefined ? {} : { turnStatus: text(raw['turnStatus'], 64) }),
-    ...(raw['commandCount'] === undefined ? {} : { commandCount: count(raw['commandCount']) }),
+    status: word(raw['status'], ['queued', 'running', 'attention', 'failed', 'review', 'done', 'archived']),
     provider: text(raw['provider'], 64),
     updatedAt: text(raw['updatedAt'], 64),
-    ...(raw['canDelete'] === undefined ? {} : { canDelete: boolean(raw['canDelete']) }),
-    ...(raw['parentSessionId'] === undefined ? {} : { parentSessionId: raw['parentSessionId'] === null ? null : id(raw['parentSessionId']) }),
-    ...(raw['childCount'] === undefined ? {} : { childCount: count(raw['childCount']) }),
-    ...(delegatedBy ? { delegatedBy } : {}),
-    ...(raw['agentSelection'] === undefined ? {} : { agentSelection: parseAgentSelection(raw['agentSelection']) }),
-    ...(raw['childSummary'] === undefined ? {} : { childSummary: parseChildSummary(raw['childSummary']) }),
-    ...(raw['delegationDetail'] === undefined ? {} : { delegationDetail: text(raw['delegationDetail'], 300) }),
-    ...(raw['parentWaiting'] === true ? { parentWaiting: true } : {}),
-    ...(raw['activeChildAgents'] === undefined ? {} : { activeChildAgents: archiveAgents(raw['activeChildAgents'], sessionId) }),
-    ...(raw['childStopRequired'] === undefined ? {} : { childStopRequired: boolean(raw['childStopRequired']) }),
+    ...flag(raw, 'canDelete'),
+    ...optional(raw, 'commandCount', count),
+    ...optional(raw, 'archivedAt', value => text(value, 64)),
+    ...optional(raw, 'parentSessionId', id),
+    ...optional(raw, 'order', count),
+    ...optional(raw, 'childCount', count),
+    ...optional(raw, 'childSummary', parseChildSummary),
+    ...optional(raw, 'activeChildAgents', value => archiveAgents(value, sessionId)),
+    ...delegatedBy,
+    ...optional(raw, 'agentSelection', parseAgentSelection),
+    ...optional(raw, 'delegationDetail', value => text(value, 300)),
   };
 }
 
 export function archiveAgents(value: unknown, sessionId: number): readonly number[] {
-  if (!Array.isArray(value) || !value.length || value.length > WORKSPACE_ARCHIVE_AGENT_LIMIT) throw invalidResponse();
-  const ids = value.map(id);
-  if (ids.includes(sessionId) || new Set(ids).size !== ids.length) throw invalidResponse();
+  const ids = list(value, 1000, id);
+  if (!ids.length || ids.includes(sessionId) || new Set(ids).size !== ids.length) throw invalidResponse();
   return ids;
 }
 
-function validNestingCursor(value: string): boolean {
-  return /^(0|[1-9]\d*):[1-9]\d*$/.test(value) && value.split(':').every(part => Number.isSafeInteger(Number(part)));
+/** Where a list goes on. Only the engine can read it. */
+function cursor(value: unknown): string | null {
+  if (value !== null && (typeof value !== 'string' || !/^[\w.:-]{1,64}$/.test(value))) throw invalidResponse();
+  return value;
 }
 
-export function parseWorkspacePage<T>(
-  value: unknown,
-  map: (value: unknown) => T,
-  nested = false,
-): WorkspacePage<T> {
+export function parseWorkspacePage<T>(value: unknown, parse: (value: unknown) => T): WorkspacePage<T> {
   const raw = object(value);
-  if (!Array.isArray(raw['items']) || raw['items'].length > 100)
-    throw invalidResponse();
-  const cursor = nullable(raw['nextCursor'], nested ? 40 : 20);
-  if (cursor !== null && !(nested ? validNestingCursor(cursor) : /^[1-9]\d*$/.test(cursor))) throw invalidResponse();
-  return { items: raw['items'].map(map), nextCursor: cursor };
+  return { items: list(raw['items'], 100, parse), nextCursor: cursor(raw['nextCursor']) };
 }
 
 export function detail(value: unknown): WorkspaceProjectDetail {
@@ -368,12 +336,9 @@ export function required(value: unknown, max: number): string {
   return result;
 }
 
-export function query(value: unknown, nested = false): { limit: number; cursor?: string } {
-  const raw = object(value),
-    limit = raw['limit'] === undefined ? 50 : id(raw['limit']);
+export function query(value: unknown): { limit: number; cursor?: string } {
+  const raw = object(value), limit = raw['limit'] === undefined ? 50 : id(raw['limit']);
   if (limit > 100) throw new Error('Page limit exceeds 100.');
-  const cursor =
-    raw['cursor'] === undefined ? undefined : required(raw['cursor'], nested ? 40 : 20);
-  if (cursor && !(nested ? validNestingCursor(cursor) : /^[1-9]\d*$/.test(cursor))) throw new Error('Invalid cursor.');
-  return { limit, ...(cursor === undefined ? {} : { cursor }) };
+  const after = raw['cursor'] === undefined ? null : cursor(raw['cursor']);
+  return { limit, ...(after === null ? {} : { cursor: after }) };
 }

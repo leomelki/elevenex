@@ -1,4 +1,5 @@
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { createHash } = require('node:crypto');
 const { mkdirSync, copyFileSync, rmSync, readFileSync, readdirSync, writeFileSync, mkdtempSync } = require('node:fs');
 const { join, resolve } = require('node:path');
@@ -6,7 +7,7 @@ const { tmpdir } = require('node:os');
 const { prepareMacAppCaptureSigning } = require('./task-app-macos-signing.cjs');
 const { verifyMacAgentBundle } = require('./verify-task-app-macos.cjs');
 
-// Hash the actual built helper and resources, not the backend revision. Ad hoc
+// Hash the built helper and resources independently of the engine revision. Ad hoc
 // signatures cannot carry privacy grants across changed code. Giving different
 // code the same bundle ID lets Quit and Reopen launch an older, granted copy.
 function developmentAgentFingerprint(bundle) {
@@ -24,11 +25,10 @@ function developmentAgentFingerprint(bundle) {
 }
 
 /** Build-time only. Never compile or change host permissions during viewer attachment.
- * Writes `Elevenex Agent.app` into `binDirectory`. Runtime archives contain only
- * regular files and directories, so the bundle executable is the sole entry point. */
-async function buildMacAppDisplay({ binDirectory }) {
+ * Writes `Elevenex Agent.app` into `binDirectory`. Launch the executable inside the bundle. */
+async function buildMacAppDisplay({ binDirectory, arch = process.arch,
+  source = resolve(__dirname, '../apps/engine/crates/apps/native/macos') }) {
   if (process.platform !== 'darwin') throw new Error('The macOS task app helper requires the Apple SDK');
-  const source = resolve(__dirname, '../apps/backend/src/task-apps/native/macos');
   mkdirSync(binDirectory, { recursive: true });
   const bundle = join(binDirectory, 'Elevenex Agent.app');
   rmSync(bundle, { recursive: true, force: true });
@@ -50,8 +50,8 @@ async function buildMacAppDisplay({ binDirectory }) {
       if (!theme[mode][token]) throw new Error('Missing native setup token: ' + mode + '/' + token);
   writeFileSync(join(resources, 'AgentTheme.json'), JSON.stringify(theme));
   const executable = join(contents, 'MacOS', 'Elevenex Agent');
-  const compile = () => execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-fobjc-arc', '-O2', '-arch', process.arch === 'arm64' ? 'arm64' : 'x86_64',
-    '-mmacosx-version-min=14.0', ...['Main.m', 'DesktopConnection.m', 'Capture.m', 'Setup.m', 'SetupViews.m', 'AgentIcon.m', 'Encoder.m', 'Input.m', 'Supervisor.c'].map(file => join(source, file)),
+  const compile = () => execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-fobjc-arc', '-O2', '-arch', arch === 'arm64' ? 'arm64' : 'x86_64',
+    '-mmacosx-version-min=14.0', ...readdirSync(source).filter(file => /\.[mc]$/.test(file)).map(file => join(source, file)),
     '-framework', 'AppKit', '-framework', 'ApplicationServices', '-framework', 'ScreenCaptureKit',
     '-framework', 'VideoToolbox', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
     '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', plist,
@@ -96,7 +96,10 @@ async function buildMacAppDisplay({ binDirectory }) {
   // A different certificate class (e.g. Apple Development) cannot share the
   // public privacy identity with Developer ID either. Only ad hoc development
   // or the supported Developer ID distribution identity is accepted here.
-  verifyMacAgentBundle(bundle, { release: identity !== '-' });
+  verifyMacAgentBundle(bundle, {
+    release: identity !== '-',
+    persistentCapture: Boolean(process.env.ELEVENEX_APP_DISPLAY_PERSISTENT_CAPTURE_PROFILE),
+  });
   const profile = process.env.ELEVENEX_APP_DISPLAY_NOTARY_PROFILE;
   if (process.env.ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING === '1' && !profile)
     throw new Error('Public macOS runtimes require a notary profile for Elevenex Agent.');
@@ -105,8 +108,14 @@ async function buildMacAppDisplay({ binDirectory }) {
     try {
       const archive = join(directory, 'Elevenex Agent.zip');
       execFileSync('/usr/bin/ditto',['-c','-k','--keepParent',bundle,archive],{stdio:'inherit'});
-      execFileSync('/usr/bin/xcrun',['notarytool','submit',archive,'--keychain-profile',profile,
-        ...(keychain ? ['--keychain',keychain] : []),'--wait','--timeout','10m'],{stdio:'inherit',timeout:660_000});
+      // The desktop compiler shares this event loop. Let it start the renderer
+      // while Apple processes the helper, but always wait before stapling it.
+      const submission = spawn('/usr/bin/xcrun', [
+        'notarytool', 'submit', archive, '--keychain-profile', profile,
+        ...(keychain ? ['--keychain', keychain] : []), '--wait', '--timeout', '10m',
+      ], { stdio: 'inherit', timeout: 660_000 });
+      const [code, signal] = await once(submission, 'exit');
+      if (code !== 0) throw new Error(`Helper notarization failed (${signal ?? code})`);
       execFileSync('/usr/bin/xcrun',['stapler','staple',bundle],{stdio:'inherit'});
       execFileSync('/usr/bin/xcrun',['stapler','validate',bundle],{stdio:'inherit'});
       execFileSync('/usr/sbin/spctl',['--assess','--type','execute',bundle],{stdio:'inherit'});

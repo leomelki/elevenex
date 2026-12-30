@@ -1,15 +1,13 @@
 import { reviewList, reviewFile } from './task-review-fixture';
-import { isWorkspacePriorityStatus } from '@elevenex/shared';
 import { DestroyRef, Injectable, inject } from '@angular/core';
-import type { BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject } from '@elevenex/shared';
+import type { BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
 import { MachineStartupFixture } from './machine-startup-fixture';
 import { SessionChatFixture } from './session-chat-fixture';
-import { workspaceSessionStatus } from '../src/app/workspace/workspace.models';
+import { WorkspaceRowsFixture, previewSession, previewStamp as stamp, previewTask } from './workspace-rows-fixture';
 import { seedDelegation, type DelegationScene } from './session-delegation-fixture';
 import { ArtefactsFixture } from './artefacts-fixture';
 import type { TaskArtefactAddress } from '@elevenex/shared';
 
-const stamp = '2026-10-26T12:30:00.000Z';
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
 const page = <T>(items: readonly T[]): WorkspacePage<T> => ({ items, nextCursor: null });
 
@@ -20,12 +18,9 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   readonly taskReviewFile = reviewFile;
   readonly chat = new SessionChatFixture(inject(DestroyRef));
   readonly artefacts = new ArtefactsFixture();
-  private artefactsEnabled = false;
   artefactsScene(): void {
-    this.artefactsEnabled = true;
     this.artefacts.seed(this.chat);
-    this.revisionWaitEnabled = true;
-    this.artefacts.revision = ++this.navigationRevision;
+    this.rows.announce({ artefacts: [11] });
   }
   taskArtefactList = async (_scope: string, taskId: number) => this.artefacts.list(taskId);
   taskArtefactVersions = async (_scope: string, taskId: number, id: string) => this.artefacts.versions(taskId, id);
@@ -39,20 +34,15 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatChanges = (_scope: string, input: import('@elevenex/shared').SessionChatChangesRead) => this.chat.changes(input);
   sessionChatAgent = (_scope: string, input: import('@elevenex/shared').SessionChatAgentRead) => this.chat.agent(input);
   sessionChatDelivery = (_scope: string, input: import('@elevenex/shared').SessionChatDeliveryRead) => this.chat.delivery(input);
+  sessionChatStream = (scope: string, watch: import('@elevenex/shared').SessionChatWatch, receive: (event: import('@elevenex/shared').SessionChatStreamEvent) => boolean | Promise<boolean>) => this.chat.stream(scope, watch, receive);
   sessionChatRead = (_scope: string, input: import('@elevenex/shared').SessionChatRead) => this.chat.read(input);
   sessionChatTurnWork = (_scope: string, input: import('@elevenex/shared').SessionChatTurnWorkRead) => this.chat.turnWork(input);
   sessionChatToolDetails = (_scope: string, input: import('@elevenex/shared').SessionChatToolDetailsRead) => this.chat.toolDetails(input);
   sessionChatCommand = async (_scope: string, input: import('@elevenex/shared').SessionChatCommand) => {
     this.sentChatActions.push(input);
     const result = await this.chat.command(input);
-    if (result.ok && input.action.type === 'send') {
-      this.sessionRows = this.sessionRows.map(row => row.id === input.sessionId ? { ...row, canDelete: false, status: 'running' } : row);
-      this.navigationRevision++;
-    }
-    if (result.ok && input.action.type === 'mark-seen' && !this.chat.unseenCompletionAt(input.sessionId)) {
-      this.sessionRows = this.sessionRows.map(row => row.id === input.sessionId ? { ...row, status: 'done' } : row);
-      this.navigationRevision++;
-    }
+    if (result.ok && input.action.type === 'send') this.rows.patchSession(input.sessionId, { canDelete: undefined, status: 'running' });
+    if (result.ok && input.action.type === 'mark-seen' && !this.chat.unseenCompletionAt(input.sessionId)) this.rows.patchSession(input.sessionId, { status: 'done' });
     return result;
   };
   sessionChatUpload = (_scope: string, input: import("@elevenex/shared").ChatAttachmentUpload) => this.chat.upload(input);
@@ -64,48 +54,18 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     { id: 1, name: 'Payments', agentInstructions: '', appearance: { hue: 'pine', look: 'icon', icon: 'repo' } },
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];
-  protected taskRows: WorkspaceTask[] = [
-    { id: 11, projectId: 1, repoId: 1, name: 'Make retries safe', branchName: 'fix/idempotent-retries', stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp },
-    { id: 12, projectId: 1, repoId: 1, name: 'Review settlement window', branchName: 'review/settlement-window', stage: 'waiting', state: 'ready', archivedAt: null, updatedAt: stamp },
-    { id: 13, projectId: 2, repoId: 2, name: 'Improve checkout accessibility', branchName: 'feat/checkout-focus', stage: 'planned', state: 'ready', archivedAt: null, updatedAt: stamp },
-  ];
-  private readonly nestingRanks = new Map<number, number>();
-  private nestingSequence = 0;
-  protected sessionRows: WorkspaceSession[] = [
-    { id: 101, taskId: 11, repoId: 1, name: 'Guard concurrent requests', provider: 'codex', status: 'running', updatedAt: stamp },
-    { id: 102, taskId: 11, repoId: 1, name: 'Review the race condition', provider: 'codex', status: 'idle', updatedAt: stamp },
-    { id: 103, taskId: 12, repoId: 1, name: 'Confirm the cutoff', provider: 'codex', status: 'waiting', updatedAt: stamp },
-    { id: 104, taskId: 13, repoId: 2, name: 'Keyboard path through checkout', provider: 'codex', status: 'idle', updatedAt: stamp },
-  ];
+  readonly rows = new WorkspaceRowsFixture();
+  protected get taskRows(): readonly WorkspaceTask[] { return this.rows.tasks; }
+  protected set taskRows(rows: readonly WorkspaceTask[]) { this.rows.tasks = rows; }
+  protected get sessionRows(): readonly WorkspaceSession[] { return this.rows.sessions; }
+  protected set sessionRows(rows: readonly WorkspaceSession[]) { this.rows.sessions = rows; }
   private failReads = false;
-  protected revisionWaitEnabled = false;
-  private readonly revisionWaits = new Map<string, () => void>();
-  private revisionValue = 0;
-  protected get navigationRevision(): number { return this.revisionValue; }
-  protected set navigationRevision(value: number) {
-    this.revisionValue = value;
-    for (const finish of [...this.revisionWaits.values()]) finish();
-  }
-  /** Opt-in event-driven fixture for native status regression captures. */
-  liveSessionStatus(sessionId: number, status: WorkspaceSession['status']): void {
-    this.revisionWaitEnabled = true;
-    this.sessionRows = this.sessionRows.map(row => row.id === sessionId ? { ...row, status } : row);
-    this.navigationRevision++;
-  }
+  /** What the engine sends when an agent moves on. */
+  liveSessionStatus(sessionId: number, status: WorkspaceSession['status']): void { this.rows.patchSession(sessionId, { status }); }
   delegationScene(scene: DelegationScene): void {
-    this.revisionWaitEnabled = true;
     this.sessionRows = [...this.sessionRows.filter(row => row.taskId !== 11), ...seedDelegation(this.chat, scene)];
-    this.navigationRevision++;
   }
-  override workspaceWait = async (_scope: string, input: import('@elevenex/shared').WorkspaceRevisionWait) => {
-    if (input.after === this.navigationRevision) await new Promise<void>(resolve => {
-      const finish = () => { clearTimeout(timer); this.revisionWaits.delete(input.requestId); resolve(); };
-      const timer = setTimeout(finish, 25000);
-      this.revisionWaits.set(input.requestId, finish);
-    });
-    return this.workspaceRevision(input.after);
-  };
-  override workspaceCancelWait = async (_scope: string, requestId: string): Promise<void> => { this.revisionWaits.get(requestId)?.(); };
+  override workspaceEvents = (_scope: string, watch: WorkspaceWatch, receive: (event: WorkspaceWatchEvent) => void) => this.rows.follow(watch, receive);
   private childReadsHeld = false;
   private childReadsFailed = false;
   private readonly pendingChildReads = new Set<() => void>();
@@ -116,57 +76,48 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   /** Stable roots/children for zero-reflow drag feedback and ordering checks. */
   nestingScene(): void {
     this.sessionRows = this.sessionRows.filter(row => row.taskId !== 11).concat([
-      {id:101,taskId:11,repoId:1,name:'Plan session nesting',provider:'codex',status:'done',updatedAt:stamp},
-      {id:102,taskId:11,repoId:1,name:'Update docs',provider:'codex',status:'done',updatedAt:stamp},
-      {id:105,taskId:11,repoId:1,name:'Backend migration',provider:'codex',status:'done',updatedAt:stamp},
-      {id:106,taskId:11,repoId:1,name:'Fix tooltip overlap',provider:'codex',status:'done',updatedAt:stamp},
-      {id:107,taskId:11,repoId:1,parentSessionId:101,name:'Keyboard support',provider:'codex',status:'done',updatedAt:stamp},
-      {id:108,taskId:11,repoId:1,parentSessionId:101,name:'Screen reader feedback',provider:'codex',status:'done',updatedAt:stamp},
+      previewSession(101, 11, 'Plan session nesting'), previewSession(102, 11, 'Update docs'),
+      previewSession(105, 11, 'Backend migration'), previewSession(106, 11, 'Fix tooltip overlap'),
+      previewSession(107, 11, 'Keyboard support', 'done', { parentSessionId: 101 }),
+      previewSession(108, 11, 'Screen reader feedback', 'done', { parentSessionId: 101 }),
     ]);
-    this.nestingRanks.clear(); this.nestingSequence = 0;
-    this.navigationRevision++;
   }
   manyChildren(): void {
-    this.sessionRows = this.sessionRows.filter(row => row.id < 400).concat(Array.from({length:45},(_,index)=>({id:400+index,taskId:11,repoId:1,parentSessionId:101,name:`Child investigation ${index + 1}`,provider:'codex',status:'done',updatedAt:stamp})));
-    this.navigationRevision++;
+    this.sessionRows = this.sessionRows.filter(row => row.id < 400).concat(Array.from({ length: 45 }, (_, index) =>
+      previewSession(400 + index, 11, `Child investigation ${index + 1}`, 'done', { parentSessionId: 101 })));
   }
-  /** Older engine activity replies alongside real queued/live/unseen states. */
-  legacySessionActivity(): void {
+  /** Conversations at rest, unseen, new and at work beside each other. */
+  mixedActivity(): void {
     this.taskRows = this.taskRows.filter(task => task.id === 11);
     this.sessionRows = [
-      { id: 101, taskId: 11, repoId: 1, name: 'Previously completed conversation', provider: 'codex', status: 'idle', updatedAt: stamp },
-      { id: 102, taskId: 11, repoId: 1, name: 'Restored conversation', provider: 'codex', status: 'active', updatedAt: stamp },
-      { id: 103, taskId: 11, repoId: 1, name: 'Finished while you were away', provider: 'codex', status: 'review', updatedAt: stamp },
-      { id: 104, taskId: 11, repoId: 1, name: 'New conversation', provider: 'codex', status: 'created', canDelete: true, updatedAt: stamp },
-      { id: 105, taskId: 11, repoId: 1, name: 'Agent currently working', provider: 'codex', status: 'running', updatedAt: stamp },
+      previewSession(101, 11, 'Previously completed conversation'), previewSession(102, 11, 'Restored conversation'),
+      previewSession(103, 11, 'Finished while you were away', 'review'), previewSession(104, 11, 'New conversation', 'queued', { canDelete: true }),
+      previewSession(105, 11, 'Agent currently working', 'running'),
     ];
     this.chat.scenario('reply-only', 101);
     this.chat.completeUnseen(103, '2026-11-15T00:00:00.000Z');
-    this.navigationRevision++;
   }
   completeUnseen(sessionId: number, at: string): void {
     this.chat.completeUnseen(sessionId, at);
-    this.sessionRows = this.sessionRows.map(row => row.id === sessionId ? { ...row, status: 'review' } : row);
-    this.navigationRevision++;
+    this.rows.patchSession(sessionId, { status: 'review' });
+  }
+  /** Closed tasks, one of which left files behind that exist nowhere else. */
+  closedTasks(): void {
+    this.taskRows = [...this.taskRows, previewTask(31, 1, 'Explore a queue for webhooks', 'spike/webhook-queue', { state: 'finished', archivedAt: stamp,
+      keptWorkspace: { path: 'C:\\Users\\dev\\elevenex\\worktrees\\payments-api\\spike-webhook-queue', reason: 'It has 3 files that are not in a commit.' } }),
+    previewTask(30, 1, 'Rename the retry table', 'chore/rename-retries', { state: 'finished', archivedAt: '2026-10-20T12:30:00.000Z' })];
   }
   private taskSetupFailure: boolean | 'worktree-limit' = false;
-  private sidebarRepositoryCount = 1;
   /** Bounded sidebar edge cases, isolated from the production import graph. */
   sidebarState(mode: 'single' | 'multiple' | 'empty' | 'many'): void {
-    this.sidebarRepositoryCount = mode === 'multiple' ? 2 : 1;
-    const count = mode === 'empty' ? 0 : mode === 'many' ? 20 : 2;
-    this.taskRows = Array.from({ length: count }, (_, index) => ({
-      id: 11 + index, projectId: 1, repoId: mode === 'multiple' && index === 1 ? 3 : 1,
-      name: index ? `Review settlement window ${index}` : 'Make retries safe when a payment provider returns a delayed response',
-      branchName: `task/sidebar-${index}`, stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp,
-    }));
+    const count = mode === 'empty' ? 0 : mode === 'many' ? 20 : 2, several = mode === 'multiple';
+    this.taskRows = Array.from({ length: count }, (_, index) => previewTask(11 + index, 1,
+      index ? `Review settlement window ${index}` : 'Make retries safe when a payment provider returns a delayed response', `task/sidebar-${index}`,
+      { projectRepositoryCount: several ? 2 : 1, ...(several && index === 1 ? { repoId: 3, repoName: 'payments-settlement-service' } : {}) }));
     this.sessionRows = this.taskRows.flatMap((task, index) => [
-      { id: 101 + index * 2, taskId: task.id, repoId: task.repoId, name: index ? 'Confirm the cutoff' : 'Guard concurrent requests across the entire payment processing pipeline', provider: 'codex', status: index === 1 ? 'failed' : index === 0 ? 'waiting' : 'running', updatedAt: stamp },
-      { id: 102 + index * 2, taskId: task.id, repoId: task.repoId, name: 'Review the race condition', provider: 'codex', status: 'idle', updatedAt: stamp },
+      previewSession(101 + index * 2, task.id, index ? 'Confirm the cutoff' : 'Guard concurrent requests across the entire payment processing pipeline', index === 1 ? 'failed' : index === 0 ? 'attention' : 'running'),
+      previewSession(102 + index * 2, task.id, 'Review the race condition'),
     ]);
-  }
-  private navigationTask(task: WorkspaceTask): WorkspaceTask {
-    return { ...task, repoName: task.repoId === 3 ? 'payments-settlement-service' : task.projectId === 1 ? 'payments-api' : 'storefront', projectRepositoryCount: task.projectId === 1 ? this.sidebarRepositoryCount : 1 };
   }
   readonly taskRecoveries: { readonly taskId: number; readonly recovery?: WorkspaceTaskRecovery }[] = [];
   setTaskSetupFailure(enabled: boolean | 'worktree-limit'): void { this.taskSetupFailure = enabled; }
@@ -190,9 +141,19 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   private archived: WorkspaceProject | null = null;
 
   constructor() {
-    super(); this.ready();
+    super();
+    this.taskRows = [
+      previewTask(11, 1, 'Make retries safe', 'fix/idempotent-retries'),
+      previewTask(12, 1, 'Review settlement window', 'review/settlement-window', { stage: 'waiting' }),
+      previewTask(13, 2, 'Improve checkout accessibility', 'feat/checkout-focus', { stage: 'planned' }),
+    ];
+    this.sessionRows = [
+      previewSession(101, 11, 'Guard concurrent requests', 'running'), previewSession(102, 11, 'Review the race condition'),
+      previewSession(103, 12, 'Confirm the cutoff', 'attention'), previewSession(104, 13, 'Keyboard path through checkout'),
+    ];
+    this.rows.git = taskId => this.summary(taskId);
+    this.ready();
     inject(DestroyRef).onDestroy(() => this.artefacts.setMode('ready'));
-    inject(DestroyRef).onDestroy(() => { for (const finish of [...this.revisionWaits.values()]) finish(); });
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingFolderReads) finish(); });
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingTaskReads) finish(); for (const finish of this.pendingSessionCreates.values()) finish('unknown'); this.pendingSessionCreates.clear(); });
     inject(DestroyRef).onDestroy(() => { this.setCommitPreviewHeld(false); this.setGitActionHeld(false); this.setChildReads('ready'); });
@@ -200,27 +161,9 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   empty(): void { this.projectRows = []; this.taskRows = []; this.sessionRows = []; this.failReads = false; this.ready(); }
   failure(): void { this.failReads = true; this.ready(); }
   recoverWorkspace(): void { this.failReads = false; this.ready(); }
-  override workspaceRevision = async (after = 0) => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskSearch: true as const, taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const,
-    ...(this.artefactsEnabled ? { taskArtefacts: true as const, artefactChanges: this.artefacts.revision > after ? [{ taskId: 11, revision: this.artefacts.revision }] : [] } : {}),
-  });
-  override workspaceProjects = async () => {
-    if (this.failReads) return { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } };
-    const totalActivity = { running: 0, attention: 0 };
-    const items = this.projectRows.map(project => ({ ...project, activity: { running: 0, attention: 0 } }));
-    const projects = new Map(items.map(project => [project.id, project.activity]));
-    const tasks = new Map(this.taskRows.filter(task => !task.archivedAt && task.state !== 'finished').map(task => [task.id, task.projectId]));
-    for (const row of this.sessionRows) {
-      const projectId = tasks.get(row.taskId);
-      const counts = projectId === undefined ? undefined : projects.get(projectId);
-      const turn = workspaceSessionStatus(row);
-      const status = turn === 'failed' ? 'attention' : turn;
-      if (counts && (status === 'running' || status === 'attention')) {
-        counts[status]++;
-        totalActivity[status]++;
-      }
-    }
-    return success({ ...page(items), totalActivity });
-  };
+  override workspaceProjects = async () => this.failReads
+    ? { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } }
+    : success({ ...page(this.projectRows), earlier: false, activity: this.rows.activity(), changes: this.rows.at() });
   workspaceProject = async (_scope: string, id: number) => success(this.detail(id));
   override workspaceProjectNameAvailability = async (_scope: string, name: string) => success({ available: !this.projectRows.some(project => project.name === name) && name !== 'Archived project' });
   workspaceSearchTasks = async (_scope: string, input: import('@elevenex/shared').WorkspaceTaskSearch) => {
@@ -236,51 +179,17 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
       const timer = setTimeout(finish, this.taskDelay);
       this.pendingTaskReads.add(finish);
     });
-    return success(page(this.taskRows.filter(task => (query.projectId === null || task.projectId === query.projectId) && (query.state === 'finished' ? task.state === 'finished' : task.state !== 'finished')).map(task => this.navigationTask(task))));
+    return this.rows.readTasks(query);
   };
   override workspaceSessions = async (_scope: string, query: WorkspaceSessionQuery) => {
-    if (typeof query.parentSessionId === 'number') {
+    if (query.view === 'children') {
       if (this.childReadsHeld) await new Promise<void>(resolve => this.pendingChildReads.add(resolve));
       if (this.childReadsFailed) return { ok: false as const, error: { code: 'transport' as const, message: 'Could not load child sessions. Try again.' } };
     }
-    const nested = query.childOrder === 'nested';
-    const latest = query.order === 'latest' || query.state === 'priority';
-    const direction = latest ? -1 : 1;
-    const [rank, cursorId] = query.cursor?.split(':').map(Number) ?? [];
-    const rows = this.sessionRows.filter(session => {
-      if (session.taskId !== query.taskId ||
-        (query.parentSessionId !== undefined && (session.parentSessionId ?? null) !== query.parentSessionId) ||
-        (query.state === 'archived' ? session.status !== 'archived' : session.status === 'archived') ||
-        (query.state === 'priority' && !isWorkspacePriorityStatus(session.turnStatus ?? session.status))
-      ) return false;
-      if (rank === undefined) return true;
-      if (!nested || cursorId === undefined) return (session.id - rank) * direction > 0;
-      const sessionRank = this.nestingRanks.get(session.id) ?? 0;
-      return ((sessionRank - rank) || (session.id - cursorId)) * direction > 0;
-    }).sort((a, b) => direction * (
-      (nested ? (this.nestingRanks.get(a.id) ?? 0) - (this.nestingRanks.get(b.id) ?? 0) : 0) || a.id - b.id
-    ));
-    const limit = query.limit ?? 20;
-    const last = rows[limit - 1];
-    const withChildCount = (session: WorkspaceSession) => {
-      const children = this.sessionRows.filter(child => child.parentSessionId === session.id && child.status !== 'archived');
-      return { ...session, childCount: children.length, childStopRequired: children.some(child => child.status === 'running' || child.status === 'attention' || !!child.commandCount) };
-    };
-    const items = rows.slice(0, limit).map(withChildCount);
-    if (latest) items.reverse();
-    const parentIds = new Set(items.filter(item => !items.some(parent => parent.id === item.parentSessionId)).map(item => item.parentSessionId));
-    return success({
-      items, nextCursor: rows.length > limit ? nested ? `${this.nestingRanks.get(last!.id) ?? 0}:${last!.id}` : String(last!.id) : null,
-      ...(query.state === 'priority' ? {
-        parentSessions: this.sessionRows.filter(row =>
-          row.taskId === query.taskId && row.status !== 'archived' && parentIds.has(row.id),
-        ).map(withChildCount),
-      } : {}),
-    });
+    return this.rows.readSessions(query);
   };
-  workspaceTask = async (_scope: string, id: number) => success(this.navigationTask(this.taskRows.find(task => task.id === id)!));
-  setWorkspaceRecovery(workspaceRecovery: 'prepare' | 'restore-branch' | 'new-workspace' | 'released'): void {
-    if (workspaceRecovery === 'released') { this.taskRows = this.taskRows.map(task => task.id === 11 ? { ...task, state: 'released', setupIssue: undefined } : task); return; }
+  workspaceTask = async (_scope: string, id: number) => success(this.taskRows.find(task => task.id === id)!);
+  setWorkspaceRecovery(workspaceRecovery: 'prepare' | 'restore-branch' | 'new-workspace'): void {
     const message = workspaceRecovery === 'prepare'
       ? 'The workspace folder is missing. Prepare a workspace to continue. Your conversations are saved.'
       : workspaceRecovery === 'restore-branch'
@@ -291,7 +200,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   workspaceRetryTask = async (scope: string, id: number, recovery?: WorkspaceTaskRecovery) => {
     this.taskRecoveries.push({ taskId: id, recovery });
     if (this.taskRecoveries.length > 20) this.taskRecoveries.shift();
-    if (recovery || this.taskRows.find(task => task.id === id)?.state === 'released' || this.taskRows.find(task => task.id === id)?.setupIssue?.workspaceRecovery === 'prepare') {
+    if (recovery || this.taskRows.find(task => task.id === id)?.setupIssue?.workspaceRecovery === 'prepare') {
       this.taskRows = this.taskRows.map(task => task.id === id ? { ...task, state: 'ready', setupIssue: undefined } : task);
       if (!this.sessionRows.some(session => session.taskId === id)) await this.workspaceCreateSession(scope, { taskId: id });
     }
@@ -349,7 +258,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   workspaceCreateTask = async (_scope: string, input: WorkspaceCreateTask) => {
     this.sentTaskCreates.push(input);
     const branchName = input.branchName?.replace(/^refs\/(heads\/|remotes\/[^/]+\/)/, '') ?? 'task/new-task';
-    let task: WorkspaceTask = { id: Math.max(0, ...this.taskRows.map(task => task.id)) + 1, projectId: input.repoId, repoId: input.repoId, name: input.name, branchName, stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp };
+    let task = previewTask(Math.max(0, ...this.taskRows.map(task => task.id)) + 1, input.repoId, input.name, branchName);
     if (this.taskSetupFailure === 'worktree-limit') {
       task = { ...task, state: 'failed', setupIssue: { code: 'other', message: 'This repository has 23 workspaces, meeting or exceeding the configured limit of 5. Your task has been saved. Free a workspace and retry, or create one above the limit for this task.', canUseSnapshot: false, canExceedWorktreeLimit: true } };
     } else if (this.taskSetupFailure && input.mode === 'existing') {
@@ -362,53 +271,48 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   workspaceDeleteSession = async (_scope: string, input: WorkspaceDeleteSession) => {
     const session = this.sessionRows.find(row => row.taskId === input.taskId && row.id === input.sessionId);
     if (!session?.canDelete) return { ok: false as const, error: { code: 'http' as const, message: 'This session has started. Archive it instead.' } };
-    this.sessionRows = this.sessionRows.filter(row => row.id !== session.id).map(row => row.parentSessionId === session.id ? { ...row, parentSessionId: null } : row);
-    this.navigationRevision++;
+    this.sessionRows = this.sessionRows.filter(row => row.id !== session.id).map(row => row.parentSessionId === session.id ? { ...row, parentSessionId: undefined } : row);
     return success({ accepted: true as const });
   };
   workspaceArchiveSession = async (_scope: string, input: WorkspaceArchiveSession) => {
     this.sessionRows = this.sessionRows.map(session => {
       if (session.taskId !== input.taskId) return session;
-      if (session.id === input.sessionId) return { ...session, status: 'archived' };
+      if (session.id === input.sessionId) return { ...session, status: 'archived' as const, archivedAt: stamp };
       if (session.parentSessionId !== input.sessionId) return session;
-      return input.includeChildren ? { ...session, status: 'archived' } : { ...session, parentSessionId: null };
+      return input.includeChildren ? { ...session, status: 'archived' as const, archivedAt: stamp } : { ...session, parentSessionId: undefined };
     });
     return success({ accepted: true as const });
   };
   workspaceMoveSession = async (_scope: string, input: import('@elevenex/shared').WorkspaceMoveSession) => {
     const source = this.sessionRows.find(row => row.id === input.sessionId && row.taskId === input.taskId);
     if (!source) throw new Error('Unknown session');
-    if (source.parentSessionId !== input.parentSessionId) this.nestingRanks.set(source.id, ++this.nestingSequence);
-    const moved = { ...source, parentSessionId: input.parentSessionId };
+    const order = source.parentSessionId === (input.parentSessionId ?? undefined) ? source.order : 1 + Math.max(0, ...this.sessionRows.map(row => row.order ?? 0));
+    const moved = { ...source, parentSessionId: input.parentSessionId ?? undefined, order };
     this.sessionRows = this.sessionRows.map(row => row.id === source.id ? moved : row);
-    this.navigationRevision++;
     return success(moved);
   };
   workspaceRestoreSession = async (_scope: string, input: WorkspaceRestoreSession) => {
     const session = this.sessionRows.find(session => session.taskId === input.taskId && session.id === input.sessionId);
     if (!session) throw new Error('Unknown session');
-    const restored = { ...session, status: 'stopped' };
+    const restored = { ...session, status: 'done' as const, archivedAt: undefined };
     this.sessionRows = this.sessionRows.map(session => session.id === input.sessionId ? restored : session);
     return success(restored);
   };
   busyTask(): void {
-    this.sessionRows = Array.from({ length: 19 }, (_, index) => ({ id: 200 + index, taskId: 11, repoId: 1, name: `Investigate retry behavior ${index + 1}`, status: index === 0 ? 'attention' : index === 3 ? 'failed' : index === 18 ? 'review' : index >= 16 ? 'running' : 'done', provider: 'codex', updatedAt: stamp }));
+    this.sessionRows = Array.from({ length: 19 }, (_, index) => previewSession(200 + index, 11, `Investigate retry behavior ${index + 1}`,
+      index === 0 ? 'attention' : index === 3 ? 'failed' : index === 18 ? 'review' : index >= 16 ? 'running' : 'done'));
   }
   priorityScene(overflow: boolean): void {
-    this.sessionRows = Array.from({ length: 35 }, (_, index) => ({
-      id: 200 + index, taskId: 11, repoId: 1, provider: 'codex', updatedAt: stamp,
-      name: index === 0 ? 'Retry investigation' : index === 1 ? 'Reproduce timeout' :
-        index === 2 ? 'Confirm retry limit' : index === 3 ? 'Review recovery plan' : `Retry follow-up ${index - 3}`,
-      status: index === 1 ? 'running' : index === 2 ? 'attention' : overflow && index >= 4 && index <= 7 ? 'running' : 'done',
-      ...(index === 3 ? { parentSessionId: 200 } : {}),
-    }));
+    this.sessionRows = Array.from({ length: 35 }, (_, index) => previewSession(200 + index, 11,
+      ['Retry investigation', 'Reproduce timeout', 'Confirm retry limit', 'Review recovery plan'][index] ?? `Retry follow-up ${index - 3}`,
+      index === 1 ? 'running' : index === 2 ? 'attention' : overflow && index >= 4 && index <= 7 ? 'running' : 'done',
+      index === 3 ? { parentSessionId: 200 } : {}));
     this.chat.scenario('reply-only', 203);
     this.completeUnseen(203, overflow ? '2026-11-24T00:01:00.000Z' : '2026-11-24T00:00:00.000Z');
   }
   archivedHistory(): void {
-    this.sessionRows = this.sessionRows.filter(session => session.id < 300).concat(Array.from({ length: 45 }, (_, index) => ({
-      id: 300 + index, taskId: 11, repoId: 1, name: `Archived investigation ${index + 1}`, status: 'archived', provider: 'codex', updatedAt: stamp,
-    })));
+    this.sessionRows = this.sessionRows.filter(session => session.id < 300).concat(Array.from({ length: 45 }, (_, index) =>
+      previewSession(300 + index, 11, `Archived investigation ${index + 1}`, 'archived', { archivedAt: stamp })));
   }
   private sessionCreationHeld = false;
   private readonly pendingSessionCreates = new Map<number, (outcome: 'success' | 'failed' | 'unknown') => void>();
@@ -423,20 +327,17 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
       if (outcome !== 'success') return { ok: false, error: outcome === 'failed' ? { code: 'http', status: 409, message: 'The task is still preparing. Try again shortly.' } : { code: 'outcome-unknown', message: 'Lost creation reply.' } };
     }
     const task = this.taskRows.find(task => task.id === input.taskId)!;
-    const session: WorkspaceSession = { id: Math.max(0, ...this.sessionRows.map(session => session.id)) + 1, taskId: task.id, repoId: task.repoId, name: input.name ?? 'Explore the task', provider: 'codex', status: 'created', canDelete: true, updatedAt: stamp };
-    this.sessionRows = [...this.sessionRows, session]; this.chat.scenario('new', session.id); return success(session);
+    const session = previewSession(Math.max(0, ...this.sessionRows.map(session => session.id)) + 1, task.id, input.name ?? 'Explore the task', 'done', { canDelete: true });
+    this.sessionRows = [...this.sessionRows, session]; return success(session);
   };
   workspaceSetStage = async (_scope: string, input: WorkspaceSetStage) => {
     this.taskRows = this.taskRows.map(task => task.id === input.taskId ? { ...task, stage: input.stage } : task); return success(this.taskRows.find(task => task.id === input.taskId)!);
   };
   temporaryTaskScene(): void {
-    this.revisionWaitEnabled = true;
-    this.taskRows = this.taskRows.map(task => task.id === 11 ? { ...task, temporary: true } : task);
-    this.navigationRevision++;
+    this.rows.patchTask(11, { temporary: true });
   }
   workspaceKeepTaskOpen = async (scope: string, taskId: number) => {
-    this.taskRows = this.taskRows.map(task => task.id === taskId ? { ...task, temporary: undefined } : task);
-    this.navigationRevision++;
+    this.rows.patchTask(taskId, { temporary: undefined });
     return this.workspaceTask(scope, taskId);
   };
   workspaceFinishTask = async (_scope: string, input: WorkspaceFinishTask) => {
@@ -452,8 +353,9 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   workspaceRestoreProject = async () => { if (this.archived) this.projectRows = [...this.projectRows, this.archived]; this.archived = null; return success({ accepted: true as const }); };
   workspaceDeleteProject = async (_scope: string, id: number) => { this.projectRows = this.projectRows.filter(project => project.id !== id); return success({ accepted: true as const }); };
   workspaceAddRepository = async (_scope: string, input: WorkspaceAddRepository) => success(this.detail(input.projectId));
-  workspaceGit = async (_scope: string, taskId: number) => success(this.git.get(taskId) ?? { taskId, branch: this.taskRows.find(task => task.id === taskId)?.branchName ?? '', upstream: 'origin/main', ahead: 0, behind: 0, files: 48, additions: 3288, deletions: 1128, conflicted: false, changesRevision: 'c'.repeat(64) });
-  setGitSummary(summary: WorkspaceGitSummary): void { this.git.set(summary.taskId, summary); }
+  private summary(taskId: number): WorkspaceGitSummary { return this.git.get(taskId) ?? { taskId, branch: this.taskRows.find(task => task.id === taskId)?.branchName ?? '', upstream: 'origin/main', ahead: 0, behind: 0, files: 48, additions: 3288, deletions: 1128, conflicted: false, changesRevision: 'c'.repeat(64) }; }
+  workspaceGit = async (_scope: string, taskId: number) => success(this.summary(taskId));
+  setGitSummary(git: WorkspaceGitSummary): void { this.git.set(git.taskId, git); this.rows.announce({ git }); }
   workspaceClosePreview = async (_scope: string, taskId: number) => success({ taskId, sessions: this.sessionRows.filter(session => session.taskId === taskId).length, running: this.sessionRows.filter(session => session.taskId === taskId && session.status === 'running').length, terminals: 0, actions: 0, unpushed: this.git.get(taskId)?.ahead ?? 0, uncommitted: this.git.get(taskId)?.files ?? 3 });
   workspaceCommitPreview = async (_scope: string, query: WorkspaceCommitQuery) => {
     if (this.commitPreviewHeld) await new Promise<void>(resolve => {

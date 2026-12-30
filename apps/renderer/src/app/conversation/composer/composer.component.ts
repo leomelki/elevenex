@@ -170,6 +170,9 @@ export class ComposerComponent implements OnChanges {
   readonly reconnectRequested = output<void>();
   readonly queueEditable = input(true);
   readonly queueReorderable = input(true);
+  /** Why the queue does not go on by itself. Resuming it is then offered. */
+  readonly queueHeld = input<string | null>(null);
+  readonly queueResumed = output<void>();
   readonly permission = input<string>("ask");
   readonly permissionChoices = input<readonly PermissionChoice[]>();
   readonly servers = input<readonly McpServer[]>([]);

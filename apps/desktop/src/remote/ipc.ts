@@ -34,17 +34,9 @@ export function registerRemoteIpc(remote: RemoteManager, backend: BackendManager
   register('environment:context', 2, (window, input, expected) => remote.saveContext(window, input, expected));
   register('environment:backend-status', 0, window => remote.backendStatus(window, backend.snapshot()));
   register('remote:retry', 0, window => remote.retry(window));
-  register('remote:force-update', 2, (window, hostId, instance) => {
-    if (typeof hostId !== 'string' || typeof instance !== 'string') throw new Error('Invalid remote update');
-    remote.forceUpdate(window, hostId, instance);
-  });
-  register('remote:start-without-apps', 1, (window, hostId) => {
-    if (typeof hostId !== 'string') throw new Error('Invalid remote host');
-    return remote.startWithoutApps(window, hostId);
-  });
-  register('remote:upload-engine', 1, (window, hostId) => {
-    if (typeof hostId !== 'string') throw new Error('Invalid remote host');
-    return remote.uploadEngine(window, hostId);
+  register('remote:force-update', 1, (window, hostId) => {
+    if (typeof hostId !== 'string') throw new Error('Invalid remote update');
+    remote.forceUpdate(window, hostId);
   });
   register('remote:use-desktop-session', 1, (window, hostId) => {
     if (typeof hostId !== 'string') throw new Error('Invalid remote host');

@@ -9,6 +9,7 @@ header { position: sticky; top: 0; z-index: 1; display: flex; align-items: cente
 .chevron { display: grid; place-items: center; flex: none; width: var(--space-6); height: var(--space-6); border-radius: var(--radius-xs); color: var(--ink-muted); transition: background var(--dur-fast) var(--ease-out); }
 .chevron ex-icon { transform: rotate(0); transition: transform var(--dur-glide) var(--ease-glide); }
 .chevron.open ex-icon { transform: rotate(90deg); }
+.conflict { flex: none; padding-inline: var(--space-1); border-radius: var(--radius-xs); background: var(--attention-soft); color: var(--attention); font-size: var(--text-overline-size); }
 .lint-count { display: flex; align-items: center; gap: var(--space-1); color: var(--attention); font: var(--text-overline-size)/var(--text-caption-line) var(--font-mono); }
 .path { display: flex; flex: 1; align-items: baseline; min-width: 0; font-size: var(--text-caption-size); white-space: nowrap; }
 .path b { flex: 0 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }

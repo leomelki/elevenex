@@ -40,7 +40,7 @@ export default async function* (capture) {
     for (let i = 0; i < 7; i++) {
       const before = await chat(c => c.store.items()[0]?.id);
       await move('top');
-      await capture.waitFor(before => document.querySelector('ex-chat-scroll [data-user-message]')?.getAttribute('data-user-message') !== before, before);
+      await capture.waitFor(before => window.ng.getComponent(document.querySelector('ex-session-chat')).store.items()[0]?.id !== before, before);
       await capture.settle();
       const state = await chat(c => ({ size: c.store.items().length, ids: c.store.items().map(i => Number(i.id.split('-')[1])), error: c.store.historyError() }));
       assert.ok(state.size <= 320); assert.equal(state.error, '');

@@ -10,7 +10,7 @@ export function timelineRecord(row: NonNullable<SessionChatTurnTimelineRow>, rev
     ...base,
     kind: row.kind === 'call' ? 'tool_use' : 'tool_result',
     toolId: row.agent?.toolId ?? (row.kind === 'call' ? row.id : null),
-    toolName: row.label,
+    toolName: row.toolName,
     toolKind: row.toolKind,
     error: row.error === true,
     toolDetails: { revision, summary: row.label, ...(row.meta ? { meta: row.meta } : {}) },

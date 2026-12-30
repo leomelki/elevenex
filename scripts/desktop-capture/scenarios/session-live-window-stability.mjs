@@ -16,7 +16,7 @@ const completedCall = id => row(id, 'tool_use', '', {
 export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     await capture.evaluate(theme => {
-      location.href = '/connected-workspace?' + (theme === 'light' ? 'chatLoading=window&' : '') + 'theme=' + theme;
+      location.href = '/connected-workspace?theme=' + theme;
     }, theme);
     await capture.waitFor(theme => location.search.endsWith('theme=' + theme) &&
       document.querySelector('ex-machine-workspace ex-task-list'), theme);

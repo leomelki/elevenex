@@ -1,6 +1,6 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import type { ToastNotice } from '../../ui';
-import type { Machine, MachineEditPatch, MachineMenuAction, MachineMenuEvent } from '../index';
+import type { Machine, MachineEditPatch, MachineMenuAction, MachineMenuEvent, MachineOpenEvent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
 import { machineCards, machineSelection } from './machine-presentation';
@@ -13,8 +13,14 @@ export class MachineActionsService {
   private readonly destroy = inject(DestroyRef);
   readonly menu = signal<MachineMenuEvent | null>(null);
   readonly editOpen = signal(false);
-  readonly detailsOpen = signal(false);
-  readonly details = signal<{ readonly name: string; readonly message: string; readonly from: HTMLElement } | null>(null);
+  readonly details = signal<{ readonly id: number; readonly name: string; readonly message: string; readonly from: HTMLElement | null; readonly blocked?: Machine } | null>(null);
+  // Keep the content during exit, but retire the command if the SSH destination changes or recovers.
+  private readonly blockedHost = computed(() => {
+    const blocked = this.details()?.blocked;
+    return blocked && this.machines().some(m => m.id === blocked.id && m.address === blocked.address && m.error?.smartAppControl)
+      ? blocked : null;
+  });
+  readonly detailsOpen = linkedSignal({ source: this.blockedHost, computation: () => false });
   readonly draft = signal<{ readonly machine: Machine; readonly from: HTMLElement; readonly step: 'edit' | 'remove'; readonly id: number } | null>(null);
   readonly saving = signal(false);
   readonly error = signal('');
@@ -29,15 +35,43 @@ export class MachineActionsService {
   private readonly restoring = new Set<string>();
   private nextDraft = 0;
 
+  constructor() {
+    effect(() => {
+      const blocked = this.launcher.blocked();
+      if (blocked) untracked(() => { this.launcher.blocked.set(null); this.showDetails(blocked.id); });
+    });
+  }
+
+  openCard(event: MachineOpenEvent): void {
+    if (!event.newWindow && event.machine.error?.smartAppControl) this.showDetails(event.machine.id);
+    else void this.launcher.openMachine(event);
+  }
+
+  showDetails(id: string, from: HTMLElement | null = null): void {
+    const machine = this.machines().find(item => item.id === id);
+    if (!machine?.error || !machine.last) return;
+    const blocked = machine.kind === 'ssh' && machine.error.smartAppControl ? machine : undefined;
+    this.details.set({ id: ++this.nextDraft, name: machine.name, message: machine.last, from, blocked });
+    this.detailsOpen.set(true);
+  }
+
+  retryBlocked(): void {
+    const host = this.blockedHost();
+    if (!host || !this.detailsOpen()) return;
+    this.detailsOpen.set(false);
+    if (this.launcher.open()) {
+      if (this.launcher.currentId() === host.id && this.launcher.selectedId() === host.id) {
+        void this.launcher.retry().catch(() => this.launcher.error.set('The connection could not be retried.'));
+      }
+    } else void this.launcher.choose(host.id);
+  }
+
   async act({ event, action }: { readonly event: MachineMenuEvent; readonly action: MachineMenuAction }): Promise<void> {
     this.menu.set(null);
     const machine = this.machines().find(machine => machine.id === event.machine.id);
     if (!machine || machine.connect && (action === 'edit' || action === 'remove')) return;
     if (action === 'details') {
-      if (machine.error && machine.last) {
-        this.details.set({ name: machine.name, message: machine.last, from: event.card });
-        this.detailsOpen.set(true);
-      }
+      this.showDetails(machine.id, event.card);
     } else if (action === 'edit' || action === 'remove' && machine.windows) {
       this.draft.set({ machine, from: event.card, step: action === 'remove' ? 'remove' : 'edit', id: ++this.nextDraft });
       this.error.set(''); this.identity.set(undefined); this.editOpen.set(true);

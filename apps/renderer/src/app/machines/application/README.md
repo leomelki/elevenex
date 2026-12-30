@@ -2,7 +2,16 @@
 
 The lazy application route composes the existing MachineHome, MachineLaunch,
 AddMachine, title island and NewProject components. Their supplied-data APIs
-remain usable independently. The legacy frontend is unchanged.
+remain usable independently.
+
+An SSH installation failure with action `review-smart-app-control` opens a review by
+itself when somebody just asked for that machine (`MachineLauncherService.blocked`), also
+after **Try again**. A machine that is lost in the background is only announced in the title
+island. The review also opens on card activation and from error details. The dialog
+shows a fixed, selectable PowerShell command on request. Only the clipboard
+bridge receives that text. Changing the destination or recovering closes the
+review. Exercise it with `scripts/desktop-capture/scenarios/machine-smart-app-control.mjs`
+against the component preview.
 
 | Owner | Responsibility |
 | --- | --- |

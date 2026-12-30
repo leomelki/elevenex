@@ -46,6 +46,9 @@ try {
   // browser storage and caches cannot touch the user's running development app.
   app.setPath('appData', config.temporary);
   nativeTheme.themeSource = config.theme;
+  // Frames stop painting in a window that another one covers.
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   if (config.url) process.env['ELEVENEX_RENDERER_URL'] = config.url;
   else delete process.env['ELEVENEX_RENDERER_URL'];
   app.once('browser-window-created', (_event, created) => {
@@ -68,21 +71,8 @@ try {
       await save();
     })().catch(save);
   });
-  if (config.borrowedBackend) {
-    // Capture-only composition boundary. Production has no endpoint override or test bridge.
-    const { BackendManager } = require('../dist/backend/manager');
-    const { backendRelease } = require('../dist/backend/release');
-    const { url, version } = config.borrowedBackend;
-    require('../dist/backend/application').createApplicationBackend = () => new BackendManager({
-      root: config.temporary,
-      release: async () => backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch),
-      install: async () => ({ directory: config.temporary, entry: '', executable: '' }),
-      start: async () => {
-        let exit;
-        const exited = new Promise(resolve => { exit = resolve; });
-        return { url, exited, stop: async () => { exit({ code: 0, signal: null }); } };
-      },
-    });
-  }
+  // The switches of the development launcher; packaged apps know neither.
+  if (config.engine) process.env['ELEVENEX_DESKTOP_DEV_ENGINE'] = config.engine;
+  process.env['ELEVENEX_TASK_APP_RUNTIME_DIR'] = config.temporary;
   require('../dist/main.js');
 } catch (error) { console.error(error); app.exit(1); }

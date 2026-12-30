@@ -3,7 +3,7 @@ import { ReviewFilePages } from './review-file-pages';
 import { ReviewViewedFiles } from './review-viewed-files';
 import type { ReviewPage, ReviewSource } from './review-reader';
 
-const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net', forceLoad: false };
+const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net' };
 function page(offset: number, total = 1026): ReviewPage {
   const end = Math.min(total, offset + 100);
   return { revision: 'r', offset, total, nextOffset: end < total ? end : null, content: null,

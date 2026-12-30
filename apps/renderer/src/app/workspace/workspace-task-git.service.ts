@@ -1,270 +1,157 @@
-import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { DOCUMENT } from '@angular/common';
-import type { WorkspaceCommitPreview, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary } from '@elevenex/shared';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import type { BackendResult, WorkspaceCommitPreview, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary } from '@elevenex/shared';
 import { BackendClientService, BACKEND_API } from '../backend/backend-client.service';
-import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { GitState } from '../tasks';
 import { WorkspaceStore } from './workspace.store';
 
 type GitCommand<Action = WorkspaceGitAction> = Action extends WorkspaceGitAction ? Omit<Action, 'taskId'> : never;
-const activePollMs = 5000;
-const idlePollMs = 20_000;
 
-function sameLocalStatus(previous: WorkspaceGitSummary | null, next: WorkspaceGitSummary): boolean {
-  return !!previous && previous.taskId === next.taskId && previous.branch === next.branch &&
-    previous.changesRevision === next.changesRevision && previous.ahead === next.ahead &&
-    previous.files === next.files && previous.additions === next.additions &&
-    previous.deletions === next.deletions && previous.conflicted === next.conflicted;
-}
-
-/** Selected-task git state has its own request lifetime, independent of sidebar pages. */
+/** Git actions of the shown task. Its state comes with the workspace's changes. */
 @Injectable()
 export class WorkspaceTaskGitService {
   private readonly store = inject(WorkspaceStore);
   private readonly api = inject(BACKEND_API);
   private readonly backend = inject(BackendClientService);
-  private readonly document = inject(DOCUMENT);
-  private readonly visibility = inject(WindowVisibilityService);
-  readonly summary = signal<WorkspaceGitSummary | null>(null);
-  readonly commitPreview = signal<WorkspaceCommitPreview | null>(null);
-  readonly loading = signal(false);
   readonly busy = signal<WorkspaceGitAction['type'] | null>(null);
-  readonly error = signal<string | null>(null);
   readonly pullError = signal<string | null>(null);
   readonly uncertain = signal(false);
-  private readonly phase = signal<'writing' | 'committing' | 'pushing' | null>(null);
-  private phaseTimer?: ReturnType<typeof setTimeout>;
-  private schedulePhase?: () => void;
+  private readonly checking = signal(false);
+  /** Of the last action or check. Without one, a state that cannot be read is an error too. */
+  private readonly failure = signal<string | null>(null);
+  private readonly target = computed(() => {
+    const selected = this.store.taskSelection();
+    return selected && this.store.selectedTask()?.state === 'ready' ? selected : null;
+  }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId });
+  readonly summary = computed<WorkspaceGitSummary | null>(() => this.target() ? this.store.shownGit()?.summary ?? null : null);
+  /** Nothing is known yet, or somebody asked. */
+  readonly loading = computed(() => !!this.target() && !this.store.offline() && (this.checking() || !this.store.shownGit()));
+  readonly error = computed(() => this.failure() ?? (this.target() && this.store.shownGit()?.summary === null ? 'Git status could not be loaded.' : null));
   readonly state = computed<GitState | undefined>(() => {
-    const git = this.key() ? this.summary() : null;
-    return git ? { files: git.files, add: git.additions, del: git.deletions, ahead: git.ahead, ...(this.busy() === 'commit' ? { busy: this.phase() === 'pushing' ? 'push' as const : 'commit' as const, busyLabel: this.phase() === 'writing' ? 'Writing the message…' : undefined } : this.busy() === 'push' ? { busy: 'push' as const } : {}) } : undefined;
+    const git = this.summary(), busy = this.busy();
+    if (!git) return undefined;
+    // The engine says when it goes on from writing a message to committing and pushing.
+    const pushing = busy === 'push' || busy === 'commit' && git.commitPhase === 'pushing';
+    return { files: git.files, add: git.additions, del: git.deletions, ahead: git.ahead,
+      ...(pushing ? { busy: 'push' as const } : busy === 'commit' ? { busy: 'commit' as const, busyLabel: git.commitPhase === 'writing' ? 'Writing the message…' : undefined } : {}) };
   });
-  private readonly key = computed(() => { const selected = this.store.taskSelection(), task = this.store.selectedTask(); return selected && task?.state === 'ready' && !task.archivedAt ? `${selected.scopeId}/${selected.taskId}` : ''; });
-  private revision = 0;
-  private disposed = false;
-  private selectionEpoch = 0;
-  private pollTimer?: ReturnType<typeof setTimeout>;
-  private pollDelay = activePollMs;
-  private reading = false;
-  private previewGeneration = 0;
-  private previewRevision?: string;
-  private previewCheckedAt = 0;
-  private previewRequest?: Promise<WorkspaceCommitPreview>;
+  private readonly kept = signal<WorkspaceCommitPreview | null>(null);
+  private keptFor?: string;
+  private reading?: { readonly revision: string | undefined; readonly files: Promise<WorkspaceCommitPreview> };
+  /** The files to commit as they were read last, to begin with when the panel opens. */
+  readonly commitPreview = this.kept.asReadonly();
+  /** Counts tasks, so that nothing is said about the one before. */
+  private epoch = 0;
 
   constructor() {
     effect(() => {
-      const key = this.key();
+      this.target();
       untracked(() => {
-        this.selectionEpoch++;
-        this.revision++;
-        clearTimeout(this.pollTimer);
-        this.pollDelay = activePollMs;
-        this.stopPhaseWatch();
-        this.phase.set(null);
-        this.summary.set(null);
-        this.clearCommitPreview();
-        this.reading = false;
-        this.loading.set(false);
-        this.busy.set(null);
-        this.error.set(null);
-        this.pullError.set(null);
-        this.uncertain.set(false);
-        if (key && !this.hidden()) void this.refresh();
+        this.epoch++;
+        this.busy.set(null); this.checking.set(false); this.uncertain.set(false);
+        this.failure.set(null); this.pullError.set(null);
+        this.kept.set(null); this.keptFor = undefined; this.reading = undefined;
       });
     });
     effect(() => {
-      const selected = this.store.taskSelection(), scope = this.backend.state().scope?.id;
-      if (selected && selected.scopeId !== scope) untracked(() => {
-        this.revision++; this.previewGeneration++; this.reading = false; this.loading.set(false);
-        clearTimeout(this.pollTimer); this.stopPhaseWatch();
+      if (!this.store.offline()) return;
+      untracked(() => {
         const action = this.busy();
-        if (action) {
-          this.selectionEpoch++;
-          this.uncertain.set(true);
-          if (action === 'sync') this.pullError.set('The pull could not be confirmed. Check its status when the machine is back.');
-          else this.error.set('The git operation is unconfirmed. Check its status when the machine is back.');
-        }
-        this.busy.set(null); this.phase.set(null);
+        if (!action) return;
+        this.epoch++;
+        this.busy.set(null); this.uncertain.set(true);
+        if (action === 'sync') this.pullError.set('The pull could not be confirmed. Check its status when the machine is back.');
+        else this.failure.set('The git operation is unconfirmed. Check its status when the machine is back.');
       });
     });
-    effect(() => {
-      if (this.store.selectedTaskHasActivity()) untracked(() => {
-        this.pollDelay = activePollMs;
-        if (!this.hidden()) void this.refresh(true, true);
-      });
-    });
-    const refreshVisible = () => {
-      clearTimeout(this.pollTimer);
-      this.pollDelay = activePollMs;
-      this.schedulePhase?.();
-      if (!this.hidden()) void this.refresh(!!this.summary(), true);
-    };
-    let wasNativelyHidden = false;
-    effect(() => {
-      const hidden = this.visibility.nativeHidden();
-      if (hidden === wasNativelyHidden) return;
-      wasNativelyHidden = hidden;
-      untracked(refreshVisible);
-    });
-    this.document.addEventListener('visibilitychange', refreshVisible);
-    this.document.defaultView?.addEventListener('focus', refreshVisible);
-    inject(DestroyRef).onDestroy(() => { this.disposed = true; this.revision++; this.clearCommitPreview(); clearTimeout(this.pollTimer); this.stopPhaseWatch(); this.document.removeEventListener('visibilitychange', refreshVisible); this.document.defaultView?.removeEventListener('focus', refreshVisible); });
   }
 
-  async refresh(background = false, immediate = false): Promise<void> {
-    const selected = this.store.taskSelection();
-    if (!selected || !this.key() || this.busy() || !this.current(selected.scopeId, selected.taskId)) return;
-    // An explicit pull status check can supersede a quiet poll. Only the latest read can publish.
-    if (this.reading && (background || this.loading() || !this.pullError())) return;
-    clearTimeout(this.pollTimer);
-    if (!background || immediate) this.pollDelay = activePollMs;
-    const revision = ++this.revision;
-    this.reading = true;
-    if (!background) { this.loading.set(true); this.error.set(null); }
-    try {
-      const result = await this.api.workspaceGit(selected.scopeId, selected.taskId);
-      if (!this.current(selected.scopeId, selected.taskId) || revision !== this.revision) return;
-      if (result.ok) {
-        // Incoming upstream commits should update the header without keeping
-        // filesystem scans at the active cadence in an otherwise quiet task.
-        const quiet = background && !immediate && result.value.changesRevision &&
-          sameLocalStatus(this.summary(), result.value) && !this.store.selectedTaskHasActivity();
-        this.pollDelay = quiet ? Math.min(this.pollDelay * 2, idlePollMs) : activePollMs;
-        this.acceptSummary(result.value);
-        if (!background) this.pullError.set(null);
-        if (!this.pullError()) this.uncertain.set(false);
-        void this.preloadCommitPreview(selected.scopeId, selected.taskId);
-      }
-      else {
-        this.pollDelay = activePollMs;
-        if (!background) this.statusReadFailed(result.error.message);
-      }
-    } catch {
-      if (this.current(selected.scopeId, selected.taskId) && revision === this.revision) {
-        this.pollDelay = activePollMs;
-        if (!background) this.statusReadFailed('Git status could not be loaded.');
-      }
+  dismissError(): void { this.failure.set(null); }
+  /** Say why something was not even tried. */
+  refuse(message: string): void { this.failure.set(message); }
+
+  /** Ask again. After an unconfirmed action this is how a person finds out what became of it. */
+  async refresh(): Promise<void> {
+    const target = this.target(), epoch = this.epoch;
+    if (!target || this.busy() || this.checking() || !this.current(epoch)) return;
+    this.checking.set(true); this.failure.set(null);
+    const result = await this.read(target, epoch);
+    if (!this.current(epoch)) return;
+    this.checking.set(false);
+    if (result?.ok) {
+      this.store.shownGit.set({ summary: result.value });
+      this.pullError.set(null); this.uncertain.set(false);
+      return;
     }
-    finally { if (revision === this.revision) { this.reading = false; this.loading.set(false); this.schedule(); } }
-  }
-
-  private statusReadFailed(message: string): void {
+    const message = result?.error.message ?? 'Git status could not be loaded.';
     if (this.pullError()) this.pullError.set(`Could not check pull status. ${message}`);
-    else this.error.set(message);
+    else this.failure.set(message);
   }
 
   async perform(input: GitCommand): Promise<boolean> {
-    const selected = this.store.taskSelection();
-    if (this.store.offline()) { this.error.set(`This git action needs ${this.store.machine()?.name ?? 'the machine'}. Nothing was sent. Try again once it’s back.`); return false; }
-    if (!selected || this.busy() || this.uncertain() || !this.current(selected.scopeId, selected.taskId)) return false;
-    const epoch = this.selectionEpoch;
-    const failure = input.type === 'sync' ? this.pullError : this.error;
-    this.revision++; this.reading = false; this.loading.set(false);
-    this.clearCommitPreview();
-    clearTimeout(this.pollTimer);
-    this.pollDelay = activePollMs;
-    this.busy.set(input.type); this.error.set(null);
-    if (input.type === 'sync') this.pullError.set(null);
-    if (input.type === 'commit') { this.phase.set(input.message ? 'committing' : 'writing'); this.watchPhase(selected.scopeId, selected.taskId, epoch); }
-    try {
-      const result = await this.api.workspaceGitAction(selected.scopeId, { ...input, taskId: selected.taskId });
-      if (!this.current(selected.scopeId, selected.taskId) || epoch !== this.selectionEpoch) return false;
-      if (result.ok) { this.acceptSummary(result.value); this.store.reconcileTaskBranch(selected.scopeId, selected.taskId, result.value.branch); void this.preloadCommitPreview(selected.scopeId, selected.taskId); return true; }
-      failure.set(result.error.message);
-      if (result.error.code === 'outcome-unknown' || result.error.code === 'transport' || result.error.code === 'timeout') this.uncertain.set(true);
-    } catch { if (this.current(selected.scopeId, selected.taskId) && epoch === this.selectionEpoch) { this.uncertain.set(true); failure.set(input.type === 'sync' ? 'The pull could not be confirmed. Refresh status before trying again.' : 'The git operation could not be confirmed. Refresh its status before trying again.'); } }
-    finally { if (this.current(selected.scopeId, selected.taskId) && epoch === this.selectionEpoch) { this.stopPhaseWatch(); this.phase.set(null); this.busy.set(null); if (failure() && !this.uncertain() && !this.hidden()) void this.refresh(true); else this.schedule(); } }
+    const target = this.target(), epoch = this.epoch;
+    if (this.store.offline()) { this.refuse(`This git action needs ${this.store.machine()?.name ?? 'the machine'}. Nothing was sent. Try again once it’s back.`); return false; }
+    if (!target || this.busy() || this.uncertain() || !this.current(epoch)) return false;
+    const pulling = input.type === 'sync', failure = pulling ? this.pullError : this.failure;
+    const before = this.store.shownGit();
+    this.busy.set(input.type); this.failure.set(null); this.checking.set(false);
+    if (pulling) this.pullError.set(null);
+    const result = await this.api.workspaceGitAction(target.scopeId, { ...input, taskId: target.taskId }).catch(() => null);
+    if (!this.current(epoch)) return false;
+    this.busy.set(null);
+    if (result?.ok) {
+      const overtaken = this.store.shownGit() !== before;
+      this.store.shownGit.set({ summary: result.value });
+      if (overtaken) void this.read(target, epoch).then(now => { if (now?.ok && this.current(epoch)) this.store.shownGit.set({ summary: now.value }); });
+      return true;
+    }
+    if (!result || ['outcome-unknown', 'transport', 'timeout'].includes(result.error.code)) {
+      this.uncertain.set(true);
+      failure.set(pulling ? 'The pull could not be confirmed. Refresh status before trying again.' : 'The git operation could not be confirmed. Refresh its status before trying again.');
+    } else failure.set(result.error.message);
     return false;
   }
 
-  /** The default page has one task-owned cache and pending read; searches/pages bypass it. */
+  /** Somebody is about to open the commit panel. */
+  prepareCommit(): void {
+    const target = this.target();
+    if (!target || !this.summary()?.files || this.store.offline()) return;
+    void this.readCommitPreview(target.scopeId, { taskId: target.taskId, query: '', includeUnstaged: true, excluded: [], includedSecrets: [] }).catch(() => undefined);
+  }
+
+  /** The files of a commit. The usual first page is kept until something in the checkout changes. */
   async readCommitPreview(scope: string, input: WorkspaceCommitQuery): Promise<WorkspaceCommitPreview> {
-    if (!this.current(scope, input.taskId)) throw new Error('The selected task changed.');
-    const defaults = input.includeUnstaged && !input.query && !input.cursor && !input.excluded.length && !input.includedSecrets.length;
-    const revision = this.summary()?.changesRevision;
-    const cached = this.commitPreview();
-    if (defaults && cached && this.previewRevision === revision && Date.now() - this.previewCheckedAt < 5000) return cached;
-    if (defaults && this.previewRequest) return this.previewRequest;
-    const generation = this.previewGeneration;
-    const read = async () => {
-      const result = await this.api.workspaceCommitPreview(scope, input);
-      if (!this.current(scope, input.taskId) || generation !== this.previewGeneration) throw new Error('The task changes moved on. Refresh the files.');
-      if (!result.ok) throw new Error(result.error.message);
-      if (defaults && this.summary()?.changesRevision === revision) {
-        this.commitPreview.set(result.value); this.previewRevision = revision; this.previewCheckedAt = Date.now();
-      }
-      return result.value;
-    };
-    const pending = read();
-    if (!defaults) return pending;
-    this.previewRequest = pending;
-    try { return await pending; }
-    finally { if (this.previewRequest === pending) this.previewRequest = undefined; }
+    const target = this.target();
+    if (target?.scopeId !== scope || target.taskId !== input.taskId) throw new Error('The selected task changed.');
+    if (!input.includeUnstaged || input.query || input.cursor || input.excluded.length || input.includedSecrets.length) return this.readFiles(scope, input);
+    const revision = this.summary()?.changesRevision, kept = this.kept();
+    if (kept && revision && this.keptFor === revision) return kept;
+    if (revision && this.reading?.revision === revision) return this.reading.files;
+    const files = this.readFiles(scope, input).then(files => {
+      this.kept.set(files);
+      // Something may have changed while it was read.
+      this.keptFor = this.summary()?.changesRevision === revision ? revision : undefined;
+      return files;
+    });
+    const reading = this.reading = { revision, files };
+    try { return await files; } finally { if (this.reading === reading) this.reading = undefined; }
+  }
+  private async readFiles(scope: string, input: WorkspaceCommitQuery): Promise<WorkspaceCommitPreview> {
+    const epoch = this.epoch, result = await this.api.workspaceCommitPreview(scope, input);
+    if (!this.current(epoch)) throw new Error('The selected task changed.');
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
   }
 
-  private acceptSummary(summary: WorkspaceGitSummary): void {
-    // A panel read has its own validated revision. Background working edits only
-    // invalidate the cache; task changes and mutations invalidate its lifetime.
-    const previous = this.summary();
-    if (summary.changesRevision !== previous?.changesRevision) {
-      this.previewRequest = undefined; this.previewRevision = undefined; this.previewCheckedAt = 0;
-    }
-    if (sameLocalStatus(previous, summary) && previous?.upstream === summary.upstream &&
-      previous.behind === summary.behind && previous.commitPhase === summary.commitPhase) return;
-    this.summary.set(summary);
-  }
-
-  private clearCommitPreview(): void {
-    this.previewGeneration++; this.previewRequest = undefined; this.previewRevision = undefined;
-    this.previewCheckedAt = 0; this.commitPreview.set(null);
-  }
-
-  private async preloadCommitPreview(scope: string, taskId: number): Promise<void> {
-    if (!this.summary()?.files || !this.store.commitPanelAvailable()) { this.clearCommitPreview(); return; }
-    if (this.hidden()) return;
-    const revision = this.summary()?.changesRevision;
-    // Old engines omit the token and retain bounded polling. New engines skip unchanged pages.
-    if (revision && this.commitPreview() && this.previewRevision === revision) return;
-    try {
-      await this.readCommitPreview(scope, { taskId, query: '', includeUnstaged: true, excluded: [], includedSecrets: [] });
-    } catch {
-      // Keep the previous page for display; expired/invalidated data never bypasses a fresh check.
+  /** The state now. If a change came in before the answer, nobody knows which is newer: ask again. */
+  private async read(target: { readonly scopeId: string; readonly taskId: number }, epoch: number): Promise<BackendResult<WorkspaceGitSummary> | null> {
+    for (;;) {
+      const before = this.store.shownGit();
+      const result = await this.api.workspaceGit(target.scopeId, target.taskId).catch(() => null);
+      if (!result?.ok || !this.current(epoch) || this.store.shownGit() === before) return result;
     }
   }
 
-  private watchPhase(scope: string, taskId: number, epoch: number): void {
-    let reading = false;
-    const current = () => this.schedulePhase === schedule && this.current(scope, taskId) && epoch === this.selectionEpoch;
-    const read = async () => {
-      if (!current() || this.hidden()) return;
-      reading = true;
-      try {
-        const result = await this.api.workspaceGit(scope, taskId);
-        if (current() && result.ok && result.value.commitPhase) this.phase.set(result.value.commitPhase);
-      } catch {
-        // A transient phase read does not change the outcome of the pending commit.
-      } finally {
-        reading = false;
-        if (current()) schedule();
-      }
-    };
-    const schedule = () => {
-      clearTimeout(this.phaseTimer);
-      if (!reading && !this.hidden()) this.phaseTimer = setTimeout(() => { void read(); }, 1000);
-    };
-    this.schedulePhase = schedule;
-    schedule();
-  }
-
-  private stopPhaseWatch(): void {
-    clearTimeout(this.phaseTimer);
-    this.schedulePhase = undefined;
-  }
-  private current(scope: string, taskId: number): boolean { return !this.disposed && !!this.key() && this.backend.state().scope?.id === scope && this.store.taskSelection()?.scopeId === scope && this.store.taskSelection()?.taskId === taskId; }
-  private hidden(): boolean { return this.document.hidden || this.visibility.nativeHidden(); }
-  private schedule(): void {
-    clearTimeout(this.pollTimer);
-    if (this.disposed || this.hidden() || !this.store.taskSelection() || this.store.offline()) return;
-    this.pollTimer = setTimeout(() => { this.pollTimer = undefined; if (!this.hidden()) void this.refresh(true); }, this.pollDelay);
+  private current(epoch: number): boolean {
+    return epoch === this.epoch && !!this.target() && this.backend.state().scope?.id === this.target()?.scopeId;
   }
 }

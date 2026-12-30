@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     for (const narrow of [false, true]) {
-      await capture.evaluate(() => { location.href = '/connected-workspace?chatLoading=window'; });
+      await capture.evaluate(() => { location.href = '/connected-workspace'; });
       await capture.waitFor(() => document.querySelector('ex-machine-workspace ex-task-list'));
       await capture.viewport(narrow ? 1000 : 1440, narrow ? 900 : 1080);
       await capture.theme(theme); await capture.reducedMotion(narrow);

@@ -1,3 +1,7 @@
+// Checkout reads can wait for a cold filesystem scan before the first byte.
+// The engine stops at 165 seconds, and the desktop lease lasts 190 seconds.
+export const checkoutReadMs = 180_000;
+
 // Bound retries across the entire scope. During an outage, a page of
 // independent reads must not turn into a second wave of identical traffic.
 export class ReadRetryBudget {

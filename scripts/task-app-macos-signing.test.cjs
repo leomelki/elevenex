@@ -1,16 +1,35 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
 const { prepareMacAppCaptureSigning } = require('./task-app-macos-signing.cjs');
-const { verifyMacAgentArchive } = require('./verify-task-app-macos.cjs');
+const { verifyMacAgentBundle } = require('./verify-task-app-macos.cjs');
 
 const capture = 'com.apple.developer.persistent-content-capture';
 const app = 'com.apple.application-identifier';
 const team = 'com.apple.developer.team-identifier';
 const mac = { skip: process.platform !== 'darwin' };
+
+test('Electron seals locale data with its framework and still signs nested executables', () => {
+  const { signIgnore } = require('../apps/desktop/electron-builder.json').mac;
+  const skipped = file => signIgnore.some(pattern => new RegExp(pattern).test(file));
+  const contents = 'Elevenex Desktop.app/Contents';
+  const framework = contents + '/Frameworks/Electron Framework.framework';
+  for (const prefix of ['', 'Versions/A/', 'Versions/Current/']) {
+    const root = framework + '/' + prefix;
+    assert.ok(skipped(root + 'Resources/fr.lproj/locale.pak'));
+    assert.ok(skipped(root + 'Resources/id_FEMININE.lproj/locale.pak'));
+    for (const file of ['Electron Framework', 'Libraries/libEGL.dylib', 'Helpers/chrome_crashpad_handler',
+      'Resources/fr.lproj/locale.pak.node', 'Resources/fr.lproj/worker']) {
+      assert.equal(skipped(root + file), false, file);
+    }
+  }
+  assert.equal(skipped(framework), false);
+  assert.equal(skipped(contents + '/Resources/engine/elevenex-engine'), false);
+  assert.equal(skipped(contents + '/Resources/fr.lproj/locale.pak'), false);
+});
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'elevenex-capture-signing-test-'));
@@ -65,26 +84,20 @@ test('profile contributes only capture and identity claims to the signed bundle'
   // the fixture or requesting screen access. OS authorization needs a real profile.
   mkdirSync(join(options.contents, 'MacOS'));
   copyFileSync('/usr/bin/true', join(options.contents, 'MacOS/Elevenex Agent'));
-  copyFileSync(resolve(__dirname, '../apps/backend/src/task-apps/native/macos/Info.plist'), join(options.contents, 'Info.plist'));
+  copyFileSync(resolve(__dirname, '../apps/engine/crates/apps/native/macos/Info.plist'), join(options.contents, 'Info.plist'));
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'com.elevenex.task-app-display', ...args, options.bundle], { stdio: 'pipe' });
   execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', options.bundle], { stdio: 'pipe' });
   const signed = execFileSync('/usr/bin/codesign', ['--display', '--entitlements', '-', '--xml', options.bundle]);
   const signedClaims = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], { input: signed, encoding: 'utf8' }));
   assert.deepEqual(signedClaims, claims);
 
-  mkdirSync(join(options.directory, 'backend/bin'), { recursive: true });
-  cpSync(options.bundle, join(options.directory, 'backend/bin/Elevenex Agent.app'), { recursive: true });
-  const archive = join(options.directory, 'backend.tar.gz');
-  execFileSync('/usr/bin/tar', ['-czf', archive, '-C', options.directory, 'backend']);
-  verifyMacAgentArchive(archive, { persistentCapture: true });
+  verifyMacAgentBundle(options.bundle, { persistentCapture: true });
 
   // A signed bundle alone is insufficient if its capture claim was dropped.
   const dropped = join(options.directory, 'dropped-entitlements.plist');
   writeFileSync(dropped, execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', '-'], { input: JSON.stringify({ [team]: 'TESTTEAM' }) }));
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--entitlements', dropped, options.bundle], { stdio: 'pipe' });
-  cpSync(options.bundle, join(options.directory, 'backend/bin/Elevenex Agent.app'), { recursive: true });
-  execFileSync('/usr/bin/tar', ['-czf', archive, '-C', options.directory, 'backend']);
-  assert.throws(() => verifyMacAgentArchive(archive, { persistentCapture: true }), /persistent capture entitlement is missing/);
+  assert.throws(() => verifyMacAgentBundle(options.bundle, { persistentCapture: true }), /persistent capture entitlement is missing/);
 });
 
 test('missing and malformed profiles fail instead of silently dropping capture', mac, t => {

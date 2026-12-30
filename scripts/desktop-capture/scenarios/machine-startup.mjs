@@ -41,12 +41,6 @@ export default async function* (capture) {
   await settleMotion(capture);
   await capture.waitFor(() => !document.querySelector('ex-machine-launch .faces')?.childElementCount);
   yield { name: 'startup-machine-workspace', inspect: ['ex-machine-workspace', 'ex-title-island', 'ex-new-project'] };
-  await capture.component('ex-machine-startup-demo', component => component.platform.setLocal({ phase: 'downloading', version: 'a'.repeat(40), receivedBytes: 70, totalBytes: 100 }));
-  await capture.waitFor(() => document.querySelector('.update ex-getting-ready'));
-  await settleMotion(capture);
-  yield { name: 'startup-open-machine-update', inspect: ['ex-getting-ready', 'ex-title-island'] };
-  await capture.component('ex-machine-startup-demo', component => component.platform.ready());
-  await capture.waitFor(() => !document.querySelector('.update'));
   await capture.click('ex-machine-app ex-title-island .trigger');
   await capture.waitFor(() => document.querySelector('ex-machine-panel header button'));
   await settleMotion(capture);

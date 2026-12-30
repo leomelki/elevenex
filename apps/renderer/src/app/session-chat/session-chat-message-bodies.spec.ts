@@ -114,15 +114,4 @@ describe('inline message bodies', () => {
     await settle();
     expect(bodies.text(later).text).toBe(prefix);
   });
-
-  it('uses the original content reader for saved records from older engines', async () => {
-    const { bodies, pending, page, settle } = setup();
-    const legacy = { ...answer('Full reply.', 'a'), text: 'Full\n… [display shortened]', textSource: undefined };
-    bodies.sync([legacy], true);
-    expect(pending[0]?.input).toMatchObject({ itemId: 'answer', offset: 0 });
-    expect(bodies.text(legacy).text).toBe('Full');
-    page('Full reply.');
-    await settle();
-    expect(bodies.text(legacy).text).toBe('Full reply.');
-  });
 });

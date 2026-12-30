@@ -47,6 +47,8 @@ export interface BrowserTaskHost {
 }
 export interface DesktopBrowserHost extends BrowserTaskHost {
   humanResults(): readonly import('@elevenex/shared').BrowserHumanRequest[];
+  /** Told of every change of the browser, until the returned function is called. */
+  watch(listener: () => void): () => void;
   code(sessionId: number, command: BrowserCodeCommand, signal: AbortSignal): Promise<BrowserCodeResult>;
   readonly engine: "desktop";
   hasContents(tabId: string): boolean;

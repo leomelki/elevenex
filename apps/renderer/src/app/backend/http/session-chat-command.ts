@@ -12,15 +12,6 @@ import {
 import type { HttpClient } from './client';
 import { BackendRequestError, requestBackendJson } from './transport';
 
-// Each reason follows “Message wasn’t sent.” in the composer.
-const CHAT_CONFLICTS: Readonly<Record<string, string>> = {
-  chat_message_rejected: 'The agent did not accept it.',
-  chat_agent_stopped: 'The agent stopped before it was sent.',
-  chat_agent_failed: 'The agent could not start.',
-  chat_configuring: 'The agent settings are still being applied. Try again in a moment.',
-  chat_action_in_progress: 'Another action is still in progress. Try again in a moment.',
-};
-
 function commandReply(value: unknown, action: SessionChatAction): SessionChatCommandReply {
   const reply = chatObject(value);
   if (reply['accepted'] !== true) {
@@ -62,7 +53,7 @@ export function sendCommand(
     : action;
   return client.execute(scope, null, true, async (endpoint, signal) =>
     commandReply(await requestBackendJson(endpoint, {
-      path, method: 'POST', body, limit: 4096, conflictMessages: CHAT_CONFLICTS,
+      path, method: 'POST', body, limit: 4096,
     }, signal), action), action.type === 'edit-prompt' ? 60_000 : 30_000);
 }
 

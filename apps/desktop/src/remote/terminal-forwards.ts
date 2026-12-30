@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { RemoteTransport } from './bootstrap';
+import type { RemoteTransport } from './transport';
 import {
   TerminalForwardStore, terminalForwardKey, terminalForwardTarget,
   type TerminalForwardAssignment, type TerminalForwardDefinition, type TerminalForwardService,

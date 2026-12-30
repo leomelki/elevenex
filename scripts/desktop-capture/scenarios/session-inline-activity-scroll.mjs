@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 
 const viewport = 'ex-session-chat ex-chat-scroll .viewport';
 const worked = 'ex-session-chat ex-turn .work';
-const section = '[data-work-section="call-150"] .group';
-const tool = '[data-chat-row="call-150"] ex-tool-step .head';
+const section = '[data-work-section="call-900"] .group';
+const tool = '[data-chat-row="call-900"] ex-tool-step .head';
 const checks = [viewport, worked, section, tool];
 
 export default async function* (capture) {
@@ -26,8 +26,8 @@ export default async function* (capture) {
   };
 
   for (const theme of ['light', 'dark']) {
-    await capture.evaluate(theme => { location.href = '/connected-workspace?chatLoading=window&inline=' + theme; }, theme);
-    await capture.waitFor(theme => location.search === '?chatLoading=window&inline=' + theme &&
+    await capture.evaluate(theme => { location.href = '/connected-workspace?inline=' + theme; }, theme);
+    await capture.waitFor(theme => location.search === '?inline=' + theme &&
       document.querySelector('ex-machine-workspace ex-task-list'), theme);
     await capture.theme(theme);
     await capture.viewport(theme === 'light' ? 1260 : 850, 800);
@@ -45,18 +45,18 @@ export default async function* (capture) {
         row('earlier-answer', 'assistant', 'The initial configuration is ready.'),
         row('request', 'user', 'Review the transcript of this long-running task.'),
       ];
-      for (let n = 0; n < 180; n++) {
+      // More than a window holds, with six replies between.
+      for (let n = 0; n < 1080; n++) {
         items.push(row('call-' + n, 'tool_use', '', {
           toolId: 'check-' + n, toolName: 'Command', toolKind: 'bash', input: JSON.stringify({ command: 'pnpm test' }),
         }), row('result-' + n, 'tool_result', 'The command reported its result.', { toolId: 'check-' + n, error: n % 3 === 0 }));
-        if ((n + 1) % 30 === 0) items.push(row('reply-' + n, 'assistant',
+        if ((n + 1) % 180 === 0) items.push(row('reply-' + n, 'assistant',
           ('I checked the saved session and reviewed the tool output. The transcript should stay readable while browsing this activity.\n\n').repeat(5)));
       }
       fixture.seed(101, { items, state: { ...initial.value.state, providerLocked: true } });
     });
     await capture.component('ex-machine-workspace', owner => owner.store.selectSession({ taskId: '11', sessionId: '101' }));
-    await capture.waitFor(() => document.querySelector('[data-chat-row="reply-179"]'));
-    assert.equal(await chat(owner => owner.store.progressiveLoading()), false);
+    await capture.waitFor(() => document.querySelector('[data-chat-row="reply-1079"]'));
     assert.ok(await chat(owner => owner.store.before()), 'The fixture needs an older page to hold and cancel');
     const counts = await capture.evaluate(selector => document.querySelector(selector).textContent, worked);
     const head = await chat(owner => owner.store.items()[0].id);
@@ -70,6 +70,8 @@ export default async function* (capture) {
     await capture.evaluate(selector => { document.querySelector(selector).scrollTop = 0; }, viewport);
     await capture.settle();
     await demo(owner => owner.fixture.chat.holdReads(true));
+    // A page that was read ahead would be there at once.
+    await chat(owner => owner.store.earlier.clear());
     await wheel(80);
     assert.equal(await chat(owner => owner.store.historyLoading()), false, 'Scrolling down started an older-page read');
     await wheel(-180);
@@ -93,7 +95,7 @@ export default async function* (capture) {
     await settleMotion();
     assert.ok(Math.abs(await top(tool) - toolTop) <= 1, 'The tool header moved while its evidence opened');
     assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), tool), true);
-    await capture.waitFor(() => document.querySelector('[data-chat-row="call-150"] .tool-preview')
+    await capture.waitFor(() => document.querySelector('[data-chat-row="call-900"] .tool-preview')
       ?.textContent.includes('The command reported its result.'));
     yield { name: theme + '-inspecting-inline-evidence', inspect: checks };
     await capture.press('Enter');

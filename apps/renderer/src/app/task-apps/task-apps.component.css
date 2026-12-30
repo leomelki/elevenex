@@ -30,21 +30,18 @@ h2, p { margin: 0; }
 .state p { max-width: 36ch; font-size: var(--text-caption-size); overflow-wrap: anywhere; }
 /* Text the machine reported, set apart from Elevenex's own explanation. */
 .state .reported { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); color: var(--ink); background: var(--surface-sunken); }
-.state button { margin-top: var(--space-1); }
+.state > button, .ended { margin-top: var(--space-1); }
+.ended { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
 
 .request { display: flex; flex: 1; flex-direction: column; gap: var(--space-3); min-height: 0; overflow: auto; padding: var(--space-4); }
 .request header { display: grid; gap: 2px; }
 .request h2 { font-size: var(--text-ui-size); font-weight: var(--text-title-weight); overflow-wrap: anywhere; }
 .request header p { color: var(--ink-muted); font-size: var(--text-caption-size); }
-.request .note { color: var(--attention); font-size: var(--text-caption-size); }
 /* The exact command, as one line that wraps; the person is approving this text. */
 .command { border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .command::before { content: '$ '; color: var(--ink-muted); user-select: none; }
 .actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
-.setup-screen { display: grid; flex: 1; place-items: safe center; min-height: 0; overflow: auto; padding: var(--space-4); }
-.setup-screen ex-task-app-setup { width: min(100%, 26rem); }
-.setup-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 
 pre { margin: 0; padding: var(--space-2) var(--space-3); overflow: auto; color: var(--ink); background: var(--surface-sunken); font: var(--text-mono-meta-weight) var(--text-caption-size)/1.55 var(--font-mono); }
 .logs { flex: none; }

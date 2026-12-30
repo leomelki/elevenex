@@ -8,11 +8,11 @@ on:
         type: string
         required: true
       release-tag:
-        description: Release containing the matching runtimes (empty for CI)
+        description: Release with the engines for servers, which this run has built (empty for CI)
         type: string
         default: ''
       allow-custom-runner:
-        description: Allow local runners for this source revision
+        description: Whether this commit may be built on runners of our own
         type: boolean
         default: false
     secrets:
@@ -25,6 +25,8 @@ on:
       APPLE_APP_SPECIFIC_PASSWORD:
         required: false
       APPLE_TEAM_ID:
+        required: false
+      APPLE_APP_DISPLAY_PROFILE_BASE64:
         required: false
       WINDOWS_CERT_BASE64:
         required: false
@@ -40,46 +42,42 @@ env:
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
-  checks:
-    name: Lint and test desktop and renderer
-    runs-on: >-
-      ${{ inputs.allow-custom-runner && inputs.source-sha == github.sha
-        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
-        && vars.BUILD_RUNNER_LABEL || 'ubuntu-22.04' }}
-    timeout-minutes: 15
+  # Linux compiles it, because Smart App Control does not let our own Windows run
+  # what Rust compiles and runs while it builds.
+  windows-engine:
+    name: Engine for windows-x64
+    if: inputs.release-tag == ''
+    runs-on: ${{ inputs.allow-custom-runner && vars.BUILD_RUNNER_LABEL || 'ubuntu-24.04' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source-sha }}
           persist-credentials: false
-      - uses: ./.github/actions/setup-js
-      - uses: actions/cache@v4
-        if: runner.environment == 'github-hosted'
+      - uses: actions/setup-node@v4
         with:
-          path: ${{ runner.temp }}/elevenex-electron
-          key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
-      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
-      - run: pnpm desktop:lint
-      # The backend archive test launches the bundled binary after extraction.
-      - name: Install FFmpeg for archive tests
-        run: node scripts/install-runtime-ffmpeg.cjs
-      - run: xvfb-run -a pnpm desktop:test
+          node-version: 24.22.3
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: quick-windows-x64
+          target: x86_64-pc-windows-gnullvm
+          compiler: windows
+      - run: node scripts/server-engine.mjs windows-x64 --release quick-engine
         env:
-          electron_config_cache: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-electron', runner.temp) || '' }}
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quick-engine-windows-x64
+          path: quick-engine/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   desktop:
     name: ${{ matrix.target }}
-    runs-on: >-
-      ${{ inputs.allow-custom-runner && inputs.source-sha == github.sha
-        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH))
-            || (matrix.target == 'macos-arm64' && vars.MACOS_BUILD_RUNNER_BRANCH != ''
-                && github.ref == format('refs/heads/{0}', vars.MACOS_BUILD_RUNNER_BRANCH)))
-        && matrix.local-runner || matrix.runner }}
+    runs-on: ${{ inputs.allow-custom-runner && matrix.local-runner || matrix.runner }}
     timeout-minutes: 45
-    outputs:
-      windows-smoke-artifact-id: ${{ steps.upload-windows-smoke.outputs.artifact-id }}
     defaults:
       run:
         shell: bash --noprofile --norc -eo pipefail "{0}"
@@ -107,15 +105,10 @@ jobs:
             package-args: --linux AppImage deb
             installers: elevenex-new-desktop-linux-arm64.AppImage elevenex-new-desktop-linux-arm64.deb
             executable: linux-arm64-unpacked/elevenex-desktop
-          - target: windows-x64
-            runner: windows-2022
-            local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
-            arch: x64
-            package-args: --win nsis
-            installers: elevenex-new-desktop-windows-x64.exe
-            executable: win-unpacked/Elevenex Desktop.exe
 
-    steps:
+    # A release gets the engine that servers get too. Otherwise it is compiled here,
+    # except for Windows.
+    steps: &package
       - uses: actions/checkout@v4
         id: checkout
         with:
@@ -179,7 +172,7 @@ jobs:
         # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
         # downloads its binary on first use and esbuild ships platform packages.
         run: |
-          install=(pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts)
+          install=(pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts)
           if [[ -z "${ELEVENEX_WINDOWS_PACKAGE_STORE:-}" ]]; then
             exec "${install[@]}"
           fi
@@ -191,8 +184,81 @@ jobs:
             "${install[@]}"
           }
 
+      - uses: ./.github/actions/setup-rust
+        if: inputs.release-tag == '' && runner.os != 'Windows'
+        with:
+          cache: quick-${{ matrix.target }}
+
+      # For releases these run with the macos-arm64 server build.
+      - name: Verify the helper that shows apps on a Mac
+        if: runner.os == 'macOS' && inputs.release-tag == ''
+        run: node --test scripts/task-app-macos-signing.test.cjs scripts/task-app-macos-update.test.cjs scripts/test-task-app-macos.cjs
+
+      # Permissions to capture the screen are given to this helper by its signature,
+      # so it keeps its own inside the app, see `signIgnore`.
+      - name: Prepare the signature of the helper that shows apps
+        if: runner.os == 'macOS' && inputs.release-tag != ''
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_DISPLAY_PROFILE_BASE64: ${{ secrets.APPLE_APP_DISPLAY_PROFILE_BASE64 }}
+        run: |
+          for key in APPLE_CERT_BASE64 APPLE_CERT_PASSWORD APPLE_ID_EMAIL APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            test -n "${!key}" || { echo "Missing required signing credential: $key"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/elevenex-agent-signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          certificate="$RUNNER_TEMP/elevenex-agent-signing.p12"
+          trap 'rm -f "$certificate"' EXIT
+          printf '%s' "$APPLE_CERT_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign > /dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # codesign uses the user search list to resolve the certificate chain,
+          # even when the signing keychain is supplied explicitly.
+          keychain_paths="$(security list-keychains -d user)"
+          existing_keychains=()
+          while IFS='"' read -r _ existing _; do
+            [[ -z "$existing" || "$existing" == "$keychain" ]] || existing_keychains+=("$existing")
+          done <<< "$keychain_paths"
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="$APPLE_TEAM_ID" '
+            /"Developer ID Application:/ && index($0, "(" team ")\"") && !found { print $2; found=1 }
+          ')"
+          [[ "$identity" =~ ^[0-9A-F]{40}$ ]] || { echo "Missing valid Developer ID Application certificate for APPLE_TEAM_ID"; exit 1; }
+          xcrun notarytool store-credentials elevenex-agent-runtime --keychain "$keychain" \
+            --apple-id "$APPLE_ID_EMAIL" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID"
+          echo "ELEVENEX_APP_DISPLAY_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_NOTARY_PROFILE=elevenex-agent-runtime" >> "$GITHUB_ENV"
+          echo "ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING=1" >> "$GITHUB_ENV"
+          # Optional until Apple approves persistent capture for the agent App ID.
+          if [[ -n "$APPLE_APP_DISPLAY_PROFILE_BASE64" ]]; then
+            capture_profile="$RUNNER_TEMP/elevenex-agent.provisionprofile"
+            printf '%s' "$APPLE_APP_DISPLAY_PROFILE_BASE64" | base64 --decode > "$capture_profile"
+            echo "ELEVENEX_APP_DISPLAY_PERSISTENT_CAPTURE_PROFILE=$capture_profile" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: inputs.release-tag != ''
+        with:
+          pattern: server-engine-*
+          path: server-engines
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: inputs.release-tag != '' || runner.os == 'Windows'
+        with:
+          name: ${{ inputs.release-tag != '' && 'elevenex' || 'quick' }}-engine-${{ matrix.target }}
+          path: packaged-engine
+
       - name: Package desktop
         env:
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && format('{0}/server-engines', github.workspace) || '' }}
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
@@ -204,6 +270,16 @@ jobs:
           APPLE_TEAM_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           args=()
+          if [[ -d packaged-engine ]]; then
+            engine=(packaged-engine/*.gz)
+            export ELEVENEX_PACKAGED_ENGINE="$PWD/${engine[0]}"
+            if [[ "$RUNNER_OS" == Windows ]]; then ELEVENEX_PACKAGED_ENGINE="$(cygpath -m "$ELEVENEX_PACKAGED_ENGINE")"; fi
+          fi
+          # Nobody installs what a pull request builds. It only has to show that it works.
+          if [[ "$RELEASE_BUILD" != true ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            args+=(-c.compression=store)
+          fi
           # A monotonic package version also lets the Debian package manager see upgrades.
           if [[ -n "$ELEVENEX_DESKTOP_CHANNEL" ]]; then
             args+=("-c.extraMetadata.version=0.1.$GITHUB_RUN_NUMBER")
@@ -236,27 +312,18 @@ jobs:
           read -ra targets <<< "$PACKAGE_ARGS"
           "${display[@]}" pnpm desktop:package "${targets[@]}" "--$ARCH" "${args[@]}"
 
-      - name: Build the release-matched Linux Connect installer
-        if: matrix.target == 'linux-x64'
+      - name: Remove the temporary signing keychain
+        if: always() && runner.os == 'macOS' && inputs.release-tag != ''
         run: |
-          node scripts/connect-linux/package.mjs
-          cd artifacts/connect-linux
-          sha256sum -c *.sha256
-          sh -n *.sh
-
-      - uses: actions/upload-artifact@v4
-        if: matrix.target == 'linux-x64'
-        with:
-          name: elevenex-connect-linux
-          path: artifacts/connect-linux/
-          if-no-files-found: error
-          retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+          rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile"
+          security delete-keychain "$RUNNER_TEMP/elevenex-agent-signing.keychain-db" || true
 
       - name: Launch packaged desktop
         # Smart App Control can block locally built executables on a persistent Windows host.
         if: runner.os != 'Windows' || runner.environment == 'github-hosted'
         env:
           EXECUTABLE: apps/desktop/release/${{ matrix.executable }}
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && format('{0}/server-engines', github.workspace) || '' }}
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             # Match the DEB installer's sandbox setup on hosts without user namespaces.
@@ -343,10 +410,34 @@ jobs:
           git clean -fdx
           df -h .
 
+  # Apart from the others, which would wait for that engine too.
+  windows:
+    name: ${{ matrix.target }}
+    needs: windows-engine
+    if: ${{ !cancelled() && needs.windows-engine.result != 'failure' }}
+    runs-on: ${{ inputs.allow-custom-runner && matrix.local-runner || matrix.runner }}
+    timeout-minutes: 45
+    outputs:
+      windows-smoke-artifact-id: ${{ steps.upload-windows-smoke.outputs.artifact-id }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+    strategy:
+      matrix:
+        include:
+          - target: windows-x64
+            runner: windows-2022
+            local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
+            arch: x64
+            package-args: --win nsis
+            installers: elevenex-new-desktop-windows-x64.exe
+            executable: win-unpacked/Elevenex Desktop.exe
+    steps: *package
+
   verify-windows-desktop:
     name: Launch the locally packaged desktop on GitHub-hosted Windows
-    needs: desktop
-    if: needs.desktop.outputs.windows-smoke-artifact-id != ''
+    needs: windows
+    if: ${{ !cancelled() && needs.windows.outputs.windows-smoke-artifact-id != '' }}
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -357,11 +448,13 @@ jobs:
       - uses: ./.github/actions/setup-js
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.desktop.outputs.windows-smoke-artifact-id }}
+          artifact-ids: ${{ needs.windows.outputs.windows-smoke-artifact-id }}
           path: apps/desktop/release/win-unpacked
           merge-multiple: true
       - name: Install dependencies for the packaged app smoke test
         shell: bash --noprofile --norc -eo pipefail "{0}"
         run: pnpm --filter @elevenex/desktop... install --frozen-lockfile --ignore-scripts
       - name: Launch packaged desktop
+        env:
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && 'expected' || '' }}
         run: node .github/scripts/smoke-packaged-desktop.cjs 'apps/desktop/release/win-unpacked/Elevenex Desktop.exe'

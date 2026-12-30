@@ -97,11 +97,15 @@ export class MachineWorkspaceComponent {
   protected readonly taskApps = viewChild(TaskAppsComponent);
   private readonly taskTerminal = viewChild(TaskTerminalComponent);
   protected readonly mac = inject(ELEVENEX_BRIDGE).platform === 'darwin';
-  protected readonly appsVisible = computed(() => this.store.taskAppsAvailable() &&
-    (this.panel() === 'apps' || !!this.taskApps()?.hasActiveApp()));
+  protected readonly appsVisible = computed(() => this.panel() === 'apps' || !!this.taskApps()?.hasActiveApp());
+  /** The conversation can be read, and nothing can run in it. */
+  protected readonly workspaceUnavailable = computed(() => {
+    const state = this.store.selectedTask()?.state;
+    return state === 'failed' || state === 'preparing' || state === 'finishing';
+  });
   protected readonly tools = computed<readonly PanelToolItem[]>(() => {
     const tools = PANEL_TOOLS.filter(item =>
-      (item.id !== 'artefacts' || this.store.taskArtefactsAvailable()) && (item.id !== 'apps' || this.appsVisible()));
+      item.id !== 'apps' || this.appsVisible());
     return tools.map(item => {
       if (item.id === 'artefacts' && this.artefacts.unread()) return { ...item, badge: { label: 'New artefacts' } };
       if (item.id === 'browser') {
@@ -176,7 +180,7 @@ export class MachineWorkspaceComponent {
     const task = this.codeTarget();
     if (!this.access.detail().comparison && target && 'turnId' in target && selected && target.scopeId === selected.scopeId &&
         target.taskId === selected.taskId && target.sessionId === selected.sessionId) return target;
-    if (!this.store.taskReviewAvailable() || !task || this.panelTask()?.state !== 'ready') return null;
+    if (!task || this.panelTask()?.state !== 'ready') return null;
     return target && !('turnId' in target) && target.taskId === task.taskId && target.scopeId === task.scopeId ? target : task;
   });
   openCode(review: CodeTarget, path: string): void {
@@ -333,7 +337,7 @@ export class MachineWorkspaceComponent {
     });
     effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
     effect(() => {
-      const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.codeTarget() : null;
+      const target = this.store.offline() ? null : this.codeTarget();
       const visible = this.active() && this.panel() === 'artefacts' && (this.nav.open() || this.shell()?.panelPresent() === true);
       untracked(() => this.artefacts.connect(target, visible));
     });
@@ -458,7 +462,7 @@ export class MachineWorkspaceComponent {
 
   openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {
     const selected = this.store.selected();
-    if (!this.store.taskArtefactsAvailable() || !this.active() || this.store.offline() ||
+    if (!this.active() || this.store.offline() ||
         selected?.scopeId !== intent.scopeId || selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId ||
         intent.address.taskId !== selected.taskId) return;
     this.access.visit({ taskId: intent.taskId, tool: 'artefacts' });

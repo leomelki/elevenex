@@ -48,12 +48,10 @@ function checkContract(api: BackendApi, invoke: Invoke, subscribe: Subscribe): v
   void invoke('task-artefact:release', 'request');
   // @ts-expect-error HTTP requests are absent from the privileged bridge.
   void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read' });
-  void api.sessionChatRead('scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'window' });
-  // @ts-expect-error Loading modes do not permit unbounded history requests.
-  void api.sessionChatRead('scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'all' });
-  expectTypeOf(api.workspaceWait('scope', { after: 1, requestId: 'request' })).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').WorkspaceRevision>>>();
-  // @ts-expect-error Navigation waits require a scalar cursor and cancellable request identity.
-  void api.workspaceWait('scope', { after: '1' });
+  void api.sessionChatRead('scope', { taskId: 1, sessionId: 2, requestId: 'read' });
+  expectTypeOf(api.workspaceEvents('scope', { after: 'run:1', task: 1 }, event => void event)).toEqualTypeOf<{ close(): void }>();
+  // @ts-expect-error A stream goes on after a position that the engine gave.
+  void api.workspaceEvents('scope', { task: 1 }, () => undefined);
   void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen', completionAt: '2026-11-14T12:00:00.000Z' } });
   // @ts-expect-error Seen acknowledgments must identify the observed completion.
   void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen' } });
@@ -87,11 +85,6 @@ function checkContract(api: BackendApi, invoke: Invoke, subscribe: Subscribe): v
   // @ts-expect-error Agent text entry is not a browser capability.
   void invoke('task-browser:command', 'scope', 1, { kind: 'type', text: 'secret', tabId: 'tab' });
 
-  void invoke('task-terminal:commands', 'scope', { taskId: 1, terminalId: 2, generation: null, after: 0 });
-  // @ts-expect-error Command metadata reads require an output generation and cursor.
-  void invoke('task-terminal:commands', 'scope', { taskId: 1, terminalId: 2 });
-  // @ts-expect-error Command reads cannot execute arbitrary command text.
-  void invoke('task-terminal:commands', 'scope', { taskId: 1, terminalId: 2, generation: null, after: 0, command: 'echo injected' });
   void api.sessionChatChanges('scope', { taskId: 1, sessionId: 2, requestId: 'review', turnId: 'reply', offset: 0 });
   // @ts-expect-error Review reads require the selected task and session, never an arbitrary filesystem path.
   void api.sessionChatChanges('scope', { path: '/etc/passwd', offset: 0 });
@@ -208,22 +201,26 @@ function checkUpload(api: BackendApi) {
 }
 void checkUpload;
 
-function checkTerminals(invoke: import('@elevenex/shared').Invoke) {
-  void invoke('task-terminal:attach', 'scope', { taskId: 1, terminalId: 2, attachmentId: 'attachment', generation: null, after: 0 });
-  // @ts-expect-error Terminal streams require a window-bound attachment, not a socket URL.
-  void invoke('task-terminal:attach', 'scope', { url: 'ws://other-host' });
-  // @ts-expect-error Output credits require an attachment and a committed delivery ID.
-  void invoke('task-terminal:stream-ack', 'scope', { taskId: 1, terminalId: 2, after: 0 });
-  // @ts-expect-error Stream writes distinguish text and binary input explicitly.
-  void invoke('task-terminal:stream-write', 'scope', { taskId: 1, terminalId: 2, attachmentId: 'attachment', generation: 'generation', sequence: 1, data: 'input' });
+function checkTerminals(invoke: import('@elevenex/shared').Invoke, bridge: ElevenexBridge) {
+  const terminal = { taskId: 1, terminalId: 2, generation: 'generation' };
+  const view = bridge.taskTerminalView('scope', { ...terminal, after: 0 }, frame => void frame?.byteLength);
+  view.send({ type: 'input', sequence: 1, data: 'input' });
+  // @ts-expect-error A view belongs to a terminal of a task, never to an address.
+  bridge.taskTerminalView('scope', { url: 'ws://other-host' }, () => undefined);
+  // @ts-expect-error Input is numbered, so that nothing is typed twice.
+  view.send({ type: 'input', data: 'input' });
+  // @ts-expect-error A view says only what is part of the protocol.
+  view.send({ type: 'run', command: 'anything' });
+  void invoke('task-terminal:action', 'scope', { ...terminal, type: 'decide', allow: true });
+  // @ts-expect-error A decision is about the command that was shown, never about another one.
+  void invoke('task-terminal:action', 'scope', { ...terminal, type: 'decide', allow: true, command: 'anything' });
+  // @ts-expect-error An action names the program it is meant for.
+  void invoke('task-terminal:action', 'scope', { taskId: 1, terminalId: 2, type: 'interrupt' });
   // @ts-expect-error A profile is executable plus literal arguments, never a generic shell command.
   void invoke('task-terminal:save-preferences', 'scope', { prediction: 'auto', profile: { command: 'anything' } });
-  void invoke('task-terminal:create', 'scope', { taskId: 1, shellIntegration: false });
+  void invoke('task-terminal:create', 'scope', { taskId: 1, integration: false });
   // @ts-expect-error Shell integration is a bounded boolean, not a script or command.
-  void invoke('task-terminal:create', 'scope', { taskId: 1, shellIntegration: 'source ~/.zshrc' });
-  void invoke('task-terminal:read', 'scope', { taskId: 1, terminalId: 2, generation: null, after: 0 });
-  // @ts-expect-error Every keystroke names its backend scope and process generation.
-  void invoke('task-terminal:input', 'scope', { taskId: 1, terminalId: 2, data: 'hello' });
+  void invoke('task-terminal:create', 'scope', { taskId: 1, integration: 'source ~/.zshrc' });
   // @ts-expect-error A renderer cannot choose an executable or worktree path.
   void invoke('task-terminal:create', 'scope', { taskId: 1, cwd: '/tmp', shell: 'sh' });
   // @ts-expect-error Browser handoff is a port intent, never an arbitrary output-supplied URL.

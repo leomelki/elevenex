@@ -1,11 +1,11 @@
-import type { BackendStatus, EnvironmentSelection, MachineState, RemoteConnectionStatus, RemoteHostInput } from '@elevenex/shared';
+import type { BackendStatus, EngineUsage, EnvironmentSelection, MachineState, RemoteConnectionStatus, RemoteHostInput } from '@elevenex/shared';
 import type { Machine, ReadyStep } from '../index';
 
 export const machineId = (selection: EnvironmentSelection): string => selection.kind === 'local' ? 'local' : selection.hostId;
 export const machineSelection = (id: string): EnvironmentSelection => id === 'local' ? { kind: 'local' } : { kind: 'remote', hostId: id };
 const failureStep = (message: string): string => message.split(/[.!?](?:\s|$)/, 1)[0] || message;
 const failureAction = (action: NonNullable<RemoteConnectionStatus['failure']>['action']): string =>
-  action === 'verify-host' ? 'Review the key' : action === 'choose-session' ? 'Choose how to start' : action === 'choose-upload' ? 'Choose how to install' : action === 'allow-local-network' ? 'Allow access' : 'Try again';
+  action === 'verify-host' ? 'Review the key' : action === 'allow-local-network' ? 'Allow access' : 'Try again';
 const progress = (received: number, total: number | null): number | undefined => total && total > 0 ? Math.min(1, Math.max(0, received / total)) : undefined;
 
 export function localMachine(status: BackendStatus, name: string): Machine {
@@ -15,8 +15,7 @@ export function localMachine(status: BackendStatus, name: string): Machine {
     case 'ready': return { ...base, conn: 'live', status: 'Ready to work' };
     case 'failed': return { ...base, conn: 'fail', last: status.message, error: { step: failureStep(status.message) } };
     case 'stopped': case 'stopping': return { ...base, conn: 'idle', last: 'Engine stopped · open to restart' };
-    case 'downloading': return { ...base, conn: 'idle', busy: { step: 'Downloading the engine', progress: progress(status.receivedBytes, status.totalBytes), meta: `${(status.receivedBytes / 1024 / 1024).toFixed(1)} MB` } };
-    default: return { ...base, conn: 'idle', busy: { step: status.phase === 'extracting' ? 'Installing the engine' : status.phase === 'starting' ? 'Starting Elevenex' : 'Checking the engine' } };
+    case 'starting': return { ...base, conn: 'idle', busy: { step: 'Starting Elevenex' } };
   }
 }
 
@@ -27,16 +26,38 @@ export function remotePresentation(connection: RemoteConnectionStatus, connect?:
   if (connection.phase === 'ready') return connection.windowsSession === 'background'
     ? { conn: 'live', status: 'Ready · no Windows sign-in', backgroundSession: true } : { conn: 'live', status: 'Ready to work' };
   if (connection.updateWaiting) return { conn: 'idle', busy: { step: 'Waiting to update the engine' } };
+  if (!connect && (connection.phase === 'paused' || connection.phase === 'disconnected') && connection.failure?.action === 'review-smart-app-control') {
+    return { conn: 'fail', last: connection.failure.message, error: { step: 'Blocked by Smart App Control', tone: 'warn', action: 'Review', smartAppControl: true } };
+  }
   if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: failureAction(connection.failure.action) } : undefined };
   const labels: Record<RemoteConnectionStatus['stage'], string> = {
     authentication: connect ? 'Connecting securely' : connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',
-    discovery: 'Checking the server', download: connection.engineUpload ? 'Downloading to this computer' : 'Downloading the engine', upload: 'Uploading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
+    discovery: 'Checking the server', download: 'Downloading the engine', upload: 'Uploading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
   };
   const step = connection.slowSignIn ? 'Still signing in' : connection.phase === 'recovering' ? 'Reconnecting' : labels[connection.stage];
   // While retrying, say why the last attempt failed instead of only "Reconnecting".
   const reason = connection.phase === 'recovering' && connection.failure ? failureStep(connection.failure.message) : undefined;
   return { conn: 'idle', busy: { step, ...(connection.slowSignIn ? { meta: 'a key prompt may be waiting' } : reason ? { meta: reason } : {}),
     progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined } };
+}
+
+/** What an update would interrupt, for whoever may decide not to wait. */
+export function describeUsage(usage: EngineUsage): { readonly now: string; readonly update: string } {
+  if (usage.earlier) return {
+    now: 'Agents and terminals may be running in it. It does not stop by itself.',
+    update: 'Updating stops it. Your projects and conversations come along.',
+  };
+  return { now: `${inUse(usage)} The update starts by itself when nobody uses it any more.`, update: 'Updating now stops what is running there and disconnects the others.' };
+}
+
+function inUse({ desktops, agents, terminals, apps }: EngineUsage): string {
+  const counted = ([[agents, 'agent'], [terminals, 'terminal'], [apps, 'app']] as const).filter(([count]) => count > 0)
+    .map(([count, name]) => count === 1 ? `one ${name}` : `${count} ${name}s`);
+  const running = counted.length > 1 ? counted.slice(0, -1).join(', ') + ' and ' + counted.at(-1) : counted[0];
+  const others = desktops === 1 ? 'Another computer is connected' : desktops > 1 ? `${desktops} other computers are connected` : undefined;
+  const parts = [others, running && `${running} ${counted.length > 1 || !running.startsWith('one ') ? 'are' : 'is'} running`].filter(part => !!part);
+  const text = parts.join(', and ');
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) + '.' : 'It is about to be free.';
 }
 
 export function presentMachines(state: MachineState, localName: string): readonly Machine[] {
@@ -101,22 +122,12 @@ export function machineCards(machines: readonly Machine[], preferred: string | n
   });
 }
 
-export function engineSteps(status: BackendStatus): readonly ReadyStep[] {
-  const order = ['checking', 'downloading', 'extracting', 'starting', 'ready'];
-  const index = order.indexOf(status.phase);
-  return [
-    { id: 'checking', label: 'Check the engine' }, { id: 'downloading', label: 'Download the engine' },
-    { id: 'extracting', label: 'Install the engine' }, { id: 'starting', label: 'Start Elevenex' },
-  ].map((step, at) => ({ ...step, state: at < index ? 'done' : at === index ? 'active' : 'todo',
-    progress: step.id === 'downloading' && status.phase === 'downloading' ? progress(status.receivedBytes, status.totalBytes) : undefined }));
-}
-
 export function remoteEngineSteps(status: RemoteConnectionStatus): readonly ReadyStep[] {
-  const uploading = status.engineUpload || status.stage === 'upload';
+  const uploading = status.stage === 'upload';
   const order = ['discovery', 'download', 'upload', 'installation', 'runtime', 'transport', 'application'];
   const index = order.indexOf(status.stage);
   return [
-    { id: 'download', label: uploading ? 'Download to this computer' : 'Download the engine' },
+    { id: 'download', label: 'Download the engine' },
     ...(uploading ? [{ id: 'upload', label: 'Upload to the server' }] : []), { id: 'installation', label: 'Install the engine' },
     { id: 'runtime', label: 'Start the engine' }, { id: 'application', label: 'Connect to Elevenex' },
   ].map(step => ({ ...step, state: order.indexOf(step.id) < index ? 'done' : order.indexOf(step.id) === index ? 'active' : 'todo',

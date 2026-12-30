@@ -10,7 +10,7 @@ import { SessionAgentComponent } from "./session-agent.component";
 
 const page = (agentId: string): SessionChatAgentPage => ({
   agentId,
-  label: agentId,
+  title: agentId,
   status: "waiting",
   prompt: "",
   model: null,
@@ -229,7 +229,7 @@ it("shows the assignment once, pairs tool results with their calls and says wher
           item("r", "tool_result", "contents", { toolId: "t" }),
           item("a", "assistant", "The boundary is safe."),
           item("follow-up", "user", "Check the retry boundary."),
-          item("split", "tool_use", "", { toolId: "split", toolKind: "bash", receipt: { id: "elsewhere", error: true } }),
+          item("split", "tool_use", "", { toolId: "split", toolKind: "bash", receipt: { id: "elsewhere", error: true, toolDetails: { revision: "a".repeat(64) } } }),
         ],
       },
     })),
@@ -343,7 +343,7 @@ it("separates agent failure from load errors, explains a result-only page and st
   const client = {
     agent: vi.fn(async (_scope: string, read: SessionChatAgentRead) => ({ ok: true as const, value: read.agentId === "failed"
       ? { ...page("failed"), status: "error" as const, availability: "available" as const, message: "", history: "partial" as const }
-      : { ...page(read.agentId), status: "completed" as const, availability: "available" as const, message: "", items } })),
+      : { ...page(read.agentId), title: "Map checkout", status: "completed" as const, availability: "available" as const, message: "", items } })),
     cancel: vi.fn(),
   };
   TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: client }] });
@@ -353,7 +353,6 @@ it("separates agent failure from load errors, explains a result-only page and st
   fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 2 });
   fixture.componentRef.setInput("agentId", "done");
   fixture.componentRef.setInput("provider", "codex");
-  fixture.componentRef.setInput("titleHint", "Map checkout");
   fixture.componentRef.setInput("siblings", [{ agentId: "done", title: "Map" }, { agentId: "failed", title: "Scan logs" }]);
   fixture.detectChanges();
   await fixture.whenStable();

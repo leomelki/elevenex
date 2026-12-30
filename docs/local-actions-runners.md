@@ -1,24 +1,48 @@
 # Local GitHub Actions runners
 
-Elevenex can send desktop builds, runtime builds and Git compatibility checks directly to repository-specific runner labels. It does not poll the runner API or require a runner-read token. A configured label queues work while its runners are offline. An unset label uses the GitHub-hosted matrix entry.
+CI runs on our own machines wherever they can do the job, and on GitHub's where they cannot. A job goes straight to the label in a repository variable. It waits while the runners with that label are offline, so clear the variable to use GitHub's instead.
 
-| Repository variable | Host and jobs |
-| --- | --- |
-| BUILD_RUNNER_LABEL | WSL Ubuntu x64. Desktop lint and tests, Linux x64 installers and eligible Git compatibility jobs. |
-| LINUX_RUNTIME_RUNNER_LABEL | Linux x64 with Docker Buildx. Can reuse the WSL pool label once every worker in that pool has working Buildx. |
-| WINDOWS_BUILD_RUNNER_LABEL | Native Windows x64. Runtime builds and Git checks. |
-| WINDOWS_INSTALLER_RUNNER_LABEL | Native Windows x64 for NSIS installer packaging. GitHub-hosted Windows launches the locally packaged app. Leave empty to package and launch on GitHub-hosted Windows in the same job. |
-| WINDOWS_RUNTIME_VERIFY_HOSTED | Set to true when local Windows Code Integrity blocks the unsigned runtime helper. GitHub-hosted Windows verifies the same locally built archive before release. |
-| MACOS_BUILD_RUNNER_LABEL | Native Apple Silicon macOS. Elevenex uses `elevenex-macos-arm64` for DMG, packaged smoke test, runtime and Git checks. |
-| BUILD_RUNNER_BRANCH | Optional additional trusted branch. The repository default branch is eligible automatically. |
-| MACOS_BUILD_RUNNER_BRANCH | Optional trusted branch for macOS jobs only, in addition to the branches above. Use the exact branch name without `refs/heads/`. |
+| Repository variable | Machine | Jobs |
+| --- | --- | --- |
+| `BUILD_RUNNER_LABEL` | WSL Ubuntu x64 | Lint and tests of the desktop, engine tests on Linux, engines for Linux and Windows, Linux x64 installers |
+| `MACOS_BUILD_RUNNER_LABEL` | Apple Silicon Mac | Engines for macOS, DMG with its launch check |
+| `WINDOWS_INSTALLER_RUNNER_LABEL` | Windows x64 | Browser host, Windows installer |
 
-Pull request CI and PR preview release jobs use hosted runners. Linux ARM64 builds and release publishing also use hosted runners. Runner routing controls where jobs are scheduled. Require workflow approval for all outside contributors on public repositories. Review workflow changes before approving a fork run, because forks can specify self-hosted labels in changed workflows.
+The browser host has no native dependencies in its server archive. It builds on
+Windows while the Linux runners are busy, falling back to the Linux label when
+the Windows label is unset. Its job passes the archive checksum to all five
+compilers. Only publishing needs to download the archive. Windows signing
+depends on the Windows cross-build alone. Every installer still waits for all
+five final engine checksums, including the Windows executable after its
+optional signing step.
 
-On WSL, keep the runner workspace and caches on the Linux filesystem. Provision Git, curl, xz, make, g++, zlib headers, xvfb, xauth, fakeroot, OpenSSH and the Electron GTK, ALSA, GBM and NSS libraries. Enable Chromium user namespaces for the runner account. Linux runtime packaging additionally needs Docker Buildx with a working daemon, preferably rootless and separate for each worker. The runtime still builds its native components in the glibc 2.28 container.
+On releases the two Linux runners compile the engines first, then run desktop
+checks and packaging side by side. One Apple Silicon job builds both Mac
+architectures concurrently. [The Mac build script](../.github/scripts/build-macos-engines.sh)
+keeps separate Cargo target directories to avoid the build lock and limits
+each compiler to three jobs on the 8 GB Mac. It also runs the native helper
+tests before signing credentials are prepared. Pull requests without server
+builds run those tests during Mac packaging. All checks still gate publication.
 
-On Windows, install Git for Windows with Bash available to the runner, Windows PowerShell, and Visual Studio C++ Build Tools with a Windows SDK. Native NSIS builds use a short temporary dependency path and extract the uninstaller without launching the intermediate installer. Smart App Control can block the packaged executable on the local host, so the build transfers the unpacked app to GitHub-hosted Windows for its launch check. That check must pass before publishing release assets. If Code Integrity blocks the unsigned runtime helper, enable hosted verification for the locally built archive. The capture test requires an unlocked desktop, and the test logs when that part is skipped. On Apple Silicon, install the Xcode command-line tools and use a runner launched in a logged-in GUI session. Use a runner installation path without spaces and verify disk image creation with hdiutil under the runner user. A Mac shared between repositories should use a separate runner registration and workspace for each.
+What stays on GitHub's runners, and why:
 
-The workflows select Node and pnpm from the pinned versions and use Xcode command-line tools Python on self-hosted macOS. Other native runtime builds use Python 3.11. Local machines reuse their user pnpm and Electron caches. Hosted runners use Actions caches. Mac jobs clean generated files from the runner checkout after artifact upload, including after failed builds, and report free disk space. Keep enough space for dependencies, Electron and installer staging, and monitor the persistent caches separately.
+- **Testing the engine on Windows.** Smart App Control stops the programs that Rust compiles and runs while it builds, and it cannot make exceptions. So Linux compiles the engine for Windows, our own Windows makes the installer with it, and GitHub's Windows launches the result.
+- **Linux ARM64 packages**, for which there is no machine, trying the engines on clean systems, and publishing.
 
-To verify the setup, dispatch **Desktop CI** on the default or opted-in branch with **Build and verify unsigned runtime archives as well as desktop installers** enabled. Verify the runner names in the job logs and check the packaged launch, runtime verification and uploaded artifacts. Dispatch **Git compatibility** and **Git runtime compatibility** on the same branch for their platform checks. Release workflows still require their existing signing credentials.
+A pull request compiles its engine quickly and only for the package it belongs to. On Linux that one uses the C library of the runner, so such a package needs the same distribution or a newer one. Releases have the static engine that servers get, which runs everywhere.
+
+## Who gets to use them
+
+A workflow can do anything to the machine it runs on. Only branches of this repository use our own runners: `desktop-ci.yml` compares the repository of a pull request, and previews of pull requests are only released for branches of this repository. Pull requests of forks run on GitHub's. A fork can still change a workflow to name our labels, so keep workflow approval required for all outside contributors, and read changes to workflows before approving a run.
+
+## Setting up a machine
+
+Node, pnpm and Rust are installed by the workflows in the pinned versions, in the folder of the runner or its user. The pnpm store lives in `elevenex-pnpm-store` in the runner's tool cache (`RUNNER_TOOL_CACHE`), outside the setup directory that gets recreated each time. Rust and everything compiled stays in `elevenex-engine` in that same tool cache, so later runs only compile what changed. The Rust cache starts over when it takes more than 20 GB, or 8 GB on a Mac, or when less than 6 GB are free. Give every runner a tool cache of its own, which is the default.
+
+- **WSL:** keep the runner on the Linux filesystem. Install Git, curl, xz, make, g++, Python 3, xvfb, xauth, fakeroot, OpenSSH and the GTK, ALSA, GBM and NSS libraries for Electron. Enable user namespaces for the account of the runner. Clang is downloaded when it is missing.
+- **Windows:** install Git for Windows with Bash, Windows PowerShell, and the Visual Studio C++ Build Tools with a Windows SDK. Installers use a short temporary path for dependencies, and their uninstaller is extracted without starting it.
+- **Mac:** install the Xcode command-line tools, start the runner from a logged-in session, and use a path without spaces. Jobs remove what they generated in the checkout and report the free disk space. Keep about 15 GB free. A Mac shared between repositories needs a runner for each.
+
+To verify a machine, dispatch **Desktop CI** on a branch with **Build and try the engines for servers as well as desktop installers** and look at the runner names in the logs.
+
+Do not push changes to workflows while a release of the same branch is being built. GitHub only lets a workflow publish a commit whose workflow files are still the ones at the tip of some branch. Otherwise the last job fails with `Resource not accessible by integration`, and the newer commit has to be released instead.

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
-// Real production renderer, Code OSS extension and disposable Nest task. Only
+// Real production renderer, Code OSS extension and disposable engine task. Only
 // native picker responses are deterministic; no capture hooks enter the app.
 export default async function* (capture) {
   const origin = process.env.ELEVENEX_CODE_CAPTURE_ORIGIN;
@@ -20,10 +20,10 @@ export default async function* (capture) {
   const metadata = await fetch(origin + '/api/info').then(response => response.json());
   const ready = { phase: 'ready', version: metadata.backendSha, url: origin };
   const { BackendManager } = require('../../../apps/desktop/dist/backend/manager.js');
-  const previous = { snapshot: BackendManager.prototype.snapshot, start: BackendManager.prototype.start, codeAccess: BackendManager.prototype.codeAccess, open: dialog.showOpenDialog, save: dialog.showSaveDialog, message: dialog.showMessageBox };
+  const previous = { snapshot: BackendManager.prototype.snapshot, start: BackendManager.prototype.start, key: BackendManager.prototype.key, open: dialog.showOpenDialog, save: dialog.showSaveDialog, message: dialog.showMessageBox };
   BackendManager.prototype.snapshot = () => ready;
   BackendManager.prototype.start = async () => ready;
-  BackendManager.prototype.codeAccess = () => token;
+  BackendManager.prototype.key = () => token;
   const ipc = require('../../../apps/desktop/dist/ipc.js'), broadcast = ipc.broadcast;
   ipc.broadcast = (channel, value) => broadcast(channel, channel === 'backend:changed' ? ready : value);
   ipc.broadcast('backend:changed', ready);
@@ -141,7 +141,7 @@ export default async function* (capture) {
     assert.equal(picks,5);
     yield {name:'folder-download-and-cancel-complete',inspect:['ex-code-panel','iframe']};
   } finally {
-    BackendManager.prototype.snapshot = previous.snapshot; BackendManager.prototype.start = previous.start; BackendManager.prototype.codeAccess = previous.codeAccess;
+    BackendManager.prototype.snapshot = previous.snapshot; BackendManager.prototype.start = previous.start; BackendManager.prototype.key = previous.key;
     ipc.broadcast = broadcast; dialog.showOpenDialog = previous.open; dialog.showSaveDialog = previous.save; dialog.showMessageBox = previous.message;
     await rm(local,{recursive:true,force:true});
     await rm(join(workspace,'upload.bin'),{force:true}); await rm(join(workspace,'assets'),{recursive:true,force:true});

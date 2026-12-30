@@ -1,14 +1,16 @@
 import {
-  isWorkspacePriorityStatus, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT,
+  WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT,
   WORKSPACE_PROJECT_IMAGE_LIMIT, type BackendResult, type WorkspaceApi, type WorkspaceRepositorySetup,
 } from '@elevenex/shared';
 import type { HttpClient } from './client';
+import { checkoutReadMs } from './request-lifetime';
 import { invalidResponse, requestBackendJson } from './transport';
 import {
   accepted, appearance, archiveAgents, boolean, commitPreview, commitSelection, count, detail,
-  gitSummary, id, nullable, object, parseRevision, parseWorkspacePage, parseWorkspaceProjectPage,
-  parseWorkspaceTask, query, required, savedCommitId, session, stage, text,
+  gitSummary, id, nullable, object, parseWorkspacePage, parseWorkspaceProjectPage,
+  parseWorkspaceTask, parseWorkspaceTaskPage, query, required, savedCommitId, session, stage, text,
 } from './workspace-values';
+import { workspaceEvents } from './workspace-events';
 
 const base = '/api/desktop-workspace';
 const defaultLimit = 768 * 1024;
@@ -19,11 +21,6 @@ function queryString(values: object): string {
       .filter(([, value]) => value !== undefined && value !== null)
       .map(([key, value]) => [key, String(value)]),
   ).toString();
-}
-
-function waitIdentity(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-f0-9-]{36}$/.test(value)) throw new Error('Invalid navigation request identity.');
-  return value;
 }
 
 function taskFor(value: unknown, taskId: number) {
@@ -40,9 +37,9 @@ function projectFor(value: unknown, projectId: number) {
 
 /** Scope-bound domain requests. The transport owns cancellation and in-flight reads. */
 export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
-  function read<T>(scope: string, path: string, parse: (value: unknown) => T, limit = defaultLimit): Promise<BackendResult<T>> {
+  function read<T>(scope: string, path: string, parse: (value: unknown) => T, limit = defaultLimit, timeoutMs?: number): Promise<BackendResult<T>> {
     return client.execute(scope, path, false, async (endpoint, signal) =>
-      parse(await requestBackendJson(endpoint, { path, limit }, signal)));
+      parse(await requestBackendJson(endpoint, { path, limit }, signal)), timeoutMs);
   }
 
   function write<T>(
@@ -51,31 +48,15 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
     body: object | undefined,
     parse: (value: unknown) => T,
     method: 'POST' | 'PATCH' = 'POST',
-    timeoutMs = 30000,
-    conflictMessages?: Readonly<Record<string, string>>,
+    timeoutMs = 30_000,
   ): Promise<BackendResult<T>> {
-    const request = { path, method, body, conflictMessages, limit: defaultLimit };
+    const request = { path, method, body, limit: defaultLimit };
     return client.execute(scope, null, true, async (endpoint, signal) =>
       parse(await requestBackendJson(endpoint, request, signal)), timeoutMs);
   }
 
   return {
-    workspaceRevision(scope) {
-      return read(scope, `${base}/revision`, parseRevision);
-    },
-
-    workspaceWait(scope, input) {
-      const raw = object(input);
-      if (Object.keys(raw).some(key => key !== 'after' && key !== 'requestId')) throw new Error('Invalid navigation wait arguments.');
-      const after = count(raw['after']), requestId = waitIdentity(raw['requestId']);
-      const path = `${base}/revision?after=${after}`;
-      return client.execute(scope, `workspace-wait:${requestId}:${after}`, false, async (endpoint, signal) =>
-        parseRevision(await requestBackendJson(endpoint, { path, limit: 4096 }, signal)), 30_000);
-    },
-
-    async workspaceCancelWait(scope, requestId) {
-      client.cancel(scope, `workspace-wait:${waitIdentity(requestId)}`);
-    },
+    workspaceEvents: (scope, watch, receive) => workspaceEvents(client, scope, watch, receive),
 
     workspaceClosePreview(scope, input) {
       const taskId = id(input);
@@ -91,11 +72,13 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
             running: count(raw['running']),
             terminals: count(raw['terminals']),
             actions: count(raw['actions']),
-            ...(raw['apps'] === undefined ? {} : { apps: count(raw['apps']) }),
+            apps: count(raw['apps']),
             unpushed: count(raw['unpushed']),
-            ...(raw['uncommitted'] === undefined ? {} : { uncommitted: count(raw['uncommitted']) }),
+            uncommitted: count(raw['uncommitted']),
           };
         },
+        defaultLimit,
+        checkoutReadMs,
       );
     },
 
@@ -110,7 +93,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         const result = commitPreview(await requestBackendJson(endpoint, { path, method: 'POST', body, limit: defaultLimit }, signal));
         if (result.taskId !== taskId) throw invalidResponse();
         return result;
-      }, 30000);
+      }, checkoutReadMs);
     },
 
     workspaceGit(scope, input) {
@@ -119,7 +102,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         const result = gitSummary(value);
         if (result.taskId !== taskId) throw invalidResponse();
         return result;
-      });
+      }, defaultLimit, checkoutReadMs);
     },
 
     workspaceGitAction(scope, input) {
@@ -148,23 +131,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         },
         value => { const result = gitSummary(value); if (result.taskId !== taskId) throw invalidResponse(); return result; },
         'POST',
-        type === 'commit' ? 180000 : 30000,
-        {
-          'branch-detached': 'This checkout is not on a branch. Check out or create a branch, then try again.',
-          'commit-changes-moved': 'The staged changes or branch changed. Refresh files, review your selection, then commit again.',
-          'commit-conflicts': 'Resolve the merge conflicts before committing.',
-          'commit-index-locked': 'Another Git operation is using this workspace. Wait for it to finish, then try again.',
-          'commit-message-failed': 'Elevenex could not write a commit message. Enter a message above and try again.',
-          'commit-no-changes': 'The selected files have no changes Git can commit. Refresh the file list and review your selection.',
-          'commit-rejected': 'Git rejected the commit. Check your Git name/email, commit hooks and signing setup, then try again.',
-          'commit-saved-push-failed': 'Your commit was saved, but the push failed. Refresh status, then use Push to try again.',
-          'git-push-authentication': 'Push failed because Git could not authenticate. Check Git credentials on this machine. For an SSH machine, unlock your local SSH key and reconnect with agent forwarding available. Your commits are still saved locally.',
-          'git-push-behind': 'Push was rejected because the remote branch has newer commits. Fetch and review the remote branch before trying again. Your commits are still saved locally.',
-          'git-push-failed': 'Push failed. Check the remote, network connection, repository permissions and pre-push hooks. Your commits are still saved locally.',
-          'git-pull-upstream': 'The checked-out branch has no available upstream. Check its tracking branch.',
-          'git-pull-fetch': 'Could not fetch the upstream branch. Check the remote, network connection and Git credentials.',
-          'git-pull-fast-forward': 'Could not fast-forward the task branch. Check for divergence, worktree conflicts or local changes that would be overwritten.',
-        },
+        180_000,
       );
     },
 
@@ -184,19 +151,15 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         undefined,
         accepted,
         'POST',
-        180000,
-        {
-          active_tasks: 'A task opened while this project was being deleted. Try deleting the project again.',
-          project_cleanup_failed: 'Could not stop all project processes. The project was kept. Try deleting it again.',
-        },
+        180_000,
       );
     },
 
     workspaceProjects(scope, input) {
-      const page = query(input);
+      const page = query(input), project = input.project === undefined ? undefined : id(input.project);
       return read(
         scope,
-        `${base}/projects?${queryString({ ...page, images: true, activity: true })}`,
+        `${base}/projects?${queryString({ ...page, project })}`,
         value => {
           const result = parseWorkspaceProjectPage(value);
           if (result.items.length > page.limit) throw invalidResponse();
@@ -230,23 +193,15 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
     },
 
     workspaceTasks(scope, input) {
-      const raw = object(input),
-        projectId = raw['projectId'] === null ? null : id(raw['projectId']),
-        state = raw['state'] ?? 'active';
-      if (state !== 'active' && state !== 'finished')
-        throw new Error('Invalid task state.');
-      const page = query(raw);
-      return read(
-        scope,
-        `${base}/tasks?${queryString({ ...page, projectId, state })}`,
-        (value) => {
-          const result = parseWorkspacePage(value, parseWorkspaceTask);
-          if (result.items.length > page.limit ||
-            (projectId !== null && result.items.some(task => task.projectId !== projectId)))
-            throw invalidResponse();
-          return result;
-        },
-      );
+      const { projectId, state, task, session } = input;
+      const page = query(input);
+      if (session !== undefined && task === undefined) throw new Error('A session needs its task.');
+      return read(scope, `${base}/tasks?${queryString({ ...page, projectId, state, task, session })}`, value => {
+        const result = parseWorkspaceTaskPage(value);
+        if (result.items.length > page.limit || (state !== undefined && result.state !== state) ||
+            (projectId !== null && result.items.some(row => row.projectId !== projectId))) throw invalidResponse();
+        return result;
+      }, 4 * 1024 * 1024);
     },
 
     workspaceTaskRequest(scope, input) {
@@ -264,51 +219,15 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
     },
 
     workspaceSessions(scope, input) {
-      const raw = object(input);
-      const taskId = id(raw['taskId']);
-      const { order, state, parentSessionId, childOrder } = raw;
-      if (order !== undefined && order !== 'latest') throw invalidResponse();
-      const priority = state === 'priority';
-      if (state !== undefined && state !== 'normal' && state !== 'archived' && !priority) throw invalidResponse();
-      if (priority && (parentSessionId !== undefined || childOrder !== undefined)) throw invalidResponse();
-      if (childOrder !== undefined && (childOrder !== 'nested' || typeof parentSessionId !== 'number')) throw invalidResponse();
-      const nested = childOrder === 'nested';
-      const pageQuery = query(raw, nested);
-      const before = priority && pageQuery.cursor ? id(Number(pageQuery.cursor)) : Infinity;
-      const parent = parentSessionId === undefined ? undefined : parentSessionId === null ? 'root' : id(parentSessionId);
-      const params = queryString({ ...pageQuery, childOrder, parentSessionId: parent, order, state });
-      return read(
-        scope,
-        `${base}/tasks/${taskId}/sessions?${params}`,
-        (value) => {
-          const result = parseWorkspacePage(value, session, nested);
-          if (result.items.length > pageQuery.limit || result.items.some(item =>
-            item.taskId !== taskId ||
-            (typeof parentSessionId === 'number' && item.parentSessionId !== parentSessionId) ||
-            (state === 'archived' && item.status !== 'archived') ||
-            (state === 'normal' && item.status === 'archived')))
-            throw invalidResponse();
-          if (!priority) return result;
-          const { parentSessions } = object(value);
-          if (!Array.isArray(parentSessions) || parentSessions.length > result.items.length)
-            throw invalidResponse();
-          const next = result.nextCursor === null ? 0 : id(Number(result.nextCursor));
-          if (next >= before || result.items.some(item => item.id >= before || item.id < next))
-            throw invalidResponse();
-          const ids = new Set(result.items.map(item => item.id));
-          const referencedParents = new Set(result.items.map(item => item.parentSessionId));
-          if (ids.size !== result.items.length || result.items.some(item =>
-            !isWorkspacePriorityStatus(item.turnStatus ?? item.status) || item.status === 'archived'))
-            throw invalidResponse();
-          const parents = parentSessions.map(session);
-          for (const parent of parents) {
-            if (parent.taskId !== taskId || parent.status === 'archived' || ids.has(parent.id) || !referencedParents.has(parent.id))
-              throw invalidResponse();
-            ids.add(parent.id);
-          }
-          return { ...result, parentSessions: parents };
-        },
-      );
+      const taskId = id(input.taskId), page = query(input), { view } = input;
+      const parent = input.view === 'children' ? id(input.parentSessionId) : undefined;
+      return read(scope, `${base}/tasks/${taskId}/sessions?${queryString({ ...page, view, parent })}`, value => {
+        const result = parseWorkspacePage(value, session);
+        if (result.items.length > page.limit || result.items.some(item => item.taskId !== taskId ||
+            (item.status === 'archived') !== (view === 'archived') ||
+            view !== 'archived' && item.parentSessionId !== parent)) throw invalidResponse();
+        return result;
+      });
     },
 
     workspaceCreateProject(scope, input) {
@@ -361,18 +280,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         detail,
         'POST',
         130_000,
-      ).then((result) => {
-        if (!result.ok && result.error.code === 'http') {
-          const message =
-            result.error.status === 409
-              ? 'Project setup conflicts with an existing folder or project. Check the repository selection.'
-              : result.error.status === 400
-                ? 'Project could not be created. Check the repository folders, Git access and permissions.'
-                : result.error.message;
-          return { ok: false, error: { ...result.error, message } };
-        }
-        return result;
-      });
+      );
     },
 
     workspaceAddRepository(scope, input) {
@@ -464,7 +372,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
       if (parentSessionId === sessionId) throw invalidResponse();
       return write(scope, `${base}/tasks/${taskId}/sessions/${sessionId}/parent`, { parentSessionId }, value => {
         const moved = session(value);
-        if (moved.id !== sessionId || moved.taskId !== taskId || moved.parentSessionId !== parentSessionId) throw invalidResponse();
+        if (moved.id !== sessionId || moved.taskId !== taskId || (moved.parentSessionId ?? null) !== parentSessionId) throw invalidResponse();
         return moved;
       });
     },
@@ -540,6 +448,8 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         { confirmStop: boolean(raw['confirmStop']),
           ...(raw['confirmedApps'] === undefined ? {} : { confirmedApps: count(raw['confirmedApps']) }) },
         value => taskFor(value, taskId),
+        'POST',
+        100_000,
       );
     },
 

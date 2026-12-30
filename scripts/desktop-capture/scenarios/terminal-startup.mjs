@@ -21,16 +21,19 @@ export default async function* (capture) {
       const host = surface.terminal.element.parentElement;
       const size = { cols: surface.terminal.cols, rows: surface.terminal.rows };
       surface.reset();
+      // Until the program is told the size of the pane, its output is for its own.
+      component.follows = false;
       surface.detach();
-      surface.attach(host, true, true);
+      surface.attach(host); surface.setEnabled(true);
       const startup = '\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m' + ' '.repeat(79) +
         '\r \r\r\x1b[0m\x1b[27m\x1b[24m\x1b[JREADY> \x1b[K';
-      await surface.write(startup, { cols: 80, rows: 24 }, true);
+      await component.print(startup, { cols: 80, rows: 24 });
       const replay = { row: surface.terminal.buffer.active.cursorY, cols: surface.terminal.cols };
       // Detach between pages, as when switching away and back during catch-up.
       surface.detach();
-      surface.attach(host, true, true);
-      await surface.write('\r\x1b[2KREADY> ', size);
+      surface.attach(host); surface.setEnabled(true);
+      await component.print('\r\x1b[2KREADY> ', size);
+      component.follows = true;
       return { replay, size, row: surface.terminal.buffer.active.cursorY,
         firstLine: surface.terminal.buffer.active.getLine(0).translateToString(true) };
     });
@@ -46,9 +49,9 @@ export default async function* (capture) {
     assert.equal(await capture.component('ex-terminal-rendering-demo', component => component.input()), theme === 'light' ? 'x' : 'xx');
     const retained = await capture.component('ex-terminal-rendering-demo', async component => {
       const surface = component.surface;
-      await surface.write('\r\n\r\nintentional blank line\r\n');
+      await component.print('\r\n\r\nintentional blank line\r\n');
       const blank = surface.terminal.buffer.active.getLine(1).translateToString(true);
-      await surface.write(Array.from({ length: 80 }, (_, index) => `line ${index}`).join('\r\n'));
+      await component.print(Array.from({ length: 80 }, (_, index) => `line ${index}`).join('\r\n'));
       surface.terminal.scrollToBottom();
       return { blank, top: surface.terminal.buffer.active.getLine(surface.terminal.buffer.active.baseY).translateToString(true) };
     });

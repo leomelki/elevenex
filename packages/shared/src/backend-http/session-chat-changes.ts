@@ -62,8 +62,7 @@ export function parseChangeSummary(
         (files.length === total && (add !== lineTotals.add || del !== lineTotals.del))) throw invalid();
   }
   const sources = raw["sources"];
-  if (sources !== undefined && (!Array.isArray(sources) || sources.length > 2 ||
-      new Set(sources).size !== sources.length || sources.some(source => source !== "provider" && source !== "command")))
+  if (sources !== undefined && (!Array.isArray(sources) || sources.length > 1 || sources.some(source => source !== "provider")))
     throw invalid();
   const notice = raw["notice"] === undefined ? undefined : chatText(raw["notice"], 4000);
   return { files, total, ...(sources ? { sources } : {}), ...(notice ? { notice } : {}), ...(lineTotals ? { lineTotals } : {}), ...(raw["shared"] ? { shared: true } : {}) };

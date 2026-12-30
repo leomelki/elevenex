@@ -1,304 +1,255 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, readFile, writeFile, readdir, rm, symlink } = require('node:fs/promises');
-const { dirname, join } = require('node:path');
-const { tmpdir } = require('node:os');
-const { createHash, randomBytes } = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
+const { createHash, randomBytes } = require('node:crypto');
+const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { PassThrough } = require('node:stream');
+const { EventEmitter } = require('node:events');
 const { promisify } = require('node:util');
-const { installFromServer } = require('../dist/remote/server-install');
-const { bootstrapScript } = require('../dist/remote/runtime-install');
-const { shellQuote } = require('../dist/remote/ssh');
-const { backendRelease } = require('../dist/backend/release');
-const { downloadBackend } = require('../dist/backend/download');
-const { archive, releaseFetch, tar, version } = require('./backend-fixtures.cjs');
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
-const launcherDefinition = /^( *Add-Type -OutputAssembly .*'runtime-launcher\.exe'.* -TypeDefinition @'\r?\n([\s\S]*?)\r?\n'@)$/m;
+const { gzipSync } = require('node:zlib');
+const { setImmediate } = require('node:timers');
+const { setTimeout: delay } = require('node:timers/promises');
+const { connectRemote } = require('../dist/remote/bootstrap');
+const { EngineFiles } = require('../dist/remote/engine-files');
+const { posixInstaller, windowsInstaller } = require('../dist/remote/install');
+const { engineFile, engineId, releasedEngines } = require('../dist/remote/release');
 
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const host = { id: 'x', name: 'x', host: 'x' };
+const nonce = 'c'.repeat(32), namespace = randomBytes(16).toString('hex');
 async function temporary(t) {
-  const root = await mkdtemp(join(tmpdir(), 'ex-remote-install-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await mkdtemp(join(tmpdir(), 'ex-install-'));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   return root;
 }
 
-test('server download retries twice, verifies with the shared validators and cleans staging', async t => {
-  const root = await temporary(t); let attempts = 0;
-  const bytes = archive(); const remote = releaseFetch(release, bytes);
-  await installFromServer(root, release, AbortSignal.timeout(10000), () => {}, async (...args) => {
-    if (++attempts < 3) throw new Error('temporary network outage');
-    return downloadBackend(...args, remote.request);
-  });
-  assert.equal(attempts, 3);
-  assert.equal(await readFile(join(root, 'backend/main.cjs'), 'utf8'), 'console.log("backend");');
-  assert.equal(await readFile(join(root, 'installation.sha256'), 'utf8'), createHash('sha256').update(bytes).digest('hex'));
-  assert.deepEqual((await readdir(root)).sort(), ['backend', 'installation.sha256']);
-});
-
-test('server checksum and unsafe archive failures never publish an installation', async t => {
-  for (const unsafe of [false, true]) {
-    const root = await temporary(t); let attempts = 0;
-    const remote = releaseFetch(release, unsafe ? tar([{ name: 'backend/../escape', body: 'unsafe' }]) : archive(), unsafe ? {} : { checksum: '0'.repeat(64) });
-    await assert.rejects(installFromServer(root, release, AbortSignal.timeout(10000), () => {}, async (...args) => {
-      attempts++; return downloadBackend(...args, remote.request);
-    }), unsafe ? /Unsafe backend archive path/ : /three attempts/);
-    assert.equal(attempts, unsafe ? 1 : 3); assert.deepEqual(await readdir(root), []);
-  }
-});
-
-test('server download stops without retrying when the release host denies access', async t => {
-  const root = await temporary(t);
-  let attempts = 0;
-  const remote = releaseFetch(release, archive(), { status: 403 });
-  await assert.rejects(installFromServer(root, release, AbortSignal.timeout(10000), () => {}, async (...args) => {
-    attempts++;
-    return downloadBackend(...args, remote.request);
-  }), /HTTP 403/);
-  assert.equal(attempts, 1);
-  assert.deepEqual(await readdir(root), []);
-});
-
-test('server download stops after the first stalled attempt with no data', async t => {
-  const root = await temporary(t);
-  let attempts = 0;
-  await assert.rejects(installFromServer(root, release, new AbortController().signal, () => {}, async (_release, _destination, signal) => {
-    attempts++;
-    await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-  }, 20), { name: 'TimeoutError' });
-  assert.equal(attempts, 1);
-  assert.deepEqual(await readdir(root), []);
-});
-
-test('cancellation during server retry backoff cleans up and stops subsequent attempts', async t => {
-  const root = await temporary(t); const controller = new AbortController(); let attempts = 0;
-  const operation = installFromServer(root, release, controller.signal, () => {}, async () => {
-    attempts++; setTimeout(() => controller.abort(), 20); throw new Error('offline');
-  });
-  await assert.rejects(operation, /abort/i); assert.equal(attempts, 1); assert.deepEqual(await readdir(root), []);
-});
-
-for (const mode of ['server', 'curl', 'denied', 'upload', 'development']) test(`native bootstrap uses ${mode} installation`, async t => {
-  const fails = mode === 'denied'; const development = mode === 'development'; const uploads = development || mode === 'upload';
-  if (process.platform === 'win32') return t.skip('POSIX remote bootstrap');
-  const home = await temporary(t); const bin = join(home, 'bin'); await mkdir(bin);
-  // This preload is confined to the test's node wrapper. Production URLs and
-  // every validator remain unchanged; no external service is contacted.
-  const bytes = tar([
-    { name: 'backend/main.cjs', body: 'fixture' },
-    { name: 'backend/node/bin/node', body: '#!/bin/sh\nif [ "$#" -eq 4 ] && [ "$1" = "-e" ]; then mv "$3" "$4"; fi\nexit 0\n', mode: 0o700 },
-  ]);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const preload = join(home, 'fetch.cjs');
-  const calls = join(home, 'calls');
-  await writeFile(preload, `globalThis.fetch=async url=>{require('fs').appendFileSync(${JSON.stringify(calls)},'1');if(${fails})return new Response(null,{status:403});return String(url).endsWith('.sha256')?new Response('${digest}  ${release.archiveName}'):new Response(Buffer.from('${bytes.toString('base64')}','base64'));};`);
-  await writeFile(join(bin, 'node'), `#!/bin/sh\nexec ${shellQuote(process.execPath)} --require ${shellQuote(preload)} "$@"\n`, { mode: 0o700 });
-  if (mode === 'curl') {
-    // A host without a usable Node downloads with curl, still over HTTPS only.
-    await writeFile(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
-    await writeFile(join(home, 'archive'), bytes);
-    await writeFile(join(bin, 'curl'), `#!/bin/sh
-printf 1 >> ${shellQuote(calls)}
-case "$*" in *"--proto =https --proto-redir =https"*) ;; *) exit 9;; esac
-out=; head=; for arg; do [ "$previous" = -o ] && out=$arg; [ "$arg" = -I ] && head=1; previous=$arg; url=$arg; done
-[ "\${url%.sha256}" = ${shellQuote(release.url)} ] || exit 9
-[ -z "$head" ] || { printf 'HTTP/2 302\\r\\nContent-Length: 0\\r\\n\\r\\nHTTP/2 200\\r\\ncontent-length: ${bytes.length}\\r\\n'; exit; }
-case "$url" in *.sha256) printf '${digest}  ${release.archiveName}\\r\\n' > "$out";; *) cat ${shellQuote(join(home, 'archive'))} > "$out"; sleep 2;; esac
-`, { mode: 0o700 });
-  }
-  const nonce = randomBytes(16).toString('hex');
-  const namespace = development ? 'd'.repeat(32) : undefined;
-  const { command, payload } = await bootstrapScript(release, nonce, !uploads, namespace);
-  const child = spawn('sh', ['-c', command], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'] });
-  const exited = new Promise(resolve => child.once('close', resolve));
-  t.after(() => child.kill('SIGTERM'));
-  child.stdin.write(payload);
-  let output = ''; let diagnostics = ''; let sent = false;
-  child.stderr.on('data', data => { diagnostics += data; });
-  child.stdout.on('data', data => {
-    output += data;
-    if (output.includes(`EX11:${nonce}:cache:no`) && !sent) {
-      sent = true; child.stdin.end(Buffer.concat([Buffer.from(`${bytes.length} ${digest}\n`), bytes]));
-    }
-  });
-  if (fails) {
-    // Uploading is the person's choice: the host reports the failure and never asks for an archive.
-    assert.equal(await exited, 1); assert.equal(sent, false); assert.match(diagnostics, /^EX11_DOWNLOAD: /m);
-    return assert.deepEqual(await readdir(join(home, '.elevenex/desktop-remote/runtimes')), []);
-  }
-  assert.equal(await exited, 0, diagnostics); assert.equal(sent, uploads);
-  if (mode === 'curl') assert.match(output, new RegExp(`download-progress:${bytes.length}:${bytes.length}\\n`));
-  if (uploads) await assert.rejects(readFile(calls), { code: 'ENOENT' });
-  else assert.equal((await readFile(calls, 'utf8')).length, mode === 'curl' ? 3 : 2);
-  const root = join(home, '.elevenex', development ? `desktop-remote-dev/${namespace}` : 'desktop-remote', 'runtimes');
-  assert.deepEqual(await readdir(root), [`${release.tag}-${release.target}`]);
-  assert.equal(await readFile(join(root, `${release.tag}-${release.target}`, 'installation.sha256'), 'utf8'), digest);
-  assert.match(output, /installation:start/); assert.match(output, /runtime:start/);
-});
-
-test('Windows bootstrap transfers the complete immutable bridge as an exact-length payload', async () => {
-  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
-  const { remoteClientSources } = require('../dist/remote/runtime-sources');
-  const { gunzipSync } = require('node:zlib');
-  const nonce = 'a'.repeat(32);
-  const { command, payload } = await bootstrapWindowsScript(release, nonce, 'c'.repeat(32), true);
-  const loader = Buffer.from(command.split(' ').at(-1), 'base64').toString('utf16le');
-  assert.ok(command.length < 8191, 'Windows cmd.exe command line limit');
-  assert.ok(loader.includes('[byte[]]::new(' + payload.length + ')'));
-  const script = gunzipSync(payload).toString('utf8');
-  // The console stream can hang on SSH pipes; the loader and archive must share one unbuffered reader.
-  assert.match(loader, /\$channel=\[IO\.FileStream\]::new\(\$handle,\[IO\.FileAccess\]::Read,1\)/);
-  assert.doesNotMatch(script, /OpenStandardInput|\$channel=/);
-  // A host downloads its own engine unless the person chose to upload it.
-  assert.match(script, /\$digest=Download-Archive \$archive/); assert.doesNotMatch(script, /cache:no/);
-  const upload = gunzipSync((await bootstrapWindowsScript(release, nonce, undefined, true, false, false)).payload).toString('utf8');
-  assert.match(upload, /cache:no[\s\S]*\$digest=Read-Archive \$archive/); assert.doesNotMatch(upload, /\$digest=Download-Archive/);
-  const { modules, sources, clientId } = await remoteClientSources();
-  const entries = [...script.matchAll(/^Write-Module '([^']+)' '([a-zA-Z0-9+/=]+)'$/gm)];
-  assert.deepEqual(entries.map(match => match[1]), modules.map(name => name + '.js'));
-  assert.deepEqual(entries.map(match => Buffer.from(match[2], 'base64').toString('utf8')), sources);
-  const launcher = launcherDefinition.exec(script);
-  assert.ok(launcher);
-  const windowsClientId = createHash('sha256').update(clientId).update(launcher[2] + '\n').digest('hex');
-  assert.ok(script.includes(windowsClientId));
-  assert.match(script, /New-ScheduledTaskAction -Execute \$execute -Argument \$arguments/);
-  assert.ok(script.includes('EX11:' + nonce + ':platform:win32:'));
-  for (const invalid of ["bad'nonce", 'g'.repeat(32)]) {
-    await assert.rejects(bootstrapWindowsScript(release, invalid), /identity/);
-    await assert.rejects(bootstrapWindowsScript(release, nonce, invalid), /identity/);
-  }
-  await assert.rejects(bootstrapWindowsScript({ ...release, tag: "runtime-'wrong" }, nonce), /release tag/);
-});
-
-test('the Windows scheduler launcher runs its daemon without a console and returns its exit code', { skip: process.platform !== 'win32' }, async t => {
-  const { execFile } = require('node:child_process');
-  const { promisify } = require('node:util');
-  const { gunzipSync } = require('node:zlib');
-  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
-  const execute = promisify(execFile);
-  const artifacts = join(dirname(require.resolve('../../../package.json')), 'artifacts');
-  await mkdir(artifacts, { recursive: true });
-  const stage = await mkdtemp(join(artifacts, 'launcher probe '));
-  t.after(() => rm(stage, { recursive: true, force: true }));
-  const { payload } = await bootstrapWindowsScript(release, '1'.repeat(32));
-  const compile = launcherDefinition.exec(gunzipSync(payload).toString('utf8'));
-  assert.ok(compile);
-  const probeSource = `
-using System;
-using System.IO;
-using System.Runtime.InteropServices;
-public static class ConsoleProbe {
-  [DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
-  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
-  public static int Main(string[] args) {
-    if (IsWindowVisible(GetConsoleWindow())) return 90;
-    if (args.Length != 5 || args[1] != "daemon" ||
-        !String.Equals(Directory.GetCurrentDirectory(), args[2], StringComparison.OrdinalIgnoreCase)) return 91;
-    File.WriteAllLines(args[0], args);
-    return 42;
-  }
-}
-`;
-  const runProbe = `$ErrorActionPreference='Stop'
-$stage=$env:EX11_LAUNCHER_TEST_STAGE
-${compile[1]}
-$probe=Join-Path $stage 'probe.exe'
-Add-Type -OutputAssembly $probe -OutputType ConsoleApplication -TypeDefinition @'
-${probeSource}'@
-$report=Join-Path $stage 'probe report.txt'
-$cache=Join-Path $stage 'runtime cache'
-$arguments='"'+$probe+'" "'+$report+'" "'+$stage+'" "'+$cache+'" ${version}'
-$start=[Diagnostics.ProcessStartInfo]::new((Join-Path $stage 'runtime-launcher.exe'),$arguments)
-$start.UseShellExecute=$false
-try { $process=[Diagnostics.Process]::Start($start) }
-catch {
-  if ($_.Exception.GetBaseException().NativeErrorCode -in @(1260,4551)) {
-    [Console]::WriteLine('blocked-by-application-control')
-    exit 0
-  }
-  throw
-}
-try {
-  if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'Launcher timeout' }
-  [Console]::WriteLine($process.ExitCode)
-} finally { $process.Dispose() }`;
-  const report = join(stage, 'probe report.txt');
-  const cache = join(stage, 'runtime cache');
-  const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(runProbe, 'utf16le').toString('base64')], {
-    env: { ...process.env, EX11_LAUNCHER_TEST_STAGE: stage, TEMP: stage, TMP: stage },
-    windowsHide: true, timeout: 30000,
-  });
-  const executable = await readFile(join(stage, 'runtime-launcher.exe'));
-  const peHeader = executable.readUInt32LE(0x3c);
-  assert.equal(executable.readUInt16LE(peHeader + 24 + 68), 2, 'Windows GUI subsystem');
-  if (stdout.trim() === 'blocked-by-application-control') return t.skip('Windows application control blocked execution of the compiled probe launcher');
-  assert.equal(stdout.trim(), '42');
-  assert.deepEqual((await readFile(report, 'utf8')).trimEnd().split(/\r?\n/), [report, 'daemon', stage, cache, version]);
-});
-
-test('Windows native loader rejects truncated stdin and installed PowerShell parses the full bootstrap', { skip: process.platform !== 'win32' }, async t => {
-  const { execFile } = require('node:child_process');
-  const { promisify } = require('node:util');
-  const { gunzipSync } = require('node:zlib');
-  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
-  const { command, payload } = await bootstrapWindowsScript(release, '1'.repeat(32));
-  const child = spawn('powershell.exe', command.split(' ').slice(1), { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+/** An SSH connection that ends in a shell of this computer. */
+const shell = (command, args, env) => async () => {
+  const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   let diagnostics = '';
-  child.stderr.on('data', chunk => { diagnostics += chunk; });
-  const exited = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
-  child.stdin.end(payload.subarray(0, 8));
-  assert.equal(await exited, 1);
-  assert.match(diagnostics, /Incomplete installer payload/);
-  const root = await temporary(t);
-  const path = join(root, 'bootstrap.ps1');
-  await writeFile(path, gunzipSync(payload));
-  const parse = '$tokens=$null; $errors=$null; [void][Management.Automation.Language.Parser]::ParseFile($env:EX11_PAYLOAD,[ref]$tokens,[ref]$errors); if ($errors.Count) { throw ($errors.Message -join ", ") }';
-  await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parse], { env: { ...process.env, EX11_PAYLOAD: path } });
+  child.stderr.on('data', text => { diagnostics += text; });
+  const exited = new Promise(resolve => child.once('close', resolve));
+  return { child, exited, diagnostics: () => diagnostics, stop: async () => { child.stdin.destroy(); child.kill('SIGKILL'); await exited; } };
+};
+
+const program = `#!/bin/sh
+case "$1" in version) echo '{}'; exit 0;; esac
+node=${JSON.stringify(process.execPath)}
+printf '%s\\n' "$*" >> "$HOME/started"
+exec "$node" -e '
+  const { bridge } = require(process.argv[1]);
+  process.stdin.once("end", () => process.exit(0));
+  bridge(process.stdin, process.stdout, () => undefined).news({ news: "ready", protocol: 1, version: "a".repeat(40), background: false });
+' ${JSON.stringify(require.resolve('./bridge-fixture.cjs'))}
+`;
+
+for (const way of ['upload', 'download', 'damaged']) test(`a server without the engine gets it: ${way}`, { skip: process.platform === 'win32' && 'needs a Unix system', timeout: 20000 }, async t => {
+  const root = await temporary(t), home = join(root, 'home'), bin = join(root, 'bin');
+  await mkdir(home); await mkdir(bin);
+  const packed = gzipSync(program), path = join(root, 'engine.gz');
+  // As long as it should be, because the server waits for every byte.
+  await writeFile(path, way === 'damaged' ? Buffer.from(packed).fill(0, 20, 30) : packed);
+  // The server has the file from "the internet", or something else from there.
+  await writeFile(join(bin, 'curl'), `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n${way === 'download' ? `cp '${path}' "$2"` : 'echo "<html>" > "$2"'}\n`);
+  await chmod(join(bin, 'curl'), 0o755);
+  const target = `${process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch}`, stages = [];
+  const file = { digest: sha(program), packed: sha(packed), bytes: packed.length, built: 1790000000, url: 'https://github.com/x', path };
+  const connect = () => {
+    const { command } = posixInstaller(nonce, 'bridge');
+    return connectRemote({
+      host, helper: '', interactive: false, ask: async () => null, signal: AbortSignal.timeout(15000),
+      engines: async asked => asked === target ? file : undefined, files: { path: async () => path },
+      progress: stage => { if (stages.at(-1) !== stage) stages.push(stage); },
+      spawn: shell('/bin/sh', ['-c', command], { ...process.env, HOME: home, PATH: bin + ':' + process.env.PATH }),
+      localNetworkBlocked: async () => undefined,
+    });
+  };
+  const engines = join(home, '.elevenex/server/engines');
+  if (way === 'damaged') {
+    await assert.rejects(connect(), error => error.failure.stage === 'installation' && error.failure.transient);
+    assert.deepEqual(await readdir(engines), [], 'half an engine is not left behind');
+    return;
+  }
+  // Two desktops at once, and one later.
+  const both = await Promise.all([connect(), connect()]);
+  await Promise.all(both.map(transport => transport.close()));
+  assert.ok(stages.includes('installation') && stages.includes('upload') === (way === 'upload'), stages.join());
+  stages.length = 0;
+  const transport = await connect();
+  assert.equal(transport.version, 'a'.repeat(40));
+  await transport.ping(AbortSignal.timeout(2000));
+  await transport.close();
+  assert.deepEqual(stages, ['discovery', 'runtime']);
+  assert.deepEqual(await readdir(engines), [engineId(file)]);
+  assert.deepEqual(await readdir(join(engines, engineId(file))), ['elevenex-engine']);
+  assert.equal((await readFile(join(home, 'started'), 'utf8')).trim(), 'bridge\nbridge\nbridge');
 });
 
-test('SSH commands are inert in every shell that may parse them first', async t => {
-  if (process.platform === 'win32') return t.skip('POSIX loader');
-  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
-  const nonce = randomBytes(16).toString('hex');
-  for (const { command } of [await bootstrapScript(release, nonce), await bootstrapWindowsScript(release, nonce)]) {
-    // One line: `ssh -v` echoes it. No markers: the echo must not read as remote output.
-    assert.doesNotMatch(command, /[\r\n]/); assert.doesNotMatch(command, /EX11_/);
-    // cmd.exe applies these to the whole line before running anything, so a
-    // Windows host would report "path not found" instead of "sh is not recognized".
-    assert.doesNotMatch(command, /[<>|&^]/);
-  }
-  // The loader read from stdin still reports a missing tool with the marker the classifier reads.
-  const { command, payload } = await bootstrapScript(release, nonce);
-  const bin = await mkdtemp(join(tmpdir(), 'ex-loader-')); t.after(() => rm(bin, { recursive: true, force: true }));
-  for (const tool of ['sh']) await symlink((await promisify(execFile)('/bin/sh', ['-c', `command -v ${tool}`])).stdout.trim(), join(bin, tool));
-  const missing = await new Promise(resolve => {
-    const child = spawn('/bin/sh', ['-c', command], { env: { PATH: bin }, stdio: ['pipe', 'ignore', 'pipe'] });
-    let stderr = ''; child.stderr.on('data', data => { stderr += data; }); child.once('close', code => resolve({ code, stderr }));
-    child.stdin.on('error', () => undefined); child.stdin.end(payload);
+test('Windows PowerShell brings the engine and hands the connection over', { skip: process.platform !== 'win32' && 'needs Windows', timeout: 60000 }, async t => {
+  const root = await temporary(t), folder = join(process.env.LOCALAPPDATA, 'Elevenex/server-dev', namespace);
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  const { command, payload } = windowsInstaller(nonce, 'bridge', namespace);
+  const run = async (source, damage = false) => {
+    const packed = gzipSync(source, { level: 1 });
+    const file = { digest: sha(source), packed: sha(packed), bytes: packed.length, built: 1790000000 };
+    const child = spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: true });
+    t.after(() => child.kill());
+    let heard = '';
+    child.stdin.on('error', () => undefined);
+    child.stdin.write(payload);
+    child.stdout.on('data', text => {
+      const before = heard; heard += text;
+      const said = word => !before.includes(word) && heard.includes(word);
+      if (said(':platform:')) child.stdin.write(`${engineId(file)} ${file.packed} ${file.digest} ${file.bytes} -\n`);
+      if (said(':upload')) child.stdin.write(damage ? Buffer.alloc(packed.length) : packed);
+      if (said(':ready')) child.stdin.end(Buffer.from([0, 255, 10]));
+    });
+    child.stderr.on('data', text => { heard += text; });
+    await new Promise(resolve => child.once('close', resolve));
+    return heard;
+  };
+  const whoami = await readFile(join(process.env.SystemRoot, 'System32/whoami.exe'));
+  assert.match(await run(whoami, true), /failed:damaged/);
+  assert.deepEqual(await readdir(join(folder, 'engines')), []);
+  // Distinguish an executable that exits with an error from a native launch failure.
+  assert.match(await run(whoami), /install[^]*failed:run\s/);
+  assert.match(await run(Buffer.from('invalid executable')), /install[^]*failed:run:[1-9]\d*/);
+  assert.deepEqual(await readdir(join(folder, 'engines')), []);
+  // Use Node as the engine, with scripts named after the two subcommands.
+  await writeFile(join(root, 'version'), 'console.log("version probe")');
+  await writeFile(join(root, 'bridge'), 'process.stdin.once("data", bytes => console.log(bytes.toString("hex")))');
+  const node = await readFile(process.execPath);
+  const installed = await run(node);
+  assert.match(installed, /:install[^]*:ready\s+00ff0a/);
+  assert.doesNotMatch(installed, /version probe/);
+  const cached = await run(node);
+  assert.match(cached, /:ready\s+00ff0a/);
+  assert.doesNotMatch(cached, /:upload|:install/);
+});
+
+test('Windows launch errors identify policy blocks on new and cached engines without leaking stderr', async () => {
+  const failed = (word, cached = false, platform = 'windows-x64') => connectRemote({
+    host, helper: '', remoteShell: platform.startsWith('windows') ? 'windows' : 'posix',
+    signal: AbortSignal.timeout(5000), interactive: false, ask: async () => null, progress: () => undefined,
+    engines: async () => ({ digest: 'a'.repeat(64), packed: 'b'.repeat(64), bytes: 42, built: 1 }),
+    files: { path: async () => '' },
+    spawn: async () => {
+      const child = { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: 1 };
+      let diagnostics = 'private account path\n';
+      const exited = new Promise(resolve => {
+        child.stdin.once('data', payload => {
+          const mark = /ELX:[a-f0-9]{32}:/.exec(payload.toString())[0];
+          setImmediate(() => {
+            child.stdout.write(`${mark}platform:${platform}\n`);
+            if (cached) diagnostics += mark + word + '\r\n';
+            child.stdout.end(mark + (cached ? 'ready' : word) + '\n');
+            setImmediate(resolve);
+          });
+        });
+      });
+      return { child, exited, diagnostics: () => diagnostics, stop: async () => undefined };
+    },
   });
-  assert.equal(missing.code, 1); assert.match(missing.stderr, /^EX11_COMPATIBILITY: Install head$/m);
+  for (const [code, cached] of [[4551, false], [4580, true]]) {
+    await assert.rejects(failed(`failed:run:${code}`, cached), error => {
+      assert.equal(error.failure.transient, false);
+      assert.equal(error.failure.action, 'install-prerequisites');
+      assert.ok(error.message.includes(String(code)));
+      assert.match(error.message, /Smart App Control.*signed Elevenex/);
+      assert.doesNotMatch(error.message, /noexec|private account/);
+      return true;
+    });
+  }
+  for (const cached of [false, true]) {
+    await assert.rejects(failed('failed:run:4551:sac', cached), error => {
+      assert.equal(error.failure.action, 'review-smart-app-control');
+      assert.equal(error.failure.transient, false);
+      assert.match(error.message, /Smart App Control blocked Elevenex.*4551/);
+      assert.doesNotMatch(error.message, /private account/);
+      return true;
+    });
+  }
+  await assert.rejects(failed('failed:run:193'), /Windows could not run.*193/);
+  await assert.rejects(failed('failed:run'), /Windows could not run/);
+  await assert.rejects(failed('failed:run', false, 'linux-arm64'), /noexec/);
 });
 
-test('shell detection handles localized remote command errors, cached Windows hosts and SSH authentication failures', async () => {
-  const { connectRemote } = require('../dist/remote/bootstrap');
-  const { PassThrough } = require('node:stream');
-  async function attempts(remoteShell, code, diagnostics) {
-    const shells = [];
-    await assert.rejects(connectRemote({ host: { id:'fixture', name:'Fixture', host:'fixture' }, root: tmpdir(),
-      helper: '', interactive: true, signal: AbortSignal.timeout(3000), ask: async () => null, progress() {}, release, remoteShell,
-      spawn: async (_host, command) => {
-        shells.push(command.startsWith('powershell.exe') ? 'windows' : 'posix');
-        const child = { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: shells.length === 1 ? code : 255 };
-        return { child, exited: Promise.resolve(), diagnostics: () => shells.length === 1 ? diagnostics : 'Permission denied',
-          stop: async () => { child.stdin.destroy(); child.stdout.destroy(); } };
-      },
-    }));
-    return shells;
+test('Windows PowerShell accepts the whole installer', { skip: process.platform !== 'win32' && 'needs Windows' }, async () => {
+  const { payload } = windowsInstaller(nonce, 'bridge', namespace);
+  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '$errors=$null; [void][Management.Automation.Language.Parser]::ParseInput($env:SCRIPT,[ref]$null,[ref]$errors); $errors.Count'],
+  { env: { ...process.env, SCRIPT: payload.toString() } });
+  assert.equal(stdout.trim(), '0');
+});
+
+test('the commands mean nothing to a shell that is not the right one', () => {
+  const posix = posixInstaller(nonce, 'bridge', namespace), windows = windowsInstaller(nonce, 'bridge', namespace);
+  // cmd acts on these outside double quotes, before it finds out that there is no `sh`.
+  assert.doesNotMatch(posix.command.replace(/"[^"]*"/g, ''), /[<>|&%^\r\n]/);
+  assert.match(windows.command, /^[\w. -]+ [\w+/=]+$/);
+  assert.ok(windows.command.length < 8000, 'cmd takes no more');
+  assert.equal(posix.payload.indexOf(10), posix.payload.length - 1, 'one line, which `read` takes and nothing behind it');
+  for (const bad of ['', '../x', 'D'.repeat(32)]) assert.throws(() => posixInstaller(nonce, 'bridge', bad));
+});
+
+test('the kind of shell is found out from its answer, also in other languages', async () => {
+  const connect = answers => {
+    const tried = [];
+    const spawnAs = async (_host, command) => {
+      const kind = command.startsWith('sh ') ? 'posix' : 'windows', { code, stderr = '', stdout = '' } = answers[kind];
+      tried.push(kind);
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: code });
+      child.stdin.resume(); child.stdout.end(stdout.replaceAll('NONCE', /ELX:([a-f0-9]{32}):/.exec(command)?.[1] ?? ''));
+      return { child, exited: Promise.resolve(), diagnostics: () => stderr, stop: async () => undefined };
+    };
+    return [tried, connectRemote({ host, helper: '', interactive: false, ask: async () => null, signal: AbortSignal.timeout(5000), engines: async () => undefined,
+      files: { path: async () => '' }, progress: () => undefined, spawn: spawnAs, localNetworkBlocked: async () => undefined })];
+  };
+  const denied = { code: 255, stderr: 'Permission denied (publickey).' };
+  for (const stderr of ["'sh' is not recognized as an internal or external command", "« sh » n’est pas reconnu en tant que commande interne", 'sh : Die Benennung "sh" wurde nicht als Name eines Cmdlet']) {
+    const [tried, connecting] = connect({ posix: { code: 1, stderr }, windows: denied });
+    await assert.rejects(connecting, /authentication/);
+    assert.deepEqual(tried, ['posix', 'windows'], stderr);
   }
-  assert.deepEqual(await attempts(undefined, 1, 'sh : El término sh no se reconoce.'), ['posix', 'windows']);
-  // PowerShell 7 as the OpenSSH default shell colors its error; the real stderr filter removes the styling.
-  const { SshStderr } = require('../dist/remote/ssh-authentication');
-  const pwsh = new SshStderr(); const styled = "\u001b[31;1msh: \u001b[31;1mThe term 'sh' is not recognized as a name of a cmdlet, function, script file, or executable program.\u001b[0m\n\u001b[31;1m\u001b[31;1mCheck the spelling of the name, or if a path was included, verify that the path is correct and try again.\u001b[0m\n";
-  assert.deepEqual(await attempts(undefined, 1, pwsh.write(styled) + pwsh.end()), ['posix', 'windows']);
-  assert.deepEqual(await attempts('windows', 127, 'powershell.exe: introuvable'), ['windows', 'posix']);
-  assert.deepEqual(await attempts(undefined, 255, 'Permission denied (publickey).'), ['posix']);
-  assert.deepEqual(await attempts(undefined, 1, 'EX11_COMPATIBILITY: Install tar on the remote PATH'), ['posix']);
+  const [tried, connecting] = connect({ posix: denied, windows: denied });
+  await assert.rejects(connecting); assert.deepEqual(tried, ['posix'], 'nobody signs in twice');
+  const [, neither] = connect({ posix: { code: 127 }, windows: { code: 127 } });
+  await assert.rejects(neither, /POSIX shell/);
+});
+
+test('an app brings exactly the engines it was built with', async t => {
+  const root = await temporary(t);
+  const good = { digest: 'a'.repeat(64), packed: 'b'.repeat(64), bytes: 9, built: 1790000000, url: 'https://github.com/leomelki/elevenex/releases/download/runtime-x/elevenex-engine-linux-x64.gz' };
+  await writeFile(join(root, 'engines.json'), JSON.stringify({ 'linux-x64': good, 'linux-arm64': { ...good, url: 'https://evil.test/x' } }));
+  const find = releasedEngines(root);
+  assert.deepEqual(await find('linux-x64'), good);
+  assert.equal(engineId(good), '1-1790000000-aaaaaaaaaaaaaaaa');
+  assert.equal(await find('toString'), undefined);
+  await assert.rejects(find('linux-arm64'));
+  assert.equal(await releasedEngines(join(root, 'none'))('linux-x64'), undefined);
+  for (const bad of [{ digest: 'A'.repeat(64) }, { bytes: 0 }, { built: 1.5 }, { packed: undefined }]) assert.throws(() => engineFile({ ...good, ...bad }));
+});
+
+test('machines that need the same engine share its download, and only the newest is kept', async t => {
+  const root = await temporary(t), folder = join(root, 'cache'), body = Buffer.from('packed engine');
+  const file = { digest: 'a'.repeat(64), packed: sha(body), bytes: body.length, built: 1, url: 'https://github.com/x' };
+  await mkdir(folder); await writeFile(join(folder, 'old.gz'), 'old');
+  let downloads = 0, finish;
+  const files = new EngineFiles(folder, async (_url, path) => { downloads++; await new Promise(resolve => { finish = resolve; }); await writeFile(path, body); });
+  const leaving = new AbortController(), wait = AbortSignal.timeout(5000);
+  const first = files.path(file, leaving.signal, () => undefined), second = files.path(file, wait, () => undefined);
+  while (!finish) await delay(5);
+  leaving.abort(new Error('left')); finish();
+  await assert.rejects(first, /left/);
+  assert.deepEqual(await readFile(await second), body);
+  await files.path(file, wait, () => undefined);
+  assert.equal(downloads, 1);
+  assert.deepEqual(await readdir(folder), [file.packed + '.gz']);
+  await writeFile(join(folder, file.packed + '.gz'), 'packed ENGINE');
+  finish = undefined; const again = files.path(file, wait, () => undefined);
+  while (!finish) await delay(5);
+  finish();
+  assert.deepEqual(await readFile(await again), body, 'a damaged file is fetched again');
 });

@@ -120,7 +120,7 @@ export class TaskGroupComponent implements OnChanges {
   readonly archiveRequested = output<TaskSession>();
   readonly deleteRequested = output<TaskSession>();
   readonly restoreRequested = output<TaskSession>();
-  readonly archivedSessionsRequested = output<'latest' | 'earlier'>();
+  readonly archivedSessionsRequested = output<void>();
   readonly archiveDisabled = input(false);
   readonly allowNesting = input(false);
   readonly moveSessionRequested = output<{ readonly taskId: string; readonly sessionId: string; readonly parentSessionId: string | null }>();
@@ -344,6 +344,6 @@ export class TaskGroupComponent implements OnChanges {
     const open = this.collapsed() || !this.archiveOpen();
     if (open) this.setCollapsed(false);
     this.archiveOpen.set(open);
-    if (open && !archive.loaded && !archive.loading) this.archivedSessionsRequested.emit('latest');
+    if (open && !archive.loaded && !archive.loading) this.archivedSessionsRequested.emit();
   }
 }

@@ -4,17 +4,17 @@ import type { BackendClientState, BackendResult, SessionChatCommand, SessionChat
 import { BackendClientService } from '../backend/backend-client.service';
 import { SessionChatClient } from '../backend/session-chat-client.service';
 import { SessionChatOutbox } from './session-chat-outbox';
-import { previewChatState } from '../../../preview/session-chat-fixture';
+import { chatPage, chatState } from '../testing/samples';
 
 const target = { scopeId: 'old', taskId: 1, sessionId: 2 };
 const ok = <T>(value: T): BackendResult<T> => ({ ok: true, value });
-const page = (): SessionChatPage => ({ taskId: 1, sessionId: 2, cursor: 'cursor', before: null, reset: true, items: [], events: [], state: previewChatState() });
+const page = (): SessionChatPage => chatPage();
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 async function settle() { for (let index = 0; index < 40; index++) await Promise.resolve(); }
 function setup() {
   const state = signal<BackendClientState>({ revision: 1, scope: null });
   const delivery = vi.fn<(scope: string, input: SessionChatDeliveryRead) => Promise<BackendResult<SessionChatDelivery>>>(async () =>
-    ({ ok: false, error: { code: 'http', status: 404, message: 'Older engine' } }));
+    ({ ok: false, error: { code: 'http', status: 404, message: 'Unknown message' } }));
   const client = { delivery, read: vi.fn(async () => ok(page())), command: vi.fn<(scope: string, input: SessionChatCommand) => Promise<BackendResult<SessionChatCommandReply>>>(async () => ok({ accepted: true })), cancel: vi.fn() };
   TestBed.configureTestingModule({ providers: [SessionChatOutbox, { provide: BackendClientService, useValue: { state } }, { provide: SessionChatClient, useValue: client }] });
   const outbox = TestBed.inject(SessionChatOutbox);
@@ -58,7 +58,7 @@ describe('Local waiting chat actions', () => {
   });
   it('advances past an interrupted approval after a fresh read without resubmitting it', async () => {
     const { outbox, client, connect } = setup();
-    client.read.mockResolvedValueOnce(ok({ ...page(), state: { ...previewChatState(), permission: { id: 'request', title: 'Review', description: '', allowAlways: false, input: '' } } }));
+    client.read.mockResolvedValueOnce(ok({ ...page(), state: { ...chatState(), permission: { id: 'request', title: 'Review', description: '', allowAlways: false, input: '' } } }));
     client.command.mockResolvedValueOnce({ ok: false, error: { code: 'timeout', message: 'Lost reply' } });
     outbox.enqueue(target, { type: 'permission', id: 'request', decision: 'approved' }, 'Approval', null);
     outbox.enqueue(target, { type: 'send', text: 'Follow up', queue: false }, 'Follow up', null);
@@ -110,7 +110,7 @@ it('holds reconnect dispatch while a message is being edited, then sends the sav
 
 it('respects a paused backend queue when delivering waiting writing after reconnect', async () => {
   const { outbox, client, connect } = setup();
-  client.read.mockResolvedValueOnce(ok({ ...page(), state: { ...previewChatState(), queuePaused: true } }));
+  client.read.mockResolvedValueOnce(ok({ ...page(), state: { ...chatState(), queueHeld: 'stopped' } }));
   outbox.enqueue(target, { type: 'send', text: 'wait for resume', queue: false }, 'wait for resume', null); await connect();
   expect(client.command).toHaveBeenCalledExactlyOnceWith('new', expect.objectContaining({ action: expect.objectContaining({ text: 'wait for resume', queue: true }) }));
 });

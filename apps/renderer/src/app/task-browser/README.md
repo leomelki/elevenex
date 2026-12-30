@@ -360,7 +360,7 @@ explicit **Use pointer lock** gesture can resume interrupted input without repla
 The host observes real Chromium lock state in isolated frame contexts and checks
 the owner with bounded reconciliation outside ordered input. A stalled receiving
 page may still delay native delivery or cause its lock to expire; see the
-[host ownership and ordering contract](../../../../backend/src/desktop-browser/README.md#pointer-lock-ownership-and-input-ordering).
+[browser host's input queue](../../../../browser-host/src/chrome/input-lane.ts).
 Unsupported controls do not silently succeed. No web/mobile
 client ships in this foundation; remote desktops use the same private runtime
 protocol. A future web/phone client can implement the presentation/transport
@@ -468,7 +468,7 @@ show Task unavailable. The desktop checks the state of its cached task browsers
 even when they are unselected. If it cannot verify task availability for about
 30 seconds, it releases the browser. Reopening can restore saved locations and
 the persistent profile.
-See [the design and feature roadmap](../../../../../docs/task-browser-streaming.md).
+See [browser lifetime and streaming](../../../../../docs/task-browser-streaming.md).
 
 Hosts advertising `videoStream: 'h264'` use bounded pushed Annex B packets and the
 same typed frame event. `BrowserVideoDecoder` validates baseline SPS bounds, owns

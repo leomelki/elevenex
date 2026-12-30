@@ -1,6 +1,5 @@
 import { Injectable, signal } from '@angular/core';
 import {
-  SESSION_CHAT_TURN_WORK_MAX_LIMIT,
   type SessionChatCompletedTurn, type SessionChatItem, type SessionChatRecord,
 } from '@elevenex/shared';
 import type { SessionChatClient } from '../backend/session-chat-client.service';
@@ -37,6 +36,7 @@ type WorkError = 'failed' | 'changed' | 'too-large';
 interface TurnWorkRows {
   readonly items: readonly SessionChatRecord[];
   /** A compact timeline omits paired receipts, moving the visible reply boundary. */
+  /** Where the reply was among these rows. */
   readonly replyOffset?: number;
 }
 export interface OpenTurnWork extends Partial<TurnWorkRows> {
@@ -228,7 +228,7 @@ export class SessionChatTurnWork {
     if ('items' in result) {
       if (!cached) this.cache.put(selection, turnId, revision, result);
       if (this.tools && open?.toolIds.length) {
-        await this.tools.prepare(result.items, open.toolIds, controller.signal, result.replyOffset === undefined ? undefined : turnId);
+        await this.tools.prepare(result.items, open.toolIds, controller.signal, turnId);
         if (!this.current(selection, request)) return;
         // Retain the staged inspections until the mounted tools acquire them,
         // even when their combined evidence exceeds the closed-tool cache.
@@ -248,11 +248,10 @@ export class SessionChatTurnWork {
     seen.add(turnId);
     let offset = 0;
     let replyOffset = 0;
-    let timeline: boolean | undefined;
     while (offset < turn.total) {
       const result = await this.client.turnWork(selection.scopeId, {
         taskId: selection.taskId, sessionId: selection.sessionId, turnId, revision, offset,
-        requestId: id, deferToolDetails: true, timeline: true, limit: SESSION_CHAT_TURN_WORK_MAX_LIMIT,
+        requestId: id,
       });
       if (!this.current(selection, request)) return;
       if (!result.ok) {
@@ -260,10 +259,7 @@ export class SessionChatTurnWork {
         return { error: result.error.status === 409 ? 'changed' : 'failed' };
       }
       const page = result.value;
-      const compact = 'timeline' in page;
-      if (timeline !== undefined && timeline !== compact) return { error: 'failed' };
-      timeline = compact;
-      const rows = compact ? page.timeline : page.items;
+      const rows = page.timeline;
       const end = offset + rows.length;
       if (page.taskId !== selection.taskId || page.sessionId !== selection.sessionId ||
         page.turnId !== turnId || page.revision !== revision || page.offset !== offset || page.total !== turn.total ||
@@ -283,7 +279,7 @@ export class SessionChatTurnWork {
         if (!this.current(selection, request)) return;
       }
     }
-    return items.length ? { items, ...(timeline ? { replyOffset } : {}) } : { error: 'failed' };
+    return items.length ? { items, replyOffset } : { error: 'failed' };
   }
 
   private current(selection: ChatSelection, request: WorkRequest): boolean {

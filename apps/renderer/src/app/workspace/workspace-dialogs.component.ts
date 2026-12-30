@@ -2,12 +2,13 @@ import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, comp
 import { DeleteProjectComponent, NewProjectComponent } from '../projects';
 import { NewTaskComponent } from '../tasks';
 import { ButtonComponent, DropdownMenuComponent, DropdownRadioComponent, ModalLayerComponent, ToastComponent } from '../ui';
+import { ImportNoticeComponent } from './import-notice.component';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceProjectSettingsComponent } from './workspace-project-settings.component';
 
 @Component({
   selector: 'ex-workspace-dialogs',
-  imports: [NewProjectComponent, NewTaskComponent, ModalLayerComponent, WorkspaceProjectSettingsComponent, DropdownMenuComponent, DropdownRadioComponent, DeleteProjectComponent, ToastComponent, ButtonComponent],
+  imports: [ImportNoticeComponent, NewProjectComponent, NewTaskComponent, ModalLayerComponent, WorkspaceProjectSettingsComponent, DropdownMenuComponent, DropdownRadioComponent, DeleteProjectComponent, ToastComponent, ButtonComponent],
   templateUrl: './workspace-dialogs.component.html',
   styleUrl: './workspace-dialogs.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

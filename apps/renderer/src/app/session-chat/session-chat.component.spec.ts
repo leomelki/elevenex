@@ -19,27 +19,11 @@ import {
 } from "../backend/backend-client.service";
 import { SessionChatDrafts, SessionDraft } from "./session-chat-drafts";
 import { chatBodyRevision } from './session-chat-body-cache';
+import { chatPage, chatState } from '../testing/samples';
 import { SessionChatComponent } from "./session-chat.component";
 import { MarkdownComponent, NowLineComponent, PresetCreatorComponent } from "../conversation";
 
-const state: SessionChatState = {
-  provider: "codex",
-  phase: "idle",
-  canInterrupt: false,
-  error: null,
-  model: null,
-  models: [],
-  reasoning: null,
-  plan: false,
-  permissionMode: null,
-  permissionModes: [],
-  context: null,
-  queue: [],
-  queuePaused: false,
-  permission: null,
-  question: null,
-  activity: [],
-};
+const state = chatState();
 const item = (
   id: string,
   kind: SessionChatItem["kind"],
@@ -89,17 +73,10 @@ async function settle<T>(fixture: ComponentFixture<T>): Promise<void> {
   await fixture.whenStable();
 }
 
-function setup(items: readonly SessionChatItem[] = [], chatState = state, initialRead?: Promise<BackendResult<SessionChatPage>>) {
-  let page: SessionChatPage = {
-    taskId: 1,
-    sessionId: 2,
-    cursor: "cursor",
-    reset: true,
-    before: null,
-    items,
-    events: [],
-    state: chatState,
-  };
+function setup(items: readonly SessionChatItem[] = [], opened = state, initialRead?: Promise<BackendResult<SessionChatPage>>) {
+  let page = chatPage({ cursor: "cursor", items, state: opened });
+  interface Live { open: boolean; delivery: number; send(page: SessionChatPage): void }
+  let live: Live | undefined;
   let resolve!: (value: BackendResult<SessionChatCommandReply>) => void;
   const visibilityListeners = new Set<(hidden: boolean) => void>();
   const bridge = {
@@ -132,8 +109,19 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
           resolve = yes;
         }),
     ),
-    sessionChatDelivery: vi.fn(async () => ({ ok: false as const, error: { code: 'http', status: 404, message: 'Older engine' } })),
+    sessionChatDelivery: vi.fn(async () => ({ ok: false as const, error: { code: 'http', status: 404, message: 'Unknown message' } })),
     sessionChatCancel: vi.fn(async () => undefined),
+    // A new stream begins with what a read brings. One that goes on waits for `publish`.
+    sessionChatStream: vi.fn<BackendApi['sessionChatStream']>((scopeId, { taskId, sessionId, watchId, after, known }, receive) => {
+      const target = { scopeId, taskId, sessionId, watchId };
+      const stream: Live = live = { open: true, delivery: 0, send(page: SessionChatPage) { void receive({ ...target, type: 'page', delivery: ++this.delivery, page }); } };
+      if (!after) void bridge.sessionChatRead(scopeId, { taskId, sessionId, requestId: watchId, known }).then(reply => {
+        if (!stream.open) return;
+        if (reply.ok) stream.send(reply.value);
+        else void receive({ ...target, type: 'closed', error: reply.error });
+      });
+      return { started: Promise.resolve({ ok: true, value: { accepted: true } }), close: () => { stream.open = false; } };
+    }),
   };
   const scope = { id: "scope", environment: { kind: "local" } };
   const connection = signal<{ revision: number; scope: typeof scope | null }>({ revision: 1, scope });
@@ -160,8 +148,10 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
     bridge,
     setWindowHidden: (hidden: boolean) => { for (const listener of visibilityListeners) listener(hidden); },
     disconnect: () => connection.set({ revision: 2, scope: null }),
-    publish: (next: SessionChatPage) => {
-      page = next;
+    /** The conversation as it is from now on. */
+    publish: (next: Partial<SessionChatPage>) => {
+      page = chatPage({ cursor: "cursor", ...next });
+      if (live?.open) live.send(page);
     },
     complete: (
       result: BackendResult<SessionChatCommandReply> = {
@@ -184,7 +174,7 @@ describe('delegated result inspection', () => {
   it('pins the finished child reply when the parent activity snapshot still reports a pending launch', async () => {
     const child = { sessionId: 7, taskId: 1, title: 'Review retries' };
     const start = '2026-10-28T12:00:00Z', end = '2026-10-28T12:01:00Z';
-    const parentState = { ...state, work: { running: [], recent: [], sessions: [{
+    const parentState = { ...state, work: { running: [], recent: [], totalRunning: 0, sessions: [{
       session: child, status: 'pending' as const, detail: '', startedAt: null, endedAt: null,
     }] } };
     const { fixture, root, bridge } = setup([
@@ -196,10 +186,7 @@ describe('delegated result inspection', () => {
       item('final', 'assistant', 'Received the result'),
     ], parentState);
     await settle(fixture);
-    bridge.sessionChatRead.mockResolvedValue({ ok: true, value: {
-      taskId: 1, sessionId: 7, cursor: 'child', reset: true, before: null, events: [], state,
-      items: [item('child-final', 'assistant', 'Verified the queue')],
-    } });
+    bridge.sessionChatRead.mockResolvedValue({ ok: true, value: chatPage({ sessionId: 7, cursor: 'child', items: [item('child-final', 'assistant', 'Verified the queue')] }) });
     root.querySelector<HTMLButtonElement>('.agent-outcomes button')!.click();
     await settle(fixture);
     expect(document.querySelector('.agent-dialog .pinned-result')?.textContent).toContain('Verified the queue');
@@ -301,7 +288,7 @@ describe("connected chat preset editing", () => {
       model: "test", modelLabel: "Test model", reasoning: null, fast: false,
     }));
     const chatState: SessionChatState = {
-      ...state, providerLocked: false, presetEditing: true, presets,
+      ...state, providerLocked: false, presets,
       presetDefault: { provider: "codex", id: "preset-0", defaultIds: ["preset-0"], revision: "a".repeat(64) },
     };
     return setup([], chatState);
@@ -332,7 +319,7 @@ describe("connected chat preset editing", () => {
     await settle(fixture);
     expect(bridge.sessionChatCommand).toHaveBeenLastCalledWith("scope", expect.objectContaining({ action: expect.objectContaining({ type: "preset-update", id: "preset-1" }) }));
     const next = { provider: "codex", id: "preset-0", defaultIds: ["preset-0"], revision: "c".repeat(64) };
-    publish({ taskId: 1, sessionId: 2, cursor: "new", reset: true, before: null, items: [], events: [], state: { ...state, providerLocked: false, presetEditing: true, presets: fixture.componentInstance.store.state()!.presets, presetDefault: next } });
+    publish({ taskId: 1, sessionId: 2, cursor: "new", reset: true, before: null, items: [], events: [], state: { ...state, providerLocked: false, presets: fixture.componentInstance.store.state()!.presets, presetDefault: next } });
     complete(); await settle(fixture);
     expect(bridge.sessionChatCommand).toHaveBeenLastCalledWith("scope", expect.objectContaining({ action: { type: "preset-default", id: "preset-1", expectedProvider: "codex", expectedRevision: next.revision } }));
     complete(); await settle(fixture);
@@ -343,7 +330,7 @@ describe("connected chat preset editing", () => {
       model: "test", modelLabel: "Test model", reasoning: null, fast: false,
     }));
     const chatState: SessionChatState = {
-      ...state, providerLocked: false, presetEditing: true, presets,
+      ...state, providerLocked: false, presets,
       presetDefault: { provider: "codex", id: "preset-0", defaultIds: ["preset-0"], revision: "a".repeat(64) },
     };
     const { fixture, root, bridge, publish } = setup([], chatState);
@@ -409,13 +396,13 @@ describe("connected chat preset editing", () => {
 
 describe("connected chat reply rendering", () => {
   it('loads the leading prompt attachment outside the raw transcript page', async () => {
-    const { fixture, bridge } = setup([], state, Promise.resolve({ ok: true, value: {
-      taskId: 1, sessionId: 2, cursor: 'opening', reset: true, before: 'a1', events: [], state,
+    const { fixture, bridge } = setup([], state, Promise.resolve({ ok: true, value: chatPage({
+      cursor: 'opening', before: 'a1',
       leadingPrompt: { ...item('u1', 'user', 'Inspect this screenshot'), media: [
         { id: 'capture', path: '/capture.png', caption: 'Screenshot', inline: true },
       ] },
       items: [item('a1', 'assistant', 'I inspected it.')],
-    } }));
+    }) }));
     await settle(fixture);
     expect(fixture.componentInstance.store.exchanges()[0]?.attachments?.[0]?.id).toBe('capture');
     expect(bridge.sessionChatMedia).toHaveBeenCalledWith('scope', expect.objectContaining({ itemId: 'u1', mediaId: 'capture' }));
@@ -426,18 +413,20 @@ describe("connected chat reply rendering", () => {
       { kind: 'video' as const, id: 'clip', path: '/clip.webm', caption: 'Recording', inline: true },
     ] };
     const prompt = item('u1', 'user', 'Record this flow');
-    const items = Array.from({ length: 320 }, (_, i) => item(`work-${i}`, 'system', 'Work'));
+    // More than a window keeps when somebody reads on.
+    const items = Array.from({ length: 2100 }, (_, i) => item(`work-${i}`, 'system', 'Work'));
     items.splice(-2, 2, clip, item('answer', 'assistant', 'Completed'));
-    const opening = { taskId: 1, sessionId: 2, cursor: 'opening', reset: true, before: 'work-0', events: [], state };
-    const { fixture, root, bridge, publish } = setup([], state,
+    const opening = chatPage({ cursor: 'opening', before: 'work-0' });
+    const { fixture, root, bridge } = setup([], state,
       Promise.resolve({ ok: true, value: { ...opening, leadingPrompt: prompt, items } }));
+    bridge.sessionChatRead.mockResolvedValueOnce({ ok: true, value: { ...opening, items: [prompt], before: prompt.id } });
+    bridge.sessionChatRead.mockResolvedValue({ ok: true, value: { ...opening, items: [item('u0', 'user', 'Earlier'), item('a0', 'assistant', 'Done')], before: null } });
     bridge.sessionChatMedia.mockImplementation(async (_scope, input) => ({
       ok: true, value: { ...input, source: 'data:video/webm;base64,AAAA' },
     }));
     await settle(fixture);
     const video = root.querySelector('video');
     expect(video).not.toBeNull();
-    publish({ ...opening, items: [prompt, item('earlier-work', 'system', 'Earlier work')], before: null });
     await fixture.componentInstance.store.older();
     await settle(fixture);
     expect(fixture.componentInstance.store.items().some(row => row.id === clip.id)).toBe(false);
@@ -454,7 +443,7 @@ describe("connected chat reply rendering", () => {
     const owner = fixture.componentInstance;
     const before = { models: owner.models(), harnesses: owner.harnesses(), agent: owner.agent(), permissions: owner.permissions(), exchange: owner.store.exchanges()[0], turn: root.querySelector('ex-turn') };
     publish({ taskId: 1, sessionId: 2, cursor: 'updated', reset: false, before: null, items: [], events: [],
-      state: { ...state, phase: 'running', activity: [{ id: 'work', label: 'Reading', detail: 'Current file' }] } });
+      state: { ...state, phase: 'running', settledDeliveryId: 'another' } });
     await owner.store.refresh(); await settle(fixture);
     expect(owner.models()).toBe(before.models);
     expect(owner.harnesses()).toBe(before.harnesses);
@@ -508,8 +497,7 @@ describe("connected chat reply rendering", () => {
     vi.advanceTimersByTime(100);
     fixture.detectChanges();
     expect(root.querySelector('ex-chat-loading .skeleton')).toBeNull();
-    resolve({ ok: true, value: { taskId: 1, sessionId: 3, cursor: 'latest', reset: true, before: null, events: [],
-      state, items: [item('reply', 'assistant', 'Latest reply')] } });
+    resolve({ ok: true, value: chatPage({ sessionId: 3, items: [item('reply', 'assistant', 'Latest reply')] }) });
     await settle(fixture);
     expect(root.querySelector('ex-turn')?.textContent).toContain('Latest reply');
     expect(root.querySelector('ex-composer')).not.toBeNull();
@@ -535,12 +523,11 @@ describe("connected chat reply rendering", () => {
     expect(root.querySelector('.opening')).toBeNull();
     expect(root.querySelector('ex-chat-loading .skeleton')).toBeNull();
     expect(root.querySelector('ex-turn')?.textContent).toContain('Cached reply');
-    expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1].after).toBeUndefined();
+    expect(bridge.sessionChatStream.mock.calls.at(-1)?.[1].after).toBeUndefined();
     expect(fixture.componentInstance.chat()!.scroll()).not.toBe(previous);
     expect(fixture.componentInstance.composer()!.draft()).toBe('Retain my writing');
 
-    resolve({ ok: true, value: { taskId: 1, sessionId: 2, cursor: 'latest', reset: true, before: null, events: [],
-      state, items: [item('reply', 'assistant', 'Latest saved reply')] } });
+    resolve({ ok: true, value: chatPage({ items: [item('reply', 'assistant', 'Latest saved reply')] }) });
     await settle(fixture);
     expect(root.querySelector('ex-turn')?.textContent).toContain('Latest saved reply');
   });
@@ -566,10 +553,9 @@ describe("connected chat reply rendering", () => {
     await settle(fixture);
     expect(root.querySelector('[data-user-message="prompt"]')?.textContent).toContain('Run verification');
     expect(fixture.componentInstance.store.confirmingLiveState()).toBe(true);
-    expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1].after).toBeUndefined();
+    expect(bridge.sessionChatStream.mock.calls.at(-1)?.[1].after).toBeUndefined();
 
-    resolve({ ok: true, value: { taskId: 1, sessionId: 2, cursor: 'fresh', reset: true,
-      before: null, events: [], state: running, items: [prompt, tool('new-call', 'pnpm build')] } });
+    resolve({ ok: true, value: chatPage({ cursor: 'fresh', state: running, items: [prompt, tool('new-call', 'pnpm build')] }) });
     await settle(fixture);
     expect(fixture.componentInstance.store.confirmingLiveState()).toBe(false);
     expect(root.querySelector('ex-chat')?.textContent).not.toContain('pnpm lint');
@@ -910,10 +896,7 @@ describe("connected chat reply rendering", () => {
     fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 3 });
     await settle(fixture);
     expect(fixture.componentInstance.store.loading()).toBe(true);
-    resolveRead({ ok: true, value: {
-      taskId: 1, sessionId: 3, cursor: "next", reset: true, before: null,
-      items: [item("second", "user", "Second session")], events: [], state,
-    } });
+    resolveRead({ ok: true, value: chatPage({ sessionId: 3, items: [item("second", "user", "Second session")] }) });
     await settle(fixture);
     viewport = root.querySelector<HTMLDivElement>("ex-chat-scroll .viewport")!;
     expect(viewport.scrollTop).toBe(3000);
@@ -1210,10 +1193,7 @@ describe("connected composer controls", () => {
     { id: 'deep', name: 'Deep work', provider: 'codex', providerLabel: 'Codex', model: 'gpt', modelLabel: 'GPT', reasoning: 'high', fast: false },
     { id: 'quick', name: 'Quick pass', provider: 'codex', providerLabel: 'Codex', model: 'gpt', modelLabel: 'GPT', reasoning: 'low', fast: true },
   ];
-  const initialPage = (sessionId: number, chatState: SessionChatState): SessionChatPage => ({
-    taskId: 1, sessionId, cursor: `initial-${sessionId}`, reset: true, before: null,
-    items: [], events: [], state: chatState,
-  });
+  const initialPage = (sessionId: number, chatState: SessionChatState): SessionChatPage => chatPage({ sessionId, cursor: `initial-${sessionId}`, state: chatState });
   async function startSession(fixture: ComponentFixture<SessionChatComponent>, sessionId: number) {
     const id = `creation-${sessionId}`;
     const draft = new SessionDraft();
@@ -1230,7 +1210,7 @@ describe("connected composer controls", () => {
     };
   }
   it.each([true, false])('shows presets with draft input before hydration=%s', async (writeEarly) => {
-    const chatState = { ...capabilities, presets: savedPresets, presetEditing: true,
+    const chatState = { ...capabilities, presets: savedPresets,
       presetDefault: { id: 'deep', revision: '1', provider: 'codex', defaultIds: ['deep'] } };
     const { fixture, root, bridge, publish } = setup([], chatState);
     await settle(fixture);
@@ -1257,22 +1237,6 @@ describe("connected composer controls", () => {
     expect(root.querySelector('button[data-preset-edit]')).not.toBeNull();
     expect(root.textContent).not.toContain('Your session is ready');
     expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
-  });
-  it('keeps the ready fallback for a typed startup draft on engines without presets', async () => {
-    const { fixture, root, publish } = setup([], capabilities);
-    await settle(fixture);
-    const confirm = await startSession(fixture, 3);
-    fixture.componentInstance.store.setDraft('Keep typing');
-    publish(initialPage(3, capabilities));
-    confirm();
-    await settle(fixture);
-    expect(root.querySelector('.start p')?.textContent).toContain('Your session is ready');
-    expect(root.querySelector('ex-preset-picker')).toBeNull();
-    publish(initialPage(3, { ...capabilities, presets: [] }));
-    await fixture.componentInstance.store.refresh();
-    await settle(fixture);
-    expect(root.querySelector('.preset-heading')?.textContent).toContain('Agent setup');
-    expect(root.querySelector('ex-preset-picker button.custom')).not.toBeNull();
   });
   it('isolates preset choices across new sessions and keeps the picker off a started session', async () => {
     const sameMix = { ...savedPresets[0]!, id: 'other', name: 'Same mix, different purpose' };
@@ -1371,7 +1335,7 @@ describe("connected composer controls", () => {
     fixture.componentInstance.store.setDraft('Keep my question');
     const choosing = fixture.componentInstance.presetFlow.selectPreset('quick');
     fixture.detectChanges();
-    expect(root.querySelectorAll('ex-preset-picker button:disabled')).toHaveLength(3);
+    expect(root.querySelectorAll('ex-preset-picker button:not(:disabled)')).toHaveLength(0);
     expect(root.querySelector('.start')).not.toBeNull();
     expect(bridge.sessionChatCommand).toHaveBeenCalledWith('scope', expect.objectContaining({ action: { type: 'preset', id: 'quick', expectedProvider: 'codex' } }));
     publish({ taskId: 1, sessionId: 2, cursor: 'quick', reset: true, before: null, items: [], events: [], state: { ...capabilities, presets: savedPresets, reasoning: 'low', fast: true } });
@@ -1491,7 +1455,7 @@ describe("connected composer controls", () => {
     expect(document.querySelector('.agent-settings [aria-label="Thinking level"]')).not.toBeNull();
   });
   it("offers only named models with their thinking levels in a fetched preset catalog", async () => {
-    const { fixture, bridge } = setup([], { ...capabilities, presets: [], presetCatalogs: true });
+    const { fixture, bridge } = setup([], { ...capabilities, presets: [] });
     await settle(fixture);
     const flow = fixture.componentInstance.presetFlow;
     flow.openPresetCreator();
@@ -1531,41 +1495,32 @@ describe("connected composer controls", () => {
     expect(document.querySelector('ex-slash-menu')).toBeNull();
     expect(editor.value).toBe('/rev');
   });
-  it("asks for a model when an older engine has not reported one", async () => {
-    const { fixture, root } = setup();
+  it("says so when a harness reports no models", async () => {
+    const { fixture, root, bridge } = setup();
+    bridge.sessionChatCatalog.mockImplementation(async (_scope, input) => ({ ok: true, value: {
+      provider: input.provider, label: input.provider, models: [], model: '', reasoning: '', fast: false, reasoningAvailable: false, fastAvailable: false, error: null } }));
     await settle(fixture);
     const trigger = root.querySelector<HTMLButtonElement>("ex-agent-picker > button")!;
     expect(trigger.textContent).toContain("Choose model");
     trigger.click();
     await settle(fixture);
     expect(document.querySelectorAll('.agent-settings [role="option"]')).toHaveLength(0);
-    expect(document.querySelector(".agent-settings")?.textContent).toContain("No models reported yet");
+    expect(document.querySelector(".agent-settings")?.textContent).toContain("has not reported any models");
   });
-  it('checks a cold session on picker open without replaying a command or trusting an old alias', async () => {
-    const { fixture, root, bridge } = setup([], {
-      ...state, provider: 'claude', presetCatalogs: true, providerLocked: false,
-      models: [{ id: 'sonnet', label: 'Previous' }], model: 'sonnet',
-    });
+  it('shows the models that the engine tells without asking for them', async () => {
+    const model = { id: 'sonnet', label: 'Previous', reasoningEfforts: [], supportsFastMode: false };
+    const { fixture, root, bridge, publish } = setup([], { ...state, provider: 'claude', providers: [{ id: 'claude', label: 'Claude Code' }], models: [model], model: 'sonnet' });
     await settle(fixture);
-    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 11_000);
-    try {
-      const current = await bridge.sessionChatCatalog.mock.results[0]!.value;
-      bridge.sessionChatCatalog.mockResolvedValueOnce({
-        ...current, value: { ...current.value, models: [{ ...current.value.models[0]!, label: 'Updated' }] },
-      });
-      root.querySelector<HTMLButtonElement>('ex-agent-picker > button')!.click();
-      await settle(fixture);
-      expect(bridge.sessionChatCatalog).toHaveBeenCalledTimes(2);
-      expect(document.querySelector('.agent-settings [role="option"]')?.textContent).toContain('Updated');
-      expect(fixture.componentInstance.agent()?.modelLabel).toBe('Updated');
-      expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
-    } finally {
-      now.mockRestore();
-    }
+    publish({ reset: false, state: { ...state, provider: 'claude', providers: [{ id: 'claude', label: 'Claude Code' }], models: [{ ...model, label: 'Updated' }], model: 'sonnet' } });
+    root.querySelector<HTMLButtonElement>('ex-agent-picker > button')!.click();
+    await settle(fixture);
+    expect(document.querySelector('.agent-settings [role="option"]')?.textContent).toContain('Updated');
+    expect(fixture.componentInstance.agent()?.modelLabel).toBe('Updated');
+    expect(bridge.sessionChatCatalog).not.toHaveBeenCalled();
   });
   for (const provider of ['codex', 'claude', 'pi', 'opencode', 'antigravity']) {
     it(`loads ${provider} models before its first conversation and refreshes without sending`, async () => {
-      const { fixture, root, bridge } = setup([], { ...state, provider, presetCatalogs: true });
+      const { fixture, root, bridge } = setup([], { ...state, provider, providers: [{ id: provider, label: provider }] });
       await settle(fixture);
       expect(bridge.sessionChatCatalog).toHaveBeenCalledTimes(1);
       expect(bridge.sessionChatCatalog).toHaveBeenCalledWith('scope', expect.objectContaining({ provider, taskId: 1, sessionId: 2 }));
@@ -1607,7 +1562,7 @@ describe("connected composer controls", () => {
     await settle(fixture);
   });
   it("keeps the committed effort across an old read and a delayed acknowledgement, then rolls back a rejected step", async () => {
-    const { fixture, root, bridge, complete } = setup([], capabilities);
+    const { fixture, root, bridge, complete, publish } = setup([], capabilities);
     await settle(fixture);
     root.querySelector<HTMLButtonElement>("ex-agent-picker > button")!.click();
     await settle(fixture);
@@ -1637,16 +1592,11 @@ describe("connected composer controls", () => {
     await fixture.componentInstance.store.refresh();
     await settle(fixture);
     expectEffort("Low", 0);
-    let receive!: (result: BackendResult<SessionChatPage>) => void;
-    bridge.sessionChatRead.mockImplementationOnce(() => new Promise(resolve => { receive = resolve; }));
     complete();
     await settle(fixture);
     expectEffort("Low", 0);
     expect(slider.hasAttribute("aria-disabled")).toBe(false);
-    receive({ ok: true, value: {
-      taskId: 1, sessionId: 2, cursor: "after-effort", reset: false,
-      before: null, items: [], events: [], state: { ...capabilities, reasoning: "low" },
-    } });
+    publish({ cursor: "after-effort", reset: false, state: { ...capabilities, reasoning: "low" } });
     await settle(fixture);
     expectEffort("Low", 0);
 
@@ -1704,7 +1654,7 @@ describe("connected composer controls", () => {
             ...capabilities,
             provider: "claude",
             model: "sonnet",
-            models: [{ id: "sonnet", label: "Sonnet" }],
+            models: [{ id: "sonnet", label: "Sonnet", reasoningEfforts: [], supportsFastMode: false }],
           },
         });
       complete(
@@ -1741,14 +1691,6 @@ describe("connected composer controls", () => {
       expect(document.activeElement).toBe(trigger);
     });
   }
-  it("keeps older engine settings usable without inventing thinking or fast capabilities", async () => {
-    const { fixture } = setup();
-    await settle(fixture);
-    const composer = fixture.componentInstance.composer()!;
-    expect(composer.reasoningAvailable()).toBe(false);
-    expect(composer.fastAvailable()).toBe(false);
-    expect(composer.agentLocked()).toBe(true);
-  });
   it("makes archived agent settings read only", async () => {
     const { fixture, root, bridge } = setup([], capabilities);
     fixture.componentRef.setInput("archived", true);
@@ -1794,7 +1736,7 @@ describe("connected subscription quota", () => {
       providers: [{ id: "antigravity", label: "Antigravity" }],
       providerLocked: true,
       model: "opus",
-      models: [{ id: "opus", label: "Claude Opus" }, { id: "flash", label: "Gemini Flash" }],
+      models: [["opus", "Claude Opus"], ["flash", "Gemini Flash"]].map(([id, label]) => ({ id: id!, label: label!, reasoningEfforts: [], supportsFastMode: false })),
       context: { tokens: 262144, limit: 1048576, percentage: 25 },
       modelQuota: {
         provider: "antigravity",
@@ -1819,6 +1761,35 @@ describe("connected subscription quota", () => {
     expect(fixture.componentInstance.agent()?.plan).toBeUndefined();
     expect(root.querySelector("ex-agent-plan-meter")).toBeNull();
     expect(root.querySelector("ex-agent-usage-notice .notice")).toBeNull();
+  });
+  it("keeps a visible warning for an unrestricted Codex turn while showing the next permission choice", async () => {
+    const active: SessionChatState = {
+      ...state, provider: "codex", phase: "running", canInterrupt: true, providerLocked: true,
+      permissionMode: "bypassPermissions", permissionModes: ["default", "auto", "bypassPermissions"],
+    };
+    const { fixture, root, bridge, publish, complete } = setup([], active);
+    await settle(fixture);
+    const warning = () => root.querySelector(".session-composer [role=alert]");
+    const picker = root.querySelector<HTMLButtonElement>("ex-permission-picker > button")!;
+    expect(warning()).toBeNull();
+    picker.click();
+    await settle(fixture);
+    document.querySelector<HTMLButtonElement>('[aria-label="Agent permissions"] .choice')!.click();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledWith("scope", expect.objectContaining({
+      action: { type: "permission-mode", mode: "default" },
+    }));
+    const next = { ...active, permissionMode: "default" };
+    publish({ state: { ...next, fullAutoUntilTurnEnd: true }, reset: false, cursor: "restricted" });
+    complete();
+    await settle(fixture);
+    expect(picker.textContent).toContain("Ask first");
+    expect(warning()?.textContent).toContain("Full auto is still active for this turn");
+    expect(warning()?.textContent).toContain("next turn");
+    expect(root.querySelector('ex-composer button[aria-label^="Stop agent"]')).not.toBeNull();
+    publish({ state: { ...next, phase: "idle", canInterrupt: false }, reset: false, cursor: "ended" });
+    await settle(fixture);
+    expect(warning()).toBeNull();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
   });
   it("offers the reported Antigravity modes and disables changes during a turn", async () => {
     const antigravity = {

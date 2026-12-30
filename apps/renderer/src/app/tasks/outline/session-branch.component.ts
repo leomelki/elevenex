@@ -42,8 +42,7 @@ export class SessionBranchComponent {
     return isWorkspacePriorityStatus(row.status) || this.nativePriorityParents().has(row.id);
   }
   protected readonly priorityChildren = computed(() => this.children().filter(child => this.isPriorityChild(child)));
-  protected readonly canExpand = computed(() => this.childCount() > this.priorityChildren().length ||
-    this.session().moreChildren || this.session().earlierChildren);
+  protected readonly canExpand = computed(() => this.childCount() > this.priorityChildren().length || this.session().moreChildren);
   protected readonly disclosureLabel = computed(() => {
     const prefix = this.priorityChildren().length
       ? (this.expanded() ? 'Show only priority children of ' : 'Show all children of ')

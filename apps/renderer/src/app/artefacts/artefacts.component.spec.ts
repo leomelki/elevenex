@@ -95,7 +95,7 @@ describe('Artefacts panel', () => {
     const fixture = render({ items: [latest, chart], selected: { taskId: 4, id: 'doc', revision: 1, part: 'latency' }, document: docView });
     const chosen = vi.fn();
     fixture.componentInstance.selectedChange.subscribe(chosen);
-    const viewLatest = button(fixture, 'Showing rev 1, latest is rev 3. View latest');
+    const viewLatest = button(fixture, 'Showing v1, latest is v3. View latest');
     viewLatest.click();
     expect(chosen).toHaveBeenCalledWith({ taskId: 4, id: 'doc', part: 'latency' });
     fixture.componentRef.setInput('items', [doc, chart]);
@@ -348,9 +348,9 @@ describe('Artefacts panel frame failure', () => {
 });
 
 describe('Artefacts version picker', () => {
-  const v3 = artefact('doc', { revision: 14, version: 3, parts: [{ id: 'latency', label: 'Latency' }] });
-  const v2 = artefact('doc', { revision: 9, version: 2, publishedAt: '2026-11-28T10:00:00.000Z', parts: [{ id: 'latency', label: 'Latency' }] });
-  const v1 = artefact('doc', { revision: 2, version: 1, publishedAt: '2026-11-27T10:00:00.000Z' });
+  const v3 = artefact('doc', { revision: 3, parts: [{ id: 'latency', label: 'Latency' }] });
+  const v2 = artefact('doc', { revision: 2, publishedAt: '2026-11-28T10:00:00.000Z', parts: [{ id: 'latency', label: 'Latency' }] });
+  const v1 = artefact('doc', { revision: 1, publishedAt: '2026-11-27T10:00:00.000Z' });
   const view = (version: TaskArtefact): TaskArtefactView => ({ artefact: version, payload: { kind: 'markdown', text: markdown } });
 
   beforeEach(() => {
@@ -395,7 +395,7 @@ describe('Artefacts version picker', () => {
     // A newer catalogue revision makes the page stale.
     picker(fixture).click();
     fixture.detectChanges();
-    fixture.componentRef.setInput('items', [{ ...v3, revision: 20, version: 4 }, chart]);
+    fixture.componentRef.setInput('items', [{ ...v3, revision: 4 }, chart]);
     fixture.detectChanges();
     picker(fixture).click();
     fixture.detectChanges();
@@ -410,9 +410,9 @@ describe('Artefacts version picker', () => {
     picker(fixture).click();
     fixture.detectChanges();
     rows()[1]!.click();
-    expect(chosen).toHaveBeenLastCalledWith({ taskId: 4, id: 'doc', revision: 9, part: 'latency' });
+    expect(chosen).toHaveBeenLastCalledWith({ taskId: 4, id: 'doc', revision: 2, part: 'latency' });
 
-    fixture.componentRef.setInput('selected', { taskId: 4, id: 'doc', revision: 2, part: 'latency' });
+    fixture.componentRef.setInput('selected', { taskId: 4, id: 'doc', revision: 1, part: 'latency' });
     fixture.componentRef.setInput('document', view(v1));
     fixture.detectChanges();
     expect(picker(fixture).getAttribute('aria-label')).toBe('Version v1, not the latest. Choose a version');
@@ -428,7 +428,7 @@ describe('Artefacts version picker', () => {
     picker(fixture).click();
     fixture.detectChanges();
     rows()[2]!.click();
-    expect(chosen).toHaveBeenLastCalledWith({ taskId: 4, id: 'doc', revision: 2 });
+    expect(chosen).toHaveBeenLastCalledWith({ taskId: 4, id: 'doc', revision: 1 });
   });
 
   it('pages with Show more, reopens the menu and focuses the first new version', async () => {
@@ -469,7 +469,7 @@ describe('Artefacts version picker', () => {
   });
 
   it('ignores another artefact\'s versions and retries a failed first page', () => {
-    const fixture = render({ items: [v3, chart], selected: { taskId: 4, id: 'doc' }, document: view(v3), versions: [artefact('chart', { revision: 30, version: 7 })] });
+    const fixture = render({ items: [v3, chart], selected: { taskId: 4, id: 'doc' }, document: view(v3), versions: [artefact('chart', { revision: 7 })] });
     const load = vi.fn();
     fixture.componentInstance.loadVersions.subscribe(load);
     picker(fixture).click();

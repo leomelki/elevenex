@@ -40,7 +40,6 @@ export class TaskToolPreviews {
   readonly peek = computed<TaskPeekProvider | null>(() => {
     const scope = this.workspace.scopeId(), project = this.workspace.activeProject();
     if (!scope || this.workspace.offline()) return null;
-    const canReview = this.workspace.taskReviewAvailable();
     const current = () => this.workspace.scopeId() === scope && this.workspace.activeProject() === project && !this.workspace.offline();
     const cache = new Map<number, { at: number; version: string; value: TaskPeek }>();
     const pending = new Map<string, PeekRead>();
@@ -62,7 +61,7 @@ export class TaskToolPreviews {
           if (!valid()) return {};
           // A changed tab can reuse the branch totals already read for this card.
           const [changes, browser] = await Promise.all([
-            recent ? cached.value.changes : canReview ? this.changes(scope, taskId, controller.signal) : undefined,
+            recent ? cached.value.changes : this.changes(scope, taskId, controller.signal),
             this.browser(scope, taskId),
           ]);
           if (!valid()) return {};
@@ -118,7 +117,7 @@ export class TaskToolPreviews {
       const result = await this.api.taskReviewList?.(scope, { taskId, requestId, comparison: 'branch', offset: 0 }).catch(() => undefined);
       if (!result?.ok || result.value.taskId !== taskId || result.value.comparison !== 'branch') return undefined;
       const page = result.value;
-      return { ...page.lineTotals, total: page.guard?.count ?? page.total, guarded: !!page.guard, paths: page.files.slice(0, 3).map(file => file.path) };
+      return { ...page.lineTotals, total: page.tooMany ?? page.total, guarded: !!page.tooMany || !!page.uncounted, paths: page.files.slice(0, 3).map(file => file.path) };
     } finally { signal.removeEventListener('abort', cancel); }
   }
 

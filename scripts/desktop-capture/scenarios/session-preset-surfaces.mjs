@@ -4,7 +4,7 @@ export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/connected-workspace'; });
   await capture.waitFor(() => !!document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-machine-workspace', c => c.store.selectSession({ taskId: '11', sessionId: '102' }));
-  const opener = 'ex-session-chat .preset-heading > button';
+  const opener = 'ex-session-chat .preset-heading > button:last-of-type';
   const catalog = mode => capture.component('ex-connected-workspace-demo', (c, mode) => c.fixture.chat.presetCatalog(mode), mode);
   const settle = async () => {
     await capture.settle();
@@ -27,7 +27,7 @@ export default async function* (capture) {
     const selectedShadow = await capture.evaluate(() => getComputedStyle(document.querySelector('ex-preset-card button')).boxShadow);
     await capture.hover('ex-preset-card button'); await settle();
     assert.equal(await capture.evaluate(() => getComputedStyle(document.querySelector('ex-preset-card button')).boxShadow), selectedShadow);
-    await capture.evaluate(() => document.querySelector('.preset-heading > button').focus());
+    await capture.evaluate(() => document.querySelector('.preset-heading > button:last-of-type').focus());
     await capture.press('Tab');
     assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('ex-preset-card button')), true);
     assert.equal(await capture.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid');
@@ -70,7 +70,7 @@ export default async function* (capture) {
 
     // Escape during entry retains an inert exit; reopening gets a fresh draft.
     await capture.press('Escape'); await capture.waitFor(() => !document.querySelector('.preset-creator'));
-    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('.preset-heading > button')), true);
+    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('.preset-heading > button:last-of-type')), true);
     await capture.motion.freeze(); await capture.click(opener);
     await capture.evaluate(() => {
       for (const animation of document.getAnimations()) if (animation.timeline === document.timeline && animation.effect?.target?.closest?.('.ex-modal-layer')) animation.currentTime = 70;
@@ -79,10 +79,10 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => document.querySelector('.ex-modal-layer')?.hasAttribute('inert')), true);
     await capture.motion.finish(); await capture.motion.play();
     await capture.waitFor(() => !document.querySelector('.preset-creator'));
-    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('.preset-heading > button')), true);
+    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('.preset-heading > button:last-of-type')), true);
 
     await catalog('saved'); await capture.waitFor(() => document.querySelectorAll('ex-preset-card').length === 4);
-    await capture.evaluate(() => document.querySelector('.preset-heading > button').focus());
+    await capture.evaluate(() => document.querySelector('.preset-heading > button:last-of-type').focus());
     for (let index = 0; index < 4; index++) await capture.press('Tab');
     assert.equal(await capture.evaluate(() => document.activeElement?.matches('ex-preset-card button.custom:not(.selected)')), true);
     assert.equal(await capture.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), 'solid');

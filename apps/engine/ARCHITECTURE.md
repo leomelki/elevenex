@@ -1,0 +1,306 @@
+# Elevenex engine
+
+The engine is the process that runs on every machine a user works on. It owns
+projects, tasks, checkouts, agent conversations, terminals and task apps, and
+serves them to the desktop, to agents over MCP, and later to phones and other
+engines. It is one native binary with no runtime to install.
+
+This document is the contract between the crates. Read it before changing one.
+
+## Goals, in order
+
+1. **Correct.** Never lose a prompt, run one twice, delete uncommitted work or
+   show a state that is not true. An outcome we cannot confirm is reported as
+   unconfirmed, never guessed.
+2. **Fast at any size.** Cost follows what is visible or what changed, never
+   the size of the repository, the branch list or the transcript.
+3. **Small.** Idle work is zero: no polling loops, no warm caches nobody reads,
+   no helper process until a feature needs it.
+
+## Shape
+
+```text
+ desktop / phone / peer engine        agents (Claude Code, Codex, OpenCode, Pi, …)
+        │  HTTP + SSE + WebSocket              ▲ stdio / loopback      │ MCP over HTTP
+        ▼                                      │                       ▼
+ ┌─ server ───────────────────────────────────────────────────────────────── mcp ─┐
+ │      chat        review      files      term      apps      browser            │
+ │        └── session ──┐          │          │         │          │              │
+ │             │        └──── work ┴──────────┴─────────┴──────────┘              │
+ │          harness ◄── claude / codex / opencode / pi / antigravity              │
+ │             └───────────────▼                                                  │
+ │             git            proc             store             base             │
+ └────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Dependencies point down. A crate never reaches up; when a lower layer needs
+something from a higher one it defines a trait that the higher layer registers
+at start-up (`work::TaskResource` is the main example).
+
+| Crate | Owns |
+| --- | --- |
+| `base` | Ids, `Error`, event `Bus`, `Flight` (coalescing), `Weighted` cache, time, limits, shutdown |
+| `store` | SQLite file, schema, migrations, the writer thread and the reader pool |
+| `proc` | Child processes and their whole tree, login-shell environment, line-delimited JSON over stdio |
+| `git` | Every Git command, refs and status reads, diffs, worktrees, per-repository locks |
+| `harness` | The provider-neutral conversation model and the `Harness` traits |
+| `claude`, `codex`, `opencode`, `pi`, `antigravity` | Translate one agent's protocol and saved history to that model |
+| `work` | Projects, repositories, tasks, the worktree pool, session rows, activity |
+| `session` | One actor per live conversation: turn, queue, decisions, delivery receipts, delegation |
+| `chat` | Transcript windows, display projection, the live chat stream |
+| `review` | Task comparison, commit preview, per-turn change capture |
+| `term`, `files`, `apps`, `browser` | Terminals, editor file access and artefacts, native task apps, browser host |
+| `mcp` | The tools agents call. Thin: each tool calls the same service the desktop does |
+| `remote` | The engine on machines that others reach: its home, versions, starting it, and the link between a desktop and it |
+| `connect` | Elevenex Connect on a Linux server: identity, account, the relay and TLS to other devices |
+| `import` | The first start on the data of the earlier, Node-based version. Can be deleted at the end of 2027 |
+| `server` | HTTP surface, authentication, composition root, the `elevenex-engine` binary |
+
+## Rules every crate follows
+
+**One owner per piece of state.** Live state belongs to exactly one task or
+struct. Others read a snapshot or send it a message. No global mutable state.
+
+**Whoever starts something stops it.** Processes, watchers, timers and tasks
+are owned by a value whose `Drop` or `close` ends them. Background tasks are
+spawned on the engine's `TaskTracker`, never detached.
+
+**Never hold a lock across `.await`.** `parking_lot` locks guard short, purely
+in-memory sections.
+
+**Blocking work leaves the async threads.** SQLite runs on store threads.
+Parsing or diffing more than about 256 KiB uses `spawn_blocking`.
+
+**Everything is bounded.** Every list has a limit and a cursor, every buffer a
+byte cap, every wait a deadline, every cache a weight. When a bound cuts
+something off the reply says so.
+
+**Coalesce, then cache by identity.** Concurrent identical reads share one
+`Flight`. Cached Git and transcript results are keyed by a cheap fingerprint of
+their inputs, so invalidation is a comparison, not a guess.
+
+**Push, don't poll.** Changes go on the `Bus` as small typed facts. Readers
+wait on it. Nothing wakes when nothing changed.
+
+**Mutations are at-most-once.** Writes that a client may retry carry an
+idempotency key stored in the same transaction as the effect. After a crash the
+engine reports what it can prove.
+
+**Errors are typed at the boundary.** Return `base::Error` with a stable `code`
+and a message a person can act on. No `unwrap` or `expect` outside tests except
+for invariants proven on the spot, with the reason in the message.
+
+**Arguments are arrays.** No shell strings built from paths, branches or
+prompts. Every child gets an explicit working directory and environment.
+
+## Storage
+
+SQLite in WAL mode, one file, `engine.db`. A single writer thread owns the only
+write connection, so `SQLITE_BUSY` cannot happen inside the engine and writes
+queued together share one commit. A small pool serves reads. Times are integer
+milliseconds in UTC and become ISO strings at the HTTP edge.
+
+At its first start on a machine that has the `elevenex.db` of the earlier version, the engine takes
+over what it holds, before anything else reads the new database. It only reads the old files, waits
+for an earlier engine that is still closing and refuses to start beside one that goes on. `/api/info`
+says what came over.
+
+Transcripts are **not** copied into the database. Each agent's own files stay
+the source of truth, so a conversation continued from a terminal still shows up
+and nothing can drift. We read them incrementally by byte offset.
+
+## Conversations
+
+An adapter does two things: it turns the agent's protocol into `harness::Event`
+values, and it reads saved history as `harness::Item` values. It holds no
+queue, no receipts and no UI state.
+
+`session` runs one actor per live conversation. The actor owns the turn state
+machine, the prompt queue, pending decisions and the live tail of items. The
+rules for steering, queueing, pausing after an interruption and confirming a
+delivery therefore exist once, for every agent.
+
+Codex and Claude Code use **Auto** when there is no saved permission choice.
+New conversations remember the last mode used with that agent. Older and
+imported conversations with no mode also use Auto. An explicit **Ask first**
+is a saved choice. Auto leaves tool review to the provider.
+
+In **Full auto**, once the provider accepts the switch, the session approves
+pending and incoming tool permission requests once each. It never saves an
+allow rule. Plan mode suspends automatic approvals. Questions, plan reviews,
+links and confirmations still go to the person. If delivery fails and the
+provider is still waiting, the request returns to the person.
+
+Claude Code changes permissions on its running process. Codex stores the
+selection with `thread/settings/update` for future turns. For a turn that can
+request approvals, `turn/settings/update` also routes subsequent reviews to
+the person or to Codex's reviewer. That request names the active turn so it
+cannot change a later one. Steps already under review keep their reviewer.
+
+Codex fixes its sandbox and approval policy at turn start. Switching into
+Full auto during a sandboxed turn lets Elevenex answer permission requests
+but leaves the sandbox in place until the next turn. When an unrestricted
+turn is still running after a more restrictive choice, the chat state carries
+`fullAutoUntilTurnEnd`. The current turn continues without interruption.
+The flag clears on completion or a switch back to Full auto. Elevenex checks
+its own tool permissions against the new choice immediately.
+
+```text
+        prompt                 TurnStarted               TurnEnded
+ Idle ─────────► Starting ───────────────► Running ───────────────────► Idle
+   ▲                 │  definite refusal      │  ▲  decision needed        │
+   └─────────────────┘                        ▼  │                         │ queue not paused
+                                           Waiting                         ▼
+                                                                     next prompt
+```
+
+A prompt is `pending` before it is written to the agent, `accepted` once the
+agent owns it, `failed` on a definite refusal and `unconfirmed` if the engine
+or the agent died in between. Unconfirmed prompts are never resent by us.
+
+`chat` merges saved history with the actor's live tail, by id, in one order,
+and serves windows of it. A stream cursor names a feed, a history revision and
+a position; if any of them is gone the client gets a fresh bounded snapshot.
+
+## Git
+
+The `git` CLI does the work that has to match the user's own Git: status,
+fetch, commit, worktrees. HEAD and loose or packed refs are read directly from
+disk because a process costs 20 to 40 ms on Windows; reftable repositories use
+the CLI. Blob contents come from a pooled `cat-file --batch`. Diffs are
+computed in process.
+
+Mutations take a per-repository lock. Reads never do, and always run with
+`GIT_OPTIONAL_LOCKS=0`. A global limiter keeps many repositories from
+saturating the machine and lets interactive reads pass background ones.
+
+Nothing that happens often goes through all files of a checkout or all of its history. How that is
+avoided depends on what is there, never on a setting of ours:
+
+- **New files** (`rescan.rs`, `folders.rs`). `git status` only checks the tracked files, with the
+  file monitor if the person already runs one. New files can only be where a folder's time has
+  changed, so we remember the time of every folder and ask Git about those places. `.gitignore`,
+  `info/exclude` or a setting that changes means starting over. This pays from about 200 files on.
+  `git status` does it all on Windows, where folder times cannot be relied on, where
+  `core.untrackedCache` is off, and before a checkout with submodules is removed or reused.
+- **Snapshots** (`overlay.rs`) are the last commit's tree with the changed files put in, instead of
+  a tree written from a copy of the whole index. That copy is still used during conflicts and for
+  more than 2000 changes. On Windows, where processes are slow to start, it is used up to an index
+  of 1 MiB.
+- **Long histories** need a commit graph. After a slow walk we have Git complete its own, unless
+  that is switched off. In a shallow clone Git has none, so we write one that ends at the boundary
+  (`graph.rs`, `graph_file.rs`) to `elevenex/graphs` in the Git directory. It takes about 75 bytes
+  per commit.
+
+All of these have to give the answer Git gives. `tests/large_checkout.rs` compares them after every
+kind of change. `tests/existing.rs` in `git` and `files` measures them in a real repository.
+
+A checkout that somebody follows is watched. In a large one that takes seconds to begin, so nobody
+waits for it: `Work::follow` returns, and publishes a change once the watch is there.
+`Work::checkout_state` names the state it is in: the watch, how often it reported something, and a fingerprint of HEAD, the index and the refs that
+matter. `review` keeps its last comparison under that name, so asking again costs no scan. Nobody
+else may rely on it: without a watcher there is no name, and a commit always looks again.
+
+## Network surface
+
+One listener: loopback TCP locally, a private Unix socket or named pipe on a
+[server](#servers), where agents get a loopback port that serves only `/api/mcp`. Every request resolves to a
+`Principal` before routing:
+
+| Principal | Granted to | May use |
+| --- | --- | --- |
+| `Native` | The desktop's main process | Everything, and may mint client sessions |
+| `Client` | One window or phone, 15 minutes, revocable | The client API for its role |
+| `Agent` | One conversation's MCP token | MCP tools, scoped to that conversation |
+| `Peer` | Reserved for engines in the same environment | Nothing yet |
+
+`Native` is whoever knows the key of this start, in `X-Elevenex-Key`. It is asked for
+on every platform and transport, because loopback and even a pipe can be reached by
+other programs, and by other accounts where nothing forbids it. The link of a server proves
+the key once for each connection and is `Native` from then on. Only `/health` and
+`/api/info` answer without; they say nothing but the version.
+
+**The workspace stream.** `GET /api/desktop-workspace/events` tells a window what changed since a
+position, `<run of the engine>:<revision of the Bus>`. The `Bus` remembers when each topic changed
+last, not every change, so an event is the sum of what the window has not been told, with the rows as
+they are when it is sent. A slow or absent window costs nothing. A position of another run, or one
+the `Bus` has forgotten, is answered with `reset`. `web/sse.rs` owns framing, heartbeats and the
+position; the chat stream uses it as well.
+
+Services take the principal's scope as an argument and check ownership
+themselves, so a new transport cannot bypass a check by forgetting it. Ids are
+local to an engine; `/api/info` carries a stable `machineId`, and the pair is
+what a future environment will address.
+
+## Processes
+
+The desktop starts the binary directly and writes one line of JSON to its stdin:
+`{"data": folder, "key": …, "listen": {"port": 0} | {"socket": path} | {"pipe": name}}`.
+Nothing of this can be seen in the list of processes. The engine answers with one line on
+stdout, `{"version", "port"}`, as soon as it listens; stderr is its log. End of file on
+stdin means the owner is gone and the engine shuts down, unless it was told to `stay`.
+A lock in the data folder keeps a second engine out; it waits a few seconds for one that is
+closing. On Windows every child
+lives in a job object that dies with the engine; elsewhere each child leads its
+own process group. Nothing else supervises the engine.
+
+Two features need JavaScript because the agent's code is JavaScript: Playwright
+scripts and the Pi extension. The browser host is a Node program started on
+first use and stopped when idle. The engine itself never needs Node, and brings one
+to servers together with all that Chromium needs.
+
+`proc::Environments` captures the login environment on demand. A missing
+program or an explicit catalog refresh replaces that snapshot for future
+launches. Windows supplements the inherited search path with machine and user
+Path entries. On Unix the login shell supplies the environment.
+
+The first launch in a directory checks for tool configuration up to the
+repository root. With no markers it reuses the login environment. Otherwise
+the installed mise and direnv can each supply a JSON export, in that order.
+The tools decide trust. The engine never sources project files or grants
+approval. Up to 64 directory snapshots live until eviction or refresh.
+`harness::ServerPool` shares a CLI only across equal environments. The live
+driver's event sender pins its server through shutdown. At most three server
+profiles per agent stay resident unless all are busy. Codex still assumes a
+single CODEX_HOME for locating saved conversations.
+
+Showing the windows of an app needs the system's own interfaces, which are C++, Python
+or Objective-C. Each app of a task has one small helper for that, `app-host/`, which
+is also the root of its process tree (`crates/apps/native`).
+
+## Servers
+
+On a machine that is reached from other computers the same binary has more uses. It finds
+its home from where it lies, `~/.elevenex/server/engines/<version>/elevenex-engine`:
+
+```text
+ desktop ── ssh, or Connect ──► bridge ── socket + key ──► serve
+                                  │ starts one if none runs,
+                                  │ and settles which version it is
+```
+
+- `bridge` is what a desktop starts there: a small process on standard input and output,
+  one for each connection. It carries many streams, see `remote/src/frame.rs`. It says
+  `waiting` while an engine that is too old for its desktop is in use, `ready` with the
+  version it found, or `failed` with a sentence for the person.
+- `serve` is the engine. It belongs to nobody and stops ten minutes after the last
+  desktop, busy conversation, terminal and app is gone (`server/src/glue/usage.rs`).
+- `connect …` joins a Linux server to an account and is the service that lets devices in.
+- `uninstall` takes it off the machine.
+
+**Nothing records what runs.** Whoever wants to know connects to the socket; a lock on
+`run/starting` makes two who come at once start one engine. So there is no file that a
+crash could leave wrong.
+
+**What every version keeps.** Desktops and engines of different versions meet here, so
+these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
+`GET /api/server` with who uses the engine, and `POST /api/server/stop`. `PROTOCOL` in
+`remote/src/lib.rs` goes up when an older desktop could not work with a newer engine, or
+the other way round. It is the same number as `ENGINE_PROTOCOL` in the desktop.
+
+What a server lacks is brought when it is needed: the browser host is fetched when an agent
+first wants a browser (`browser/src/delivery.rs`), and the app helper for Linux is part of
+the binary.
+
+[Servers](../desktop/REMOTE_DEVELOPMENT.md) describes the desktop's side and the ways to
+build and try engines for other systems.

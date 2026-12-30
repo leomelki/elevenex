@@ -26,6 +26,7 @@ export function machineReach(name: string, since: number, now: number, remote: R
   // Quiet and hedged: the wait is often a confirmation outside the app, not always.
   if (remote?.slowSignIn) return { key: 'slow-sign-in', text: `${name} · still signing in`, detail: 'Signing in is taking longer than usual. If your SSH agent, security key or PIN prompt is asking you to confirm, confirm it there.', tone: 'warn', fresh: false };
   if (remote?.phase === 'paused' && remote.failure?.action === 'allow-local-network') return { key: 'local-network', text: `${name} · allow local network access`, detail: remote.failure.message, tone: 'warn', fresh };
+  if (remote?.phase === 'paused' && remote.failure?.action === 'review-smart-app-control') return { key: 'smart-app-control', text: `${name} · Blocked by Windows`, detail: remote.failure.message, tone: 'warn', fresh };
   if (remote?.retryStoppedAt !== undefined) return { key: 'stopped', text: `Couldn’t reconnect to ${name} · Try again`, detail: 'Timed retries stopped after ten minutes. A network change or waking this computer tries again.', tone: 'warn', fresh: false };
   if (remote?.phase === 'paused') return { key: 'paused', text: `${name} needs you to reconnect · Try again`, detail: remote.failure?.message ?? 'Check the machine, then try again.', tone: 'warn', fresh };
   if (elapsed < 2000) return null;

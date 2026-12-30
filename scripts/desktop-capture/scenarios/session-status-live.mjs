@@ -6,7 +6,7 @@ export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/connected-workspace'; });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await capture.component('ex-connected-workspace-demo', c => c.fixture.legacySessionActivity());
+  await capture.component('ex-connected-workspace-demo', c => c.fixture.mixedActivity());
   await capture.component('ex-machine-workspace', c => c.store.refresh());
   await capture.component('ex-connected-workspace-demo', c => c.fixture.liveSessionStatus(102, 'queued'));
   // Focus forces capability discovery without waiting for the older poll cadence.

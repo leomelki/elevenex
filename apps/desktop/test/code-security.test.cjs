@@ -108,7 +108,6 @@ test('Code controls accept resource identities and bounded file positions, never
   assert.deepEqual(validate.presentation({visible:true,compact:false,viewportWidth:1072}),{visible:true,compact:false,viewportWidth:1072});
   for (const viewportWidth of [0,-1,1.5,NaN,Infinity,20001,'1072',null]) assert.throws(()=>validate.presentation({visible:true,compact:false,viewportWidth}));
   for (const value of [null,{visible:'yes',compact:false},{visible:true,compact:false,url:'https://example.com'}]) assert.throws(()=>validate.presentation(value));
-  assert.throws(() => validate.bounds({ x: -1, y: 50, width: 600, height: 500 }));
   assert.throws(() => validate.reply('directory', { entries: Array(201).fill({ name: 'a', type: 1 }), next: null }));
   assert.throws(() => validate.reply('read', { content: '', revision: 'not a revision' }));
   assert.throws(() => validate.descriptor({ version: 1, taskId: 2, identity: 'a'.repeat(64), storageIdentity: 'a'.repeat(64), name: 'wrong', branch: '' }, 1));

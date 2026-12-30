@@ -9,7 +9,7 @@ import type { SessionChatDraftSnapshot, WaitingWriting, WaitingWritingSnapshot }
 import type { BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, RemoteForward, RemoteForwardInput, RemoteHost, RemoteHostInput, RemoteMachineSummary } from '@elevenex/shared';
 import { RemoteConnection, disconnected, type ConnectionOptions } from './connection';
 import { RemoteSettingsStore, emptyContext, emptyWindow, environmentKey, type RemoteSettings, type SavedWindow } from './store';
-import type { RemoteTransport } from './bootstrap';
+import type { RemoteTransport } from './transport';
 import * as validate from './validation';
 
 const localConfigurationIdentity = createHash('sha256').update(JSON.stringify(['local'])).digest('hex');
@@ -162,7 +162,7 @@ export class RemoteManager {
     const connection = selection.kind === 'remote' ? this.connections.get(selection.hostId) : undefined;
     let status = selection.kind === 'remote' ? connection?.snapshot() ?? disconnected(selection.hostId) : null;
     if (status && window.intent !== 'connected') status = { ...disconnected(status.hostId),
-      phase: window.intent === 'paused' ? 'paused' : 'disconnected', generation: status.generation, instanceId: status.instanceId };
+      phase: window.intent === 'paused' ? 'paused' : 'disconnected', generation: status.generation };
     return structuredClone({ selection, context: window.saved.contexts[environmentKey(selection)] ?? emptyContext(), connection: status,
       challenge: window.intent === 'connected' ? connection?.challengeFor(windowId) ?? null : null,
       forwards: selection.kind === 'remote' ? this.forwardInputs(window).map(input => window.intent !== 'connected'
@@ -174,19 +174,16 @@ export class RemoteManager {
     const window = this.window(windowId);
     if (window.saved.selection.kind === 'local') return local;
     const connection = this.connections.get(window.saved.selection.hostId);
-    const url = window.intent === 'connected' ? connection?.backendUrl() : undefined;
-    const status = connection?.snapshot();
-    if (url && this.remoteVersion) return { phase: 'ready', url, version: this.remoteVersion };
-    return { phase: 'failed', version: this.remoteVersion ?? null, message: status?.failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
+    const access = window.intent === 'connected' ? connection?.backendAccess() : null;
+    if (access) return { phase: 'ready', url: access.url, version: access.version };
+    return { phase: 'failed', version: null, message: connection?.snapshot().failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
   }
-  private remoteVersion: string | undefined;
   backendSelection(windowId: number): EnvironmentSelection { return { ...this.window(windowId).saved.selection }; }
   /** Main-process domain adapters only; this capability is never registered as IPC. */
   backendAccess(windowId: number) {
     const window = this.window(windowId);
-    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote' || !this.remoteVersion) return null;
-    const access = this.connections.get(window.saved.selection.hostId)?.backendAccess();
-    return access ? { ...access, version: this.remoteVersion } : null;
+    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote') return null;
+    return this.connections.get(window.saved.selection.hostId)?.backendAccess() ?? null;
   }
 
   async saveHost(input: RemoteHostInput, hostId: string | null): Promise<RemoteHost> {
@@ -424,29 +421,13 @@ export class RemoteManager {
       throw error;
     } finally { if (window.revision === revision) window.pendingHost = undefined; }
   }
-  forceUpdate(windowId: number, hostId: string, instance: string): void {
+  forceUpdate(windowId: number, hostId: string): void {
     this.assertWritable();
     const window = this.remoteWindow(windowId);
-    if (this.hostId(window) !== hostId || window.intent !== 'connected' || !/^[a-f0-9-]{36}$/.test(instance)) throw new Error('The selected remote update changed.');
+    if (this.hostId(window) !== hostId || window.intent !== 'connected') throw new Error('The selected remote update changed.');
     const connection = this.connections.get(hostId);
     if (!connection) throw new Error('This remote update is no longer waiting.');
-    connection.forceUpdate(windowId, instance);
-  }
-  async startWithoutApps(windowId: number, hostId: string): Promise<EnvironmentSnapshot> {
-    this.assertWritable();
-    if (this.hostId(this.remoteWindow(windowId)) !== hostId) throw new Error('The selected server changed.');
-    const connection = this.connections.get(hostId);
-    if (!connection) throw new Error('This server is no longer waiting for a Windows sign-in.');
-    connection.allowBackgroundSession();
-    return this.retry(windowId);
-  }
-  async uploadEngine(windowId: number, hostId: string): Promise<EnvironmentSnapshot> {
-    this.assertWritable();
-    if (this.hostId(this.remoteWindow(windowId)) !== hostId) throw new Error('The selected server changed.');
-    const connection = this.connections.get(hostId);
-    if (!connection) throw new Error('This server is no longer waiting for an engine upload.');
-    connection.allowEngineUpload();
-    return this.retry(windowId);
+    connection.forceUpdate(windowId);
   }
   useDesktopSession(windowId: number, hostId: string): Promise<'switching' | 'signed-out'> {
     this.assertWritable();
@@ -482,7 +463,7 @@ export class RemoteManager {
   async browserProxy(windowId: number, authorize: (host: string, port: number) => void) {
     const window = this.remoteWindow(windowId), connection = this.connections.get(this.hostId(window));
     const transport = connection?.currentTransport();
-    if (!transport?.browserProxy) throw new Error('Reconnect this server to enable local browser tabs.');
+    if (!transport) throw new Error('Reconnect this server to enable local browser tabs.');
     const current = () => {
       if (this.windows.get(windowId) !== window || window.intent !== 'connected' || connection?.currentTransport() !== transport) throw new Error('Remote connection changed');
     };
@@ -597,7 +578,6 @@ export class RemoteManager {
       connection = new RemoteConnection({ ...this.options, host,
         ...(host.connect ? { connect: this.options.connectDevice, retryWindow: Infinity } : {}), remoteShell: this.remoteShells.get(host),
         shellDetected: shell => { void this.remoteShells.set(host, shell); },
-        release: async () => { const release = await this.options.release(); this.remoteVersion = release.version; return release; },
         changed: () => this.changed({ hostId }),
       }); this.connections.set(hostId, connection);
     }

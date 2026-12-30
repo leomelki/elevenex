@@ -1,6 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { HttpClient } from './client';
 import { createSessionChatApi } from './session-chat';
+import { chatState } from '../../testing/samples';
 
 const scope = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const deliveryId = '12345678-1234-4234-8234-123456789abc';
@@ -11,11 +12,7 @@ const invalid = { ok: false, error: { code: 'invalid-response' } };
 const revision = 'a'.repeat(64);
 const page = {
   ...target, cursor: 'cursor', reset: true, items: [], events: [], before: null, next: null,
-  state: {
-    provider: 'codex', phase: 'running', canInterrupt: true, error: null, model: null, models: [],
-    reasoning: null, plan: false, permissionMode: null, permissionModes: [], context: null,
-    queue: [], queuePaused: false, permission: null, question: null, activity: [],
-  },
+  state: chatState({ phase: 'running', canInterrupt: true }),
 };
 const record = (id: string, kind: string) => ({
   id, kind, text: 'text', timestamp: '2026-11-19T10:00:00Z', toolId: null, toolKind: null,
@@ -37,18 +34,14 @@ function setup() {
 describe('chat HTTP requests', () => {
   it('coalesces matching openings, validates session identity and rejects an invalid cursor before dispatch', async () => {
     const { api, fetch, reply } = setup();
-    const input = {
-      ...request, loadingMode: 'progressive', summarizeCompleted: true, summarizeRecent: true,
-      deferToolDetails: true, opening: true,
-    } as const;
+    const input = request;
     reply(page);
     const first = api.sessionChatRead(scope, input);
     const duplicate = api.sessionChatRead(scope, input);
     expect(await first).toMatchObject({ ok: true, value: target });
     expect(await duplicate).toEqual(await first);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]?.[0]).toBe(url + '?loadingMode=progressive&summarizeCompleted=1&summarizeRecent=1&deferToolDetails=1&opening=1');
-    expect(() => api.sessionChatRead(scope, { ...input, after: 'cursor' })).toThrow();
+    expect(fetch.mock.calls[0]?.[0]).toBe(url);
     expect(() => api.sessionChatRead(scope, { ...request, following: 'next', before: 'older' })).toThrow();
     reply({ ...page, sessionId: 3 });
     expect(await api.sessionChatRead(scope, input)).toMatchObject(invalid);
@@ -57,15 +50,11 @@ describe('chat HTTP requests', () => {
     reply(page);
     expect((await api.sessionChatRead(scope, { ...input, known: proof })).ok).toBe(true);
     expect(new URL(String(fetch.mock.calls.at(-1)?.[0])).searchParams.get('known')).toBe(proof);
-    for (const patch of [{ known: 'invalid' }, { before: 'edge' }, { following: 'edge' }, { deferToolDetails: undefined },
-      { summarizeCompleted: undefined }, { opening: undefined, known: proof }]) {
+    for (const patch of [{ known: 'invalid' }, { known: proof, before: 'edge' }, { known: proof, following: 'edge' }])
       expect(() => api.sessionChatRead(scope, { ...input, ...patch })).toThrow();
-    }
-    for (const loadingMode of ['window', 'progressive', undefined] as const) {
-      reply(page);
-      expect((await api.sessionChatRead(scope, { ...request, loadingMode })).ok).toBe(true);
-      expect(new URL(String(fetch.mock.calls.at(-1)?.[0])).searchParams.get('loadingMode')).toBe(loadingMode ?? null);
-    }
+    reply({ ...page, reset: false });
+    expect((await api.sessionChatRead(scope, { ...input, before: 'edge' })).ok).toBe(true);
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe(url + '?before=edge');
   });
 
   it('pins edits to a validated saved prompt and bounds the original text', async () => {
@@ -119,15 +108,8 @@ describe('chat HTTP requests', () => {
     expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
       type: 'send', text: 'Hello', queue: false, deliveryId, artefactTheme: 'dark',
     });
-    for (const [code, message] of [
-      ['chat_agent_failed', 'The agent could not start.'],
-      ['chat_agent_stopped', 'The agent stopped before it was sent.'],
-      ['chat_message_rejected', 'The agent did not accept it.'],
-      ['unknown', 'The operation conflicts with the current workspace state.'],
-    ]) {
-      reply({ code, message: 'private backend text' }, 409);
-      expect(await send()).toEqual({ ok: false, error: { code: 'http', status: 409, message } });
-    }
+    reply({ code: 'agent-failed', message: 'Codex could not start.' }, 409);
+    expect(await send()).toEqual({ ok: false, error: { code: 'http', status: 409, message: 'Codex could not start.', reason: 'agent-failed' } });
     reply({ accepted: true });
     expect(await send()).toEqual({ ok: true, value: { accepted: true } });
   });
@@ -167,7 +149,7 @@ describe('chat HTTP requests', () => {
   it('confines child reads to a valid agent, cursor and matching backend scope', async () => {
     const { api, fetch, reply } = setup();
     const input = { ...request, agentId: 'child' };
-    reply({ agentId: 'child', label: 'Reviewer', status: 'running', prompt: '', model: null, context: null,
+    reply({ agentId: 'child', title: 'Reviewer', status: 'running', prompt: '', model: null, context: null,
       items: [], before: null, availability: 'starting', message: '' });
     expect((await api.sessionChatAgent(scope, input)).ok).toBe(true);
     expect(fetch.mock.calls[0]?.[0]).toBe(url + '/agent?agentId=child');
@@ -181,22 +163,16 @@ describe('chat HTTP requests', () => {
 describe('chat history and activity', () => {
   const prompt = record('prompt', 'user');
   const work = { ...request, turnId: 'prompt', revision, offset: 0 };
-  const batch = { ...work, deferToolDetails: true, limit: 512 } as const;
-  const ordinary = { ...target, turnId: 'prompt', revision, offset: 0, total: 2, nextOffset: 1,
-    items: [{ ...record('call', 'tool_use'), receipt: { id: 'result', error: false } }] };
 
-  it('only accepts opted-in summaries and checks event counts and change totals', async () => {
+  it('checks what a summary of a finished turn says about itself', async () => {
     const { api, reply } = setup();
     const summary = { revision, endId: 'reply', beforeReply: 1, total: 1, counts: { run: 1 },
       failures: 0, reply: [record('reply', 'assistant')] };
-    const compact = { ...request, loadingMode: 'progressive', summarizeCompleted: true } as const;
     const read = (completedTurn: unknown) => {
       reply({ ...page, items: [{ ...prompt, completedTurn }] });
-      return api.sessionChatRead(scope, compact);
+      return api.sessionChatRead(scope, request);
     };
     expect(await read(summary)).toMatchObject({ ok: true, value: { items: [{ completedTurn: { revision } }] } });
-    reply({ ...page, items: [{ ...prompt, completedTurn: summary }] });
-    expect(await api.sessionChatRead(scope, { ...request, loadingMode: 'progressive' })).toMatchObject(invalid);
     expect(await read({ ...summary, total: 2, events: 1 })).toMatchObject({
       ok: true, value: { items: [{ completedTurn: { events: 1 } }] },
     });
@@ -208,20 +184,20 @@ describe('chat history and activity', () => {
     expect(await read({ ...summary, changes })).toMatchObject({ ok: true, value: { items: [{ completedTurn: { changes } }] } });
     const full = (turnChanges: unknown) => {
       reply({ ...page, items: [{ ...prompt, turnChanges }] });
-      return api.sessionChatRead(scope, { ...request, loadingMode: 'window' });
+      return api.sessionChatRead(scope, request);
     };
     expect(await full(changes)).toMatchObject({ ok: true, value: { items: [{ turnChanges: changes }] } });
     for (const patch of [{ lineTotals: { add: 1, del: 10 } }, { total: 1 }, { lineTotals: { add: 5, del: -1 } }])
       expect(await full({ ...changes, ...patch })).toMatchObject(invalid);
   });
 
-  it('retains paired tool references on both history and event rows only when requested', async () => {
+  it('keeps the pair of a tool call and its result together on rows and events', async () => {
     const { api, reply } = setup();
     const call = { ...heading, receipt: { id: 'result', error: true, toolDetails: { revision, meta: 'Exit 1' } } };
     const result = { ...record('result', 'tool_result'), text: '', toolId: 'operation', error: true,
       toolDetails: { revision, meta: 'Exit 1' }, invocation: { id: 'call', toolKind: 'bash', toolDetails: heading.toolDetails } };
     const compact = { ...page, items: [call, result], events: [{ type: 'item', item: call }] };
-    const input = { ...request, loadingMode: 'window', deferToolDetails: true } as const;
+    const input = { ...request, before: 'edge' };
     reply(compact);
     const toolDetails = { revision, summary: 'pnpm test' };
     const parsed = await api.sessionChatRead(scope, input);
@@ -232,8 +208,6 @@ describe('chat history and activity', () => {
       },
     });
     expect(JSON.stringify(parsed)).not.toContain('discard');
-    reply(compact);
-    expect(await api.sessionChatRead(scope, { ...request, loadingMode: 'window' })).toMatchObject(invalid);
     for (const bad of [
       { ...heading, input: 'unexpected' }, { ...heading, kind: 'assistant' }, { ...heading, toolDetails: { revision: 'invalid' } },
       { ...result, invocation: { ...result.invocation, id: 'result' } }, { ...result, toolDetails: undefined },
@@ -244,84 +218,46 @@ describe('chat history and activity', () => {
     }
   });
 
-  it('checks activity identities and pagination against negotiated batch limits', async () => {
+  it('reads the hidden work of a turn and checks that it is the one asked for', async () => {
     const { api, fetch, reply } = setup();
-    for (const patch of [{ offset: 0.5 }, { revision: 'old' }, { limit: 512 }])
+    for (const patch of [{ offset: 0.5 }, { revision: 'old' }])
       expect(() => api.sessionChatTurnWork(scope, { ...work, ...patch })).toThrow();
-    for (const limit of [0, 513]) expect(() => api.sessionChatTurnWork(scope, { ...batch, limit })).toThrow();
     expect(await api.sessionChatTurnWork('other', work)).toMatchObject({ ok: false, error: { code: 'stale-scope' } });
     expect(fetch).not.toHaveBeenCalled();
-    reply({ ...ordinary, private: 'discard' });
-    expect(await api.sessionChatTurnWork(scope, work)).toEqual({ ok: true, value: ordinary });
-    expect(fetch.mock.calls[0]?.[0]).toBe(url + '/turn-work?turnId=prompt&revision=' + revision + '&offset=0');
-    for (const patch of [{ sessionId: 10 }, { turnId: 'another' }, { offset: 1 }, { nextOffset: 2 },
-      { items: [record('person', 'user')] }, { items: Array(41).fill(record('call', 'tool_use')) }]) {
-      reply({ ...ordinary, ...patch });
-      expect(await api.sessionChatTurnWork(scope, work)).toMatchObject(invalid);
-    }
-    const receipt = { id: 'result', error: false, toolDetails: { revision, meta: 'Exit 0' } };
-    reply({ ...ordinary, items: [{ ...heading, receipt }] });
-    expect(await api.sessionChatTurnWork(scope, { ...work, deferToolDetails: true })).toMatchObject({
-      ok: true, value: { items: [{ receipt }] },
-    });
-    expect(fetch.mock.calls.at(-1)?.[0]).toMatch(/deferToolDetails=1$/);
-    const large = { ...ordinary, total: 105, nextOffset: null,
-      items: Array.from({ length: 105 }, (_, index) => record('activity-' + index, 'assistant')) };
-    reply(large);
-    expect(await api.sessionChatTurnWork(scope, batch)).toMatchObject({ ok: true, value: { items: large.items } });
-    expect(fetch.mock.calls.at(-1)?.[0]).toMatch(/deferToolDetails=1&limit=512$/);
-    reply(large);
-    expect(await api.sessionChatTurnWork(scope, { ...work, deferToolDetails: true })).toMatchObject(invalid);
-  });
-
-  it('requests a complete first timeline, validates continuations and accepts legacy rows', async () => {
-    const { api, fetch, reply } = setup();
-    const input = { ...batch, timeline: true } as const;
-    expect(() => api.sessionChatTurnWork(scope, { ...work, timeline: true })).toThrow();
-    const call = { kind: 'call', id: 'call', toolKind: 'bash', label: 'pnpm test', resultId: 'result' };
-    const timeline = { ...ordinary, items: undefined, nextOffset: null, timeline: [{ ...call, input: 'discard' }, null] };
+    const call = { kind: 'call', id: 'call', toolKind: 'bash', toolName: 'Bash', label: 'pnpm test', resultId: 'result' };
+    const timeline = { ...target, turnId: 'prompt', revision, offset: 0, total: 2, nextOffset: null, timeline: [{ ...call, input: 'discard' }, null] };
     reply(timeline);
-    expect(await api.sessionChatTurnWork(scope, input)).toMatchObject({ ok: true, value: { timeline: [call, null] } });
-    expect(fetch.mock.calls.at(-1)?.[0]).toMatch(/limit=512&timeline=1&complete=1$/);
+    expect(await api.sessionChatTurnWork(scope, work)).toEqual({ ok: true, value: { ...timeline, timeline: [call, null] } });
+    expect(fetch.mock.calls.at(-1)?.[0]).toBe(url + '/turn-work?turnId=prompt&revision=' + revision + '&offset=0');
     reply({ ...timeline, total: 8193, timeline: [call, ...Array(8192).fill(null)] });
-    const large = await api.sessionChatTurnWork(scope, input);
-    expect(large.ok && 'timeline' in large.value && large.value.timeline.length).toBe(8193);
+    const large = await api.sessionChatTurnWork(scope, work);
+    expect(large.ok && large.value.timeline.length).toBe(8193);
     reply({ ...timeline, offset: 1, timeline: [null] });
-    expect(await api.sessionChatTurnWork(scope, { ...input, offset: 1 })).toMatchObject({ ok: true, value: { timeline: [null] } });
-    expect(fetch.mock.calls.at(-1)?.[0]).toMatch(/offset=1&deferToolDetails=1&limit=512&timeline=1$/);
-    reply(timeline);
-    expect(await api.sessionChatTurnWork(scope, batch)).toMatchObject(invalid);
+    expect(await api.sessionChatTurnWork(scope, { ...work, offset: 1 })).toMatchObject({ ok: true, value: { timeline: [null] } });
     for (const patch of [
-      { timeline: [{ ...call, label: 'x'.repeat(121) }, null] }, { timeline: [{ ...call, fullLabel: 'x'.repeat(501) }, null] },
-      { timeline: [{ ...call, resultId: 'prompt' }, null] }, { timeline: [call, call] }, { nextOffset: 2 },
+      { sessionId: 10 }, { turnId: 'another' }, { offset: 1 }, { nextOffset: 2 }, { revision: 'b'.repeat(64) },
+      { timeline: [{ ...call, label: 'x'.repeat(501) }, null] }, { timeline: [{ ...call, meta: 'x'.repeat(101) }, null] },
+      { timeline: [{ ...call, resultId: 'prompt' }, null] }, { timeline: [call, call] },
     ]) {
       reply({ ...timeline, ...patch });
-      expect(await api.sessionChatTurnWork(scope, input)).toMatchObject(invalid);
+      expect(await api.sessionChatTurnWork(scope, work)).toMatchObject(invalid);
     }
-    const fullLabel = 'src/' + 'long-directory/'.repeat(12) + 'index.ts';
-    const fullMeta = 'long-connection-name-'.repeat(3);
-    reply({ ...timeline, timeline: [{ ...call, fullLabel, meta: fullMeta.slice(0, 40), fullMeta }, null] });
-    expect(await api.sessionChatTurnWork(scope, input)).toMatchObject({
-      ok: true, value: { timeline: [{ ...call, label: fullLabel, meta: fullMeta }, null] },
-    });
-    reply(ordinary);
-    expect(await api.sessionChatTurnWork(scope, input)).toEqual({ ok: true, value: ordinary });
   });
 
-  it('matches review evidence to the requested source and revision, including older replies', async () => {
+  it('matches review evidence to the requested source and revision', async () => {
     const { api, fetch, reply } = setup();
     const review = { ...request, turnId: 'prompt', offset: 0 };
     const response = { turnId: 'prompt', revision, offset: 0, nextOffset: null, files: [], total: 0, content: null };
     reply(response);
     expect((await api.sessionChatChanges(scope, review)).ok).toBe(true);
-    const provider = { ...response, source: 'provider', sources: ['provider', 'command'], total: 1,
+    const provider = { ...response, source: 'provider', sources: ['provider'], total: 1,
       files: [{ path: 'file.txt', status: 'A', add: 1, del: 0 }],
       content: { path: 'file.txt', nextOffset: null, lines: [{ id: '1', kind: 'add', text: 'new', evidence: 'Apply patch · patch' }] } };
     const input = { ...review, source: 'provider', path: 'file.txt', revision } as const;
     reply(provider);
     expect(await api.sessionChatChanges(scope, input)).toMatchObject({ ok: true, value: { content: provider.content } });
     expect(fetch.mock.calls.at(-1)?.[0]).toMatch(/source=provider/);
-    for (const patch of [{ source: 'command' }, { revision: 'b'.repeat(64) }]) {
+    for (const patch of [{ source: undefined }, { revision: 'b'.repeat(64) }]) {
       reply({ ...provider, ...patch });
       expect(await api.sessionChatChanges(scope, input)).toMatchObject(invalid);
     }

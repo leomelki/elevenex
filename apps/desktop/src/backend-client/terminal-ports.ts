@@ -1,179 +1,67 @@
-import type { BackendClient } from "./client";
-import type { RemoteManager } from "../remote/manager";
-import { handleForWindow, type TrustedSender } from "../ipc";
-import { parseTerminalOutput } from "./task-terminal";
-import { requestBackendJson } from "./transport";
-import { parseTerminalServiceAddress } from './terminal-service-address';
-import { object } from './terminal-validation';
-import type { TaskTerminalServiceAddress } from '@elevenex/shared';
+import { taskTerminalService, type BackendResult, type TaskTerminalService } from '@elevenex/shared';
+import { handleForWindow, type TrustedSender } from '../ipc';
+import type { RemoteManager } from '../remote/manager';
+import type { BackendClient } from './client';
+import { generation, integer, keys, object, terminalsPath } from './terminal-validation';
+import { requestBackendJson } from './transport';
 
-/** Resolve a usable desktop URL through the same validation/forwarding path as browser opening. */
+/** The local port that leads to a service on another machine. */
+async function forwarded(remote: RemoteManager, window: number, { host, port }: TaskTerminalService, signal: AbortSignal): Promise<number> {
+  const find = () => remote.snapshot(window).forwards.find(forward => forward.remotePort === port);
+  const existing = find();
+  if (!existing) await remote.addForward(window, { remotePort: port, localPort: 0, label: `Terminal :${port}` }, host);
+  else if (!await remote.targetForward(window, existing.id, host) && ['unavailable', 'conflict', 'stopped'].includes(existing.phase))
+    // Only this explicit user action retries a failed saved listener.
+    await remote.retryForward(window, existing.id);
+  return new Promise<number>((resolve, reject) => {
+    const finish = (result: number | Error) => {
+      clearTimeout(timer);
+      stop();
+      signal.removeEventListener('abort', cancelled);
+      if (typeof result === 'number') resolve(result); else reject(result);
+    };
+    const cancelled = () => finish(new Error('Opening the port was cancelled.'));
+    const check = () => {
+      const forward = find();
+      // The port that was really allocated counts, not the one asked for.
+      if (forward?.phase === 'listening' && forward.boundPort) finish(forward.boundPort);
+      else if (forward && ['conflict', 'unavailable', 'stopped'].includes(forward.phase)) finish(new Error('The service forward is unavailable.'));
+    };
+    const timer = setTimeout(() => finish(new Error('Port forwarding timed out.')), 10_000);
+    const stop = remote.subscribe(changed => { if (changed === window) check(); });
+    signal.addEventListener('abort', cancelled, { once: true });
+    if (signal.aborted) cancelled(); else check();
+  });
+}
+
+/** Opens or copies the address of a port that the engine says is one of the terminal's. */
 export function registerTerminalPorts(
-  client: BackendClient,
-  remote: RemoteManager,
-  trusted: TrustedSender,
-  open: (url: string) => Promise<void>,
-  copy: (url: string) => void,
+  client: BackendClient, remote: RemoteManager, trusted: TrustedSender,
+  open: (url: string) => Promise<void>, copy: (url: string) => void,
 ): () => void {
-  const register = (channel: 'task-terminal:open-port' | 'task-terminal:copy-port', openBrowser: boolean) => handleForWindow(
-    channel,
-    trusted,
-    async (window, ...args) => {
-      if (
-        args.length !== 2 ||
-        typeof args[0] !== "string" ||
-        !/^[a-f\d-]{36}$/.test(args[0])
-      )
-        throw new Error("Invalid terminal scope");
-      const scopeId = args[0],
-        input: unknown = args[1];
-      if (!input || typeof input !== "object" || Array.isArray(input))
-        throw new Error("Invalid service");
-      const raw = input as Record<string, unknown>,
-        task = raw["taskId"],
-        id = raw["terminalId"],
-        port = raw["port"];
-      if (
-        Object.keys(raw).some(
-          (key) => !["taskId", "terminalId", "port"].includes(key),
-        ) ||
-        typeof task !== "number" ||
-        !Number.isSafeInteger(task) ||
-        task < 1 ||
-        typeof id !== "number" ||
-        !Number.isSafeInteger(id) ||
-        id < 1 ||
-        typeof port !== "number" ||
-        !Number.isInteger(port) ||
-        port < 1 ||
-        port > 65535
-      )
-        throw new Error("Invalid terminal service");
-      return client.execute(
-        window,
-        scopeId,
-        null,
-        false,
-        async (endpoint, signal) => {
-          const state = parseTerminalOutput(
-            await requestBackendJson(
-              endpoint,
-              {
-                path: `/api/desktop-workspace/tasks/${task}/terminals/${id}/output?after=0`,
-                limit: 256 * 1024,
-              },
-              signal,
-            ),
-            task,
-            id,
-          );
-          if (
-            !state.terminal.alive ||
-            (state.terminal.port !== port &&
-              !state.terminal.services?.some(service => service.port === port))
-          )
-            throw new Error("The service is no longer running");
-          let service: TaskTerminalServiceAddress = {
-            port, host: '127.0.0.1',
-            protocol: state.terminal.protocol ?? 'http', path: '/',
-          };
-          const verifyService = async (): Promise<void> => {
-            if (state.terminal.portDiscovery === undefined) return;
-            const checked = object(await requestBackendJson(
-              endpoint,
-              {
-                path: `/api/desktop-workspace/tasks/${task}/terminals/${id}/service?generation=${state.generation}&port=${port}`,
-                limit: 4096,
-              },
-              signal,
-            ));
-            if (checked['generation'] !== state.generation)
-              throw new Error('Terminal process changed');
-            service = parseTerminalServiceAddress(checked['service']);
-            if (service.port !== port) throw new Error('Terminal service changed');
-          };
-          await verifyService();
-          const current = () =>
-            client.state(window).scope?.id === scopeId && !signal.aborted;
-          if (!current()) throw new Error("The backend changed");
-          const environment = client.state(window).scope!.environment;
-          let localPort = port;
-          if (environment.kind === "remote") {
-            const forwardedHost = service.host;
-            const existing = remote
-              .snapshot(window)
-              .forwards.find((forward) => forward.remotePort === port);
-            if (!existing)
-              await remote.addForward(window, {
-                remotePort: port,
-                localPort: 0,
-                label: `Terminal :${port}`,
-              }, service.host);
-            else {
-              const retargeted = await remote.targetForward(window, existing.id, service.host);
-              if (!retargeted && (
-                existing.phase === "unavailable" ||
-                existing.phase === "conflict" ||
-                existing.phase === "stopped"
-              )) {
-                // Only this explicit user action retries a failed saved listener.
-                await remote.retryForward(window, existing.id);
-              }
-            }
-            if (!current()) throw new Error("The backend changed");
-            // The listener's actual allocated port is authoritative; never assume remote localhost is local.
-            localPort = await new Promise<number>((resolve, reject) => {
-              const timer = setTimeout(
-                () => finish(new Error("Port forwarding timed out")),
-                10000,
-              );
-              const finish = (result: number | Error) => {
-                clearTimeout(timer);
-                stop();
-                signal.removeEventListener("abort", aborted);
-                if (typeof result === "number") resolve(result);
-                else reject(result);
-              };
-              const aborted = () => finish(new Error("Port opening cancelled"));
-              const check = () => {
-                if (!current()) return finish(new Error("The backend changed"));
-                const forward = remote
-                  .snapshot(window)
-                  .forwards.find((forward) => forward.remotePort === port);
-                if (forward?.phase === "listening" && forward.boundPort)
-                  finish(forward.boundPort);
-                else if (
-                  forward?.phase === "conflict" ||
-                  forward?.phase === "unavailable" ||
-                  forward?.phase === "stopped"
-                )
-                  finish(new Error("The service forward is unavailable"));
-              };
-              const stop = remote.subscribe((changedWindow) => {
-                if (changedWindow === window) check();
-              });
-              signal.addEventListener("abort", aborted, { once: true });
-              check();
-            });
-            // Setting up a forward can take seconds. Recheck before navigation
-            // so an exited/replaced service cannot use the earlier snapshot.
-            await verifyService();
-            if (service.host !== forwardedHost)
-              throw new Error('The service address changed while forwarding');
-          }
-          if (!current()) throw new Error("The backend changed");
-          const host = environment.kind === 'remote' ? '127.0.0.1' : service.host;
-          const authority = host.includes(':') ? `[${host}]` : host;
-          const url = `${service.protocol}://${authority}:${localPort}${service.path}`;
-          if (openBrowser) await open(url);
-          else copy(url);
-          return { accepted: true as const, url };
-        },
-        25000,
-      );
-    },
-  );
-  const stopOpen = register('task-terminal:open-port', true);
-  const stopCopy = register('task-terminal:copy-port', false);
+  const register = (channel: 'task-terminal:open-port' | 'task-terminal:copy-port', use: (url: string) => Promise<void> | void) =>
+    handleForWindow(channel, trusted, (window, scope, raw): Promise<BackendResult<{ readonly url: string }>> => {
+      const value = object(raw);
+      keys(value, ['taskId', 'terminalId', 'port']);
+      const port = integer(value['port'], 1, 65535);
+      const path = `${terminalsPath(integer(value['taskId'], 1), integer(value['terminalId'], 1))}/service?port=${port}`;
+      return client.execute(window, generation(scope), channel + path, false, async (endpoint, signal) => {
+        const look = async () => taskTerminalService(await requestBackendJson(endpoint, { path, limit: 4096 }, signal));
+        let service = await look(), authority = service.host.includes(':') ? `[${service.host}]:${port}` : `${service.host}:${port}`;
+        if (client.state(window).scope?.environment.kind === 'remote') {
+          authority = '127.0.0.1:' + await forwarded(remote, window, service, signal);
+          // Setting up a forward can take seconds, and the service may be another by now.
+          const { host } = service;
+          service = await look();
+          if (service.host !== host) throw new Error('The service address changed while forwarding.');
+        }
+        signal.throwIfAborted();
+        const url = new URL(service.path, `${service.protocol}://${authority}`);
+        if (url.host !== new URL(`${service.protocol}://${authority}`).host) throw new Error('Invalid service address.');
+        await use(url.href);
+        return { url: url.href };
+      }, 25_000);
+    });
+  const stopOpen = register('task-terminal:open-port', open), stopCopy = register('task-terminal:copy-port', copy);
   return () => { stopOpen(); stopCopy(); };
 }

@@ -1,0 +1,26 @@
+{
+  "linux-x64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-linux-x64.tar.zst",
+    "digest": "78e82d003b7ba9512b09022bcd0a2a5fc6aa0da5768c877442204d54c44bf79d"
+  },
+  "linux-arm64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-linux-arm64.tar.zst",
+    "digest": "b4e6b6eaa64d482bce91e60fe5d927a915564b27cd37364f781bd85607c81570"
+  },
+  "macos-x64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-macos-x64.tar.zst",
+    "digest": "2019dbcb6c0d66861ccc7d37d36613cfc9e545a111d464daf7d0a6773bcf3f0e"
+  },
+  "macos-arm64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-macos-arm64.tar.zst",
+    "digest": "68c8c767f78b1b66d351af3c6c48ff1894fafb78d575eb4deab665532b36b959"
+  },
+  "windows-x64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-windows-x64.tar.zst",
+    "digest": "9928bfe57c68915d32ddc56f8941059761757794783de6f171258ede2d97a6a5"
+  },
+  "windows-arm64": {
+    "url": "https://github.com/leomelki/elevenex/releases/download/browser-runtime-1/elevenex-browser-runtime-1-windows-arm64.tar.zst",
+    "digest": "ab0e714686a88d9e63858e406e08074762f8da30549c45380ae7a648b560870a"
+  }
+}

@@ -5,6 +5,7 @@ import type {
   SessionChatChangesPage,
   SessionChatChangesRead,
 } from "@elevenex/shared";
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { SessionChatReviewComponent } from "./session-chat-review.component";
 
@@ -138,17 +139,39 @@ describe("selected reply review ownership", () => {
     expect(client.cancel).toHaveBeenCalledWith("scope", request.requestId);
   });
 
-  it('opens provider edits and shell observations from an empty net diff', async () => {
+  it('replaces a list that came quickly by the whole one and keeps the file that is read', async () => {
+    const page = (revision: string, files: readonly string[], more: object = {}) => ({ ok: true as const, value: { taskId: 1, comparison: 'uncommitted' as const, branch: 'work', base: null, head: null,
+      revision: revision.repeat(64), files: files.map(path => ({ path, status: 'M' as const, add: 2, del: 1 })), total: files.length, lineTotals: { add: 4, del: 2 }, offset: 0, nextOffset: null, ...more } });
+    let settle!: (value: ReturnType<typeof page>) => void;
+    const taskReviewList = vi.fn().mockResolvedValueOnce(page('a', ['a.ts', 'b.ts', 'old.ts'], { settling: true, uncounted: 1 }))
+      .mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+    const taskReviewFile = vi.fn(() => new Promise<never>(() => undefined));
+    TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: { changes: vi.fn(), cancel: vi.fn() } },
+      { provide: BACKEND_API, useValue: { taskReviewList, taskReviewFile, taskReviewCancel: vi.fn(async () => undefined) } }, { provide: ELEVENEX_BRIDGE, useValue: {} }] });
+    const fixture = TestBed.createComponent(SessionChatReviewComponent);
+    fixture.componentRef.setInput('target', { scopeId: 'scope', taskId: 1 });
+    fixture.componentRef.setInput('repositoryAvailable', true);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    await vi.waitFor(() => { fixture.detectChanges(); expect(host.querySelector('.summary')?.textContent).toContain('counting lines'); });
+    expect(taskReviewList).toHaveBeenLastCalledWith('scope', expect.objectContaining({ exact: true, revision: 'a'.repeat(64) }));
+    fixture.componentInstance.activeFile.set('b.ts');
+    settle(page('b', ['a.ts', 'b.ts']));
+    await vi.waitFor(() => { fixture.detectChanges(); expect(host.querySelector('.summary')?.textContent).toContain('+4'); });
+    expect(fixture.componentInstance.files().map(file => file?.path)).toEqual(['a.ts', 'b.ts']);
+    expect(fixture.componentInstance.activeFile()).toBe('b.ts');
+    expect(taskReviewList).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens the edits that the agent reported when nothing is left of them', async () => {
     const changes = vi.fn(async (_scope: string, input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>> => {
       const source = input.source ?? 'net';
       const files = source === 'net' ? [] : [{ path: 'same.txt', status: 'M' as const, add: 401, del: 0 }];
       return { ok: true, value: {
-        source, sources: ['provider', 'command'], files, total: files.length,
+        source, sources: ['provider'], files, total: files.length,
         turnId: input.turnId, revision: (source === 'provider' ? 'b' : 'c').repeat(64), offset: 0, nextOffset: null,
-        ...(source === 'command' ? { notice: 'Observed during the command. Other writers may be included.' } : {}),
         content: input.path ? { path: input.path, nextOffset: null, lines: [{
-          id: '1', kind: 'add', newNumber: 1, text: source === 'provider' ? 'provider change' : 'shell change',
-          evidence: source === 'provider' ? 'Apply patch · patch' : 'Bash · command',
+          id: '1', kind: 'add', newNumber: 1, text: 'provider change', evidence: 'Apply patch · patch',
         }] } : null,
       } };
     });
@@ -167,7 +190,6 @@ describe("selected reply review ownership", () => {
 
     for (const [source, label, heading, line] of [
       ['provider', 'Provider edits', 'Apply patch · patch', 'provider change'],
-      ['command', 'Command observations', 'Bash · command', 'shell change'],
     ] as const) {
       const trigger = host.querySelector<HTMLButtonElement>('ex-dropdown button')!;
       trigger.focus();
@@ -194,6 +216,5 @@ describe("selected reply review ownership", () => {
       expect(host.textContent).toContain(heading);
       expect(host.textContent).toContain(line);
     }
-    expect(host.textContent).toContain('Other writers may be included.');
   });
 });

@@ -1,3 +1,4 @@
+import { ENGINE_KEY_HEADER } from '../backend/engine';
 import type { BackendManager } from '../backend/manager';
 import type { RemoteManager } from '../remote/manager';
 import type { BackendClientState } from '@elevenex/shared';
@@ -21,15 +22,17 @@ function resolveTarget(backend: BackendManager, remote: RemoteManager, windowId:
   if (selection.kind === 'local') {
     const status = backend.snapshot();
     if (status.phase !== 'ready') return null;
-    const codeAccess = backend.codeAccess();
+    const key = backend.key();
     return {
-      environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId), identity: JSON.stringify(['local', status.version, status.url]),
-      url: status.url, version: status.version, headers: codeAccess ? { 'X-Elevenex-Code-Access': codeAccess } : {},
+      environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
+      // Every engine has a key of its own. A new one may well get the port of the last.
+      identity: JSON.stringify(['local', key]),
+      url: status.url, version: status.version, headers: key ? { [ENGINE_KEY_HEADER]: key } : {},
     };
   }
   const access = remote.backendAccess(windowId);
   if (!access) return null;
-  return { url: access.url, headers: access.headers, clientSessions: access.clientSessions, version: access.version, environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
-    identity: JSON.stringify(['remote', selection.hostId, access.generation, access.instanceId, access.version, access.url]),
+  return { url: access.url, headers: access.headers, version: access.version, environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
+    identity: JSON.stringify(['remote', selection.hostId, access.generation, access.version, access.url]),
   };
 }

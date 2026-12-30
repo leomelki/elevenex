@@ -53,7 +53,7 @@ export class SessionChatReviewComponent {
   ]);
   protected readonly sourceOptions = computed(() => [
     { id: 'net', label: 'Net changes' },
-    ...this.sources().map(id => ({ id, label: id === 'provider' ? 'Provider edits' : 'Command observations' })),
+    ...this.sources().map(id => ({ id, label: 'Provider edits' })),
   ]);
 
   readonly page = signal<ReviewPage | null>(null);
@@ -69,11 +69,12 @@ export class SessionChatReviewComponent {
   protected readonly windowError = signal('');
   protected readonly summary = computed(() => {
     const page = this.page();
-    if (!page || page.guard || !page.total) return null;
-    const lines = page.lineTotals ?? (page.total === page.files.length ? page.files.reduce((sum, file) =>
+    if (!page || page.tooMany || !page.total) return null;
+    // A total that is not complete yet would only jump.
+    const lines = page.unsettled ? null : page.lineTotals ?? (page.total === page.files.length ? page.files.reduce((sum, file) =>
       ({ add: sum.add + file.add, del: sum.del + file.del }), { add: 0, del: 0 }) : null);
     const files = page.total + (page.total === 1 ? ' file changed' : ' files changed');
-    return { files: page.total, lines, label: lines ? files + ', ' + lines.add + ' additions, ' + lines.del + ' deletions' : files };
+    return { files: page.total, lines, counting: page.unsettled, label: lines ? files + ', ' + lines.add + ' additions, ' + lines.del + ' deletions' : files };
   });
   private readonly reader = inject(ReviewReader);
   protected readonly metadata = new ReviewFilePages(this.reader, inject(ReviewViewedFiles, { optional: true }));
@@ -89,7 +90,6 @@ export class SessionChatReviewComponent {
   private lastTarget?: ReviewTarget;
   private pending?: { source: ReviewSource; id: string };
   private filterTimer?: ReturnType<typeof setTimeout>;
-  private forceLoad = false;
   private viewedRevision?: string;
 
   constructor() {
@@ -108,7 +108,6 @@ export class SessionChatReviewComponent {
         this.comparison.set(initial ?? ('turnId' in target ? 'turn' : 'uncommitted'));
         this.source.set(evidence);
         this.sources.set([]);
-        this.forceLoad = false;
         this.metadata.clearViewed();
         this.windowError.set('');
         if (available || 'turnId' in target) {
@@ -155,14 +154,13 @@ export class SessionChatReviewComponent {
     this.comparison.set(value);
     this.metadata.clearViewed();
     this.resetFilter();
-    this.forceLoad = false;
     this.sources.set([]);
     this.source.set('net');
     void this.load();
   }
 
   protected selectSource(source: string): void {
-    if ((source !== 'provider' && source !== 'command' && source !== 'net') ||
+    if ((source !== 'provider' && source !== 'net') ||
         source === this.source() || !this.sourceOptions().some(option => option.id === source)) return;
     this.source.set(source);
     this.metadata.clearViewed();
@@ -187,7 +185,7 @@ export class SessionChatReviewComponent {
     this.query.set(this.draft().trim());
     if (!keepVisible || !this.page()) this.clearPage();
     const generation = this.generation;
-    const source: ReviewSource = { target: this.target(), comparison: this.comparison(), evidence: this.source(), forceLoad: this.forceLoad };
+    const source: ReviewSource = { target: this.target(), comparison: this.comparison(), evidence: this.source() };
     const id = crypto.randomUUID();
     this.pending = { source, id };
     this.busy.set(true);
@@ -213,9 +211,26 @@ export class SessionChatReviewComponent {
     if (!stillListed) this.windowError.set('The file list changed. Showing the latest comparison.');
     this.windows.open(source, page, path => this.metadata.pageFor(path));
     this.focusPending.set(focus);
+    if (page.unsettled) void this.settle(source, page.revision);
   }
 
-  protected loadGuarded(): void { this.forceLoad = true; void this.load(); }
+  /** A list that came quickly is replaced by the whole one. Where the reader is stays. */
+  private async settle(source: ReviewSource, quick: string): Promise<void> {
+    const generation = this.generation, id = crypto.randomUUID();
+    this.pending = { source, id };
+    const result = await this.reader.list(source, id, 0, this.query() || undefined, undefined, quick, true);
+    if (generation !== this.generation) return;
+    this.pending = undefined;
+    // What is shown remains true. Refresh asks again.
+    if (!result.ok) return;
+    const page = result.value, moved = page.revision !== quick;
+    this.viewedRevision = page.revision;
+    this.page.set(page);
+    this.metadata.open(source, page, this.query());
+    // The differences of the files are known by the revision of their list.
+    if (moved) this.windows.open(source, page, path => this.metadata.pageFor(path));
+  }
+
   protected viewportChanged({ stream, navigator }: DiffReviewViewport): void {
     if (this.busy() || this.unreachable()) return;
     this.windows.retain(this.files().slice(stream.start, stream.end).flatMap(file => file ? [file.id] : []));

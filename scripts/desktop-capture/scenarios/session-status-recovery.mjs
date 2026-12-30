@@ -12,7 +12,7 @@ export default async function* (capture) {
       await capture.viewport(narrow ? 980 : 1440, 900);
       await capture.reducedMotion(narrow);
       await capture.component('ex-machine-workspace', c => c.store.selectSession({ taskId: '11', sessionId: '101' }));
-      await capture.component('ex-connected-workspace-demo', c => c.fixture.legacySessionActivity());
+      await capture.component('ex-connected-workspace-demo', c => c.fixture.mixedActivity());
       await capture.component('ex-machine-workspace', async c => {
         await c.store.refresh(); c.store.selectSession({ taskId: '11', sessionId: '101' });
       });

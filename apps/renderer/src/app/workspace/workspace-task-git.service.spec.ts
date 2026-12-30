@@ -1,288 +1,175 @@
-import type { BackendApi } from '@elevenex/shared';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BackendResult, ElevenexBridge, WorkspaceCommitPreview, WorkspaceGitSummary } from '@elevenex/shared';
-import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
-import { WindowVisibilityService } from '../shell/window-visibility.service';
+import type { BackendResult, WorkspaceCommitPreview, WorkspaceGitSummary } from '@elevenex/shared';
+import { BackendClientService, BACKEND_API } from '../backend/backend-client.service';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
-import type { WorkspaceSelection } from './workspace.models';
 
 const summary: WorkspaceGitSummary = { taskId: 1, branch: 'work', upstream: null, ahead: 0, behind: 0, files: 2, additions: 5, deletions: 1, conflicted: false, changesRevision: 'a'.repeat(64) };
-const defaultQuery = { taskId: 1, query: '', includeUnstaged: true, excluded: [], includedSecrets: [] };
-const ok = (value: WorkspaceGitSummary): BackendResult<WorkspaceGitSummary> => ({ ok: true, value });
-const preview: WorkspaceCommitPreview = { taskId: 1, revision: 'revision', items: [{ path: 'app.ts', status: 'M', add: 5, del: 1, staged: false }], nextCursor: null, total: 2, matches: 2, unstaged: 2, selected: { files: 2, add: 5, del: 1, staged: 0, unstaged: 2 }, running: [], runningCount: 0 };
-async function settle(): Promise<void> { for (let index = 0; index < 8; index++) await Promise.resolve(); }
+const usual = { taskId: 1, query: '', includeUnstaged: true, excluded: [], includedSecrets: [] };
+const ok = <T>(value: T): BackendResult<T> => ({ ok: true, value });
+const refused = (message: string): BackendResult<never> => ({ ok: false, error: { code: 'http', status: 409, message } });
+const files = (revision: string): WorkspaceCommitPreview => ({ taskId: 1, revision, items: [], nextCursor: null, total: 2, matches: 2, unstaged: 2, running: [], selected: { files: 2, add: 5, del: 1, staged: 0, unstaged: 2 } });
+async function settle(): Promise<void> { TestBed.tick(); for (let index = 0; index < 8; index++) await Promise.resolve(); }
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 
 function setup() {
-  const selected = signal<WorkspaceSelection | null>({ scopeId: 'scope', taskId: 1, sessionId: 2 });
-  const task = signal({ state: 'ready', archivedAt: null });
-  const nativeHidden = signal(false);
-  const store = { taskSelection: selected, offline: signal(false), selected, selectedTask: task, selectedTaskHasActivity: signal(false), commitPanelAvailable: signal(true), reconcileTaskBranch: vi.fn() };
-  const bridge = { workspaceGit: vi.fn(async () => ok(summary)), workspaceGitAction: vi.fn(async () => ok(summary)), workspaceCommitPreview: vi.fn(async (): Promise<BackendResult<WorkspaceCommitPreview>> => ({ ok: true, value: preview })) } satisfies Pick<ElevenexBridge & BackendApi, 'workspaceGit' | 'workspaceGitAction' | 'workspaceCommitPreview'>;
-  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WindowVisibilityService, useValue: { nativeHidden } }, { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
-  const git = TestBed.inject(WorkspaceTaskGitService); TestBed.tick();
-  return { git, bridge, store, selected, task, nativeHidden };
+  const selection = signal<{ scopeId: string; taskId: number } | null>({ scopeId: 'scope', taskId: 1 });
+  const task = signal({ state: 'ready' }), shownGit = signal<{ summary: WorkspaceGitSummary | null } | null>(null), offline = signal(false);
+  const store = { taskSelection: selection, selectedTask: task, shownGit, offline, machine: signal({ name: 'Studio' }) };
+  const api = {
+    workspaceGit: vi.fn(async (): Promise<BackendResult<WorkspaceGitSummary>> => ok(summary)),
+    workspaceGitAction: vi.fn(async (): Promise<BackendResult<WorkspaceGitSummary>> => ok(summary)),
+    workspaceCommitPreview: vi.fn(async (): Promise<BackendResult<WorkspaceCommitPreview>> => ok(files('first'))),
+  };
+  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useValue: api },
+    { provide: BackendClientService, useValue: { state: signal({ scope: { id: 'scope' } }) } }] });
+  const git = TestBed.inject(WorkspaceTaskGitService);
+  TestBed.tick();
+  /** What the engine pushes. */
+  const push = (patch: Partial<WorkspaceGitSummary> | null = {}) => shownGit.set({ summary: patch && { ...summary, ...patch } });
+  return { git, api, selection, task, offline, push };
 }
-afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => TestBed.resetTestingModule());
 
-describe('WorkspaceTaskGitService', () => {
-  it('stops Git reads and writes while the workspace needs recovery, then resumes after preparation', async () => {
-    const { git, bridge, task } = setup(); await settle();
-    expect(git.summary()).toEqual(summary);
-    task.set({ state: 'failed', archivedAt: null }); TestBed.tick(); await settle();
-    const reads = bridge.workspaceGit.mock.calls.length;
-    expect(git.summary()).toBeNull(); expect(git.state()).toBeUndefined();
-    await git.refresh(); expect(await git.perform({ type: 'push' })).toBe(false);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(reads);
-    expect(bridge.workspaceGitAction).not.toHaveBeenCalled();
-    task.set({ state: 'ready', archivedAt: null }); TestBed.tick(); await settle();
-    expect(git.summary()).toEqual(summary);
+describe('git state of the shown task', () => {
+  it('shows what the engine pushes and never asks for it by itself', async () => {
+    const { git, api, push, task } = setup();
+    expect(git.loading()).toBe(true);
+    push();
+    expect([git.loading(), git.state(), git.error()]).toEqual([false, { files: 2, add: 5, del: 1, ahead: 0 }, null]);
+    push(null);
+    expect([git.summary(), git.error()]).toEqual([null, 'Git status could not be loaded.']);
+    push();
+    task.set({ state: 'failed' });
+    expect([git.summary(), git.error(), git.loading()]).toEqual([null, null, false]);
+    expect(await git.perform({ type: 'push' })).toBe(false);
+    expect(api.workspaceGit).not.toHaveBeenCalled();
+    expect(api.workspaceGitAction).not.toHaveBeenCalled();
   });
 
-  it('keeps background status checks quiet and coalesced through failure and recovery', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    let complete!: (value: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGit.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(git.loading()).toBe(false); expect(git.summary()).toEqual(summary);
-    window.dispatchEvent(new Event('focus')); await settle();
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-    complete({ ok: false, error: { code: 'transport', message: 'Temporary failure' } }); await settle();
-    expect(git.error()).toBeNull(); expect(git.summary()).toEqual(summary);
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, files: 3 }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(git.summary()?.files).toBe(3); expect(git.error()).toBeNull();
-    bridge.workspaceGit.mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'Explicit failure' } });
-    await git.refresh(); expect(git.error()).toBe('Explicit failure');
+  it('asks again when a change overtakes the answer', async () => {
+    const { git, api, push } = setup();
+    push();
+    const first = deferred<BackendResult<WorkspaceGitSummary>>();
+    api.workspaceGit.mockReturnValueOnce(first.promise).mockResolvedValueOnce(ok({ ...summary, files: 4 }));
+    const checked = git.refresh();
+    expect(git.loading()).toBe(true);
+    push({ files: 3 });
+    first.resolve(ok({ ...summary, files: 1 }));
+    await checked;
+    expect(git.summary()?.files).toBe(4);
+    api.workspaceGitAction.mockImplementationOnce(async () => { push({ files: 9 }); return ok({ ...summary, files: 0 }); });
+    api.workspaceGit.mockResolvedValueOnce(ok({ ...summary, files: 1 }));
+    expect(await git.perform({ type: 'commit', message: 'Save' })).toBe(true);
+    await settle();
+    expect(git.summary()?.files).toBe(1);
   });
 
-  it('preloads once and skips unchanged polls, including upstream-only updates', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    expect(git.commitPreview()).toEqual(preview);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledExactlyOnceWith('scope', defaultQuery);
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, behind: 20 }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(1);
-    TestBed.resetTestingModule(); await vi.advanceTimersByTimeAsync(10000);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(1);
-  });
-
-  it('reloads after a local version change even when all counts are identical', async () => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'b'.repeat(64) }));
-    await git.refresh(); await settle();
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(2);
-  });
-
-  it('reuses recent default pages and shares expired revalidation with an opening panel', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    expect(await git.readCommitPreview('scope', defaultQuery)).toEqual(preview);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(5000);
-    let resolve!: (value: BackendResult<WorkspaceCommitPreview>) => void;
-    bridge.workspaceCommitPreview.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    const first = git.readCommitPreview('scope', defaultQuery);
-    const second = git.readCommitPreview('scope', defaultQuery);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(2);
-    resolve({ ok: true, value: { ...preview, revision: 'fresh' } });
-    expect((await first).revision).toBe('fresh'); expect((await second).revision).toBe('fresh');
-    await git.readCommitPreview('scope', { ...defaultQuery, query: 'app' });
-    await git.readCommitPreview('scope', { ...defaultQuery, excluded: ['app.ts'] });
-    await git.readCommitPreview('scope', { ...defaultQuery, cursor: '100' });
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(5);
-    expect(git.commitPreview()?.revision).toBe('fresh');
-  });
-
-  it('retains bounded periodic refreshes for engines without a change token', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { bridge } = setup(); await settle();
-    bridge.workspaceGit.mockResolvedValue(ok({ ...summary, changesRevision: undefined }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(3);
-  });
-
-  it('keeps a checked panel read usable during working edits without caching it over newer status', async () => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    let resolve!: (value: BackendResult<WorkspaceCommitPreview>) => void;
-    bridge.workspaceCommitPreview.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'b'.repeat(64) }));
-    await git.refresh();
-    const pending = git.readCommitPreview('scope', defaultQuery);
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'c'.repeat(64) }));
-    bridge.workspaceCommitPreview.mockResolvedValueOnce({ ok: true, value: { ...preview, revision: 'current' } });
-    await git.refresh(); await settle();
-    resolve({ ok: true, value: { ...preview, revision: 'old' } }); expect((await pending).revision).toBe('old');
-    expect(git.commitPreview()?.revision).toBe('current');
-  });
-
-  it('skips preloading for hidden windows, clean tasks and unsupported engines', async () => {
-    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    const { git, bridge, store } = setup(); await settle();
-    expect(bridge.workspaceCommitPreview).not.toHaveBeenCalled();
-    hidden.mockReturnValue(false); store.commitPanelAvailable.set(false);
-    await git.refresh();
-    expect(bridge.workspaceCommitPreview).not.toHaveBeenCalled();
-    store.commitPanelAvailable.set(true); bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, files: 0 }));
-    await git.refresh();
-    expect(bridge.workspaceCommitPreview).not.toHaveBeenCalled();
-    expect(git.commitPreview()).toBeNull();
-  });
-
-  it('discards a pending preload across navigation away and back to the same task', async () => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge, selected } = setup(); await settle();
-    let resolve!: (value: BackendResult<WorkspaceCommitPreview>) => void;
-    bridge.workspaceCommitPreview.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'b'.repeat(64) }));
-    await git.refresh();
-    selected.set(null); TestBed.tick();
-    expect(git.commitPreview()).toBeNull();
-    selected.set({ scopeId: 'scope', taskId: 1, sessionId: 2 }); TestBed.tick(); await settle();
-    resolve({ ok: true, value: { ...preview, revision: 'old' } }); await settle();
-    expect(git.commitPreview()?.revision).toBe('revision');
-  });
-
-  it('drops preloaded files during mutations and ignores a preload finishing after teardown', async () => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    const action = git.perform({ type: 'commit', message: 'Commit changes' });
-    expect(git.commitPreview()).toBeNull();
-    await action; await settle();
-    expect(git.commitPreview()).toEqual(preview);
-    let resolve!: (value: BackendResult<WorkspaceCommitPreview>) => void;
-    bridge.workspaceCommitPreview.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'b'.repeat(64) }));
-    await git.refresh(); TestBed.resetTestingModule();
-    resolve({ ok: true, value: { ...preview, revision: 'late' } }); await settle();
-    expect(git.commitPreview()).toBeNull();
-  });
-
-  it('keeps preload errors silent so the panel can perform its own check', async () => {
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    bridge.workspaceCommitPreview.mockRejectedValueOnce(new Error('Unavailable'));
-    bridge.workspaceGit.mockResolvedValueOnce(ok({ ...summary, changesRevision: 'b'.repeat(64) }));
-    await git.refresh(); await settle();
-    expect(git.commitPreview()).toEqual(preview); expect(git.error()).toBeNull();
-    await expect(git.readCommitPreview('scope', defaultQuery)).resolves.toEqual(preview);
-    expect(bridge.workspaceCommitPreview).toHaveBeenCalledTimes(3);
-  });
-
-  it('polls only the selected visible task and releases its timer on teardown', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge } = setup(); await settle();
-    expect(git.state()).toMatchObject({ files: 2, add: 5, del: 1 });
-    await vi.advanceTimersByTimeAsync(5000); expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-    TestBed.resetTestingModule(); await vi.advanceTimersByTimeAsync(10000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-  });
-
-  it('backs off quiet Git scans, observes incoming commits, and refreshes immediately on activity', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge, store } = setup(); await settle();
-    bridge.workspaceGit.mockResolvedValue(ok({ ...summary, behind: 10 }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(git.summary()?.behind).toBe(10);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(3);
-    await vi.advanceTimersByTimeAsync(19_999);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(3);
-    const before = git.summary();
-    store.selectedTaskHasActivity.set(true); TestBed.tick(); await settle();
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(4);
-    expect(git.summary()).toBe(before);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(6);
-  });
-
-  it('pauses Git checks while the native window is minimized even if the document stays visible', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { bridge, nativeHidden } = setup(); await settle();
-    nativeHidden.set(true); TestBed.tick();
-    window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(60_000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(1);
-    nativeHidden.set(false); TestBed.tick(); await settle();
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-  });
-
-  it('pauses commit phase checks when minimized and resumes without overlapping a pending read', async () => {
-    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const { git, bridge, nativeHidden } = setup(); await settle();
-    let finishCommit!: (value: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGitAction.mockReturnValueOnce(new Promise(resolve => { finishCommit = resolve; }));
-    const commit = git.perform({ type: 'commit', message: 'Save' });
-    nativeHidden.set(true); TestBed.tick();
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(1);
-    nativeHidden.set(false); TestBed.tick();
-    let finishPhase!: (value: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGit.mockReturnValueOnce(new Promise(resolve => { finishPhase = resolve; }));
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-    nativeHidden.set(true); TestBed.tick();
-    nativeHidden.set(false); TestBed.tick();
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
-    finishPhase(ok({ ...summary, commitPhase: 'pushing' })); await settle();
+  it('names what a commit is doing and runs one action at a time', async () => {
+    const { git, api, push } = setup();
+    push();
+    const commit = deferred<BackendResult<WorkspaceGitSummary>>();
+    api.workspaceGitAction.mockReturnValueOnce(commit.promise);
+    const done = git.perform({ type: 'commit', message: '' });
+    push({ commitPhase: 'writing' });
+    expect(git.state()).toMatchObject({ busy: 'commit', busyLabel: 'Writing the message…' });
+    push({ commitPhase: 'pushing' });
     expect(git.state()?.busy).toBe('push');
-    finishCommit(ok(summary)); expect(await commit).toBe(true);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+    expect(await git.perform({ type: 'push' })).toBe(false);
+    commit.resolve(ok({ ...summary, files: 0, ahead: 1 }));
+    expect(await done).toBe(true);
+    expect(git.state()).toMatchObject({ files: 0, ahead: 1 });
+    expect(git.state()?.busy).toBeUndefined();
+    expect(api.workspaceGitAction).toHaveBeenCalledTimes(1);
   });
 
-  it('retains a pending commit and its checked files when switching sessions within the same task', async () => {
-    const { git, bridge, selected } = setup(); await settle();
-    let resolve!: (value: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGitAction.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    const pending = git.perform({ type: 'commit', message: 'Save changes' });
-    selected.set({ scopeId: 'scope', taskId: 1, sessionId: 3 }); TestBed.tick(); await settle();
-    expect(git.busy()).toBe('commit');
-    expect(await git.perform({ type: 'commit', message: 'Duplicate' })).toBe(false);
-    expect(bridge.workspaceGitAction).toHaveBeenCalledTimes(1);
-    resolve(ok({ ...summary, files: 0, ahead: 1 }));
-    expect(await pending).toBe(true);
-    expect(git.summary()?.ahead).toBe(1);
-  });
-
-  it('keeps a rejected pull separate from commit errors and reconciles it on an explicit status check', async () => {
-    const { git, bridge } = setup(); await settle();
-    const failure = 'The branch cannot fast-forward.';
-    let completePoll!: (result: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGit.mockReturnValueOnce(new Promise(resolve => { completePoll = resolve; }));
-    bridge.workspaceGitAction.mockResolvedValueOnce({ ok: false, error: { code: 'http', status: 409, message: failure } });
+  it('keeps the refusal of a pull apart from other errors until somebody checks', async () => {
+    const { git, api, push } = setup();
+    push();
+    api.workspaceGitAction.mockResolvedValueOnce(refused('The branches have diverged.'));
     expect(await git.perform({ type: 'sync' })).toBe(false);
-    expect(git.pullError()).toBe(failure);
-    expect(git.error()).toBeNull();
-    expect(git.state()?.files).toBe(2);
-    const diverged = { ...summary, upstream: 'team/branch', behind: 3, ahead: 2 };
-    bridge.workspaceGit.mockResolvedValueOnce(ok(diverged));
+    expect([git.pullError(), git.error()]).toEqual(['The branches have diverged.', null]);
     await git.refresh();
     expect(git.pullError()).toBeNull();
-    completePoll(ok(summary)); await settle();
-    expect(git.summary()).toEqual(diverged);
-    expect(bridge.workspaceGitAction).toHaveBeenCalledExactlyOnceWith('scope', { taskId: 1, type: 'sync' });
+    api.workspaceGitAction.mockResolvedValueOnce(refused('A commit hook refused.'));
+    await git.perform({ type: 'commit', message: 'Save' });
+    expect([git.pullError(), git.error()]).toEqual([null, 'A commit hook refused.']);
+    git.dismissError();
+    expect(git.error()).toBeNull();
   });
 
-  it('rejects an old mutation after navigating away and returning to the same task', async () => {
-    const { git, bridge, store, selected } = setup(); await settle();
-    let resolve!: (value: BackendResult<WorkspaceGitSummary>) => void;
-    bridge.workspaceGitAction.mockReturnValueOnce(new Promise(yes => { resolve = yes; }));
-    const operation = git.perform({ type: 'rename-branch', branchName: 'old' });
-    selected.set(null); TestBed.tick();
-    selected.set({ scopeId: 'scope', taskId: 1, sessionId: 2 }); TestBed.tick(); await settle();
-    resolve(ok({ ...summary, branch: 'old' }));
-    expect(await operation).toBe(false);
+  it('does not repeat an action whose outcome it does not know', async () => {
+    const { git, api, push, offline } = setup();
+    push();
+    api.workspaceGitAction.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: '' } });
+    expect(await git.perform({ type: 'push' })).toBe(false);
+    expect([git.uncertain(), await git.perform({ type: 'push' })]).toEqual([true, false]);
+    await git.refresh();
+    expect(git.uncertain()).toBe(false);
+    api.workspaceGitAction.mockReturnValueOnce(new Promise(() => undefined));
+    void git.perform({ type: 'push' });
+    offline.set(true); TestBed.tick();
+    expect([git.uncertain(), git.busy()]).toEqual([true, null]);
+    expect(await git.perform({ type: 'push' })).toBe(false);
+    expect(git.error()).toContain('Studio');
+    expect(api.workspaceGitAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('says nothing about a task that is not shown any more', async () => {
+    const { git, api, push, selection } = setup();
+    push();
+    const action = deferred<BackendResult<WorkspaceGitSummary>>();
+    api.workspaceGitAction.mockReturnValueOnce(action.promise);
+    const old = git.perform({ type: 'rename-branch', branchName: 'old' });
+    selection.set({ scopeId: 'scope', taskId: 2 }); TestBed.tick();
+    selection.set({ scopeId: 'scope', taskId: 1 }); TestBed.tick();
+    push();
+    action.resolve(ok({ ...summary, branch: 'old' }));
+    expect(await old).toBe(false);
     expect(git.summary()?.branch).toBe('work');
-    expect(store.reconcileTaskBranch).not.toHaveBeenCalled();
+  });
+
+  it('reads the files of a commit when they are wanted and keeps them while the checkout is the same', async () => {
+    const { git, api, push } = setup();
+    push();
+    expect(api.workspaceCommitPreview).not.toHaveBeenCalled();
+    expect((await git.readCommitPreview('scope', usual)).revision).toBe('first');
+    push({ behind: 4 });
+    expect((await git.readCommitPreview('scope', usual)).revision).toBe('first');
+    expect(api.workspaceCommitPreview).toHaveBeenCalledTimes(1);
+    await git.readCommitPreview('scope', { ...usual, query: 'app' });
+    expect(git.commitPreview()?.revision).toBe('first');
+    push({ changesRevision: 'b'.repeat(64) });
+    api.workspaceCommitPreview.mockImplementationOnce(async () => { push({ changesRevision: 'c'.repeat(64) }); return ok(files('second')); });
+    expect((await git.readCommitPreview('scope', usual)).revision).toBe('second');
+    // The checkout moved while they were read.
+    await git.readCommitPreview('scope', usual);
+    expect(api.workspaceCommitPreview).toHaveBeenCalledTimes(4);
+    api.workspaceCommitPreview.mockResolvedValueOnce(refused('The index is locked.'));
+    await expect(git.readCommitPreview('scope', { ...usual, cursor: '100' })).rejects.toThrow('The index is locked.');
+    await expect(git.readCommitPreview('scope', { ...usual, taskId: 2 })).rejects.toThrow('changed');
+  });
+
+  it('reads the files ahead when somebody is about to commit, once', async () => {
+    const { git, api, push } = setup();
+    git.prepareCommit(); push({ files: 0 }); git.prepareCommit();
+    expect(api.workspaceCommitPreview).not.toHaveBeenCalled();
+    push();
+    const answer = deferred<BackendResult<WorkspaceCommitPreview>>();
+    api.workspaceCommitPreview.mockReturnValueOnce(answer.promise);
+    git.prepareCommit(); git.prepareCommit();
+    const opened = git.readCommitPreview('scope', usual);
+    answer.resolve(ok(files('first')));
+    expect((await opened).revision).toBe('first');
+    git.prepareCommit(); await settle();
+    expect(api.workspaceCommitPreview).toHaveBeenCalledTimes(1);
+    // One that fails is asked for again, and says nothing.
+    push({ changesRevision: 'b'.repeat(64) });
+    api.workspaceCommitPreview.mockResolvedValueOnce(refused('The index is locked.'));
+    git.prepareCommit(); await settle();
+    expect([git.error(), (await git.readCommitPreview('scope', usual)).revision]).toEqual([null, 'first']);
+    expect(api.workspaceCommitPreview).toHaveBeenCalledTimes(3);
   });
 });

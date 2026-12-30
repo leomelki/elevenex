@@ -60,7 +60,7 @@ test('the bridge is served from a path no task file can occupy', async () => {
 test('linked HTML previews read only the files covered by their active grant', async t => {
   const { BackendClient } = require('../dist/backend-client/client');
   const { CodeProtocol } = require('../dist/code/protocol');
-  const generation = 'a'.repeat(64), fingerprint = 'b'.repeat(64);
+  const generation = 'a'.repeat(64), grant = 'b'.repeat(64);
   const reads = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     reads.push({ operation: url.pathname, ...JSON.parse(options.body) });
@@ -72,7 +72,7 @@ test('linked HTML previews read only the files covered by their active grant', a
   client.attach(1);
   const scopeId = client.state(1).scope.id;
   const host = new CodeProtocol(client, 1, { taskId: 1, scopeId },
-    { version: 1, taskId: 1, identity: generation, storageIdentity: generation, name: 'task', branch: 'branch' },
+    { taskId: 1, identity: generation, storageIdentity: generation, name: 'task', branch: 'branch' },
     '', '', () => false, () => {});
   const call = (operation, body) => host.handle(new globalThis.Request(`https://${host.authority}/api/${operation}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -83,7 +83,7 @@ test('linked HTML previews read only the files covered by their active grant', a
     host.active = true;
     await call('ready', { dirty: 0 });
     const fileRoot = '/parent/site/Outside %20.HTML';
-    const fileId = host.links.grant({ path: fileRoot, name: 'Outside %20.HTML', type: 1, fingerprint });
+    const fileId = host.links.grant({ path: fileRoot, name: 'Outside %20.HTML', type: 1, grant });
     assert.equal((await call('html-preview', { path: '/Outside %20.HTML', linkId: 'unknown' })).status, 404);
     assert.equal((await call('html-preview', { path: '/another.html', linkId: fileId })).status, 400);
     assert.deepEqual(reads, []);
@@ -92,10 +92,10 @@ test('linked HTML previews read only the files covered by their active grant', a
     assert.match(await (await get(file)).text(), /<h1>Linked content<\/h1>/);
     assert.equal(host.htmlPreview.allowsDocument(new URL('another.html', file)), false);
     assert.equal((await get(new URL('style.css', file))).status, 404);
-    assert.deepEqual(reads, [{ operation: '/api/code-workspaces/1/link-read', identity: generation, root: fileRoot, fingerprint, path: '/' }]);
+    assert.deepEqual(reads, [{ operation: '/api/code-workspaces/1/link-read', identity: generation, grant, path: '/' }]);
 
     const folderRoot = '/parent/site';
-    const folderId = host.links.grant({ path: folderRoot, name: 'site', type: 2, fingerprint });
+    const folderId = host.links.grant({ path: folderRoot, name: 'site', type: 2, grant });
     const folder = new URL((await (await call('html-preview', { path: '/site/pages/index.html', linkId: folderId })).json()).url);
     assert.equal((await get(file)).status, 403);
     assert.equal((await get(folder)).status, 200);
@@ -109,7 +109,7 @@ test('linked HTML previews read only the files covered by their active grant', a
       assert.equal((await get(outside)).status, 404);
     }
     assert.deepEqual(reads.slice(1), ['/pages/index.html', '/style.css', '/pages/next.htm'].map(path => (
-      { operation: '/api/code-workspaces/1/link-read', identity: generation, root: folderRoot, fingerprint, path }
+      { operation: '/api/code-workspaces/1/link-read', identity: generation, grant, path }
     )));
     host.links.clear();
     assert.equal(host.htmlPreview.allowsDocument(folder), false);
@@ -164,7 +164,7 @@ test('external preview links open only for a ready, active editor after validati
   const generation = 'a'.repeat(64), opened = [];
   let focused = true;
   const client = new BackendClient(() => null, () => {}); client.attach(1);
-  const host = new CodeProtocol(client, 1, { taskId: 1, scopeId: 'a'.repeat(36) }, { version: 1, taskId: 1, identity: generation, storageIdentity: generation, name: 'task', branch: 'branch' }, '', '', () => false, () => {}, () => {}, 'app://elevenex', generation, () => {}, undefined, url => { if (focused) opened.push(url); return focused; });
+  const host = new CodeProtocol(client, 1, { taskId: 1, scopeId: 'a'.repeat(36) }, { taskId: 1, identity: generation, storageIdentity: generation, name: 'task', branch: 'branch' }, '', '', () => false, () => {}, () => {}, 'app://elevenex', generation, () => {}, undefined, url => { if (focused) opened.push(url); return focused; });
   const call = (operation, body) => host.handle(new globalThis.Request(`https://${host.authority}/api/${operation}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ generation, transportRevision: 0, ...body }) }));
   const open = async (url, extra) => (await (await call('html-preview-open-external', { url, ...extra })).json()).accepted;
   try {

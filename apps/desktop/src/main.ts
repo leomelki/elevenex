@@ -17,7 +17,9 @@ import { APP_ORIGIN, contentSecurityPolicy, isAppUrl, isExternalUrl, rendererPat
 import { WindowStateStore } from './window-state';
 import { WindowChrome } from './window-chrome';
 import { observeTitleBarPress } from './title-bar-press';
-import { createApplicationBackend } from './backend/application';
+import { engineBinary } from './backend/binary';
+import { startEngine } from './backend/engine';
+import { BackendManager } from './backend/manager';
 import { registerBackendIpc } from './backend/ipc';
 import { notifyRecovery } from './remote/recovery-notifications';
 import { monitorNetwork } from './remote/network-monitor';
@@ -25,10 +27,10 @@ import { ConnectDesktop } from './connect/desktop';
 import { RemoteManager, type RemoteManagerOptions } from './remote/manager';
 import { SshEnvironment } from './remote/ssh-environment';
 import { registerRemoteIpc } from './remote/ipc';
-import { readBackendRelease } from './backend/release';
-import { developmentRemote } from './remote/development';
+import { developmentEngines } from './remote/development';
+import { EngineFiles } from './remote/engine-files';
+import { releasedEngines } from './remote/release';
 import { desktopProfile } from './profile';
-import { RemoteArchiveCache } from './remote/archives';
 import { createBackendClient } from './backend-client/application';
 import { registerBackendClientIpc } from './backend-client/ipc';
 import { DesktopClientSessions } from './backend-client/client-sessions';
@@ -74,28 +76,24 @@ if (!app.requestSingleInstanceLock()) {
 const state = new WindowStateStore(join(userData, 'window-state.json'));
 const rendererRoot = join(__dirname, '../renderer');
 const runtimeRoot = taskRunDirectory ? join(taskRunDirectory, 'runtime') : profile.root;
-// Plain Node cannot read Electron's ASAR format. Only the tiny supervisor and
-// its process-tree helper are unpacked, never the renderer or privileged bridge.
-const backend = createApplicationBackend(app.isPackaged
-  ? join(process.resourcesPath, 'app.asar.unpacked/dist/backend/host.js')
-  : join(__dirname, 'backend/host.js'), app.isPackaged, runtimeRoot);
-const remoteDevelopment = developmentRemote(app.isPackaged);
-const remoteArchives = new RemoteArchiveCache(runtimeRoot, remoteDevelopment?.archive);
+const localEngine = (): readonly [string] => [engineBinary(app.isPackaged, process.resourcesPath)];
+const backend = new BackendManager(async signal =>
+  startEngine(localEngine(), join(runtimeRoot, 'engine'), signal));
+const remoteDevelopment = developmentEngines(app.isPackaged);
 // Finder/Dock launches lack the terminal PATH that ssh_config commands rely on.
 const sshEnvironment = new SshEnvironment();
 const remoteOptions: RemoteManagerOptions = {
-  root: runtimeRoot,
   startLocal: () => { void backend.start(); },
   monitorNetwork: changed => monitorNetwork(() => net.isOnline(), changed),
   environment: signal => sshEnvironment.read(signal),
-  prepareArchive: (release, signal, progress) => remoteArchives.prepare(release, signal, progress),
-  settingsPath: join(userData, remoteDevelopment?.settingsFilename ?? 'remote-settings.json'),
+  settingsPath: join(userData, 'remote-settings.json'),
   helper: app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked/dist/remote/askpass-helper.js') : join(__dirname, 'remote/askpass-helper.js'),
-  release: remoteDevelopment?.release ?? (() => readBackendRelease(__dirname)),
-  developmentNamespace: remoteDevelopment?.namespace,
+  engines: remoteDevelopment?.engines ?? releasedEngines(__dirname),
+  files: new EngineFiles(join(runtimeRoot, 'server-engines')),
+  namespace: remoteDevelopment?.namespace,
 };
 const remote: RemoteManager = new RemoteManager({ ...remoteOptions, connectDevice: options => account.connect(options) });
-const account = new ConnectDesktop(remote, remoteOptions, backend, join(userData, 'connect.v1'), url => shell.openExternal(url),
+const account = new ConnectDesktop(remote, remoteOptions, backend, localEngine, join(userData, 'connect.v1'), url => shell.openExternal(url),
   async (windowId, accountId) => {
     const window = BrowserWindow.getAllWindows().find(item => !item.isDestroyed() && item.webContents.id === windowId);
     if (!window || !window.isFocused()) return false;
@@ -165,7 +163,6 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: companion !== 'review',
-      devTools: !app.isPackaged,
     },
   });
   windowChrome.attach(window, chromeKind);
@@ -342,11 +339,9 @@ void app.whenReady().then(async () => {
     const taskId = review.checkScope(window, scope);
     return taskId === undefined ? { role: 'workspace' } : { role: 'review', taskId };
   });
-  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, review.checkScope, taskBrowser.taskFinished, clientSessions);
-  const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
-    get owner() { return terminals.owner; },
-    track: (endpoint, engine) => terminals.track(endpoint, engine),
-  }, terminalPreferences, app.isPackaged ? undefined : diagnostic => console.warn('Terminal stream interrupted:', diagnostic));
+  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, taskBrowser.taskFinished, clientSessions);
+  const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, () => terminals, terminalPreferences,
+    app.isPackaged ? undefined : reason => console.warn('Terminal view:', reason));
   const unregisterTerminalPorts = registerTerminalPorts(backendClient.client, remote, trusted, url => shell.openExternal(url), url => clipboard.writeText(url));
   app.once('will-quit', () => { unregisterClient(); unregisterTerminalPorts(); });
   const unregisterRemote = registerRemoteIpc(remote, backend, trusted);
@@ -377,8 +372,7 @@ void app.whenReady().then(async () => {
     ] },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      { role: 'reload' },
-      ...(!app.isPackaged ? [{ role: 'toggleDevTools' as const }] : []),
+      { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
     ] },
     { role: 'windowMenu' },
@@ -403,7 +397,7 @@ void app.whenReady().then(async () => {
   backendClient.dispose();
   const accountClosed = account.dispose();
   machines.dispose();
-  void terminals.close().then(() => Promise.allSettled([accountClosed, code.dispose(), backend.dispose(), remote.dispose(), remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
+  void terminals.close().then(() => Promise.allSettled([accountClosed, code.dispose(), backend.dispose(), remote.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
 });
 
 app.on('window-all-closed', () => {
@@ -426,7 +420,7 @@ app.on('before-quit', (event) => {
     taskBrowser?.dispose();
     await terminals.close();
     await Promise.allSettled([accountClosed, taskBrowser?.flush(), state.save(), backend.dispose(), remote.dispose(),
-      remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()]);
+      machinePreferences.flush(), terminalPreferences.flush()]);
     shutdownComplete = true;
     if (updates) await updates.quit();
     else app.quit();

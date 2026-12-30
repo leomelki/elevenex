@@ -62,7 +62,7 @@ const metadata = {
   taskId: 7, id: 'report', revision: 4, title: 'Report', format: 'text',
   publishedAt: '2026-11-29T20:00:00.000Z', bytes: 7, folder: ['Release'], sessionId: 2, parts: [], entry: true,
 };
-test('desktop validates the task, revision, transport bounds and cursor before publishing a view', () => {
+test('a document is checked before a window shows it', () => {
   const document = { artefact: metadata, content: 'Receipt' };
   assert.deepEqual(artefactDocument(document, metadata).payload, { kind: 'text', text: 'Receipt' });
   assert.throws(() => artefactDocument(document, { ...metadata, revision: 3 }));
@@ -70,6 +70,16 @@ test('desktop validates the task, revision, transport bounds and cursor before p
   assert.throws(() => artefactDocument({ ...document, content: 'Too long' }, metadata));
   assert.throws(() => artefactDocument({ ...document, artefact: { ...metadata, format: 'image' }, content: 'data:text/html;base64,SGk=' }, metadata));
   assert.deepEqual(artefactPage({ taskId: 7, items: [metadata], next: null }, 7).items, [metadata]);
-  assert.throws(() => artefactPage({ taskId: 7, items: [metadata], next: 4 }, 7));
-  assert.throws(() => artefactPage({ taskId: 7, items: [metadata], next: null }, 7, 4));
+  // Every document counts its own revisions, and what `next` says is only for the engine.
+  const other = { ...metadata, id: 'chart' }, older = { ...metadata, revision: 3 };
+  assert.equal(artefactPage({ taskId: 7, items: [metadata, other], next: 912 }, 7).next, 912);
+  assert.deepEqual(artefactPage({ taskId: 7, items: [metadata, older], next: null }, 7, 'report').items, [metadata, older]);
+  assert.throws(() => artefactPage({ taskId: 7, items: [metadata, older], next: null }, 7), 'a document is listed once');
+  assert.throws(() => artefactPage({ taskId: 7, items: [metadata, metadata], next: null }, 7, 'report'));
+  assert.throws(() => artefactPage({ taskId: 7, items: [metadata, other], next: null }, 7, 'report'));
+  assert.throws(() => artefactPage({ taskId: 7, items: [metadata], next: 'all' }, 7));
+  // The size is that of a page with everything it needs.
+  const page = { artefact: { ...metadata, format: 'html', bytes: 7 + 5 }, content: 'Receipt', bundle: { entryPage: 'index.html', files: [{ path: 'a.css', base64: 'aGVsbG8=' }] } };
+  assert.equal(artefactDocument(page, metadata).payload.bundle.files.length, 1);
+  assert.throws(() => artefactDocument({ ...page, artefact: { ...page.artefact, bytes: 7 } }, metadata));
 });

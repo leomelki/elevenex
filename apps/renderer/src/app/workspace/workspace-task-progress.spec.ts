@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkspaceTask } from '@elevenex/shared';
 import { setupElapsed, workspaceSetupSteps, workspaceTaskSignal } from './workspace-task-progress';
+import { workspaceTask } from '../testing/samples';
 
-const task: WorkspaceTask = { id: 1, projectId: 2, repoId: 3, name: 'Task', branchName: 'refs/heads/feature/x', stage: 'active', state: 'ready', archivedAt: null, updatedAt: '' };
+const task = workspaceTask(1, { branchName: 'refs/heads/feature/x' });
 
 describe('workspace task progress', () => {
   it('reports nothing for a ready or closed workspace', () => {
@@ -11,7 +11,7 @@ describe('workspace task progress', () => {
     expect(workspaceSetupSteps({ ...task, setupStep: 'checkout' })).toBeNull();
   });
 
-  it('follows the backend order and never invents a step for older runtimes', () => {
+  it('follows the order of the engine, and shows nothing before the first step', () => {
     expect(workspaceSetupSteps({ ...task, state: 'preparing' })).toBeNull();
     expect(workspaceSetupSteps({ ...task, state: 'preparing', setupStep: 'queued' })?.map(step => step.state)).toEqual(['active', 'todo', 'todo']);
     expect(workspaceSetupSteps({ ...task, state: 'preparing', setupStep: 'sessions' })?.map(step => step.state)).toEqual(['done', 'done', 'active']);
@@ -26,8 +26,6 @@ describe('workspace task progress', () => {
     expect(workspaceTaskSignal({ ...task, state: 'failed', setupIssue: { code: 'other', message: 'x', canUseSnapshot: false, closeFailed: true } }))
       .toMatchObject({ tone: 'attention', label: 'Close failed' });
     expect(workspaceTaskSignal({ ...task, state: 'finishing' })).toMatchObject({ tone: 'working', label: 'Closing' });
-    expect(workspaceTaskSignal({ ...task, state: 'releasing' })).toMatchObject({ tone: 'working', label: 'Releasing' });
-    expect(workspaceTaskSignal({ ...task, state: 'released' })).toMatchObject({ tone: 'quiet', label: 'No workspace' });
   });
 
   it('formats elapsed time after the first few seconds', () => {

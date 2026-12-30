@@ -44,17 +44,8 @@ export class MachineConnectionService {
   async connectAction(action: ConnectAction): Promise<void> { this.accept(await this.bridge.connectAction(action)); }
   /** macOS: the Local Network privacy pane; the paused connection resumes once access is allowed. */
   openLocalNetworkSettings(): Promise<void> { return this.bridge.openLocalNetworkSettings(); }
-  async forceUpdate(hostId: string, instance: string): Promise<void> {
-    await this.bridge.forceRemoteUpdate(hostId, instance);
-    await this.refresh();
-  }
-  async startWithoutApps(hostId: string): Promise<void> {
-    await this.bridge.startRemoteWithoutApps(hostId);
-    await this.refresh();
-  }
-  /** The server could not download the engine: download it here and upload it over SSH. */
-  async uploadEngine(hostId: string): Promise<void> {
-    await this.bridge.uploadRemoteEngine(hostId);
+  async forceUpdate(hostId: string): Promise<void> {
+    await this.bridge.forceRemoteUpdate(hostId);
     await this.refresh();
   }
   useDesktopSession(hostId: string): Promise<'switching' | 'signed-out'> { return this.bridge.useRemoteDesktopSession(hostId); }

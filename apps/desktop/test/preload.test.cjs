@@ -2,6 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const vm = require('node:vm');
+const { MessageChannel } = require('node:worker_threads');
+const { setImmediate } = require('node:timers/promises');
 const remote = require('./remote-contract.cjs');
 const machines = require('./machine-contract.cjs');
 const artefacts = require('./artefact-contract.cjs');
@@ -115,6 +117,31 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   assert.equal(listeners.size, 0);
 });
 
+
+test('a terminal view is a pair of functions, and its port stays in the preload', async () => {
+  const code = await readFile(require.resolve('../dist/preload.js'), 'utf8'), posted = [], frames = [];
+  const { port1, port2 } = new MessageChannel();
+  let bridge;
+  vm.runInNewContext(code, {
+    exports: {}, process: { platform: 'darwin', isMainFrame: true }, MessageChannel: class { port1 = port1; port2 = port2; },
+    require: () => ({ contextBridge: { exposeInMainWorld: (_name, value) => { bridge = value; } }, ipcRenderer: { postMessage: (...args) => posted.push(args) } }),
+  });
+  const shown = { taskId: 1, terminalId: 2, generation: null, after: 0 };
+  const view = bridge.taskTerminalView('scope', shown, frame => frames.push(frame));
+  assert.deepEqual(Object.keys(view), ['send', 'close']);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0].slice(0, 2))), ['task-terminal:view', ['scope', shown]]);
+  assert.equal(posted[0][2][0], port2);
+  const heard = new Promise(resolve => port2.once('message', resolve));
+  view.send({ type: 'input', sequence: 1, data: 'ls' });
+  assert.equal(await heard, '{"type":"input","sequence":1,"data":"ls"}');
+  port2.postMessage(new Uint8Array([1, 2]));
+  port2.postMessage(null);
+  while (frames.length < 2) await setImmediate();
+  assert.deepEqual([[...frames[0]], frames[1]], [[1, 2], null]);
+  const closed = new Promise(resolve => port2.once('close', resolve));
+  view.close();
+  await closed;
+});
 
 test('editor subframes never receive the application bridge', async () => {
   const code = await readFile(require.resolve('../dist/preload.js'), 'utf8');

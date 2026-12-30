@@ -6,7 +6,7 @@ import { failure } from '../remote/failure';
 import type { RemoteManager, RemoteManagerOptions } from '../remote/manager';
 import { id, object, text } from '../remote/validation';
 import { ConnectAccount } from './account';
-import { enroll } from './enrollment';
+import { EnrollmentRefused, enroll } from './enrollment';
 import { openDesktop, serveDesktop } from './transport';
 import { deviceStore } from './vault';
 
@@ -39,11 +39,11 @@ export class ConnectDesktop {
   private stopping?: Promise<void>;
 
   constructor(private readonly remote: RemoteManager, private readonly options: RemoteManagerOptions,
-    backend: BackendManager, path: string, private readonly open: (url: string) => Promise<void>,
+    backend: BackendManager, engine: () => readonly [string, ...string[]], path: string, private readonly open: (url: string) => Promise<void>,
     private readonly confirmSharing: (windowId: number, account: string) => Promise<boolean>) {
     this.account = new ConnectAccount({
       store: deviceStore(path), name: hostname().slice(0, 80).trim() || 'Computer', open,
-      incoming: stream => serveDesktop(stream, backend),
+      incoming: stream => serveDesktop(stream, backend, engine),
       changed: state => {
         if (state.phase === 'signed-out') this.cancel();
         this.publish();
@@ -73,14 +73,16 @@ export class ConnectDesktop {
     this.remote.updateDevices(hosts);
   }
 
-  async connect({ host, signal, progress }: ConnectOptions) {
-    try {
-      const stream = await this.account.link(host.id, signal);
-      progress('runtime');
-      return await openDesktop(stream, signal);
-    } catch {
-      throw failure('transport', 'unavailable', 'Waiting for this computer to come online.', 'retry', true);
-    }
+  async connect({ host, signal, progress, waiting }: ConnectOptions) {
+    const stream = await this.account.link(host.id, signal).catch(() => {
+      signal.throwIfAborted();
+      const online = this.account.snapshot().devices.some(device => device.id === host.id && device.online);
+      throw failure('transport', 'unavailable', online
+        ? 'Elevenex could not establish a secure connection to the other computer. Retrying automatically.'
+        : 'Waiting for this computer to come online.', 'retry', true);
+    });
+    progress('runtime');
+    return openDesktop(stream, signal, waiting);
   }
 
   async action(input: ConnectAction, windowId: number): Promise<void> {
@@ -139,8 +141,9 @@ export class ConnectDesktop {
       if (this.enrollment?.controller === controller) { this.enrollment.code = code; this.publish(); }
     }).then(deviceId => {
       return signal.aborted ? undefined : this.remote.linkDevice(host, deviceId);
-    }).catch(() => {
-      if (!controller.signal.aborted) this.error = 'Could not add the server. Check SSH key access, the Linux user service and the signed-in account.';
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) this.error = error instanceof EnrollmentRefused ? error.message
+        : 'Could not add the server. Check that SSH signs in without a question, then try again.';
     }).finally(() => {
       if (this.enrollment?.controller === controller) { this.enrollment = undefined; this.publish(); }
     });

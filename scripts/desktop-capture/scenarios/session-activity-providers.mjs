@@ -98,7 +98,7 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', c => c.fixture.chat.activity('codex'));
     await openPanel();
     await capture.waitFor(() => document.querySelectorAll('.panel .work').length === 2);
-    await capture.component('ex-session-chat', c => c.store.busy.set('validation'));
+    await capture.component('ex-session-chat', c => { window.endAction = c.store.entry.beginAction('plan'); });
     assert.equal(await capture.evaluate(() => [...document.querySelectorAll('.panel .work button[aria-label^="Stop "]')].every(button => button.disabled)), true);
     yield { name: `${theme}-activity-narrow-disabled`, inspect: ['.panel', '.panel .work'] };
     await capture.click('.panel .rows:first-of-type > .work:first-child .inspect');
@@ -106,6 +106,6 @@ export default async function* (capture) {
     yield { name: `${theme}-agent-narrow`, inspect: ['.agent-conversation'] };
     await capture.click('.agent-conversation .agent-breadcrumb button');
     await capture.waitFor(() => !document.querySelector('.agent-conversation'));
-    await capture.component('ex-session-chat', c => c.store.busy.set(''));
+    await capture.component('ex-session-chat', () => window.endAction());
   }
 }

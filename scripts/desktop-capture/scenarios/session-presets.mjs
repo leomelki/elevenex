@@ -23,7 +23,7 @@ export default async function* (capture) {
     await settle();
     yield { name: theme + '-blank-chat', inspect: ['ex-session-chat .start', 'ex-preset-picker', 'ex-composer'] };
     const quickIndex = await capture.evaluate(() => [...document.querySelectorAll('ex-preset-picker ex-preset-card')].findIndex(card => card.textContent.includes('Quick pass')));
-    await capture.click(`ex-preset-picker ex-preset-card:nth-child(${quickIndex + 1}) button`);
+    await capture.click(`ex-preset-picker .full .preset-tile:nth-child(${quickIndex + 1}) ex-preset-card button`);
     await capture.waitFor(() => document.querySelector('ex-preset-picker button[aria-pressed="true"]')?.textContent.includes('Quick pass'));
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), 'Keep my question while choosing a preset');
     assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('ex-composer textarea')), true);
@@ -45,7 +45,7 @@ export default async function* (capture) {
     const deepIndex = await capture.evaluate(() => [...document.querySelectorAll('ex-preset-picker ex-preset-card')].findIndex(card => card.textContent.includes('Deep work')));
     await capture.press(String(deepIndex + 1), 1);
     await capture.waitFor(() => document.querySelector('ex-preset-picker button[aria-pressed="true"]')?.textContent.includes('Deep work'));
-    const opener = 'ex-session-chat .preset-heading > button';
+    const opener = 'ex-session-chat .preset-heading > button:last-of-type';
     await settle();
     await capture.motion.freeze(); await capture.click(opener);
     for (const time of [0, 140, 280]) {
@@ -77,7 +77,7 @@ export default async function* (capture) {
     await settle(); yield { name: theme + '-created', inspect: ['ex-session-chat .start', 'ex-composer'] };
     await capture.click(opener); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
     await capture.press('Escape'); await capture.waitFor(() => !document.querySelector('.preset-creator'));
-    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('ex-session-chat .preset-heading > button')), true);
+    assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('ex-session-chat .preset-heading > button:last-of-type')), true);
     await capture.reducedMotion(false);
     // Return to the original six-or-fewer starting choices for the next theme.
     await capture.click('ex-preset-picker ex-preset-card button[aria-pressed="true"]');

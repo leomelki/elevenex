@@ -2,6 +2,15 @@ import { ReadRetryBudget, requestDeadline } from './request-lifetime';
 import type { BackendResult, BackendScope } from '@elevenex/shared';
 import { BackendRequestError, type BackendEndpoint, type HttpTransport } from './transport';
 
+/** The right to one live connection. It ends with its owner, the scope or the next of its kind. */
+export interface StreamLease {
+  readonly transport: HttpTransport;
+  readonly scopeId: string;
+  readonly remote: boolean;
+  readonly signal: AbortSignal;
+  close(): void;
+}
+
 interface Pending {
   readonly controller: AbortController;
   readonly result: Promise<BackendResult<unknown>>;
@@ -11,10 +20,12 @@ const stale = (): BackendResult<never> => ({
   ok: false, error: { code: 'stale-scope', message: 'The backend changed. Refresh the selected view.' },
 });
 
+type StreamKind = 'chat' | 'workspace';
+
 /** One per document. Only identical reads share a promise, never commands. */
 export class HttpClient {
   private scope: BackendScope | null = null;
-  private stream?: AbortController;
+  private readonly streams = new Map<StreamKind, AbortController>();
   private retries?: ReadRetryBudget;
   private readonly pending = new Map<string | symbol, Pending>();
   private disposed = false;
@@ -25,8 +36,8 @@ export class HttpClient {
     if (this.disposed || scope?.id === this.scope?.id) return;
     this.scope = scope;
     this.retries = scope?.environment.kind === 'remote' ? new ReadRetryBudget() : undefined;
-    this.stream?.abort();
-    this.stream = undefined;
+    for (const stream of this.streams.values()) stream.abort();
+    this.streams.clear();
     for (const { controller } of this.pending.values()) controller.abort();
     this.pending.clear();
   }
@@ -36,20 +47,21 @@ export class HttpClient {
     this.disposed = true;
   }
 
-  /** One live subscription per app, independent of the bounded JSON request pool. */
-  openStream(scopeId: string): BackendResult<{ transport: HttpTransport; remote: boolean; signal: AbortSignal; close(): void }> {
+  /** One live subscription of each kind, independent of the bounded JSON request pool. */
+  openStream(scopeId: string, kind: StreamKind): BackendResult<StreamLease> {
     if (this.scope?.id !== scopeId) return stale();
-    this.stream?.abort();
+    this.streams.get(kind)?.abort();
     const controller = new AbortController();
-    this.stream = controller;
+    this.streams.set(kind, controller);
     return {
       ok: true,
       value: {
+        scopeId,
         transport: this.transport,
         remote: this.scope.environment.kind === 'remote',
         signal: controller.signal,
         close: () => {
-          if (this.stream === controller) this.stream = undefined;
+          if (this.streams.get(kind) === controller) this.streams.delete(kind);
           controller.abort();
         },
       },

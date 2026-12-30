@@ -1,4 +1,4 @@
-@if (files().length) {
+@if (files().length || note()) {
   <section class="card" [attr.aria-label]="title()">
     <header>
       <span class="title">{{ title() }}</span>
@@ -16,7 +16,8 @@
         </button>
       }
     </header>
-    <div class="files">
+    @if (note()) { <p class="note">{{ note() }}</p> }
+    @if (files().length) { <div class="files">
       @for (file of visible(); track file.path) {
         <ex-file-chip appearance="row" [file]="file" (selected)="openFile.emit($event)" />
       }
@@ -25,6 +26,6 @@
           {{ remaining() }} more {{ remaining() === 1 ? "file" : "files" }}
         </button>
       }
-    </div>
+    </div> }
   </section>
 }

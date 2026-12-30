@@ -1,6 +1,4 @@
-const { createHash } = require('node:crypto');
 const { gzipSync } = require('node:zlib');
-const { Response } = globalThis;
 
 const version = 'a'.repeat(40);
 
@@ -31,18 +29,4 @@ function archive(extra = []) {
   ]);
 }
 
-function releaseFetch(release, bytes = archive(), options = {}) {
-  const calls = [];
-  const checksum = createHash('sha256').update(bytes).digest('hex');
-  const request = async (url, init) => {
-    calls.push(String(url));
-    init.signal.throwIfAborted();
-    if (String(url).endsWith('.sha256')) {
-      return new Response(`${options.checksum ?? checksum}  ${release.archiveName}\n`);
-    }
-    return new Response(bytes, { status: options.status ?? 200, headers: { 'content-length': String(bytes.length) } });
-  };
-  return { request, calls };
-}
-
-module.exports = { tar, archive, releaseFetch, version };
+module.exports = { tar, archive, version };

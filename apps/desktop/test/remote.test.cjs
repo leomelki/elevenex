@@ -1,26 +1,18 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, readFile, writeFile, rm, symlink } = require('node:fs/promises');
+const { mkdtemp, readFile, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createServer } = require('node:http');
-const { createServer: tcpServer, connect } = require('node:net');
+const { createServer: tcpServer } = require('node:net');
 const { spawn } = require('node:child_process');
-const { PassThrough } = require('node:stream');
-const { createHash } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { RemoteManager } = require('../dist/remote/manager');
-const { backendRelease } = require('../dist/backend/release');
 const { failure, sshFailure } = require('../dist/remote/failure');
-const { connectRemote } = require('../dist/remote/bootstrap');
-const { bootstrapScript } = require('../dist/remote/runtime-install');
-const { Wire, SocketChannels } = require('../dist/remote/wire');
 const { createAskpass } = require('../dist/remote/askpass');
 const { spawnSsh } = require('../dist/remote/ssh');
 const validate = require('../dist/remote/validation');
 
 const version = 'a'.repeat(40);
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
 const host = { name: 'Development', host: 'dev-alias' };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 async function until(work, predicate, timeout = 5000) {
@@ -32,20 +24,21 @@ async function listen(server) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return server.address().port;
 }
+// Further managers of a test write their settings when they close, so they close before the folder goes.
+const further = new WeakMap();
+const closeWithFolder = (t, manager) => further.set(t, [...further.get(t) ?? [], manager]);
 async function setup(t, overrides = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ex-remote-'));
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  const port = await listen(server);
   let starts = 0; let stops = 0; let health = true;
   const transports = [];
   const connector = async options => {
     starts++;
     options.progress('discovery'); options.progress('runtime');
     const exited = deferred();
-    const transport = { instance: 'instance-1', exited: exited.promise,
-      health: async () => ({ ready: health, instance: 'instance-1' }),
-      forward: async (remotePort, localPort) => {
-        if (remotePort === 0) return { port, reachable: true, close: async () => undefined };
+    const transport = { version, exited: exited.promise,
+      ping: async () => { if (!health) throw new Error('No answer'); },
+      engine: async () => ({ port: 1, headers: { Authorization: 'Bearer fixture' }, close: async () => undefined }),
+      forward: async (_remotePort, localPort) => {
         const listener = tcpServer(socket => socket.end());
         const bound = await new Promise((resolve, reject) => { listener.once('error', reject); listener.listen(localPort, '127.0.0.1', () => resolve(listener.address().port)); });
         return { port: bound, reachable: true, close: async () => new Promise(resolve => listener.close(resolve)) };
@@ -54,12 +47,12 @@ async function setup(t, overrides = {}) {
     };
     transports.push(transport); return transport;
   };
-  const options = { root, settingsPath: join(root, 'settings.json'), helper: '', release: async () => release,
+  const options = { settingsPath: join(root, 'settings.json'), helper: '',
     connect: connector, healthInterval: 20, backoff: 5, random: () => 0.5, ...overrides };
   const manager = new RemoteManager(options); await manager.load(); manager.attach(1); manager.attach(2);
   const savedHost = await manager.saveHost(host, null);
   const remote = { kind: 'remote', hostId: savedHost.id };
-  t.after(async () => { await manager.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { for (const other of further.get(t) ?? []) await other.dispose(); await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   return { manager, remote, root, options, transports, starts: () => starts, stops: () => stops, setHealth: value => { health = value; } };
 }
 test('account presence keeps the window lease, removal invalidates access and never restores via SSH', async t => {
@@ -107,26 +100,24 @@ test('only an explicit local selection starts the local engine', async t => {
   assert.equal(localStarts, 1);
 });
 
-test('only the selected window and currently waiting daemon can authorize force once', async t => {
-  const instance = '11111111-1111-4111-8111-111111111111';
-  let forced = 0;
+test('only the selected window can decide not to wait for others, and once', async t => {
+  let updates = 0;
+  const usage = { desktops: 1, agents: 2, terminals: 0, apps: 0 };
   const { manager, remote } = await setup(t, { connect: options => {
     options.progress('runtime');
-    options.waitingForUpdate({ instance, connections: 2 }, () => { forced++; });
+    options.waiting(usage, () => { updates++; });
     return new Promise((_, reject) => {
       options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
     });
   } });
   await manager.select(1, remote);
-  const waiting = await until(() => manager.snapshot(1).connection?.updateWaiting, Boolean);
-  assert.equal(waiting.connections, 2);
-  assert.throws(() => manager.forceUpdate(2, remote.hostId, instance));
-  assert.throws(() => manager.forceUpdate(1, 'different-host', instance));
-  assert.throws(() => manager.forceUpdate(1, remote.hostId, '22222222-2222-4222-8222-222222222222'));
-  assert.equal(forced, 0);
-  manager.forceUpdate(1, remote.hostId, instance);
-  assert.throws(() => manager.forceUpdate(1, remote.hostId, instance));
-  assert.equal(forced, 1);
+  assert.deepEqual(await until(() => manager.snapshot(1).connection?.updateWaiting, Boolean), usage);
+  assert.throws(() => manager.forceUpdate(2, remote.hostId));
+  assert.throws(() => manager.forceUpdate(1, 'different-host'));
+  assert.equal(updates, 0);
+  manager.forceUpdate(1, remote.hostId);
+  assert.throws(() => manager.forceUpdate(1, remote.hostId));
+  assert.equal(updates, 1);
 });
 
 test('remote inputs reject shell syntax, extra properties, credentials and unsafe forwarding addresses', () => {
@@ -200,7 +191,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   const local = { kind: 'local' };
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: '', cursor: null };
   const workspace = {
-    panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90',
+    panel: 'browser', panelOpen: true, wideReview: false, closed: false, filter: null,
     openPanelTaskIds: [2, 8], collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
   };
   await manager.saveContext(1, { ...context, workspace }, local);
@@ -211,7 +202,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   assert.equal(manager.snapshot(1).context.workspace.panel, 'browser');
   assert.equal(manager.snapshot(2).context.workspace, undefined);
   const reopened = new RemoteManager(options); await reopened.load(); reopened.attach(100); reopened.attach(200);
-  t.after(() => reopened.dispose());
+  closeWithFolder(t, reopened);
   assert.deepEqual(reopened.snapshot(100).context, { ...context, workspace });
   assert.deepEqual(reopened.snapshot(200).context, context);
   await reopened.select(100, remote);
@@ -219,7 +210,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   assert.equal(reopened.snapshot(100).context.workspace.wideReview, true);
   assert.deepEqual(reopened.snapshot(100).context.workspace.projectSessions, []);
   for (const invalid of [
-    { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) },
+    { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 },
     { ...workspace, filter: 'unknown' }, { ...workspace, secret: 'unexpected' }, { ...workspace, collapsedTaskIds: [0] },
     { ...workspace, collapsedTaskIds: Array.from({ length: 1001 }, (_, index) => index + 1) },
     { ...workspace, openPanelTaskIds: [0] }, { ...workspace, openPanelTaskIds: [2, 2] },
@@ -263,7 +254,7 @@ test('a hanging attempt is cancellable and a late completion cannot resurrect a 
   const entered = deferred(); const finish = deferred(); let stopped = 0; let suppliedSignal;
   const { manager, remote } = await setup(t, { connect: async options => {
     suppliedSignal = options.signal; entered.resolve(); await finish.promise;
-    return { instance: 'old', exited: new Promise(() => undefined), close: async () => { stopped++; }, forward: async () => assert.fail('stale forward'), health: async () => assert.fail('stale health') };
+    return { exited: new Promise(() => undefined), close: async () => { stopped++; }, forward: async () => assert.fail('stale forward'), health: async () => assert.fail('stale health') };
   } });
   await manager.select(1, remote); await entered.promise;
   const disconnecting = manager.disconnect(1); await until(() => suppliedSignal.aborted, Boolean);
@@ -310,12 +301,12 @@ test('settings restore connections without interactive authentication and retain
   await manager.disconnect(1); await manager.dispose();
   const calls = [];
   const restored = new RemoteManager({ ...options, connect: async input => { calls.push(input.interactive); throw failure('authentication', 'authentication', 'Unlock the key.', 'authenticate'); } });
-  t.after(() => restored.dispose()); await restored.load(); restored.attach(8);
+  closeWithFolder(t, restored); await restored.load(); restored.attach(8);
   assert.equal(restored.snapshot(8).context.draft, 'offline draft'); assert.equal(calls.length, 0);
   await restored.select(8, remote); await until(() => restored.snapshot(8).connection, value => value.phase === 'paused');
   await restored.dispose();
   const again = new RemoteManager({ ...options, connect: async input => { calls.push(input.interactive); throw failure('authentication', 'authentication', 'Unlock the key.', 'authenticate'); } });
-  t.after(() => again.dispose()); await again.load(); again.attach(9);
+  closeWithFolder(t, again); await again.load(); again.attach(9);
   await until(() => again.snapshot(9).connection, value => value.phase === 'paused'); assert.equal(calls.at(-1), false);
   const bytes = await readFile(join(root, 'settings.json'), 'utf8'); assert.equal(bytes.includes('one-secret'), false);
 });
@@ -363,7 +354,7 @@ test('automatic terminal forwards share leases and restore their port and target
   const saved = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'));
   assert.deepEqual(Object.keys(saved).sort(), ['hosts', 'version', 'windows']);
   await manager.dispose();
-  const restored = new RemoteManager(options); t.after(() => restored.dispose());
+  const restored = new RemoteManager(options); closeWithFolder(t, restored);
   await restored.load(); assert.equal(restored.hosts().length, 1);
   restored.attach(1); restored.attach(2);
   await ready(restored, 2).catch(error => { error.message += JSON.stringify(restored.snapshot(2).connection); throw error; });
@@ -462,24 +453,6 @@ test('default SSH config discovery and the real display environment are delegate
   assert.equal(output, 'fixture-real-display');
 });
 
-test('bridge forwards binary data with backpressure and closes accepted sockets on disposal', async t => {
-  const toRemote = new PassThrough(); const toLocal = new PassThrough();
-  const local = new Wire(toLocal, toRemote); const remote = new Wire(toRemote, toLocal);
-  const localChannels = new SocketChannels(local); const remoteChannels = new SocketChannels(remote);
-  const echo = tcpServer(socket => socket.pipe(socket)); const echoPort = await listen(echo);
-  remote.on('message', frame => { if (frame.type === 'open') remoteChannels.accept(frame.id, frame.port, ''); });
-  const forward = tcpServer(socket => localChannels.open(socket, echoPort)); const port = await listen(forward);
-  t.after(async () => { localChannels.dispose(); remoteChannels.dispose(); local.close(); remote.close(); await Promise.all([new Promise(resolve => echo.close(resolve)), new Promise(resolve => forward.close(resolve))]); });
-  const socket = connect(port, '127.0.0.1'); socket.on('error', () => undefined);
-  const bytes = Buffer.alloc(1024 * 1024, 0xaf); let received = 0;
-  const finished = new Promise(resolve => socket.on('data', chunk => { received += chunk.length; if (received === bytes.length) resolve(); }));
-  socket.write(bytes); await Promise.race([finished, delay(3000).then(() => assert.fail('binary tunnel stalled'))]);
-  assert.equal(received, bytes.length); socket.destroy();
-  let closed = false; const bounded = new Wire(new PassThrough(), new PassThrough()); bounded.once('closed', () => { closed = true; });
-  // A malformed or oversized peer frame fails closed without retaining data.
-  toRemote.write(`${'x'.repeat(100000)}\n`); assert.equal(remote.listenerCount('message'), 0); bounded.close(); assert.equal(closed, true);
-});
-
 test('native OpenSSH configuration owns connection policy while the app reserves its command session', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-ssh-config-')); const config = join(root, 'config');
   // Like a real ~/.ssh: Win32-OpenSSH rejects a config that other accounts can access, which a Temp folder may allow.
@@ -524,103 +497,6 @@ test('a real SSH connection hanging before its server banner is cancelled and it
   t.after(async () => { await ssh.stop(); for (const socket of sockets) socket.destroy(); await new Promise(resolve => blackhole.close(resolve)); await rm(root, { recursive: true, force: true }); });
   await ssh.exited; await ssh.stop(); assert.ok(Date.now() - started < 5000);
   await assert.rejects(readFile(privateConfig), { code: 'ENOENT' });
-});
-
-test('real bootstrap reuses a healthy runtime and daemon across dropped transports without scanning repositories', async t => {
-  if (process.platform === 'win32') return t.skip('POSIX remote runtime');
-  const home = await mkdtemp('/tmp/ex-remote-home-'); const root = join(home, '.elevenex/desktop-remote');
-  const installation = join(root, 'runtimes', `${release.tag}-${release.target}`);
-  await mkdir(join(installation, 'backend/node/bin'), { recursive: true });
-  await symlink(process.execPath, join(installation, 'backend/node/bin/node'));
-  await writeFile(join(installation, 'installation.sha256'), 'verified-fixture');
-  await writeFile(join(installation, 'backend/main.cjs'), `const http=require('http'),fs=require('fs');fs.appendFileSync(${JSON.stringify(join(home, 'starts'))},'1');const ignoreTerm=fs.readFileSync(${JSON.stringify(join(home, 'starts'))},'utf8').length===1;const server=http.createServer((req,res)=>res.end(JSON.stringify({backendSha:${JSON.stringify(version)},pid:process.pid,shellTimeout:process.env.ELEVENEX_SHELL_CAPTURE_TIMEOUT_MS,unknownShellTuning:process.env.ELEVENEX_SHELL_UNKNOWN})));server.listen(process.env.ELEVENEX_DESKTOP_SOCKET);process.on('SIGTERM',()=>{if(!ignoreTerm)server.close(()=>process.exit(0));});`);
-  // A conflicting TCP service must neither block initialization nor be killed.
-  const controlPort = 20000 + createHash('sha256').update(`${home}:${process.getuid?.() ?? ''}:elevenex-desktop`).digest().readUInt32BE(0) % 20000;
-  const occupied = createServer((_req, res) => res.writeHead(403).end());
-  await new Promise((resolve, reject) => { occupied.once('error', reject); occupied.listen(controlPort, '127.0.0.1', resolve); });
-  t.after(() => new Promise(resolve => occupied.close(resolve)));
-  const children = [];
-  const spawnFixture = async (_host, command, _ask, _interactive, signal) => {
-    const child = spawn('sh', ['-c', command], { cwd: home, env: { ...process.env, HOME: home, ELEVENEX_SHELL_CAPTURE_TIMEOUT_MS: '60000', ELEVENEX_SHELL_UNKNOWN: 'blocked' }, stdio: ['pipe', 'pipe', 'pipe'] }); children.push(child);
-    let diagnostics = ''; child.stderr.on('data', bytes => { diagnostics = (diagnostics + bytes).slice(-16384); });
-    const exited = new Promise(resolve => { child.once('error', resolve); child.once('close', resolve); });
-    const stop = async () => { child.stdin.end(); child.kill('SIGTERM'); await exited; };
-    signal.addEventListener('abort', () => { void stop(); }, { once: true });
-    return { child, exited, diagnostics: () => diagnostics, stop };
-  };
-  const daemonPids = async () => {
-    const processes = await new Promise(resolve => { const child = spawn('ps', ['-axo', 'pid=,command=']); let body = ''; child.stdout.on('data', bytes => { body += bytes; }); child.on('close', () => resolve(body)); });
-    return processes.split('\n').filter(line => line.includes(` daemon ${root} `)).map(line => Number(line.trim().split(/\s+/)[0])).filter(Boolean);
-  };
-  t.after(async () => {
-    for (const child of children) child.kill('SIGTERM');
-    // The daemon is intentionally persistent; this fixture owns and terminates it.
-    const token = await readFile(join(root, 'control-token'), 'utf8').catch(() => '');
-    assert.equal(token.length, 64);
-    for (const pid of await daemonPids()) process.kill(pid, 'SIGTERM');
-    await delay(1500); await rm(home, { recursive: true, force: true });
-  });
-  const options = { host: { ...host, id: 'host' }, root: home, helper: '', release, signal: AbortSignal.timeout(15000), interactive: false, ask: async () => null, progress: () => undefined, spawn: spawnFixture };
-  const coldStarted = performance.now();
-  const first = await connectRemote(options); const initial = await first.health(AbortSignal.timeout(3000)); assert.equal(initial.ready, true);
-  const coldMilliseconds = performance.now() - coldStarted;
-  const backend = await first.forward(0, 0); assert.equal(backend.reachable, true);
-  assert.equal((await fetch(`http://127.0.0.1:${backend.port}/api/info`)).status, 403);
-  const initialInfo = await fetch(`http://127.0.0.1:${backend.port}/api/info`, { headers: { Authorization: backend.authorization } }).then(res => res.json());
-  assert.equal(initialInfo.backendSha, version);
-  assert.equal(initialInfo.shellTimeout, '60000');
-  assert.equal(initialInfo.unknownShellTuning, undefined);
-  const serviceStatus = [];
-  const absent = await first.forward(1, 0, available => serviceStatus.push(available)); assert.equal(absent.reachable, false);
-  await new Promise(resolve => { const socket = connect(absent.port, '127.0.0.1'); socket.on('error', () => undefined); socket.once('close', resolve); });
-  assert.deepEqual(serviceStatus, [false]); await absent.close();
-  // Exercise the uploaded bridge and its staged dependencies, rather than only
-  // a wire mock. The fixture HTTP service stands in for an explicit task port.
-  const proxy = await first.browserProxy((hostname, port) => {
-    if (hostname !== 'localhost' || port !== controlPort) throw new Error('Ungrantable destination');
-  });
-  const proxyClient = connect(proxy.port, '127.0.0.1'); proxyClient.on('error', () => undefined);
-  const { once } = require('node:events');
-  let received = once(proxyClient, 'data'); proxyClient.write(Buffer.from([5, 1, 0])); await received;
-  const destination = Buffer.alloc(16); destination.set([5, 1, 0, 3, 9]); destination.write('localhost', 5); destination.writeUInt16BE(controlPort, 14);
-  received = once(proxyClient, 'data'); proxyClient.write(destination); assert.equal((await received)[0][1], 0);
-  received = once(proxyClient, 'data'); proxyClient.write('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
-  assert.match((await received)[0].toString(), /^HTTP\/1.1 403/);
-  proxyClient.destroy(); await proxy.close();
-  await first.close();
-  const warmStarted = performance.now(); const second = await connectRemote({ ...options, signal: AbortSignal.timeout(15000) });
-  t.diagnostic(`Cached runtime, new daemon: ${Math.round(coldMilliseconds)} ms; warm daemon reconnect: ${Math.round(performance.now() - warmStarted)} ms (subprocess fixture, no SSH/network latency).`);
-  assert.equal(second.instance, first.instance); assert.equal(await readFile(join(home, 'starts'), 'utf8'), '1'); await second.close();
-  const pids = await daemonPids(); assert.equal(pids.length, 1); process.kill(pids[0], 'SIGKILL');
-  const third = await connectRemote({ ...options, signal: AbortSignal.timeout(15000) });
-  assert.notEqual(third.instance, second.instance); assert.equal(await readFile(join(home, 'starts'), 'utf8'), '11');
-  assert.throws(() => process.kill(initialInfo.pid, 0), { code: 'ESRCH' }); await third.close();
-  assert.equal(occupied.listening, true);
-  const { command, payload } = await bootstrapScript(release, 'abc123');
-  // The command reads exactly one loader line; the loader reads exactly the compressed script after it.
-  assert.ok(command.includes('read -r loader'));
-  const loaderBytes = payload.indexOf(10) + 1;
-  assert.ok(loaderBytes > 0 && payload.subarray(0, loaderBytes).toString().includes(`head -c ${payload.length - loaderBytes} `));
-  assert.ok(Buffer.byteLength(command) < 8192);
-});
-
-test('an interrupted runtime transfer removes only its staging files and preserves older installations', async t => {
-  if (process.platform === 'win32') return t.skip('POSIX remote runtime');
-  const home = await mkdtemp('/tmp/ex-remote-interrupt-'); const root = join(home, '.elevenex/desktop-remote');
-  const old = join(root, 'runtimes/older-working-release'); await mkdir(old, { recursive: true }); await writeFile(join(old, 'keep'), 'working');
-  const { command, payload } = await bootstrapScript(release, 'transfer-test', false);
-  const child = spawn('sh', ['-c', command], { env: { ...process.env, HOME: home }, stdio: ['pipe', 'pipe', 'pipe'] });
-  t.after(async () => { child.kill('SIGTERM'); await rm(home, { recursive: true, force: true }); });
-  let output = ''; child.stdout.on('data', bytes => { output += bytes; }); child.stderr.resume();
-  child.stdin.write(payload);
-  await until(() => output, value => value.includes('cache:no'));
-  // Closing the SSH input in the middle of a declared archive is an interrupted
-  // upload. It must never produce a completed cache or harm an older version.
-  child.stdin.end(`1000000 ${'0'.repeat(64)}\npartial archive`);
-  assert.equal(await new Promise(resolve => child.once('close', resolve)), 1);
-  assert.equal(await readFile(join(old, 'keep'), 'utf8'), 'working');
-  const entries = await require('node:fs/promises').readdir(join(root, 'runtimes'));
-  assert.deepEqual(entries, ['older-working-release']);
 });
 
 test('SSH stderr reports login progress and keeps verbose output out of failure diagnostics', () => {
@@ -668,16 +544,4 @@ test('Windows private SSH directories get an explicit ACL for the user, SYSTEM a
   const { sshFailure } = require('../dist/remote/failure');
   const problem = sshFailure('Bad permissions. Try removing permissions for user: UNKNOWN\\\\UNKNOWN (S-1-5-21-1-2-3-4) on file C:/Users/me/.ssh/config.\r\nBad owner or permissions on C:/Users/me/.ssh/config\r\n', 'authentication').failure;
   assert.match(problem.message, /other accounts can access it/); assert.equal(problem.code, 'configuration');
-});
-
-test('the Windows engine task runs the signed node.exe through conhost, not a launcher built on the host', async () => {
-  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
-  const { gunzipSync } = require('node:zlib');
-  const version = 'c'.repeat(40);
-  const { payload } = await bootstrapWindowsScript(backendRelease({ version, tag: `runtime-${version}` }, 'win32', 'x64'), 'd'.repeat(32));
-  const script = gunzipSync(payload).toString();
-  assert.match(script, /\[Environment\]::OSVersion\.Version\.Build -ge 17763/);
-  assert.match(script, /\$arguments='--headless "'\+\$node\+'" "'\+\$runtime\+'" daemon "'\+\$root\+'" "'\+\$cache\+'" c{40}'/);
-  assert.match(script, /New-ScheduledTaskAction -Execute \$execute -Argument \$arguments/);
-  assert.match(script, /Actions\[0\]\.Execute -ne \$execute/, 'an idle task with the old launcher action is updated');
 });

@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
-import type { BackendRelease } from './release';
 
 export interface DownloadProgress {
   readonly receivedBytes: number;
@@ -14,8 +13,6 @@ export class ReleaseHttpError extends Error {
   }
 }
 
-/** A slow connection may need many minutes; only a silent one has failed. */
-const IDLE_TIMEOUT = 60_000;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const RELEASE_HOSTS = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com']);
 
@@ -60,15 +57,6 @@ export async function boundedBody(response: Response, limit: number): Promise<Bu
   return Buffer.concat(chunks);
 }
 
-async function releaseChecksum(release: BackendRelease, signal: AbortSignal, request: Fetch): Promise<string> {
-  const checksumResponse = await releaseResponse(`${release.url}.sha256`, signal, request);
-  // Accommodate sha256sum/shasum and PowerShell's UTF-8 BOM/CRLF output.
-  const checksum = (await boundedBody(checksumResponse, 4096)).toString('utf8').replace(/^\uFEFF/, '').trim();
-  const match = /^([a-f0-9]{64})[ \t]+\*?([^\r\n]+)$/i.exec(checksum);
-  if (!match?.[1] || match[2] !== release.archiveName) throw new Error('Invalid backend archive checksum file');
-  return match[1].toLowerCase();
-}
-
 async function saveArchive(
   response: Response, expected: string, destination: string, signal: AbortSignal,
   progress: (value: DownloadProgress) => void,
@@ -109,30 +97,6 @@ async function saveArchive(
     return digest;
   } finally {
     await file.close();
-  }
-}
-
-export async function downloadBackend(
-  release: BackendRelease, destination: string, signal: AbortSignal,
-  progress: (value: DownloadProgress) => void, request: Fetch = fetch,
-): Promise<string> {
-  const lifetime = new AbortController();
-  const downloadSignal = AbortSignal.any([signal, lifetime.signal]);
-  downloadSignal.throwIfAborted();
-  const idle = setTimeout(() => lifetime.abort(new DOMException('Backend download stalled', 'TimeoutError')), IDLE_TIMEOUT);
-  // Overlap redirects and connection setup. The body only goes to disk
-  // after receiving a valid checksum for this archive.
-  const checksum = releaseChecksum(release, downloadSignal, request);
-  const archive = releaseResponse(release.url, downloadSignal, request);
-  try {
-    const [expected, response] = await Promise.all([checksum, archive]);
-    downloadSignal.throwIfAborted();
-    return await saveArchive(response, expected, destination, downloadSignal, value => { idle.refresh(); progress(value); });
-  } finally {
-    clearTimeout(idle);
-    lifetime.abort();
-    // Also release a response that was already open when the checksum failed.
-    void archive.then(response => response.body?.cancel()).catch(() => undefined);
   }
 }
 

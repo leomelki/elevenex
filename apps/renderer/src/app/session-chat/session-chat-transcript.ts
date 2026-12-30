@@ -563,6 +563,7 @@ function projectExchanges(
         ? previous.exchange.files : files,
       filesTotal,
       reviewAvailable: !!captured?.sources?.length || !!captured?.notice,
+      changesNote: captured?.notice ?? (sharedChanges && files.length ? 'Other work was going on in this workspace. Some of these changes may be from it.' : undefined),
       filesDiff: captured?.lineTotals,
       sharedChanges,
       answerBeforeStepId:

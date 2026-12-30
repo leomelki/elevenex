@@ -55,6 +55,9 @@ export class ComposerQueueComponent implements OnChanges {
   readonly editable = input(true);
   readonly reorderable = input(true);
   readonly disabled = input(false);
+  /** Why nothing of this starts by itself, such as “the last turn failed”. */
+  readonly held = input<string | null>(null);
+  readonly resumed = output<void>();
   readonly steer = output<string>();
   readonly remove = output<string>();
   readonly edited = output<QueuedMessage>();

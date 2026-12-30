@@ -24,9 +24,9 @@ export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.reducedMotion(false);
     await owner(component => component.platform.reset());
-    await owner(component => component.platform.setLocal({ phase: 'downloading', version: null, receivedBytes: 42, totalBytes: 100 }));
+    await owner(component => component.platform.setLocal({ phase: 'starting', version: null }));
     await app(component => component.home()); await settle();
-    await capture.waitFor(() => document.querySelector('ex-machine-app ex-title-island')?.textContent.includes('Getting ready 42%')); 
+    await capture.waitFor(() => document.querySelector('ex-machine-app ex-title-island')?.textContent.includes('Getting ready'));
     await capture.motion.freeze(); await capture.click(island);
     yield* frames(`${theme}-busy-ping`, [0, 150, 420], ['[data-machine="local"]']);
     await capture.motion.finish(); await capture.motion.play();

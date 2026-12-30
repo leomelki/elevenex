@@ -122,7 +122,7 @@ repeating anything. An ordinary script error also does not undo earlier effects.
 `packages/browser-agent` owns worker execution, the public code facade, method
 policy, bounded observations and RPC. It depends on pinned Patchright (Playwright's
 API, see [the driver contract](browser-playwright.md#api-and-compatibility)), its
-assertions and shared contracts; it has no Electron dependency. Backend and desktop adapters own real pages, network permissions,
+assertions and shared contracts. Browser host and desktop adapters own real pages, network permissions,
 debugger attachments, browser profiles and cleanup. MCP adapters only resolve
 authenticated task/session identity and translate results.
 
@@ -170,12 +170,10 @@ observations and subscriptions. A five-minute idle deadline retires workers with
 At most eight conversation sandboxes per task and twelve tabs are retained; live
 browser tabs are not evicted to satisfy worker capacity.
 
-Desktop code uses capability-negotiated, cancellable long polling with concurrent
-execution and heartbeats. A delivered script is never delivered again. Running
-IDs let cancellation/reset stop a desktop script. A lease replacement rejects
-pending requests. Older desktops/backends retain the existing mailbox contract.
-Remote-host code uses the same task engine and isolated workers,
-without adding a public CDP listener or a renderer network capability.
+The engine hands code to a desktop over the authenticated jobs WebSocket, or
+to the browser host over its private pipes. Each request is delivered at most
+once. Losing the connection after delivery can leave the outcome unknown.
+Both paths use isolated workers. Neither exposes CDP to the renderer.
 
 Desktop agent tabs use main-owned sandboxed offscreen views and the existing
 stream presentation, so they can start with a hidden panel. Existing user tabs
@@ -217,12 +215,10 @@ bounded screenshots, 8 MiB/4 MiB network buffers, 2 MiB/8 MiB CDP parameters/rep
 
 ## Validation and extension
 
-The backend's Jest suite covers worker isolation, state, cancellation, CPU and
-microtask loops, payload limits, protocol denial, MCP SDK image results and
-authenticated task scope. A real Chromium fixture covers native input, AX refs,
-images, early diagnostics, timeout recovery and takeover. The Electron native
-fixture exercises the same behavior on a hidden app-owned view. Native integration
-tests use disposable profiles and HTTP fixtures; artifacts go under `artifacts/`.
+[Browser host tests](../apps/browser-host/test/code.test.ts) exercise native
+input, AX references, images, timeout recovery and takeover in Chromium.
+[Desktop tests](../apps/desktop/test/browser-code-native.cjs) exercise code
+in an app-owned view. Use disposable profiles and HTTP fixtures.
 
 Extend the public code API, guide and behavioral tests together. Add CDP methods
 only after reviewing their resource, filesystem, network and ownership effects.

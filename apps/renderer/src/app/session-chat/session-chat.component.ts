@@ -150,7 +150,6 @@ export class SessionChatComponent {
     this.contentId.set(request.itemId);
   }
   readonly selection = input<ChatSelection | null>(null);
-  readonly streamAvailable = input(false);
   readonly creation = input<StartingSession | null>(null);
   /** Stable through a create receipt, including one that arrives before first paint. */
   readonly creationKey = input<string | null>(null);
@@ -158,7 +157,6 @@ export class SessionChatComponent {
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
-  readonly artefactsAvailable = input(true);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -207,7 +205,7 @@ export class SessionChatComponent {
   protected readonly agentTitle = sessionAgentTitle;
   protected readonly agentIdentity = agentIdentity;
   protected readonly decisionAgents = computed(() => this.archived() ? [] :
-    this.store.state()?.work?.sessions?.filter(agent => agent.status === 'waiting') ?? []);
+    this.store.state()?.work.sessions?.filter(agent => agent.status === 'waiting') ?? []);
   protected readonly retainedDecisions = linkedSignal<
     { readonly identity: string; readonly agents: readonly DelegatedSessionWork[] },
     readonly DelegatedSessionWork[]
@@ -225,8 +223,13 @@ export class SessionChatComponent {
   private readonly catalogTarget = computed(() => {
     const selection = this.selection();
     const state = this.store.state();
-    return selection && state?.presetCatalogs && this.active() && !this.store.offline() && !this.archived()
+    return selection && state && this.active() && !this.store.offline() && !this.archived()
       ? `${selection.scopeId}/${selection.taskId}/${selection.sessionId}/${state.provider}` : null;
+  });
+  /** The conversation tells its models as soon as the engine knows them. */
+  private readonly missesModels = computed(() => {
+    const state = this.store.state();
+    return !!state && (!state.models.length || state.provider === 'antigravity' && !state.model);
   });
   readonly canRefreshModels = computed(() => !!this.catalogTarget() && !this.store.historical());
   refreshModels(): void {
@@ -254,7 +257,7 @@ export class SessionChatComponent {
     if (this.store.readOnly() || this.store.historical() || this.store.busy()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
     let marker = 0;
     if (element) {
-      if (!this.store.state()?.browserElements) { this.attachments.error.set('This engine or harness cannot send element images. Update it or choose a harness with image support.'); return null; }
+      if (!this.store.state()?.images) { this.attachments.error.set('This harness cannot be shown pictures of elements. Choose one with image support.'); return null; }
       const staged = this.attachments.addElement(element);
       if (!staged) return null;
       marker = staged;
@@ -384,17 +387,17 @@ export class SessionChatComponent {
         entries.set(agentId, { agentId, title: card.title, status: card.status, detail: card.detail, selection: card.selection });
       }
     }
-    for (const item of [...(state.work?.recent ?? [])].reverse()) {
+    for (const item of [...state.work.recent].reverse()) {
       if (!item.agentId || !item.agentStatus || entries.has(item.agentId)) continue;
       entries.set(item.agentId, { agentId: item.agentId,
         title: item.title.replace(/ (?:finished|failed|interrupted|stopped|closed|unavailable)$/, ''),
-        status: item.agentStatus, detail: item.detail, selection: { provider: state.provider, model: item.model, effort: item.effort } });
+        status: item.agentStatus, detail: item.detail, selection: { provider: state.provider } });
     }
-    for (const item of state.work?.running ?? []) {
+    for (const item of state.work.running) {
       if (!item.agentId || !item.inspectable) continue;
       const saved = entries.get(item.agentId);
-      entries.set(item.agentId, { agentId: item.agentId, title: item.title || saved?.title || item.label,
-        status: item.status ?? 'running', detail: item.detail, selection: { provider: state.provider, model: item.model ?? saved?.selection?.model, effort: item.effort ?? saved?.selection?.effort } });
+      entries.set(item.agentId, { agentId: item.agentId, title: item.title,
+        status: item.status, detail: item.detail, selection: { provider: state.provider, model: item.model ?? saved?.selection?.model, effort: item.effort ?? saved?.selection?.effort } });
     }
     return [...entries.values()].slice(-MAX_NATIVE_AGENTS_PER_CONVERSATION);
   }, { equal: equalViewData });
@@ -432,13 +435,11 @@ export class SessionChatComponent {
     const limits = this.modelLimits();
     const catalog = this.modelCatalog.value();
     const catalogModels = state && catalog?.provider === state.provider ? catalog.models : [];
-    const models = !state?.providerLocked && catalogModels.length
-      ? catalogModels
-      : state?.models.length ? state.models : catalogModels;
+    const models = state?.models.length ? state.models : catalogModels;
     return models.map((model) => ({
       id: model.id,
       label: model.label,
-      thinking: model.reasoningEfforts ?? [],
+      thinking: model.reasoningEfforts,
       supportsFastMode: model.supportsFastMode,
       ...limitFor(limits, model.id),
     }));
@@ -447,10 +448,7 @@ export class SessionChatComponent {
   readonly harnesses = computed<readonly AgentHarness[]>(() => {
     const state = this.store.state();
     if (!state) return [];
-    const providers = this.providers().length
-      ? this.providers()
-      : [{ id: state.provider, label: this.providerLabel() }];
-    return providers.map((provider) => ({
+    return this.providers().map((provider) => ({
       ...provider,
       mark:
         (
@@ -485,11 +483,11 @@ export class SessionChatComponent {
     focusPreset: (id) => this.focusPreset(id),
   });
   protected readonly presetEditing = computed(() =>
-    this.showWelcome() && this.presetFlow.canEdit() && this.presetFlow.editing() &&
+    this.showWelcome() && this.presetFlow.editing() &&
     !this.store.starting(),
   );
   protected readonly presetHeadingActions = computed<readonly ("edit" | "new")[]>(() => {
-    if (!this.presetFlow.canEdit() || (!this.presetFlow.presets().length && !this.presetEditing())) return ["new"];
+    if (!this.presetFlow.presets().length && !this.presetEditing()) return ["new"];
     return this.presetEditing() ? ["new", "edit"] : ["edit", "new"];
   });
   focusPreset(id?: string): void {
@@ -561,8 +559,8 @@ export class SessionChatComponent {
   readonly fastAvailable = computed(() => {
     const state = this.store.state();
     return (
-      !!state?.controls?.fast &&
-      (state.fast === true ||
+      !!state?.controls.fast &&
+      (state.fast ||
         this.models().find((model) => model.id === state.model)
           ?.supportsFastMode === true)
     );
@@ -691,12 +689,12 @@ export class SessionChatComponent {
   dragOver(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
     if (this.presetEditing()) event.preventDefault();
-    else if (this.store.state()?.attachments) this.composer()?.dragOver(event);
+    else if (this.store.state()) this.composer()?.dragOver(event);
   }
   dropFiles(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
     if (this.presetEditing()) event.preventDefault();
-    else if (this.store.state()?.attachments) this.composer()?.drop(event);
+    else if (this.store.state()) this.composer()?.drop(event);
   }
   constructor() {
     effect(onCleanup => {
@@ -718,9 +716,7 @@ export class SessionChatComponent {
         completed = true;
         if (!active || this.slashScope() !== scope) return;
         this.slashReply.set(reply.ok ? { scope, items: reply.value.items, status: '' } : {
-          scope, items: [], status: reply.error.status === 404
-            ? 'Update the engine to browse skills and commands'
-            : 'Could not load skills and commands',
+          scope, items: [], status: 'Could not load skills and commands',
         });
       });
       onCleanup(() => {
@@ -728,23 +724,15 @@ export class SessionChatComponent {
         if (!completed) this.agentClient.cancel(target.scopeId, id);
       });
     });
-    effect((cleanup) => {
-      const target = this.catalogTarget();
-      untracked(() => {
-        const selection = this.selection();
-        const provider = this.store.state()?.provider;
-        if (target && selection && provider) void this.modelCatalog.load(selection, provider);
-      });
-      cleanup(() => this.modelCatalog.reset());
-    });
     effect(() => {
-      if (!this.composer()?.agentPicker()?.open() || !this.canRefreshModels()) return;
+      if (!this.catalogTarget() || !this.missesModels()) return;
       untracked(() => {
         const selection = this.selection();
         const provider = this.store.state()?.provider;
-        if (selection && provider) this.modelCatalog.checkOnOpen(selection, provider);
+        if (selection && provider) this.modelCatalog.show(selection, provider);
       });
     });
+    inject(DestroyRef).onDestroy(() => this.modelCatalog.reset());
     const view = this.document.defaultView;
     const foreground = () => this.foreground.set(this.document.hasFocus() && !this.document.hidden);
     view?.addEventListener('focus', foreground);
@@ -766,11 +754,11 @@ export class SessionChatComponent {
     effect(() => {
       const selection = this.selection();
       const creation = this.creation();
-      const active = this.active(), archived = this.archived() || this.workspaceUnavailable(), streamAvailable = this.streamAvailable();
+      const active = this.active(), archived = this.archived() || this.workspaceUnavailable();
       untracked(() => {
         this.store.setActive(active);
         if (creation) this.store.openDraft(creation);
-        else if (selection) this.store.open(selection, archived, streamAvailable);
+        else if (selection) this.store.open(selection, archived);
         this.attachments.open(creation ? null : selection);
       });
     });
@@ -987,6 +975,19 @@ export class SessionChatComponent {
     this.focusComposer();
     void this.store.perform({ type, id });
   }
+  deliveryAction(type: 'send-again' | 'cancel-queued', id: string): void {
+    this.focusComposer();
+    void this.store.perform({ type, id });
+  }
+  /** Why messages wait although nothing runs. */
+  protected readonly heldQueue = computed(() => {
+    const held = this.store.state()?.queueHeld;
+    if (!held || !this.store.queue().length || this.store.dispatching()) return null;
+    return held === 'stopped' ? 'the last turn was stopped' : held === 'failed' ? 'the last turn failed' : 'waiting for you';
+  });
+  /** Moving several times in a row does not wait for each move to be confirmed. */
+  protected readonly queueDisabled = computed(() => this.store.offline() || this.store.sending() || this.store.confirmingLiveState() ||
+    !!this.store.busy() && this.store.busy() !== 'reorder-queue');
   resumeQueue(): void {
     this.focusComposer();
     void this.store.perform({ type: 'resume-queue' });
@@ -1032,9 +1033,7 @@ export class SessionChatComponent {
     const address = parseTaskArtefactLink(value);
     if (address) {
       const selection = this.selection();
-      if (!this.artefactsAvailable()) {
-        this.store.error.set('This machine needs an update to open artefacts.');
-      } else if (selection?.taskId === address.taskId && !this.store.offline()) {
+      if (selection?.taskId === address.taskId && !this.store.offline()) {
         this.agentId.set(null);
         this.artefactRequested.emit({ ...selection, address });
       } else {

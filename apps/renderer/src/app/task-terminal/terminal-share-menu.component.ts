@@ -1,9 +1,8 @@
 import { CdkMenuTrigger } from "@angular/cdk/menu";
 import { ChangeDetectionStrategy, Component, computed, input, output } from "@angular/core";
-import type { TaskTerminalAgent } from "@elevenex/shared";
+import type { TaskTerminalAgent, TaskTerminalOperation } from "@elevenex/shared";
 import { DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconComponent, TooltipDirective } from "../ui";
 
-export type TerminalShareAction = "share-read" | "share-input" | "unshare";
 export type TerminalShareMode = "read" | "input";
 
 /**
@@ -19,11 +18,11 @@ export type TerminalShareMode = "read" | "input";
 })
 export class TerminalShareMenuComponent {
   /** The terminal's current share handle, if any. */
-  readonly agent = input<TaskTerminalAgent | undefined>(undefined);
+  readonly agent = input<TaskTerminalAgent | null>(null);
   readonly sessionId = input.required<number>();
   readonly sessionTitle = input("");
   readonly disabled = input(false);
-  readonly action = output<TerminalShareAction>();
+  readonly action = output<TaskTerminalOperation>();
 
   readonly shared = computed(() => this.agent()?.shared === true);
   /** Shared with a conversation other than the selected one. */
@@ -31,19 +30,19 @@ export class TerminalShareMenuComponent {
   readonly mode = computed<TerminalShareMode | null>(() => {
     const agent = this.agent();
     if (!agent?.shared || this.sharedElsewhere()) return null;
-    return agent.control === "agent" ? "input" : agent.control === "command" ? "read" : null;
+    return agent.keyboard === "agent" ? "input" : "read";
   });
   readonly conversation = computed(() => this.sessionTitle().trim() || `Conversation #${this.sessionId()}`);
   readonly label = computed(() => {
     const agent = this.agent();
     if (!agent?.shared) return "Share with agent";
     const target = this.sharedElsewhere() ? `conversation #${agent.sessionId}` : "agent";
-    return agent.control === "agent" ?`Agent can type · shared with ${target}` : `Shared with ${target}`;
+    return agent.keyboard === "agent" ? `Agent can type · shared with ${target}` : `Shared with ${target}`;
   });
 
   choose(mode: TerminalShareMode): void {
     // Re-granting the current mode would replace the agent's handle for no change.
     if (mode === this.mode()) return;
-    this.action.emit(mode === "input" ? "share-input" : "share-read");
+    this.action.emit({ type: "share", sessionId: this.sessionId(), typing: mode === "input" });
   }
 }

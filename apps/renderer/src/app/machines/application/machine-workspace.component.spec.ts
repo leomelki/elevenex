@@ -1,5 +1,5 @@
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
-import type { BackendResult, ElevenexBridge, TaskAppRun, TaskBrowserState, WorkspaceTask } from '@elevenex/shared';
+import type { BackendResult, ElevenexBridge, TaskAppAction, TaskAppRun, TaskBrowserState, WorkspaceTask } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
 import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -153,6 +153,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     state = 'finished';
     await component.store.refresh();
     await component.store.refresh();
+    await settle(fixture);
     expect(read.mock.calls.filter(call => call[1] === task.id)).toHaveLength(3);
     nav.visit({ taskId: 11, tool: 'changes' });
     await settle(fixture);
@@ -300,28 +301,26 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(root.hasAttribute('inert')).toBe(true);
   });
 
-  it('restores Apps across session and task switches and falls back only after a current empty read', async () => {
+  it('restores Apps across session and task switches and falls back only when the task has none', async () => {
     const { fixture, component, platform, root } = setup();
-    const readRevision = platform.workspaceRevision.bind(platform);
-    vi.spyOn(platform, 'workspaceRevision').mockImplementation(async () => {
-      const result = await readRevision();
-      return result.ok ? { ok: true, value: { ...result.value, taskApps: true } } : result;
-    });
     let runs: readonly TaskAppRun[] = [];
     const proposal: TaskAppRun = {
-      taskId: 11, runId: 'demo', name: 'Dev app', status: 'requested', mode: 'native', startedAt: 1,
-      pendingLaunch: { executable: 'pnpm', args: ['dev'] },
+      taskId: 11, id: 'demo', sessionId: 101, name: 'Dev app', command: ['pnpm', 'dev'], folder: null, state: 'asking', problem: null, detail: null,
+      exitCode: null, window: null, createdAt: '2026-12-28T10:00:00.000Z', endedAt: null,
     };
     const operations = {
-      taskAppsRead: vi.fn(async (_scope: string, task: number): Promise<BackendResult<readonly TaskAppRun[]>> => ({ ok: true, value: task === 11 ? runs : [] })),
-      taskAppApprove: async () => { runs = [{ ...proposal, status: 'running' }]; return { ok: true, value: undefined }; },
-      taskAppStop: async () => { runs = [{ ...proposal, status: 'exited' }]; return { ok: true, value: undefined }; },
+      taskAppList: vi.fn(async (_scope: string, task: number): Promise<BackendResult<readonly TaskAppRun[]>> => ({ ok: true, value: task === 11 ? runs : [] })),
+      taskAppAct: async (_scope: string, _task: number, _run: string, action: TaskAppAction): Promise<BackendResult<TaskAppRun | null>> => {
+        runs = [{ ...proposal, state: action === 'allow' ? 'running' : 'stopped' }];
+        return { ok: true, value: null };
+      },
+      taskAppView: () => ({ send: () => undefined, close: () => undefined }),
     };
     Object.assign(platform, operations);
     await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' });
     await settle(fixture);
-    expect(operations.taskAppsRead).not.toHaveBeenCalled();
+    expect(operations.taskAppList).not.toHaveBeenCalled();
     component.togglePanel();
     await settle(fixture);
     const appsTab = () => root.querySelector<HTMLButtonElement>('[data-panel-tool="apps"]');
@@ -330,57 +329,56 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     const selected = component.store.selected()!;
     runs = [proposal];
     let finishLaunchRead!: (result: BackendResult<readonly TaskAppRun[]>) => void;
-    operations.taskAppsRead.mockImplementationOnce(() => new Promise(resolve => { finishLaunchRead = resolve; }));
-    component.store.openApp({ ...selected, runId: proposal.runId });
+    operations.taskAppList.mockImplementationOnce(() => new Promise(resolve => { finishLaunchRead = resolve; }));
+    component.store.openApp({ ...selected, runId: proposal.id });
     await settle(fixture);
     expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     expect(component.store.appLink()).toBeNull();
-    expect(root.querySelector('ex-task-apps [role="status"]')?.textContent).toContain('Loading apps');
     finishLaunchRead({ ok: true, value: runs });
     await settle(fixture);
     root.querySelector<HTMLButtonElement>('[aria-label="App launch request"] button[data-variant=primary]')!.click();
     await settle(fixture);
     expect(root.querySelector('ex-task-apps .app-status')?.textContent).toContain('Running');
 
-    const stop = root.querySelector<HTMLButtonElement>('ex-task-apps button[aria-label="Stop app"]')!;
-    stop.focus();
-    stop.click();
+    // What was stopped stays to be looked at and started again, until something else is chosen.
+    root.querySelector<HTMLButtonElement>('ex-task-apps button[aria-label="Stop app"]')!.click();
+    await settle(fixture);
+    expect(root.querySelector('ex-task-apps .app-status')?.textContent).toContain('Stopped');
+    expect(component.panel()).toBe('apps');
+    root.querySelector<HTMLButtonElement>('[data-panel-tool="changes"]')!.click();
     await settle(fixture);
     expect(appsTab()).toBeNull();
-    expect(component.panel()).toBe('changes');
-    expect(component.panelOpen()).toBe(true);
-    expect(document.activeElement).toBe(root.querySelector('[data-panel-tool="changes"]'));
 
-    runs = [{ ...proposal, status: 'running' }];
-    component.store.openApp({ ...selected, runId: proposal.runId });
+    runs = [{ ...proposal, state: 'running' }];
+    component.store.openApp({ ...selected, runId: proposal.id });
     await settle(fixture);
     root.querySelector<HTMLButtonElement>('[data-panel-tool="changes"]')!.click();
     await settle(fixture);
     appsTab()!.click();
     await settle(fixture);
     expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
-    const readCount = operations.taskAppsRead.mock.calls.length;
+    const readCount = operations.taskAppList.mock.calls.length;
     component.store.selectSession({ taskId: '11', sessionId: '102' });
     await settle(fixture);
     expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
-    expect(operations.taskAppsRead).toHaveBeenCalledTimes(readCount);
+    expect(operations.taskAppList).toHaveBeenCalledTimes(readCount);
 
     let finishOtherTask!: (result: BackendResult<readonly TaskAppRun[]>) => void;
-    operations.taskAppsRead.mockImplementationOnce(() => new Promise(resolve => { finishOtherTask = resolve; }));
+    operations.taskAppList.mockImplementationOnce(() => new Promise(resolve => { finishOtherTask = resolve; }));
     component.store.selectSession({ taskId: '12', sessionId: '103' });
     expect(component.panelOpen()).toBe(false);
     component.togglePanel();
     await settle(fixture);
-    expect(operations.taskAppsRead).toHaveBeenLastCalledWith(selected.scopeId, 12);
+    expect(operations.taskAppList).toHaveBeenLastCalledWith(selected.scopeId, 12);
     expect(appsTab()).toBeNull();
     expect(component.panel()).toBe('changes');
     expect(root.querySelector('ex-task-apps .app-status')).toBeNull();
 
     let finishReturn!: (result: BackendResult<readonly TaskAppRun[]>) => void;
-    operations.taskAppsRead.mockImplementationOnce(() => new Promise(resolve => { finishReturn = resolve; }));
+    operations.taskAppList.mockImplementationOnce(() => new Promise(resolve => { finishReturn = resolve; }));
     component.store.selectSession({ taskId: '11', sessionId: '101' });
     await settle(fixture);
-    expect(operations.taskAppsRead).toHaveBeenLastCalledWith(selected.scopeId, 11);
+    expect(operations.taskAppList).toHaveBeenLastCalledWith(selected.scopeId, 11);
     expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('ex-task-apps .app-status')?.textContent).toContain('Dev app: Running');
     finishOtherTask({ ok: true, value: [] });
@@ -551,7 +549,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
   });
 
   it.each(['reply', 'throw'])('opens a newly selected terminal service during an earlier launch and ignores its failed %s', async mode => {
-    const pending: { resolve: (reply: BackendResult<{ readonly accepted: true }>) => void; reject: (error: Error) => void }[] = [];
+    const pending: { resolve: (reply: BackendResult<{ readonly url: string }>) => void; reject: (error: Error) => void }[] = [];
     const open = vi.fn<ElevenexBridge['taskTerminalOpenPort']>(() => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }));
     const { fixture, component } = setup(open); await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' }); await settle(fixture);
@@ -566,13 +564,13 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     await settle(fixture);
     expect(component.terminalBrowserBusy()).toBe(true);
     expect(component.terminalBrowserError()).toBe('');
-    pending[1]!.resolve({ ok: true, value: { accepted: true } }); await settle(fixture);
+    pending[1]!.resolve({ ok: true, value: { url: 'http://127.0.0.1:4000/' } }); await settle(fixture);
     expect(component.terminalBrowserBusy()).toBe(false);
     expect(component.selectedTerminalBrowser()).toBe(second);
   });
 
   it('opens the external browser once, keeps Terminal visible and exposes its actual forwarded address', async () => {
-    let finish!: (reply: BackendResult<{ readonly accepted: true; readonly url?: string }>) => void;
+    let finish!: (reply: BackendResult<{ readonly url: string }>) => void;
     const open = vi.fn<ElevenexBridge['taskTerminalOpenPort']>(() => new Promise(resolve => { finish = resolve; }));
     const { fixture, component } = setup(open); await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' }); await settle(fixture);
@@ -584,7 +582,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(open).toHaveBeenCalledExactlyOnceWith(selected.scopeId, { taskId: selected.taskId, terminalId: 1, port: 4200 });
     expect(component.panel()).toBe('terminal'); expect(component.panelOpen()).toBe(true);
     expect(component.terminalBrowserState()?.busy).toBe(true);
-    finish({ ok: true, value: { accepted: true, url: 'http://127.0.0.1:24567/app/' } });
+    finish({ ok: true, value: { url: 'http://127.0.0.1:24567/app/' } });
     await settle(fixture);
     expect(component.terminalBrowserState()).toEqual({ terminalId: 1, port: 4200, busy: false, error: '', url: 'http://127.0.0.1:24567/app/' });
     component.store.selectSession({ taskId: '13', sessionId: '104' }); await settle(fixture);
@@ -593,7 +591,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
 
   it('copies the resolved forwarded URL without opening the browser, with failure and retry feedback', async () => {
     const open = vi.fn<ElevenexBridge['taskTerminalOpenPort']>();
-    const copy = vi.fn<ElevenexBridge['taskTerminalCopyPort']>(async () => ({ ok: true, value: { accepted: true, url: 'https://127.0.0.1:24567/app/' } }))
+    const copy = vi.fn<ElevenexBridge['taskTerminalCopyPort']>(async () => ({ ok: true, value: { url: 'https://127.0.0.1:24567/app/' } }))
       .mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'Could not copy the URL.' } });
     const { fixture, component } = setup(open, copy); await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' }); await settle(fixture);
@@ -620,7 +618,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     const selected = component.store.selected()!;
     component.openTerminalPort({ scopeId: selected.scopeId, taskId: selected.taskId, terminalId: 1, port: 4200 }, true);
     component.store.selectSession({ taskId: '13', sessionId: '104' }); await settle(fixture);
-    finish({ ok: true, value: { accepted: true, url: 'http://127.0.0.1:24567/' } }); await settle(fixture);
+    finish({ ok: true, value: { url: 'http://127.0.0.1:24567/' } }); await settle(fixture);
     expect(component.terminalCopied()).toBe(false); expect(component.terminalBrowserState()).toBeNull();
   });
 

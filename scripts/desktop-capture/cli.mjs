@@ -22,6 +22,17 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
   void processes.stop();
 });
 
+/** A run that was killed could not delete its profile, which can be hundreds of megabytes. */
+async function removeEndedRuns() {
+  for (const name of await readdir(tmpdir())) {
+    const owner = /^elevenex-capture-(\d+)-/.exec(name)?.[1];
+    if (!owner) continue;
+    try { process.kill(Number(owner), 0); } catch (error) {
+      if (error.code === 'ESRCH') await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}
+
 async function main() {
   const options = parseOptions(process.argv.slice(2));
   if (options.help) { console.log(help); return; }
@@ -52,7 +63,8 @@ async function main() {
   const out = options.out ? resolve(root, options.out) : await mkdtemp(join(base, 'run-'));
   await mkdir(out, { recursive: true });
   if ((await readdir(out)).length) throw new Error(`Output directory must be empty: ${out}`);
-  temporary = await mkdtemp(join(tmpdir(), 'elevenex-capture-'));
+  await removeEndedRuns();
+  temporary = await mkdtemp(join(tmpdir(), `elevenex-capture-${process.pid}-`));
   const started = performance.now();
   const deadline = setTimeout(() => {
     stopReason = 'Capture deadline exceeded';
@@ -63,17 +75,10 @@ async function main() {
   try {
     await compileMain(root, processes);
     const { url } = await prepareRenderer(root, options, processes);
-    let borrowedBackend;
-    if (options['backend-url']) {
-      const response = await fetch(new URL('/api/info', options['backend-url']), { redirect: 'error', signal: AbortSignal.timeout(3000) });
-      const body = await response.text();
-      if (!response.ok || body.length > 32768) throw new Error('Capture backend is unavailable');
-      const info = JSON.parse(body);
-      if (!/^[a-f0-9]{40}$/.test(info.backendSha)) throw new Error('Capture backend has no valid revision');
-      borrowedBackend = { url: options['backend-url'], version: info.backendSha };
-    }
+    const engine = options.engine && resolve(root, options.engine);
+    if (engine) await access(engine);
     const config = join(temporary, 'config.json');
-    await writeFile(config, JSON.stringify({ ...options, borrowedBackend, scenario, root, out, temporary, url, startupMs: Math.round(performance.now() - started) }));
+    await writeFile(config, JSON.stringify({ ...options, engine, scenario, root, out, temporary, url, startupMs: Math.round(performance.now() - started) }));
     await processes.start(desktopRequire('electron'), [join(desktop, 'test/capture-runner.cjs'), config], root).done;
     // Electron can quit with code zero before a scenario completes (for example
     // when its window closes). Only a verified native report establishes success.
@@ -100,4 +105,4 @@ async function main() {
 
 try { await main(); }
 catch (error) { console.error(error.message); process.exitCode = 1; }
-finally { await processes.stop(); if (temporary) await rm(temporary, { recursive: true, force: true }); }
+finally { await processes.stop(); if (temporary) await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }

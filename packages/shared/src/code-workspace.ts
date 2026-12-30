@@ -13,12 +13,6 @@ export interface CodePresentation {
   /** Optional layout barrier for a hidden resize; ordinary visibility updates stay cheap. */
   readonly viewportWidth?: number;
 }
-export interface CodeBounds {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
 /** Fixed editor intents, never arbitrary VS Code command IDs. */
 export type CodeAction = 'browse-files' | 'dismiss-files' | 'find-file' | 'search-text' | 'save';
 export interface CodeOpenFile {

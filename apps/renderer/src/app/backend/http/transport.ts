@@ -17,7 +17,7 @@ export interface RequestSample {
 }
 
 export interface HttpTransport {
-  /** A web host can return an empty prefix for same-origin Nest routes. */
+  /** A web host can return an empty prefix for routes of its own origin. */
   baseUrl(scopeId: string, requestId: string): string;
   fetch: typeof fetch;
   observe?(sample: RequestSample): void;
@@ -36,7 +36,6 @@ interface Operation {
   readonly method?: Method;
   readonly body?: unknown;
   readonly limit?: number;
-  readonly conflictMessages?: Readonly<Record<string, string>>;
 }
 
 export async function requestBackendJson(
@@ -49,6 +48,10 @@ export async function requestBackendJson(
   } catch (error) {
     // Only retry an interrupted read or temporary gateway failure. Never retry
     // POST previews, commands, malformed replies, rejected grants or rate limits.
+    // An engine deadline already spent most of this request's budget.
+    // Retrying the whole scan would hide the original error behind a timeout.
+    if (error instanceof BackendRequestError && error.detail.status === 504 &&
+        ['git-timeout', 'still-running'].includes(error.detail.reason ?? '')) throw error;
     const transient = error instanceof TypeError ||
       (error instanceof BackendRequestError && error.detail.code === 'http' &&
         [502, 503, 504].includes(error.detail.status ?? 0));
@@ -78,7 +81,7 @@ async function attemptJson(
       headers: { Accept: 'application/json', ...(operation.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: JSON.stringify(operation.body),
     });
-    if (!response.ok) throw await rejection(response, operation.conflictMessages);
+    if (!response.ok) throw await rejection(response);
     return await readJson(response, operation.limit ?? 256 * 1024, size => { bytes = size; }, progress);
   } catch (error) {
     outcome = signal.aborted ? 'aborted' : error instanceof BackendRequestError ? error.detail.code : 'transport';
@@ -97,19 +100,19 @@ async function attemptJson(
   }
 }
 
-async function rejection(response: Response, conflicts?: Operation['conflictMessages']): Promise<BackendRequestError> {
-  const status = response.status;
-  let message = status === 404 ? 'The selected resource no longer exists.' : 'Backend request failed.';
-  if (status === 409) {
-    message = 'The operation conflicts with the current workspace state.';
-    if (conflicts) {
-      const error = await readJson(response, 4096).catch(() => null);
-      if (error && typeof error === 'object' && 'code' in error &&
-          typeof error.code === 'string' && Object.hasOwn(conflicts, error.code))
-        message = conflicts[error.code] ?? message;
-    }
-  }
-  return new BackendRequestError({ code: 'http', status, message });
+/** The engine says why in words for people. Without them, the status has to do. */
+async function rejection(response: Response): Promise<BackendRequestError> {
+  const { status } = response;
+  const reply = await readJson(response, 4096).catch(() => null);
+  const field = (name: string, most: number) => {
+    const value = reply && typeof reply === 'object' && name in reply ? (reply as Record<string, unknown>)[name] : undefined;
+    return typeof value === 'string' && value.length > 0 && value.length <= most ? value : undefined;
+  };
+  const reason = field('code', 80);
+  const message = field('message', 1000) ?? (status === 404 ? 'The selected resource no longer exists.'
+    : status === 409 ? 'The workspace has changed in the meantime. Look again before you repeat this.'
+    : 'Elevenex could not do that. Try again.');
+  return new BackendRequestError({ code: 'http', status, message, ...(reason ? { reason } : {}) });
 }
 
 async function readJson(response: Response, limit: number, measured?: (size: number) => void, progress?: () => void): Promise<unknown> {

@@ -17,7 +17,8 @@ export class ArchivedSessionsComponent {
   readonly open = input(false);
   readonly selected = input<string | null>(null);
   readonly disabled = input(false);
-  readonly requested = output<'latest' | 'earlier'>();
+  /** The latest ones, or those before the ones that are shown. */
+  readonly requested = output<void>();
   readonly selectSession = output<string>();
   readonly restoreRequested = output<TaskSession>();
   protected readonly presence = new ListPresence(

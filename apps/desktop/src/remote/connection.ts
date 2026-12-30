@@ -1,7 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { RemoteChallenge, RemoteConnectionStatus, RemoteDiagnostic, RemoteHost, RemoteStage } from '@elevenex/shared';
-import type { BackendRelease } from '../backend/release';
-import { boundedBody } from '../backend/download';
 import { connectRemote, type ConnectOptions, type RemoteTransport } from './bootstrap';
 import { LocalNetworkBlocked, asFailure, failure } from './failure';
 import { waitForLocalNetwork, type LocalNetworkTarget } from './local-network';
@@ -9,13 +7,12 @@ import type { SshAuthentication } from './ssh-authentication';
 
 export interface ConnectionOptions {
   readonly host: RemoteHost;
-  readonly root: string;
   readonly helper: string;
+  readonly engines: ConnectOptions['engines'];
+  readonly files: ConnectOptions['files'];
+  readonly namespace?: ConnectOptions['namespace'];
   readonly environment?: ConnectOptions['environment'];
-  readonly release: () => Promise<BackendRelease>;
   readonly connect?: (options: ConnectOptions) => Promise<RemoteTransport>;
-  readonly prepareArchive?: ConnectOptions['prepareArchive'];
-  readonly developmentNamespace?: ConnectOptions['developmentNamespace'];
   readonly changed: () => void;
   readonly random?: () => number;
   readonly healthInterval?: number;
@@ -87,7 +84,7 @@ class SignInProgress {
 
 export const disconnected = (hostId: string): RemoteConnectionStatus => ({
   hostId, phase: 'disconnected', stage: 'transport', authenticated: false, transport: 'closed', application: 'unknown',
-  attempt: 0, retryAt: null, failure: null, progress: null, generation: 0, instanceId: null,
+  attempt: 0, retryAt: null, failure: null, progress: null, generation: 0,
 });
 
 /** One coordinator owns authentication, setup, transport, health and recovery. */
@@ -109,26 +106,18 @@ export class RemoteConnection {
   private challenge: { value: RemoteChallenge; owner: number; resolve: (value: string | null) => void } | undefined;
   private remoteShell?: 'posix' | 'windows';
   private transport: RemoteTransport | undefined;
-  private clientSessions?: 1;
-  private backendForward: Awaited<ReturnType<RemoteTransport['forward']>> | undefined;
-  private forcePendingUpdate: (() => void) | undefined;
-  private forcedInstance: string | undefined;
-  /** "Start without sign-in" lasts for this connection; every new connect asks again. */
-  private backgroundSession = false;
-  /** "Upload from this computer" lasts until the server is ready or released. */
-  private engineUpload = false;
+  private engine: Awaited<ReturnType<RemoteTransport['engine']>> | undefined;
+  private updateNow: (() => void) | undefined;
 
   constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); this.remoteShell = options.remoteShell; }
   snapshot(): RemoteConnectionStatus { return structuredClone(this.status); }
   logs(): readonly RemoteDiagnostic[] { return structuredClone(this.diagnostics); }
   get active(): boolean { return this.owners.size > 0; }
   currentTransport(): RemoteTransport | undefined { return this.status.phase === 'ready' ? this.transport : undefined; }
-  backendUrl(): string | undefined { return this.status.phase === 'ready' && this.backendForward ? `http://127.0.0.1:${this.backendForward.port}` : undefined; }
-  /** Main-only capability. Never include this header in an IPC snapshot. */
-  backendHeaders(): Readonly<Record<string, string>> { return this.backendForward?.authorization ? { Authorization: this.backendForward.authorization } : {}; }
+  /** Main-only capability. Never include its headers in an IPC snapshot. */
   backendAccess() {
-    const url = this.backendUrl();
-    return url ? { url, headers: this.backendHeaders(), ...(this.clientSessions && { clientSessions: this.clientSessions }), generation: this.status.generation, instanceId: this.status.instanceId } : null;
+    if (this.status.phase !== 'ready' || !this.engine || !this.transport) return null;
+    return { url: `http://127.0.0.1:${this.engine.port}`, headers: this.engine.headers, version: this.transport.version, generation: this.status.generation };
   }
   challengeFor(windowId: number): RemoteChallenge | null { return this.challenge?.owner === windowId ? { ...this.challenge.value } : null; }
 
@@ -159,7 +148,6 @@ export class RemoteConnection {
       this.options.changed();
     }
     if (this.owners.size) return;
-    this.backgroundSession = false; this.engineUpload = false;
     this.lifetime?.abort(); this.wakeup?.abort();
     await this.loop;
     if (!this.active) this.publish({ ...disconnected(this.options.host.id), generation: this.status.generation });
@@ -169,31 +157,20 @@ export class RemoteConnection {
     this.status = { ...this.status, retryStoppedAt: undefined };
     this.acquire(windowId, true); this.wakeup?.abort();
   }
-  forceUpdate(windowId: number, instance: string): void {
-    if (!this.owners.has(windowId) || this.status.updateWaiting?.instance !== instance || !this.forcePendingUpdate) throw new Error('This remote update is no longer waiting.');
-    this.forcePendingUpdate();
-    this.forcePendingUpdate = undefined;
-    this.forcedInstance = instance;
+  /** Do not wait for whoever uses the older engine there. */
+  forceUpdate(windowId: number): void {
+    if (!this.owners.has(windowId) || !this.status.updateWaiting || !this.updateNow) throw new Error('This remote update is no longer waiting.');
+    this.updateNow();
+    this.updateNow = undefined;
     this.publish({ ...this.status, updateWaiting: undefined });
-  }
-  /** Accept a runtime without a Windows desktop session after a connect paused for that choice. */
-  allowBackgroundSession(): void {
-    if (this.status.phase !== 'paused' || this.status.failure?.action !== 'choose-session') throw new Error('This server is no longer waiting for a Windows sign-in.');
-    this.backgroundSession = true;
-  }
-  /** Supply the engine from this device after the server could not download it. */
-  allowEngineUpload(): void {
-    if (this.status.phase !== 'paused' || this.status.failure?.action !== 'choose-upload') throw new Error('This server is no longer waiting for an engine upload.');
-    this.engineUpload = true;
   }
   async useDesktopSession(windowId: number): Promise<'switching' | 'signed-out'> {
     if (!this.owners.has(windowId)) throw new Error('This window is not connected to the server.');
     const transport = this.currentTransport();
-    if (!transport?.useDesktopSession) throw new Error('Apps are already available on this server, or it is reconnecting.');
-    const outcome = await transport.useDesktopSession(AbortSignal.timeout(30_000));
-    // The bridge closes after a confirmed switch; recovery then starts the
-    // desktop runtime, or asks again if the account signed out meanwhile.
-    if (outcome === 'switching') { this.backgroundSession = false; this.log('runtime', 'desktop-session', 'Moving the remote runtime to the Windows desktop session.'); }
+    if (!transport?.background) throw new Error('Apps are already available on this server, or it is reconnecting.');
+    const outcome = await transport.toScreen(AbortSignal.timeout(30_000));
+    // The connection has closed, and the next one starts an engine with a screen.
+    if (outcome === 'switching') this.log('runtime', 'desktop-session', 'Starting the engine again on the Windows desktop.');
     return outcome;
   }
   networkChanged(): void {
@@ -285,7 +262,8 @@ export class RemoteConnection {
       }, () => this.challenge !== undefined || setupSignal.aborted);
       const resetDeadline = (next: RemoteStage) => {
         if (timer) clearTimeout(timer);
-        const timeout = next === 'download' ? 360_000 : next === 'upload' ? 120_000 : next === 'installation' ? 180_000 : next === 'authentication' ? this.options.authenticationTimeout ?? (interactive ? 150_000 : 60_000) : 60_000;
+        // In development the engine may be built first.
+        const timeout = next === 'discovery' && this.options.namespace ? 1_800_000 : next === 'download' ? 360_000 : next === 'upload' ? 120_000 : next === 'installation' ? 180_000 : next === 'authentication' ? this.options.authenticationTimeout ?? (interactive ? 150_000 : 60_000) : 60_000;
         timer = setTimeout(() => deadline.abort(next === 'authentication' && signIn.afterKeyAccepted && !this.challenge ? unfinishedSignIn()
           : failure(next, 'timeout', 'The remote operation timed out. Check the host and network, then retry.', 'retry', true)), timeout);
       };
@@ -293,10 +271,9 @@ export class RemoteConnection {
       let blocked: LocalNetworkTarget | undefined;
       try {
         this.publish({ ...this.status, phase: attempt ? 'recovering' : 'connecting', stage, authenticated: false,
-          transport: 'opening', application: 'unknown', attempt: ++attempt, retryAt: null, failure: null, progress: null, updateWaiting: undefined, slowSignIn: undefined, windowsSession: undefined, engineUpload: this.engineUpload ? true : undefined });
+          transport: 'opening', application: 'unknown', attempt: ++attempt, retryAt: null, failure: null, progress: null, updateWaiting: undefined, slowSignIn: undefined, windowsSession: undefined });
         resetDeadline(stage);
-        const release = await this.options.release();
-        this.log(stage, 'revision', `Expected backend revision ${release.version}; attempt ${attempt}.`);
+        this.log(stage, 'attempt', `Connecting, attempt ${attempt}.`);
         setupSignal.throwIfAborted();
         // A shared SSH master whose network died accepts new sessions but never
         // answers them until its own keepalive expires, often after 90 seconds.
@@ -309,7 +286,7 @@ export class RemoteConnection {
           deadline.abort(failure('authentication', 'timeout', 'The server is not answering yet. Trying again.', 'retry', true));
         }, Math.min(60_000, (this.options.connectStall ?? CONNECT_STALL) * 2 ** Math.floor(connectStalls / 2)));
         const transport = await (this.options.connect ?? connectRemote)({
-          remoteShell: this.remoteShell, host: this.options.host, root: this.options.root, helper: this.options.helper, environment: this.options.environment, release, signal: setupSignal, interactive, independent, ask: this.ask, authentication, prepareArchive: this.options.prepareArchive, developmentNamespace: this.options.developmentNamespace, allowBackgroundSession: this.backgroundSession, uploadEngine: this.engineUpload,
+          remoteShell: this.remoteShell, host: this.options.host, engines: this.options.engines, files: this.options.files, namespace: this.options.namespace, helper: this.options.helper, environment: this.options.environment, signal: setupSignal, interactive, independent, ask: this.ask, authentication,
           progress: (next, value) => {
             if (setupSignal.aborted) return;
             if (stage !== next) { stage = next; resetDeadline(stage); this.log(stage, 'stage', `Remote ${stage} started.`); }
@@ -320,44 +297,28 @@ export class RemoteConnection {
             this.publish({ ...this.status, phase: next === 'discovery' ? 'connecting' : 'setting-up', stage: next,
               authenticated: true, progress: value ?? null, application: next === 'runtime' ? 'starting' : 'unknown' });
           },
-          waitingForUpdate: (update, force) => {
-            if (setupSignal.aborted || !interactive) return;
-            resetDeadline('runtime');
-            if (this.forcedInstance === update.instance) return;
-            this.forcePendingUpdate = force;
-            const before = this.status.updateWaiting;
-            if (before?.instance !== update.instance || before.connections !== update.connections) this.publish({ ...this.status, updateWaiting: update });
-          },
-          updateStarting: instance => {
+          waiting: (usage, update) => {
             if (setupSignal.aborted) return;
-            resetDeadline('runtime');
-            if (this.status.updateWaiting?.instance !== instance) return;
-            this.forcePendingUpdate = undefined;
-            this.publish({ ...this.status, updateWaiting: undefined });
+            // It may take hours. Only the person or the other users end this.
+            if (timer) { clearTimeout(timer); timer = undefined; }
+            this.updateNow = () => { resetDeadline('runtime'); update(); };
+            this.publish({ ...this.status, updateWaiting: usage });
           },
         });
         if (signal.aborted) { await transport.close(); signal.throwIfAborted(); }
         if (transport.remoteShell && transport.remoteShell !== this.remoteShell) this.options.shellDetected?.(transport.remoteShell);
         this.remoteShell = transport.remoteShell;
         this.transport = transport;
-        this.backendForward = await transport.forward(0, 0);
-        const url = `http://127.0.0.1:${this.backendForward.port}`;
-        // Prove the entire path and exact application revision, independently
-        // of SSH, a daemon greeting, or a successfully bound forwarding socket.
-        const ready = await this.check(transport, url, release.version, setupSignal);
-        // Pin only positive support from the exact authenticated forward.
-        // Never carry it over to another transport or infer legacy support here.
-        this.clientSessions = ready.clientSessions;
+        this.engine = await transport.engine();
         if (timer) { clearTimeout(timer); timer = undefined; }
         this.interactiveOwner = undefined;
         this.requestedInteractiveOwner = undefined;
         this.outageStarted = undefined;
-        this.engineUpload = false;
         connectedBefore = true; connectStalls = 0; this.networkSuspect = false;
         this.log('application', 'ready', 'Remote application readiness verified.');
         this.publish({ ...this.status, phase: 'ready', stage: 'application', authenticated: true, transport: 'healthy', application: 'ready',
-          generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined, engineUpload: undefined,
-          connectEnrollment: transport.connectEnrollment, windowsSession: transport.windowsSession });
+          generation: this.status.generation + 1, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined,
+          connectEnrollment: transport.connectEnrollment, windowsSession: transport.background ? 'background' : undefined });
         const connectedAt = Date.now();
         // The exit promise can stay pending for days. Register once per SSH
         // transport so completed health checks leave no reactions on it.
@@ -374,10 +335,9 @@ export class RemoteConnection {
           await delay(delayedSince === undefined ? interval : Math.min(interval, STALLED_HEALTH_INTERVAL), undefined, { signal: AbortSignal.any([connected, this.wakeup.signal]) }).catch(() => undefined);
           connected.throwIfAborted();
           const checkedAt = Date.now();
-          let current: { ready: boolean; instance: string };
           const suspect = this.networkSuspect;
           const timeout = this.options.healthTimeout ?? HEALTH_TIMEOUT;
-          try { current = await this.check(transport, url, release.version, connected,
+          try { await this.check(transport, connected,
             delayedSince === undefined || suspect ? timeout : Math.max(timeout, this.options.healthTimeout ?? STALLED_HEALTH_TIMEOUT)); }
           catch (error) {
             connected.throwIfAborted();
@@ -409,7 +369,6 @@ export class RemoteConnection {
             this.log('application', 'resumed', 'The remote connection is responding again.');
             this.publish({ ...this.status, transport: 'healthy' });
           }
-          if (current.instance !== this.status.instanceId) throw failure('application', 'unavailable', 'The remote runtime restarted. Reconnect and reconcile the selected task and session.', 'retry', true);
           if (Date.now() - connectedAt > 60_000) attempt = 0;
         }
       } catch (error) {
@@ -434,14 +393,13 @@ export class RemoteConnection {
         if (timer) clearTimeout(timer);
         if (stallTimer) clearTimeout(stallTimer);
         signIn.finish();
-        this.forcePendingUpdate = undefined;
-        this.forcedInstance = undefined;
+        this.updateNow = undefined;
         this.wakeup?.abort();
         deadline.abort();
         this.challenge?.resolve(null); this.challenge = undefined;
         const transport = this.transport; this.transport = undefined;
-        const forward = this.backendForward; this.backendForward = undefined; this.clientSessions = undefined;
-        await transport?.close(); await forward?.close();
+        const engine = this.engine; this.engine = undefined;
+        await transport?.close(); await engine?.close();
       }
       if (signal.aborted || this.paused || !this.active) break;
       if (this.requestedInteractiveOwner !== undefined) continue;
@@ -460,24 +418,10 @@ export class RemoteConnection {
     }
   }
 
-  private async check(transport: RemoteTransport, url: string, version: string, signal: AbortSignal, timeout = HEALTH_TIMEOUT): Promise<{ ready: boolean; instance: string; clientSessions?: 1 }> {
+  /** The other end answers for its engine as well: it closes the connection when that ends. */
+  private async check(transport: RemoteTransport, signal: AbortSignal, timeout: number): Promise<void> {
     const deadline = AbortSignal.timeout(timeout);
-    const healthSignal = AbortSignal.any([signal, deadline]);
-    try {
-      const health = await transport.health(healthSignal);
-      if (!health.ready) throw new Error('Application unavailable');
-      const response = await fetch(`${url}/api/info`, { signal: healthSignal, redirect: 'error', headers: this.backendHeaders() });
-      if (!response.ok) { await response.body?.cancel(); throw new Error('Application unavailable'); }
-      const info: unknown = JSON.parse((await boundedBody(response, 4096)).toString('utf8'));
-      if (!info || typeof info !== 'object' || !('backendSha' in info) || info.backendSha !== version) throw failure('application', 'compatibility', this.options.host.connect ? 'Update both computers to the same Elevenex release.' : 'The remote application revision does not match this desktop. Edit the connection to resolve the runtime conflict.', this.options.host.connect ? 'retry' : 'edit');
-      if (response.status === 200 && this.backendForward?.authorization &&
-          'clientSessions' in info && info.clientSessions === 1 &&
-          response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/json')
-        return { ...health, clientSessions: 1 };
-      return { ready: health.ready, instance: health.instance };
-    } catch (error) {
-      if (error instanceof Error && 'failure' in error) throw error;
-      throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The remote application is not responding through the connection. Reconnecting to check it again.', 'retry', true);
-    }
+    try { await transport.ping(AbortSignal.any([signal, deadline])); }
+    catch { throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The server is not responding through the connection. Reconnecting to check it again.', 'retry', true); }
   }
 }

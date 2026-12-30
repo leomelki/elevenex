@@ -3,13 +3,9 @@ import type { SessionAgentReference, SessionAgentSender, SessionAgentTurnEntry, 
 import { ChatTranscriptProjection, chatExchanges } from './session-chat-transcript';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 import { chatTailContext, promptBefore } from './session-chat-tail';
+import { chatState } from '../testing/samples';
 
-const idle: SessionChatState = {
-  provider: 'codex', phase: 'idle', canInterrupt: false, error: null,
-  model: null, models: [], reasoning: null, plan: false, permissionMode: null,
-  permissionModes: [], context: null, queue: [], queuePaused: false,
-  permission: null, question: null, activity: [],
-};
+const idle = chatState();
 const running: SessionChatState = { ...idle, phase: 'running', canInterrupt: true };
 const fresh = new Set<string>();
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 3, 10, minute)).toISOString();
@@ -101,7 +97,7 @@ describe('agent messages in the conversation', () => {
     expect(exchange).toMatchObject({ answer: 'Delegated the review.', answerBeforeStepId: 'update' });
     expect(exchange!.steps.slice(1).map(step => [step.id, step.agentReply?.delivery, step.agentReply?.text, step.agentReply?.truncated]))
       .toEqual([['update', 'completed', 'All checks pass.', false], ['update:1', 'failed', 'Tests failed.', true], ['update:2', 'decision', '', false]]);
-    const known: SessionChatState = { ...idle, work: { running: [], recent: [], sessions: [
+    const known: SessionChatState = { ...idle, work: { running: [], recent: [], totalRunning: 0, sessions: [
       { session: child, status: 'completed', detail: '', startedAt: null, endedAt: null },
     ] } };
     const titled = new SessionAgentTurnProjection().project([exchange!], known);
@@ -177,7 +173,7 @@ describe('agent messages in the conversation', () => {
     expect(live!.startedAt).toBe(Date.parse(at(23)) - 180_000);
   });
 
-  it('still separates a message that an older engine saved as its own compact turn', () => {
+  it('still separates a message that is a folded turn of its own', () => {
     const compactMessage = message('message', 23);
     const saved = { ...compactMessage, completedTurn: {
       revision: 'b'.repeat(64), endId: 'final', reply: [turn[4]!], beforeReply: 0, total: 0, counts: {}, failures: 0,

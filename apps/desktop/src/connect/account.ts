@@ -14,8 +14,6 @@ interface AccountOptions {
   readonly incoming: (stream: Duplex) => void;
   readonly changed: (state: ConnectState) => void;
   readonly name: string;
-  /** Only the explicitly installed Linux service runs as a headless host. */
-  readonly service?: 'host' | 'manage';
 }
 
 interface Session {
@@ -88,7 +86,7 @@ export class ConnectAccount {
     const session = this.session;
     const current = this.current;
     if (input.kind === 'set-sharing') {
-      if (!session || this.options.service || session.identity.id !== input.id || typeof input.enabled !== 'boolean')
+      if (!session || session.identity.id !== input.id || typeof input.enabled !== 'boolean')
         throw new Error('This computer changed.');
       return this.setSharing(session, input.enabled, signal);
     }
@@ -118,10 +116,8 @@ export class ConnectAccount {
     this.wake?.();
   }
 
-  private hostRole(session: Session): 'desktop' | 'server' | null {
-    if (!session.confirmed) return null;
-    if (this.options.service) return this.options.service === 'host' ? 'server' : null;
-    return session.sharing === true ? 'desktop' : null;
+  private hostRole(session: Session): 'desktop' | null {
+    return session.confirmed && session.sharing === true ? 'desktop' : null;
   }
 
   private async setSharing(session: Session, enabled: boolean, signal: AbortSignal): Promise<void> {
@@ -191,7 +187,7 @@ export class ConnectAccount {
       if (pending || !devices.some(d => d.id === peer.id && !d.pending && (peer.incoming || d.host))) link.abort();
     }
     const role = this.hostRole(session);
-    if (!pending && this.options.service !== 'manage') this.registration?.set(role);
+    if (!pending) this.registration?.set(role);
     this.publish({ phase: pending ? 'pending' : 'online', account: session.account, confirmed: session.confirmed,
       sharing: !pending && role ? (this.registration?.incoming ? 'on' : 'starting') : 'off',
       code: devices.find(d => d.local)?.code, devices: pending ? devices.filter(d => d.local) : devices });
@@ -230,7 +226,7 @@ export class ConnectAccount {
             if (kind === 'changed') changed();
             else if (kind === 'hosting' && typeof nonce === 'string') {
               registration.challenge(nonce);
-              if (this.state.phase === 'online' && this.options.service !== 'manage') registration.set(this.hostRole(session));
+              if (this.state.phase === 'online') registration.set(this.hostRole(session));
             } else if (kind === 'published' && typeof sequence === 'number') {
               registration.acknowledge(sequence);
               if (this.current) this.update(session, this.current);

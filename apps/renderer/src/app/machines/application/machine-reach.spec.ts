@@ -1,6 +1,6 @@
 import { machineReach } from './machine-reach';
 import type { RemoteConnectionStatus } from '@elevenex/shared';
-const remote: RemoteConnectionStatus = { hostId: 'dev', phase: 'recovering', stage: 'transport', authenticated: false, transport: 'closed', application: 'unavailable', attempt: 2, retryAt: 5000, failure: null, progress: null, generation: 1, instanceId: 'same' };
+const remote: RemoteConnectionStatus = { hostId: 'dev', phase: 'recovering', stage: 'transport', authenticated: false, transport: 'closed', application: 'unavailable', attempt: 2, retryAt: 5000, failure: null, progress: null, generation: 1 };
 describe('Outage escalation', () => {
   it('stays quiet briefly, counts down, then explains a long outage', () => {
     expect(machineReach('dev-box', 0, 1000, remote, null)).toBeNull();
