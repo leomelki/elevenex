@@ -50,10 +50,42 @@ const retryStyles: Example = {
     ' .retry {', '-  padding: 8px;', '+  padding: 8px 16px;', '+  color: var(--accent);', ' }',
   ],
 };
+const workers: readonly Example[] = [
+  {
+    path: 'workers/backoff.rs', status: 'M', heading: '@@ -12,4 +12,5 @@', start: 12, patch: [
+      ' pub fn delay_ms(attempt: u32) -> u64 {',
+      '-    let delay = 100 * attempt as u64;',
+      '+    // Cap the exponent before shifting.',
+      '+    let delay = 250 << attempt.min(5);',
+      '     delay',
+      ' }',
+    ],
+  },
+  {
+    path: 'workers/retry.go', status: 'M', heading: '@@ -24,4 +24,5 @@', start: 24, patch: [
+      ' func retry(attempt int) bool {',
+      '-\tconst limit = 3',
+      '+\tconst limit = 5',
+      '+\tlog.Printf("attempt %d", attempt)',
+      ' \treturn attempt < limit',
+      ' }',
+    ],
+  },
+  {
+    path: 'workers/Dockerfile.ci', status: 'M', heading: '@@ -1,2 +1,2 @@', start: 1, patch: [
+      '-FROM golang:1.24', '+FROM golang:1.25', ' WORKDIR /app',
+    ],
+  },
+  {
+    path: 'workers/Makefile', status: 'M', heading: '@@ -1,2 +1,2 @@', start: 1, patch: [
+      ' test:', '-\t$(GO) test ./...', '+\t$(GO) test -race ./...',
+    ],
+  },
+];
 const comparisons: Record<TaskReviewComparison, readonly Example[]> = {
   uncommitted: [retry, receipt, test], 'last-commit': [docs],
-  branch: [retry, receipt, test, docs, retryTemplate, retryStyles, ...Array.from({ length: 120 }, (_, index) => ({
-    ...test, path: `tests/payments/cases/retry-${String(index + 1).padStart(3, '0')}.spec.ts`,
+  branch: [retry, receipt, test, docs, retryTemplate, retryStyles, ...workers, ...Array.from({ length: 120 - workers.length }, (_, index) => ({
+    ...test, path: `tests/payments/cases/retry-${String(index + workers.length + 1).padStart(3, '0')}.spec.ts`,
   }))],
 };
 

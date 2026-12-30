@@ -18,6 +18,7 @@ const page = <T>(items: readonly T[]): WorkspacePage<T> => ({ items, nextCursor:
 export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   readonly taskReviewList = reviewList;
   readonly taskReviewFile = reviewFile;
+  readonly taskReviewCancel = async () => { /* The fixture reads are already in memory. */ };
   readonly chat = new SessionChatFixture(inject(DestroyRef));
   readonly artefacts = new ArtefactsFixture();
   private artefactsEnabled = false;
