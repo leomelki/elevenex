@@ -1,9 +1,10 @@
 import type { BackendResult, TaskReviewContextRead, TaskReviewFilePage } from '@elevenex/shared';
 import { ReviewFileWindows } from './review-file-windows';
 import type { ReviewPage, ReviewSource } from './review-reader';
+import { ReviewSyntax, type ReviewTokenizer } from './review-syntax';
 
 it('loads consecutive context from either edge, keeps the changed lines, and hides context again', async () => {
-  const path = 'task.ts', revision = 'r', fileRevision = 'f';
+  const path = 'task.rs', revision = 'r', fileRevision = 'f';
   const page: ReviewPage = { revision, offset: 0, total: 1, nextOffset: null, files: [{ path, status: 'M', add: 1, del: 1 }], content: null };
   const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net' };
   const file = vi.fn(async (_source: ReviewSource, _request: string, _page: ReviewPage, _path: string, offset: number,
@@ -14,7 +15,7 @@ it('loads consecutive context from either edge, keeps the changed lines, and hid
     ] } };
     const start = context.edge === 'start' ? 2 + context.skip : 47 - context.skip - context.count;
     return { ok: true, value: { ...identity, lines: Array.from({ length: context.count }, (_, i) => ({
-      id: 'context:' + (start + i), kind: 'context', oldNumber: start + i, newNumber: start + i, text: 'line',
+      id: 'context:' + (start + i), kind: 'context', oldNumber: start + i, newNumber: start + i, text: '    let limit = 3;',
     })) } };
   });
   const reader = { file, cancel: vi.fn() };
@@ -36,9 +37,43 @@ it('loads consecutive context from either edge, keeps the changed lines, and hid
     { edge: 'end', skip: 0, count: 20 }, { edge: 'end', skip: 20, count: 20 }, { edge: 'start', skip: 0, count: 5 },
   ]);
   expect([...gap()!.start, ...gap()!.end].map(line => line.newNumber)).toEqual(Array.from({ length: 45 }, (_, i) => i + 2));
+  expect(gap()!.start[0]!.spans).toContainEqual({ text: 'let', token: 'keyword' });
+  expect(gap()!.end[0]!.spans).toContainEqual({ text: '3', token: 'number' });
   expect(hunks().map(hunk => hunk.lines[0]?.text)).toEqual(['first', undefined, 'last']);
   windows.gap({ ...address, action: 'hide' });
   expect(gap()).toMatchObject({ remaining: 45, start: [], end: [] });
+});
+
+it('drops recycled cards and stale recorded turns while a shared grammar is loading', async () => {
+  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net' };
+  const path = 'main.go';
+  const page: ReviewPage = { revision: 'r', offset: 0, total: 1, nextOffset: null, content: null,
+    files: [{ path, status: 'M', add: 1, del: 0 }] };
+  const content = (text: string) => ({ path, nextOffset: null, lines: [{ id: '0', kind: 'add' as const, newNumber: 1, text }] });
+  const file = vi.fn(async () => ({ ok: true as const, value: { ...content('stale card'), fileRevision: 'f' } }));
+  let release!: (tokenize: ReviewTokenizer) => void;
+  const load = vi.fn(() => new Promise<ReviewTokenizer>(resolve => { release = resolve; }));
+  const tokenize = vi.fn<ReviewTokenizer>(text => [{ text, token: 'keyword' }]);
+  const cancel = vi.fn();
+  const windows = new ReviewFileWindows({ file, cancel }, vi.fn(), new ReviewSyntax(load));
+  windows.open(source, page);
+  expect(load).not.toHaveBeenCalled();
+  windows.retain([path]);
+  windows.request({ fileId: path, rev: 'r', mode: 'changes', reason: 'visible' });
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  windows.retain([]);
+  expect(windows.contents()).toEqual([]);
+  expect(cancel).not.toHaveBeenCalled();
+  const turn = { ...source, comparison: 'turn' as const };
+  windows.open(turn, { ...page, content: content('stale turn') });
+  windows.open(turn, { ...page, revision: 'new', content: content('return') });
+  expect(windows.contents()[0]?.state).toBe('loading');
+  release(tokenize);
+  await vi.waitFor(() => expect(windows.contents()[0]?.state).toBe('ready'));
+  expect(windows.contents()[0]?.hunks?.[0]?.lines[0]?.spans).toEqual([{ text: 'return', token: 'keyword' }]);
+  expect(tokenize.mock.calls).toEqual([['return']]);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(file).toHaveBeenCalledTimes(1);
 });
 
 it('drops queued and in-flight prefetches on a distant jump and ignores their late replies', async () => {

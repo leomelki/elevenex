@@ -1,8 +1,9 @@
 import { signal } from '@angular/core';
 import { TASK_REVIEW_CONTEXT_LINES, type TaskReviewFilePage } from '@elevenex/shared';
 import { MAX_EXPANDED_CONTEXT_LINES, type DiffContextGap, type DiffFileContent, type DiffFileRequest, type DiffGapRequest } from '../views';
-import { reviewHunks } from './review-content';
+import { remainingSpans, reviewHunks } from './review-content';
 import type { ReviewPage, ReviewReader, ReviewSource } from './review-reader';
+import { ReviewSyntax, type ReviewTokenizer } from './review-syntax';
 
 interface FileCursor {
   offset: number;
@@ -16,7 +17,8 @@ interface FileCursor {
 /** A comparison owns its file reads across metadata page boundaries. */
 export class ReviewFileWindows {
   readonly contents = signal<readonly DiffFileContent[]>([]);
-  private readonly pending = new Map<string, string>();
+  // Hold a slot until the grammar is ready, but cancel only outstanding backend reads.
+  private readonly pending = new Map<string, { id: string; reading: boolean }>();
   private readonly speculative = new Set<string>();
   private readonly cursors = new Map<string, FileCursor>();
   private queue: Array<DiffFileRequest | DiffGapRequest> = [];
@@ -26,11 +28,14 @@ export class ReviewFileWindows {
   private visible = new Set<string>();
   private generation = 0;
 
-  constructor(private readonly reader: Pick<ReviewReader, 'file' | 'cancel'>, private readonly reveal: (path: string) => void) {}
+  constructor(private readonly reader: Pick<ReviewReader, 'file' | 'cancel'>, private readonly reveal: (path: string) => void,
+    private readonly syntax = new ReviewSyntax()) {}
 
   stop(): void {
     this.generation++;
-    if (this.source) for (const id of this.pending.values()) this.reader.cancel(this.source, id);
+    if (this.source) for (const request of this.pending.values()) {
+      if (request.reading) this.reader.cancel(this.source, request.id);
+    }
     this.pending.clear();
     this.speculative.clear();
     this.queue = [];
@@ -43,6 +48,7 @@ export class ReviewFileWindows {
     this.pageFor = undefined;
     this.visible.clear();
     this.cursors.clear();
+    this.syntax.clear();
     this.contents.set([]);
   }
 
@@ -53,8 +59,20 @@ export class ReviewFileWindows {
     this.pageFor = pageFor ?? (path => page.files.some(file => file.path === path) ? page : undefined);
     if (page.content) {
       this.cursors.set(page.content.path, { offset: 0, next: page.content.nextOffset, previous: [], forced: false });
-      this.apply(page.content, page.revision, 0);
+      void this.openTurn(page.content, page.revision);
     }
+  }
+
+  /** A recorded reply can include the first file before the viewport requests it. */
+  private async openTurn(content: NonNullable<ReviewPage['content']>, revision: string): Promise<void> {
+    const tokenizer = content.error ? undefined : this.syntax.forFile(content.path, content.lines);
+    if (tokenizer instanceof Promise) {
+      const generation = this.generation;
+      const loading: DiffFileContent = { fileId: content.path, rev: revision, mode: 'changes', state: 'loading' };
+      this.put(loading);
+      const ready = await tokenizer;
+      if (generation === this.generation && this.contents().includes(loading)) this.apply(content, revision, 0, ready);
+    } else this.apply(content, revision, 0, tokenizer);
   }
 
   retain(paths: readonly string[]): void {
@@ -62,8 +80,8 @@ export class ReviewFileWindows {
     this.queue = this.queue.filter(item => !('reason' in item) || item.reason !== 'visible' || this.visible.has(item.fileId));
     for (const path of this.speculative) {
       if (this.visible.has(path)) continue;
-      const id = this.pending.get(path);
-      if (id && this.source) this.reader.cancel(this.source, id);
+      const request = this.pending.get(path);
+      if (request?.reading && this.source) this.reader.cancel(this.source, request.id);
       this.pending.delete(path);
       this.speculative.delete(path);
       this.contents.update(items => items.filter(item => item.fileId !== path));
@@ -106,8 +124,8 @@ export class ReviewFileWindows {
   }
 
   private async read({ fileId, reason }: DiffFileRequest, source: ReviewSource, page: ReviewPage): Promise<void> {
-    const generation = this.generation, id = crypto.randomUUID();
-    this.pending.set(fileId, id);
+    const request = { id: crypto.randomUUID(), reading: true };
+    this.pending.set(fileId, request);
     if (reason === 'visible') this.speculative.add(fileId);
     const cursor: FileCursor = this.cursors.get(fileId) ?? { offset: 0, next: null, previous: [], forced: false };
     this.cursors.set(fileId, cursor);
@@ -115,8 +133,12 @@ export class ReviewFileWindows {
     const offset = reason === 'previous' ? cursor.previous.at(-1) ?? 0 : reason === 'more' ? cursor.next ?? cursor.offset
       : reason === 'retry' ? cursor.retry ?? cursor.offset : cursor.offset;
     this.put({ fileId, rev: page.revision, mode: 'changes', state: 'loading' });
-    const result = await this.reader.file(source, id, page, fileId, offset, cursor.forced, cursor.fileRevision);
-    if (generation !== this.generation || this.pending.get(fileId) !== id) return;
+    const result = await this.reader.file(source, request.id, page, fileId, offset, cursor.forced, cursor.fileRevision);
+    if (this.pending.get(fileId) !== request) return;
+    request.reading = false;
+    const tokenizer = result.ok && !result.value.error ? this.syntax.forFile(fileId, result.value.lines) : undefined;
+    const ready = tokenizer instanceof Promise ? await tokenizer : tokenizer;
+    if (this.pending.get(fileId) !== request) return;
     this.speculative.delete(fileId);
     this.pending.delete(fileId);
     if (result.ok) {
@@ -126,7 +148,7 @@ export class ReviewFileWindows {
       cursor.offset = offset;
       cursor.next = result.value.nextOffset;
       cursor.retry = undefined;
-      this.apply(result.value, page.revision, offset);
+      this.apply(result.value, page.revision, offset, ready);
       if (reason === 'more' || reason === 'previous' || (reason === 'retry' && offset > 0)) this.reveal(fileId);
     } else {
       cursor.retry = offset;
@@ -136,10 +158,11 @@ export class ReviewFileWindows {
     this.pump();
   }
 
-  private apply(content: NonNullable<ReviewPage['content']> & Pick<TaskReviewFilePage, 'notice' | 'gaps'>, revision: string, offset: number): void {
+  private apply(content: NonNullable<ReviewPage['content']> & Pick<TaskReviewFilePage, 'notice' | 'gaps'>,
+    revision: string, offset: number, tokenize: ReviewTokenizer | undefined): void {
     const fallback = offset ? 'Continued diff' : this.source?.comparison === 'turn' ? 'Changes in this reply' : 'File changes';
     this.put({ fileId: content.path, rev: revision, mode: 'changes', state: content.error ? 'error' : 'ready', error: content.error,
-      notice: content.notice, hunks: reviewHunks(content.path, content.lines, fallback, content.gaps),
+      notice: content.notice, hunks: reviewHunks(content.path, content.lines, fallback, tokenize, content.gaps),
       hasMoreLines: content.nextOffset !== null, hasPreviousLines: offset > 0 });
   }
 
@@ -151,17 +174,22 @@ export class ReviewFileWindows {
     const shown = content.hunks?.reduce((sum, hunk) => sum + (hunk.gap ? hunk.gap.start.length + hunk.gap.end.length : 0), 0) ?? 0;
     const count = Math.min(gap.remaining, TASK_REVIEW_CONTEXT_LINES, MAX_EXPANDED_CONTEXT_LINES - shown);
     if (count < 1) return;
-    const generation = this.generation, id = crypto.randomUUID();
-    this.pending.set(fileId, id);
+    const request = { id: crypto.randomUUID(), reading: true };
+    this.pending.set(fileId, request);
     this.updateGap(content, { ...gap, pending: action, error: undefined });
-    const result = await this.reader.file(source, id, page, fileId, row, cursor.forced, cursor.fileRevision,
+    const result = await this.reader.file(source, request.id, page, fileId, row, cursor.forced, cursor.fileRevision,
       { edge: action, skip: gap[action].length, count });
-    if (generation !== this.generation) return;
+    if (this.pending.get(fileId) !== request) return;
+    request.reading = false;
+    const budget = remainingSpans(content.hunks ?? []);
+    const tokenizer = result.ok && budget > 0 ? this.syntax.forFile(fileId, result.value.lines) : undefined;
+    const ready = tokenizer instanceof Promise ? await tokenizer : tokenizer;
+    if (this.pending.get(fileId) !== request) return;
     this.pending.delete(fileId);
     const current = this.contents().find(item => item.fileId === fileId);
     if (current) {
       if (result.ok) {
-        const lines = reviewHunks(fileId, result.value.lines, '').flatMap(hunk => hunk.lines);
+        const lines = reviewHunks(fileId, result.value.lines, '', ready, [], budget).flatMap(hunk => hunk.lines);
         this.updateGap({ ...current, notice: current.notice ?? result.value.notice },
           { ...gap, remaining: gap.remaining - lines.length,
             start: action === 'start' ? [...gap.start, ...lines] : gap.start,
