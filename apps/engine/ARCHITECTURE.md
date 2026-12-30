@@ -100,6 +100,11 @@ write connection, so `SQLITE_BUSY` cannot happen inside the engine and writes
 queued together share one commit. A small pool serves reads. Times are integer
 milliseconds in UTC and become ISO strings at the HTTP edge.
 
+Inbox and Desk builds both used schema version 3. When a version 3 database has
+Inbox tables and no Desk tables, the engine adds the Desk tables in one transaction
+and keeps the Inbox data in place. If only some Desk tables exist, startup stops
+because rebuilding an empty action journal could allow a request to run twice.
+
 At its first start on a machine that has the `elevenex.db` of the earlier version, the engine takes
 over what it holds, before anything else reads the new database. It only reads the old files, waits
 for an earlier engine that is still closing and refuses to start beside one that goes on. `/api/info`
