@@ -48,9 +48,11 @@ through the tokenizer that spans reproduce the original line exactly.
 
 Each line is independent, so multiline constructs and embedded languages can
 have partial coloring. No language is guessed from source. Unknown formats,
-failed loads, lines longer than 512 UTF-16 code units and lines that cannot fit
-the file window's 1,600-span budget stay readable as plain text. Expanded context
-shares that budget. Neither layout interprets source as HTML.
+failed loads and lines longer than 512 UTF-16 code units stay readable as plain
+text. Each file window shares a 1,600-span budget with its expanded context.
+When a line exceeds the remaining budget, highlighting stops for that line and
+the rest of the batch. All lines keep their source text and lint annotations.
+Neither layout interprets source as HTML.
 
 Diff lint flags conflict markers and whitespace issues in displayed added lines,
 inline and as a per-file count. Run project scripts from the task's Terminal.

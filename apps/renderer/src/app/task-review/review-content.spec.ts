@@ -80,3 +80,18 @@ it('charges repeated spans to one window across hunks and leaves whole lines pla
   expect(hunks.at(-1)!.lines[0]!.text).toBe(text);
   expect(remainingSpans(hunks)).toBe(1600 % first.length);
 });
+
+it('stops tokenizing after the first dense row overflows and still preserves source and lint', async () => {
+  const lines = Array.from({ length: 190 }, (_, i) => ({
+    id: String(i), kind: 'add' as const, text: '  [' + i + ',1'.repeat(244) + '],',
+  }));
+  lines.push({ id: '190', kind: 'add', text: ']  ' });
+  const tokenize = vi.fn((await new ReviewSyntax().forFile('matrix.json', lines))!);
+  const hunks = reviewHunks('matrix.json', lines, 'Changes', tokenize);
+  const result = hunks.flatMap(hunk => hunk.lines);
+  expect(result.map(line => line.text)).toEqual(lines.map(line => line.text));
+  expect(result.at(-1)?.lint).toBe('Trailing whitespace');
+  expect(remainingSpans(hunks)).toBeGreaterThan(0);
+  expect(result.filter(line => line.spans)).toHaveLength(3);
+  expect(tokenize).toHaveBeenCalledTimes(4);
+});

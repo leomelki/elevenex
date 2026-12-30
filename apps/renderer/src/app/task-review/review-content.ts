@@ -48,7 +48,8 @@ export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[
     previousGroup = group;
     const tokens = spanBudget > 0 ? tokenize?.(line.text) : undefined;
     const spans = tokens && tokens.length <= spanBudget ? tokens : undefined;
-    if (spans) spanBudget -= spans.length;
+    // Charge the first rejected row too, or a small remainder keeps lexing every dense row.
+    if (tokens) spanBudget -= tokens.length;
     // A clipped preview cannot establish the true end of a long line.
     const lint = line.kind === 'add' && line.text.length < 4000 ? lintAddition(line.text.replace(/\r$/, ''), markdown) : undefined;
     hunk.lines.push({ ...line, ...(lint ? { lint } : {}), ...(spans ? { spans } : {}) });
