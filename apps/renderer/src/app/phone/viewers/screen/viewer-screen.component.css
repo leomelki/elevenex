@@ -1,0 +1,38 @@
+:host { display: flex; flex-direction: column; min-width: 0; gap: var(--space-1); flex: 1 0 auto; }
+.viewport {
+  position: relative; display: grid; place-items: center; flex: 1; min-height: 180px; overflow: clip;
+  border-radius: var(--radius-md); background: var(--surface-sunken); box-shadow: 0 0 0 1px var(--line);
+}
+.pan { position: absolute; inset: 0; display: grid; place-items: center; }
+.pan.zoomed { overflow: auto; overscroll-behavior: contain; scrollbar-width: none; }
+canvas { display: block; opacity: 0; pointer-events: none; max-width: none; }
+canvas.visible { opacity: 1; }
+canvas.enabled { pointer-events: auto; touch-action: pinch-zoom; user-select: none; -webkit-user-select: none; }
+canvas.pan-only { touch-action: manipulation; }
+canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Loading and retry messages must never change the size we request from the host. */
+.placeholder {
+  position: absolute; inset: 0; display: grid; place-items: safe center; grid-template-columns: minmax(0, 1fr);
+  overflow: auto; scrollbar-width: none;
+}
+.toolbar, .keys, .entry { display: flex; gap: var(--space-1); align-items: center; }
+.toolbar { justify-content: space-between; }
+.toolbar button[aria-pressed] { padding-inline: var(--space-2); color: var(--ink-muted); font-size: .875rem; white-space: nowrap; }
+.toolbar button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.keys { overflow-x: auto; padding: var(--space-1) 0; scrollbar-width: thin; }
+.keys button {
+  flex: 1 0 auto; min-width: var(--phone-hit); font-weight: 560; font-size: .875rem;
+  padding-inline: var(--space-2); background: var(--surface-raised); border-radius: var(--radius-sm); box-shadow: var(--shadow-raised);
+}
+.entry textarea { resize: none; field-sizing: content; max-height: 6rem; padding: var(--space-2) var(--space-3); }
+.entry .hide { display: none; }
+.draft { width: 7px; height: 7px; position: absolute; top: var(--space-2); right: var(--space-1); border-radius: var(--radius-full); background: var(--accent); }
+:host-context(ex-phone.keyboard) .commands:has(.entry:not([hidden])) .toolbar { display: none; }
+:host-context(ex-phone.keyboard) .entry .hide { display: flex; }
+:host-context(ex-phone.keyboard) .viewport { min-height: 100px; }
+:host-context(ex-phone.keyboard) .keys { scrollbar-width: none; }
+@media (max-height: 530px) { .viewport { min-height: 116px; } }
+@media (max-width: 350px) {
+  .toolbar button[aria-pressed] { padding-inline: var(--space-1); gap: var(--space-1); }
+  .toolbar button[aria-pressed] ex-icon { display: none; }
+}

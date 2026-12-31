@@ -1,0 +1,22 @@
+<ex-phone-viewer-screen [label]="browser.tab()?.title || 'Browser page'" [scene]="scene()" [controls]="true"
+  [draft]="place.draft ?? ''" (draftChange)="place.draft = $event"
+  [range]="place.range" (rangeChange)="place.range = $event" [typing]="!!staged()"
+  [interactive]="enabled()" (resized)="size.set($event)" (sent)="send($event)">
+  <div class="ph-empty" role="status">
+    @if (failure()) {
+      <strong>{{ failure() }}</strong>
+      <button class="ph-link" (click)="retry()">Try again</button>
+    } @else {
+      <ex-icon name="globe" [size]="28" />
+      {{ browser.tab()?.loading ? 'Loading page…' : 'Waiting for the picture…' }}
+    }
+  </div>
+  <button screenAction class="ph-action" aria-label="Disconnect browser" data-focus="disconnect-browser"
+    (click)="browser.close()"><ex-icon name="plug" [size]="20" /></button>
+</ex-phone-viewer-screen>
+@if (inputError()) {
+  <div class="ph-row" role="alert">
+    <small class="ph-warning ph-grow">{{ inputError() }}</small>
+    <button class="ph-link" [disabled]="browser.reading()" (click)="resume()">Resume</button>
+  </div>
+}

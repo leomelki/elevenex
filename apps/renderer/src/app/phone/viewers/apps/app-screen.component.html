@@ -1,0 +1,25 @@
+<ex-phone-viewer-screen [label]="run().name" [scene]="shown()" [interactive]="controlling() && !!shown()"
+  [draft]="saved.draft ?? ''" (draftChange)="saved.draft = $event" [zoom]="zoom()"
+  [range]="saved.range" (rangeChange)="saved.range = $event"
+  [controls]="controlling()" (sent)="send($event)">
+  <div class="ph-empty" role="status">
+    <ex-icon name="window" [size]="28" />
+    <strong>{{ status().title }}</strong>
+    @if (status().body) { <span>{{ status().body }}</span> }
+    @if (detail()) { <small>{{ detail() }}</small> }
+    @if (status().again) { <button class="ph-link" data-focus="reconnect-app" (click)="connect()">Reconnect</button> }
+  </div>
+  <button screenAction class="ph-action" aria-label="Change app zoom" (click)="enlarge()">{{ zoom() }}×</button>
+  <button screenAction class="ph-action ph-main" aria-label="Release app control" data-focus="release-app"
+    (click)="release()"><ex-icon name="hand" [size]="20" /></button>
+</ex-phone-viewer-screen>
+@if (shown() && !controlling()) {
+  @if (notice(); as note) {
+    <p role="alert" class="ph-note ph-warning"><strong>{{ note.title }}</strong> {{ note.body }}</p>
+  }
+  <div class="ph-row">
+    <small class="ph-grow">{{ zoom() === 1 ? 'Watching' : 'Swipe to pan' }}</small>
+    <button class="ph-action" aria-label="Change app zoom" (click)="enlarge()">{{ zoom() }}×</button>
+    <button class="ph-link" data-focus="control-app" (click)="control()"><ex-icon name="hand" [size]="18" />Control app</button>
+  </div>
+}

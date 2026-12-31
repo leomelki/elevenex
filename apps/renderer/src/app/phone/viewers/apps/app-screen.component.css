@@ -1,0 +1,3 @@
+:host { display: flex; flex: 1 0 auto; flex-direction: column; min-width: 0; gap: var(--space-1); }
+.ph-row small { padding-inline: var(--space-1); }
+.ph-empty { padding-block: var(--space-4); }

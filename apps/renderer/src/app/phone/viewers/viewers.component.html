@@ -1,20 +1,21 @@
-@let result = list.value();
-<ex-phone-tool-page [title]="names[route().screen]" [loading]="list.isLoading()" [error]="result && !result.ok ? result.error.message : ''" (retry)="list.reload()">
-  @if (result?.ok) {
-    <div class="ph-stack">
-      @for (item of result.value; track $index) {
-        @if (item.content === undefined) {
-          <button class="ph-line" [attr.data-focus]="'viewer-' + $index" (click)="hub.nav.open(item.target)">
-            <ex-icon [name]="route().screen === 'browser' ? 'globe' : route().screen === 'apps' ? 'window' : 'layers'" [size]="22" />
-            <span class="ph-info"><strong>{{ item.title }}</strong><small>{{ item.detail }}</small></span><ex-icon name="chevron-right" />
-          </button>
-        }
-      } @empty { <p class="ph-empty">Nothing available for this task.</p> }
-    </div>
-    @for (item of result.value; track $index) {
-      @if (item.content !== undefined) {
-        <section class="ph-group"><h2>{{ item.title }}</h2><small>{{ item.detail }}</small></section>
-        <pre>{{ item.content }}</pre>
+<ex-phone-tool-page [title]="names[route().screen]">
+  @for (visit of visits(); track visit.key) {
+    @let place = visit.route;
+    @switch (place.screen) {
+      @case ('browser') {
+        @defer (on immediate) { <ex-phone-browser [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening browser…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load the browser. Reopen Elevenex.</p> }
+      }
+      @case ('apps') {
+        @defer (on immediate) { <ex-phone-apps [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening apps…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load apps. Reopen Elevenex.</p> }
+      }
+      @case ('artefacts') {
+        @defer (on immediate) { <ex-phone-artefacts [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening artefacts…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load artefacts. Reopen Elevenex.</p> }
       }
     }
   }

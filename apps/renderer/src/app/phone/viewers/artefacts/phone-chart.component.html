@@ -1,0 +1,57 @@
+@let data = chart();
+@let geometry = plot();
+@let point = active();
+<div class="ph-row">
+  <button class="ph-action" aria-label="Previous value" [disabled]="point.index === 0" (click)="select(point.index-1)"><ex-icon name="back" [size]="20" /></button>
+  <div class="ph-info" aria-live="polite">
+    <strong>{{ data.labels[point.index] }}</strong>
+    <small>{{ point.index + 1 }} of {{ data.labels.length }}</small>
+  </div>
+  <button class="ph-action" aria-label="Next value" [disabled]="point.index === data.labels.length-1" (click)="select(point.index+1)"><ex-icon name="forward" [size]="20" /></button>
+</div>
+<small>{{ value(geometry.high) }}</small>
+<button class="ph-press plot" #area [attr.aria-label]="(data.type === 'bar' ? 'Bar chart' : 'Line chart') + '. Select a value'"
+  data-focus="chart" (click)="choose($event,area)" (keydown.arrowleft)="$event.preventDefault(); select(point.index-1)"
+  (keydown.arrowright)="$event.preventDefault(); select(point.index+1)">
+  <svg aria-hidden="true" viewBox="0 0 300 152">
+    <rect [attr.x]="geometry.x(point.index)-geometry.step/2" y="0" [attr.width]="geometry.step" height="152" rx="4" fill="var(--accent-soft)" />
+    <path d="M6 8H294 M6 76H294 M6 144H294" stroke="var(--line)" fill="none" />
+    <line x1="6" x2="294" [attr.y1]="geometry.zero" [attr.y2]="geometry.zero" stroke="var(--line-strong)" />
+    @for (row of geometry.rows; track $index; let i = $index) {
+      <g [attr.fill]="row.color" [attr.opacity]="point.series === i ? 1 : .65">
+        @if (data.type === 'line') {
+          <polyline [attr.points]="row.path" fill="none" [attr.stroke]="row.color" stroke-width="2" stroke-linejoin="round" />
+          @for (mark of row.points; track $index) {
+            @if ($index === point.index || data.labels.length < 20) {
+              <circle [attr.cx]="mark.x" [attr.cy]="mark.y" [attr.r]="$index === point.index ? 4 : 2" />
+            }
+          }
+        } @else {
+          @for (mark of row.points; track $index) {
+            <rect [attr.x]="mark.left" [attr.y]="mark.top" [attr.width]="geometry.width" [attr.height]="mark.height" rx="0.75" />
+          }
+        }
+      </g>
+    }
+  </svg>
+</button>
+<small>{{ value(geometry.low) }}</small>
+<div class="ph-stack">
+  @for (series of geometry.rows; track $index) {
+    <button class="ph-line" [attr.aria-pressed]="point.series === $index" (click)="select(point.index, $index)">
+      <span class="dot" [style.background-color]="series.color"></span>
+      <span class="ph-grow">{{ series.label }}</span><strong>{{ value(series.values[point.index]) }}</strong>
+    </button>
+  }
+</div>
+<details>
+  <summary>All values</summary>
+  @for (label of data.labels; track $index; let n = $index) {
+    <div class="values">
+      <strong>{{ label }}</strong>
+      @for (series of data.series; track $index) {
+        <div class="ph-row"><span class="ph-grow">{{ series.label }}</span>{{ value(series.values[n]) }}</div>
+      }
+    </div>
+  }
+</details>

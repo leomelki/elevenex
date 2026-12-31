@@ -1,0 +1,4 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.image { max-height: max(160px, calc(var(--phone-height, 100dvh) * .64)); overflow: auto; border-radius: var(--radius-md); background: var(--surface-sunken); }
+img { display: block; max-width: none; height: auto; }
+.ph-row { font-variant-numeric: tabular-nums; }

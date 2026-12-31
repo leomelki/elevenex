@@ -1,0 +1,6 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-3); }
+.folder { width: 100%; padding-inline: var(--space-1); border-radius: var(--radius-sm); }
+.pages { justify-content: space-between; }
+.pages button:last-child { margin-left: auto; }
+.ph-line[aria-current] { background: var(--accent-soft); }
+h2 { scroll-margin-block: var(--space-2); }

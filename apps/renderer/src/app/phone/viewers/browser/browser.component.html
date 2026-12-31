@@ -1,0 +1,183 @@
+@let state = browser.state();
+@if (browser.notice(); as notice) { <p class="ph-note ph-warning" role="status">{{ notice }}</p> }
+@if (browser.problem(); as error) {
+  <div class="ph-row" role="alert">
+    <small class="ph-grow ph-error">{{ error }}</small>
+    <button class="ph-link" [disabled]="busy()" (click)="browser.refresh()">Refresh</button>
+  </div>
+}
+@if (browser.busy()) {
+  <div class="ph-row" role="status">
+    <ex-status-glyph status="running" /><small class="ph-grow">Waiting for the browser…</small>
+    <button class="ph-link" (click)="browser.close()">Disconnect</button>
+  </div>
+}
+@if (browser.connecting()) {
+  <div class="ph-empty" role="status">
+    <ex-status-glyph status="running" [size]="22" />Connecting to the browser…
+    <button class="ph-link" (click)="browser.close()">Cancel</button>
+  </div>
+} @else if (browser.tab(); as tab) {
+  @let mine = tab.driver === 'you' && state?.active === tab.id;
+  <div class="location ph-row">
+    <button class="ph-action" aria-label="Show tabs" data-focus="tabs" (click)="showTabs()">
+      <span class="tab-count">{{ state?.tabs.length }}</span>
+    </button>
+    <form class="ph-row ph-grow" (submit)="$event.preventDefault(); location.blur(); navigate(tab, location.value)">
+      <input #location type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="Enter address" maxlength="2048" aria-label="Address" enterkeyhint="go" data-focus="browser-address"
+        [readOnly]="!mine" [value]="address()" (input)="edit(tab, location.value)"
+        (keydown.escape)="$event.stopPropagation(); edit(tab); location.blur()" />
+      @if (mine) {
+        <button type="submit" class="ph-action ph-accent" aria-label="Go to address" [disabled]="busy() || !address().trim()">
+          <ex-icon name="forward" [size]="20" />
+        </button>
+      }
+    </form>
+    <button class="ph-action" aria-label="Tab options" data-focus="tab-options" [attr.aria-expanded]="more()"
+      (click)="more.set(!more()); pending.set(null)"><ex-icon name="more" [size]="22" /></button>
+  </div>
+  @if (confirmation(); as confirmation) {
+    <section class="confirm ph-group">
+      <h2>{{ confirmation.title }}</h2>
+      <strong>{{ tab.title || 'New tab' }}</strong>
+      <p>{{ confirmation.effect }}</p>
+      <div class="ph-row">
+        <button class="ph-link ph-grow" (click)="cancel()">Cancel</button>
+        <button exButton class="ph-button" data-focus="confirm-tab" [disabled]="busy()"
+          [variant]="confirmation.command.kind === 'close' || confirmation.command.kind === 'recover' ? 'danger' : 'primary'"
+          (click)="confirm()">{{ confirmation.action }}</button>
+      </div>
+    </section>
+  } @else if (more()) {
+    <section class="ph-group">
+      <h2>{{ tab.title || 'New tab' }}</h2>
+      <div class="ph-stack">
+        @if (mine && receiver() && !state?.requests.length) {
+          <button class="ph-line" [disabled]="busy()" (click)="ask(tab, 'handoff')"><ex-icon name="agent" [size]="20" />Allow agent access</button>
+        }
+        @if (!tab.waiting && (!mine || receiver())) {
+          <button class="ph-line" [disabled]="busy()" (click)="ask(tab, 'takeover')"><ex-icon name="hand" [size]="20" />{{ mine ? 'Pause agent access' : 'Take control' }}</button>
+        }
+        @if (mine) {
+          <button class="ph-line" [disabled]="busy() || !tab.url" (click)="ask(tab, 'recover')"><ex-icon name="reset" [size]="20" />Force reload</button>
+          <button class="ph-line" [disabled]="busy()" (click)="ask(tab, 'close')"><ex-icon name="x" [size]="20" />Close tab</button>
+        }
+        <button class="ph-line" (click)="browser.close(); cancel()"><ex-icon name="plug" [size]="20" />Disconnect browser</button>
+      </div>
+      @if (mine && state?.requests.length) {
+        <small>Finish the open agent request before allowing access again.</small>
+      } @else if (mine && !receiver()) {
+        <small>Open a conversation in this task first to choose an agent.</small>
+      }
+    </section>
+  } @else {
+    @if (mine) {
+      <div class="history ph-row">
+        <button class="ph-action" data-focus="page-back" aria-label="Previous page" [disabled]="busy() || !tab.canGoBack" (click)="history(tab,'back')"><ex-icon name="back" [size]="20" /></button>
+        <button class="ph-action" data-focus="page-forward" aria-label="Next page" [disabled]="busy() || !tab.canGoForward" (click)="history(tab,'forward')"><ex-icon name="forward" [size]="20" /></button>
+        <button class="ph-action" data-focus="reload" aria-label="Reload page" [disabled]="busy() || !tab.url || tab.loading" (click)="history(tab,'reload')"><ex-icon name="refresh" [size]="19" /></button>
+        <small class="ph-grow ph-row"><ex-icon name="hand" />{{ tab.waiting ? 'Agent paused' : 'You control' }}</small>
+      </div>
+    }
+    @if (state?.notice; as note) {
+      <div class="ph-row"><small class="ph-grow">{{ note }}</small>
+        <button class="ph-action" aria-label="Dismiss browser message" (click)="browser.command({kind:'dismiss-attention'})"><ex-icon name="x" /></button>
+      </div>
+    }
+    @for (request of requests(); track request.id) {
+      <div class="confirm ph-group">
+        <strong>Agent request · #{{ request.sessionId }}</strong><p>{{ request.message }}</p>
+        @if (request.kind === 'element') { <small>Use the desktop to select and share an element.</small> }
+        <div class="ph-row">
+          <button class="ph-link" [disabled]="busy()" (click)="answer(tab, request.id, false)">Cancel request</button>
+          @if (request.kind === 'action') {
+            <button class="ph-link" [disabled]="busy()" (click)="answer(tab, request.id, true)">Done, return control</button>
+          }
+        </div>
+      </div>
+    }
+    @if (!mine) {
+      <section class="ph-empty">
+        <ex-icon [name]="tab.driver === 'agent' ? 'agent' : 'hand'" [size]="28" />
+        <strong>{{ tab.driver === 'agent' ? 'The agent controls this tab' : tab.driver === 'needs' ? 'The agent needs you' : 'Another tab is active' }}</strong>
+        <span>{{ tab.title || 'New tab' }}</span>
+        @if (tab.driver === 'you') {
+          <button class="ph-link" [disabled]="busy()" (click)="browser.open(tab.id)">Show here</button>
+        } @else {
+          <button exButton class="ph-button" variant="primary" [disabled]="busy()" (click)="ask(tab,'takeover')">Take control</button>
+        }
+      </section>
+    } @else if (tab.workflows?.[0]; as workflow) {
+      @for (item of [workflow]; track item.id) {
+        <section class="confirm ph-group">
+          @if (item.kind === 'dialog') {
+            <h2>Page message</h2><p>{{ item.message }}</p>
+            <input #response class="ph-field" [hidden]="item.type !== 'prompt'" [value]="item.defaultValue" maxlength="4096" aria-label="Response" />
+            <div class="ph-row">
+              <button class="ph-link" [disabled]="busy()" (click)="respond(tab,item,false)">Dismiss</button>
+              <button class="ph-link" [disabled]="busy()" (click)="respond(tab,item,true,response.value)">Accept</button>
+            </div>
+          } @else {
+            <p>Use the desktop to {{ item.kind === 'download' ? 'save this download' : 'choose files' }}.</p>
+            <button class="ph-link" [disabled]="busy()" (click)="respond(tab,item,false)">Cancel request</button>
+          }
+        </section>
+      }
+    } @else if (state?.picking) {
+      <div class="ph-empty">Selection is active. Finish on the desktop or stop selecting here.
+        <button class="ph-link" (click)="browser.command({kind:'pick',enabled:false},tab)" [disabled]="busy()">Stop selecting</button>
+      </div>
+    } @else if (tab.error) {
+      <div class="ph-empty" role="alert"><ex-status-glyph status="failed" [size]="24" />
+        <strong>Couldn’t load the page</strong><span>{{ tab.error }}</span>
+        <button class="ph-link" [disabled]="busy()" (click)="history(tab,'reload')">Try again</button>
+      </div>
+    } @else if (tab.url) {
+      @for (id of [tab.id]; track id) { <ex-phone-browser-surface /> }
+    } @else {
+      <section class="ph-empty"><ex-icon name="globe" [size]="32" /><strong>New tab</strong>
+        <span>Enter an address to open a page on {{ browser.session.hub.connection.machine()?.name }}.</span>
+      </section>
+      @if (state?.ports.length) {
+        <section class="ph-group"><h2>Task servers</h2>
+          <div class="ph-stack">
+            @for (port of state?.ports; track port) {
+              <button class="ph-line" [disabled]="busy()" (click)="navigate(tab,'http://localhost:' + port)">
+                <ex-icon name="server" />localhost:{{ port }}
+              </button>
+            }
+          </div>
+        </section>
+      }
+    }
+  }
+} @else if (state) {
+  <div class="ph-row">
+    <h2 class="ph-grow">Open tabs <span class="ph-count">{{ state.tabs.length }}</span></h2>
+    <button class="ph-action" aria-label="Refresh tabs" [disabled]="busy()" (click)="browser.refresh()"><ex-icon name="refresh" [size]="20" /></button>
+    <button class="ph-link" [disabled]="busy() || state.tabs.length >= 12" data-focus="new-tab" (click)="browser.open(null)">
+      <ex-icon name="plus" [size]="18" />New tab
+    </button>
+  </div>
+  @if (route().tabId && !linked()) { <p class="ph-note ph-warning" role="status">The linked tab is no longer open.</p> }
+  @if (!browser.link()) {
+    <p class="ph-note">Opening a tab here disconnects any other viewer of this task’s browser.</p>
+  }
+  <div class="ph-stack">
+    @for (tab of state.tabs; track tab.id) {
+      <button class="ph-line" [attr.data-focus]="'viewer-tab-' + tab.id" [disabled]="busy()" [class.linked]="tab.id === linked()?.id" (click)="browser.open(tab.id)">
+        <ex-icon class="ph-accent" [name]="tab.driver === 'agent' ? 'agent' : 'globe'" [size]="22" />
+        <span class="ph-info"><strong>{{ tab.title || 'New tab' }}</strong>
+          @if (tab.url) { <small class="ph-clip">{{ tab.url }}</small> }
+          <small class="ph-row" [class.ph-warning]="tab.driver === 'needs'">
+            {{ tab.id === linked()?.id ? 'Linked · ' : '' }}{{ tab.id === state.active ? 'Active · ' : '' }}{{ tab.driver === 'agent' ? 'Agent controls' : tab.driver === 'needs' ? 'Needs you' : 'You control' }}
+          </small>
+        </span><ex-icon name="chevron-right" />
+      </button>
+    } @empty {
+      <div class="ph-empty"><ex-icon name="globe" [size]="28" /><strong>No open tabs</strong>Open a new tab to visit a page or a task server.</div>
+    }
+  </div>
+  @if (browser.link()) { <button class="ph-link" (click)="browser.close()">Disconnect browser</button> }
+} @else if (!browser.problem()) { <p class="ph-empty" role="status">Reading tabs…</p> }
