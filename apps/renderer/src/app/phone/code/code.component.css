@@ -1,12 +1,22 @@
-.filename, code, pre { font-family: var(--font-mono); font-size: .875rem; line-height: 1.65; }
-.add, [data-kind=add] { color: var(--diff-add); }
-.del, [data-kind=del] { color: var(--diff-del); }
-.source, .diff { background: var(--surface-raised); padding-block: var(--space-3); margin-inline: calc(-1 * var(--phone-gutter)); }
-.source { overflow-x: auto; padding-inline: var(--phone-gutter); tab-size: 2; scrollbar-width: thin; }
-.source mark { color: var(--accent); background: var(--accent-soft); }
-.source mark:empty::after { content: ' '; }
-.diff { white-space: pre-wrap; font-size: .8125rem; }
-.diff span { display: block; padding: 2px var(--phone-gutter); }
-[data-kind=add] { background: var(--diff-add-soft); }
-[data-kind=del] { background: var(--diff-del-soft); }
-.entry { min-height: 51px; }
+.path, .add, .del { font: .875rem/1.5 var(--font-mono); font-variant-ligatures: none; }
+.add { color: var(--diff-add); }
+.del { color: var(--diff-del); }
+.add, .del { white-space: nowrap; }
+.box {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+}
+:is([aria-pressed=true], [aria-checked=true]) .box { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+button.choice {
+  flex: 1; min-width: 44px; padding: var(--space-1); border-radius: var(--radius-md);
+  font-size: .9375rem; font-weight: 560; text-align: center;
+}
+button.choice[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+button.destructive, button.destructive:active:not(:disabled) {
+  color: var(--danger); background: var(--danger-soft); font-weight: 620;
+}
+button[aria-pressed], button[aria-expanded] { transition: background-color var(--dur-fast), color var(--dur-fast), scale var(--dur-base) var(--ease-glide); }
+@media (prefers-reduced-motion: no-preference) {
+  .step { animation: enter var(--dur-base) var(--ease-out); }
+}
+@keyframes enter { from { opacity: 0; transform: translateY(var(--space-1)); } }

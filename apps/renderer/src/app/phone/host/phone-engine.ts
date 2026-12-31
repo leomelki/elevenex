@@ -36,10 +36,14 @@ interface FileQuery {
   readonly useIgnoreFiles?: boolean;
 }
 
-type CodeResource = { readonly kind: 'code' } & (
+export type CodeResource = { readonly kind: 'code' } & (
   | { readonly operation?: never; readonly taskIncarnation?: string }
   | { readonly operation: 'stat' | 'read' | 'directory'; readonly body: { identity: string; path: string; after?: string } }
   | { readonly operation: 'write'; readonly body: { identity: string; path: string; revision: string | null; content: string } }
+  | { readonly operation: 'mkdir'; readonly body: { identity: string; path: string } }
+  | { readonly operation: 'rename'; readonly body: { identity: string; path: string; target: string } }
+  | { readonly operation: 'delete'; readonly body: { identity: string; path: string; revision: string | null } }
+  | { readonly operation: 'changes'; readonly body: { identity: string; after: number } }
   | { readonly operation: 'filenames'; readonly body: FileQuery }
   | { readonly operation: 'search'; readonly body: FileQuery & { regex?: boolean; caseSensitive?: boolean; word?: boolean } }
   | { readonly operation: 'search-page' | 'search-cancel'; readonly body: { identity: string; id: string } }
@@ -97,8 +101,8 @@ function resourcePath(task: number, resource: EngineResource): string {
     case 'apps': {
       const path = base + '/apps' + (resource.runId === undefined ? '' : appRun(resource.runId));
       if (!('output' in resource)) return path;
-      return path + '/output?limit=' + Math.min(id(resource.limit ?? 65_536), 65_536) +
-        (resource.after === undefined ? '' : '&after=' + count(resource.after));
+      // The host owns the page size. Older callers may still supply a limit.
+      return path + '/output' + (resource.after === undefined ? '' : '?after=' + count(resource.after));
     }
     case 'artefacts': {
       if (resource.id !== undefined && !isTaskArtefactId(resource.id)) throw invalidResponse();
@@ -129,7 +133,9 @@ export class PhoneEngine {
     const path = resourcePath(taskId, resource);
     const body = 'body' in resource ? resource.body : undefined;
     const method = resource.kind === 'terminals' && 'close' in resource && resource.close ? 'DELETE' : body ? 'POST' : 'GET';
-    const writes = method !== 'GET' && (resource.kind !== 'code' || resource.operation === 'write');
+    const writes = method !== 'GET' && (resource.kind !== 'code' || resource.operation === 'write' ||
+      resource.operation === 'mkdir' || resource.operation === 'rename' || resource.operation === 'delete' ||
+      resource.operation === 'search-cancel');
     const limit = Math.min(id(options.limit ?? 1024 * 1024), 16 * 1024 * 1024);
     const key = options.signal || writes ? crypto.randomUUID() : JSON.stringify([path, body, limit]);
     if (options.signal?.aborted || scopeId !== this.scope) {

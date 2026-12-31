@@ -1,0 +1,170 @@
+@let task = hub.task();
+@let page = review.page();
+@let path = route().path;
+@let selected = review.selected();
+@let content = review.content();
+<ex-phone-page [title]="path ? path.split('/').at(-1) || 'Changes' : 'Changes'"
+  [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + route().taskId">
+  <ng-container phoneAction>
+    @if (path) {
+      <button class="ph-action" data-focus="wrap-diff" [attr.aria-pressed]="wraps()" aria-label="Wrap lines" (click)="wraps.set(!wraps())">
+        <ex-icon name="wrap" [size]="21" />
+      </button>
+    } @else {
+      <button class="ph-link" data-focus="open-git" (click)="hub.nav.open({screen:'git',taskId:route().taskId})">Git</button>
+    }
+  </ng-container>
+  @if (!path) {
+    <section class="ph-group overview">
+      <div class="ph-row modes" role="group" aria-label="Compare changes">
+        @for (option of modes; track option.id) {
+          <button class="ph-press choice" [attr.data-focus]="'mode-' + option.id" [attr.aria-pressed]="mode() === option.id"
+            (click)="switchMode(option.id)">{{ option.title }}</button>
+        }
+      </div>
+      <div class="ph-row">
+        <span class="ph-info">
+          @if (page) {
+            <strong class="ph-row">
+              {{ page.tooMany || page.total }} {{ (page.tooMany || page.total) === 1 ? 'file' : 'files' }}
+              @if (page.total && !page.tooMany && !page.unsettled && page.lineTotals) {
+                <span class="add">+{{ page.lineTotals.add }}</span><span class="del">−{{ page.lineTotals.del }}</span>
+              }
+            </strong>
+            <small>{{ page.description }}</small>
+          } @else { <strong>{{ modeTitle() }}</strong> }
+        </span>
+        <button class="ph-action" data-focus="filter" [attr.aria-expanded]="filtering() || !!review.query()" aria-label="Filter changed files"
+          (click)="filtering() || review.query() ? clearFilter() : filtering.set(true)"><ex-icon name="search" [size]="20" /></button>
+        <button class="ph-action" data-focus="refresh" aria-label="Refresh changes" [disabled]="!hub.scope() || review.loading()" (click)="reload()">
+          <ex-icon name="refresh" [size]="20" />
+        </button>
+      </div>
+      @if (filtering() || review.query()) {
+        <input class="ph-field" #field type="search" maxlength="200" data-focus="change-query" [value]="review.query()"
+          placeholder="Filter by path" aria-label="Filter by path" autocorrect="off" autocomplete="off" autocapitalize="off" spellcheck="false"
+          (compositionstart)="composing = true" (compositionend)="composing = false; review.filter(field.value)"
+          (input)="!composing && review.filter(field.value)" />
+      }
+      @if (page?.total) {
+        <div class="ph-row progress"><progress class="ph-grow" aria-label="Files viewed" [value]="review.viewedCount()" [max]="page!.total"></progress>
+          <small>{{ review.viewedCount() }} of {{ page!.total }} viewed</small>
+        </div>
+      }
+      @if (page?.unsettled) {
+        <div class="ph-row">
+          <small role="status" class="ph-grow">{{ review.counting() ? 'Comparing and counting lines…' : review.countError() || 'Line counts are incomplete.' }}</small>
+          @if (!review.counting()) { <button class="ph-link" [disabled]="review.loading() || !!review.error()" (click)="review.count()">Count lines</button> }
+        </div>
+      }
+    </section>
+  }
+  @if (hub.error() || review.error()) {
+    <div class="ph-empty" role="alert">
+      <strong>Couldn’t load changes</strong>{{ hub.error() || review.error() }}
+      <button class="ph-link" (click)="reload()">Try again</button>
+    </div>
+  }
+  @if (!hub.scope()) { <p class="ph-empty" role="status">Reconnect to view changes.</p> }
+  @else if (!page && !hub.error() && !review.error()) { <p class="ph-empty" role="status">Loading changes…</p> }
+  @else if (page && !path) {
+    <section class="ph-group">
+      @if (page.tooMany) { <p class="ph-empty">Too many changes to list. Narrow the comparison on your computer.</p> }
+      @else {
+        @if (review.loading()) { <small role="status">Updating files…</small> }
+        @if (page.offset || page.nextOffset !== null) {
+          <div class="ph-row">
+            <small class="ph-grow">{{ page.offset + 1 }}–{{ page.offset + page.files.length }} of {{ page.total }}</small>
+            <button class="ph-action" aria-label="Previous files" [disabled]="!review.previous().length || review.loading()" (click)="this.page(false)"><ex-icon name="back" /></button>
+            <button class="ph-action" aria-label="Next files" [disabled]="page.nextOffset === null || review.loading()" (click)="this.page(true)"><ex-icon name="forward" /></button>
+          </div>
+        }
+        <div class="ph-stack">
+          @for (file of page.files; track file.path) {
+            @let seen = review.viewed().has(file.path);
+            <button class="ph-line" [attr.data-focus]="'diff-' + file.path" [disabled]="review.loading() || !!review.error()"
+              (click)="open(file.path, page.revision)">
+              <ex-icon [name]="seen ? 'check' : 'file'" [class.ph-accent]="seen" [size]="21" />
+              <span class="ph-info">
+                <strong>{{ file.path }}</strong>
+                @if (file.oldPath) { <small>From {{ file.oldPath }}</small> }
+                <small class="ph-row row-status">
+                  @if (seen) { <span class="ph-accent">Viewed</span> }
+                  @if (file.conflicted) { <span class="ph-warning">Conflict</span> } @else { {{ kinds[file.status] }} }
+                  @if (file.binary) { · Binary }
+                  @else if (file.large) { · Large file }
+                  @else if (file.uncounted) { · Counting }
+                  @else { <span class="add">+{{ file.add }}</span><span class="del">−{{ file.del }}</span> }
+                </small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          } @empty {
+            @if (!review.loading()) {
+              <div class="ph-empty">
+                <ex-icon [name]="review.query() ? 'search' : 'check'" [size]="24" />
+                <strong>{{ review.query() ? 'No matching files' : 'No changes in this comparison' }}</strong>
+                @if (review.query()) { <button class="ph-link" (click)="clearFilter()">Clear filter</button> }
+              </div>
+            }
+          }
+        </div>
+        @if (page.nextOffset !== null) {
+          <button class="ph-link" [disabled]="review.loading()" (click)="this.page(true)">Next files <ex-icon name="forward" /></button>
+        }
+      }
+    </section>
+  } @else if (page && path) {
+    <section class="ph-group detail">
+      <div class="ph-row">
+        <span class="ph-info">
+          <small>{{ modeTitle() }} · {{ page.description }}</small>
+          <strong>{{ path }}</strong>
+          @if (selected?.oldPath) { <small>From {{ selected?.oldPath }}</small> }
+        </span>
+        <button class="ph-action" aria-label="Refresh changes" (click)="reload()"><ex-icon name="refresh" [size]="19" /></button>
+      </div>
+      <div class="ph-row">
+        @if (selected && !selected.uncounted && !selected.binary && !selected.large) {
+          <span class="add">+{{ selected.add }}</span><span class="del">−{{ selected.del }}</span>
+        }
+        <span class="ph-grow"></span>
+        <button class="ph-link viewed" [attr.aria-pressed]="review.viewed().has(path)" [disabled]="!canMark()"
+          data-focus="viewed" (click)="review.toggle()">
+          <ex-icon [name]="review.viewed().has(path) ? 'check' : 'eye'" [size]="18" />Viewed
+        </button>
+      </div>
+      @if (!content && warning()) {
+        <div class="ph-empty">
+          <p>{{ warning() }}</p>
+          @if (!selected?.binary) {
+            <button class="ph-link" (click)="review.read(selected?.status === 'D' ? 'deleted' : selected?.large ? 'large' : 'selected')">Show diff</button>
+          }
+        </div>
+      } @else if (content?.state === 'error') {
+        <div class="ph-empty" role="alert">
+          {{ content?.error }}
+          <button class="ph-link" (click)="reload()">Refresh review</button>
+        </div>
+      } @else if (content?.state === 'ready') {
+        <ex-phone-diff [content]="content!" [wrap]="wraps()" (gap)="review.gap($event)" (more)="review.read($event)" />
+      } @else { <p class="ph-empty" role="status">Loading lines…</p> }
+      <div class="ph-row">
+        @if (canOpen()) { <button class="ph-link ph-grow" data-focus="open-file" (click)="workingFile()"><ex-icon name="code" [size]="20" />Open file</button> }
+        @if (content?.hunks?.length) { <button class="ph-link ph-grow" (click)="jump()">Next change <ex-icon name="arrow-down" /></button> }
+      </div>
+    </section>
+  }
+  <ng-container phoneFooter>
+    @if (page && path) {
+      <div class="ph-row pager">
+        <button class="ph-action" aria-label="Previous file" data-focus="previous-file" [disabled]="!backward() || review.loading()" (click)="review.move(false,true)"><ex-icon name="back" [size]="21" /></button>
+        <button class="ph-link ph-grow" data-focus="changed-files" (click)="open()">
+          <ex-icon name="changes" [size]="20" />
+          @if (review.index() >= 0) { {{ page.offset + review.index() + 1 }} of {{ page.total }} files } @else { All files }
+        </button>
+        <button class="ph-action" aria-label="Next file" data-focus="next-file" [disabled]="!forward() || review.loading()" (click)="review.move(true,true)"><ex-icon name="forward" [size]="21" /></button>
+      </div>
+    }
+  </ng-container>
+</ex-phone-page>

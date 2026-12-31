@@ -1,0 +1,10 @@
+.modes { background: var(--surface-sunken); border-radius: var(--radius-lg); padding: var(--space-1); gap: 2px; }
+.modes button.choice { font-size: .875rem; padding: 2px; }
+.modes .choice[aria-pressed=true] { box-shadow: var(--shadow-raised); background: var(--surface-raised); }
+.progress progress { accent-color: var(--accent); height: var(--space-2); }
+.progress small { font-variant-numeric: tabular-nums; }
+.row-status { flex-wrap: wrap; row-gap: 0; }
+button.viewed { padding-inline: var(--space-3); }
+.viewed[aria-pressed=true], button.ph-action[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.pager { padding: var(--space-1) var(--phone-gutter); border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+@media (max-width: 350px) { .modes button.choice { font-size: .8125rem; } }

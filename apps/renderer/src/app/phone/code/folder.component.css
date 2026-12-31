@@ -1,0 +1,12 @@
+:host { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.entry.ph-line { min-height: 54px; --phone-divider: 44px; }
+.search { position: relative; }
+.search ex-icon { position: absolute; left: var(--space-3); color: var(--ink-muted); pointer-events: none; }
+.search .ph-field { padding-inline-start: calc(var(--space-3) * 2 + 20px); }
+.search-mode { gap: var(--space-1); }
+.search-mode .choice { padding-inline: var(--space-2); }
+.match small {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font: .8125rem/1.5 var(--font-mono);
+}
+.match mark { background-color: var(--accent-soft); color: var(--accent); }

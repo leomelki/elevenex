@@ -1,0 +1,8 @@
+@let here = location();
+@if (line() && !here) { <small role="status">That location is no longer in this file.</small> }
+@if (!text()) { <p class="ph-empty">This file is empty.</p> }
+<pre class="source" #source [class.compare]="compare()" [class.numbered]="!!rows()" [class.wrap]="wrap()" [attr.aria-label]="path()" tabindex="0">@if (rows(); as lines) {
+  @for (row of lines; track $index) {
+    <span class="source-row" [attr.data-number]="$index + 1" [class.here]="here && $index + 1 === line()"><code>@if (here && $index + 1 === line()) {{{ row.text.slice(0, (column() ?? 1) - 1) }}<mark #mark>{{ text().slice(here.start, here.end) }}</mark>} @else if (row.spans) {@for (span of row.spans; track $index) {<span [attr.data-token]="span.token">{{ span.text }}</span>}} @else {{{ row.text }}}</code></span>
+  }
+} @else if (here) {{{ text().slice(0, here.start) }}<mark #mark>{{ text().slice(here.start, here.end) }}</mark>{{ text().slice(here.end) }}} @else {{{ text() }}}</pre>

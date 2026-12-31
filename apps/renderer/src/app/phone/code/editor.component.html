@@ -1,0 +1,115 @@
+@let file = doc();
+@let panelName = panel();
+<div class="tools ph-row">
+  @if (file.editing()) {
+    <button class="ph-link position" aria-label="Go to line" data-focus="jump" [attr.aria-expanded]="panelName === 'jump'"
+      (click)="tools(panelName === 'jump' ? null : 'jump')">{{ place().line }}:{{ place().column }}</button>
+    <small class="ph-grow ph-clip" role="status" [class.ph-warning]="file.unsaved()">
+      {{ file.saving() ? 'Saving…' : file.unsaved() ? 'Unsaved' : checked() ? 'Saved' : 'On phone' }}
+    </small>
+    <button class="ph-action" aria-label="Find and replace" data-focus="find" [attr.aria-expanded]="panelName === 'find' || panelName === 'replace'"
+      (click)="tools(panelName === 'find' || panelName === 'replace' ? null : 'find')"><ex-icon name="search" [size]="20" /></button>
+  } @else {
+    <button class="ph-link folder ph-grow" data-focus="enclosing-folder" [attr.aria-label]="'Open folder containing ' + file.base().path" (click)="folder.emit()">
+      <ex-icon name="folder" [size]="18" /><span class="filename ph-clip">{{ file.base().path }}</span>
+    </button>
+    @if (file.unsaved()) { <small class="ph-warning">Unsaved</small> }
+  }
+  <button class="ph-action" aria-label="Wrap lines" data-focus="wrap" [attr.aria-pressed]="file.wrapping()" (click)="file.wrapping.set(!file.wrapping())">
+    <ex-icon name="wrap" [size]="20" />
+  </button>
+  <button class="ph-action" aria-label="File actions" data-focus="file-actions" [disabled]="!canManage() || file.saving()" (click)="manage.emit()"><ex-icon name="more" [size]="20" /></button>
+</div>
+@if (file.problem() || file.latest() || file.needsCheck()) {
+  <div class="ph-row warning">
+    <small class="ph-grow ph-warning" role="alert">{{ file.latest() ? 'Changed on disk. Your draft is safe.' : file.problem() || 'Check disk before saving.' }}</small>
+    @if (file.latest()) { <button class="ph-link" data-focus="compare" (click)="compare.emit()">Compare</button> }
+    @else if (file.needsCheck()) { <button class="ph-link" data-focus="check-disk" (click)="check.emit()">Check disk</button> }
+  </div>
+} @else if (file.notice()) {
+  <div class="ph-row">
+    <small class="ph-grow" role="status">{{ file.notice() }}</small>
+    <button class="ph-action" aria-label="Dismiss save notice" (click)="file.notice.set('')"><ex-icon name="x" /></button>
+  </div>
+}
+@if (file.editing()) {
+  @if (panelName === 'jump') {
+    <div class="ph-row strip">
+      <input #field class="ph-field ph-grow" type="text" inputmode="numeric" enterkeyhint="go" maxlength="16" data-focus="line"
+        placeholder="Line" aria-label="Line or line and column" [value]="jump()" (input)="jump.set(field.value)"
+        (keydown)="navigate($event, 'jump')" />
+      <button class="ph-link" (click)="go()">Go</button>
+      <button class="ph-action" aria-label="Close line jump" (click)="tools(null)"><ex-icon name="x" /></button>
+    </div>
+  }
+  @if (panelName === 'find' || panelName === 'replace') {
+    <div class="find strip">
+      <div class="ph-row">
+        <input class="ph-field ph-grow" #field type="search" aria-label="Find in file" placeholder="Find" maxlength="256" enterkeyhint="next" data-focus="needle"
+          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" [value]="query()" (input)="query.set(field.value); note.set('')"
+          (keydown)="navigate($event, 'find')" />
+        <button class="ph-action" aria-label="Match case" [attr.aria-pressed]="matchCase()" (click)="matchCase.set(!matchCase())">Aa</button>
+        <button class="ph-action" aria-label="Close find" (click)="tools(null)"><ex-icon name="x" /></button>
+      </div>
+      <div class="ph-row">
+        <button class="ph-link" data-focus="replace" [attr.aria-expanded]="panelName === 'replace'" (click)="tools(panelName === 'replace' ? 'find' : 'replace')">
+          Replace <ex-icon [name]="panelName === 'replace' ? 'chevron-up' : 'chevron-down'" />
+        </button>
+        <small aria-live="polite" class="ph-grow">{{ current() < 0 ? offsets().length + ' found' : (current() + 1) + ' / ' + offsets().length }}</small>
+        <button class="ph-action" [disabled]="!offsets().length" aria-label="Previous match" (click)="match(true)"><ex-icon name="arrow-up" /></button>
+        <button class="ph-action" [disabled]="!offsets().length" aria-label="Next match" (click)="match()"><ex-icon name="arrow-down" /></button>
+      </div>
+      @if (panelName === 'replace') {
+        <div class="ph-row">
+          <input #value class="ph-field ph-grow" aria-label="Replace with" data-focus="replacement" maxlength="2048" placeholder="Replace with"
+            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" [value]="replacement()" (input)="replacement.set(value.value)" />
+          <button class="ph-link" aria-label="Replace match" [disabled]="current() < 0" (click)="replace(false)">One</button>
+          <button class="ph-link" aria-label="Replace all" [disabled]="!offsets().length" (click)="replace(true)">All</button>
+        </div>
+      }
+    </div>
+  }
+  @if (note()) { <small role="status">{{ note() }}</small> }
+  <div class="surface" [class.wrap]="file.wrapping()">
+    <pre class="probe" #probe aria-hidden="true"></pre>
+    <textarea class="edit" #editor [attr.aria-label]="'Edit ' + file.base().path" data-focus="editor" [attr.wrap]="file.wrapping() ? 'soft' : 'off'"
+      spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" [maxLength]="maxLength"
+      [value]="file.text()" (beforeinput)="beforeInput($event, editor)" (input)="inputText(editor, $event)"
+      (compositionstart)="startComposition(editor)" (compositionend)="finishComposition(editor)" (paste)="paste($event, editor)"
+      (scroll)="scroll(editor)" (selectionchange)="select(editor)" (select)="select(editor)" (click)="select(editor)" (keyup)="select(editor)"
+      (blur)="finishComposition(editor); select(editor)"></textarea>
+  </div>
+  <div class="helpers" role="group" aria-label="Editing tools" (mousedown)="$event.preventDefault()">
+    @if (panelName === 'select') {
+      <button class="ph-link" (click)="tools(null)">Done</button>
+      <button class="ph-link" (click)="selectText('lines')">Lines</button>
+      <button class="ph-link" (click)="selectText('all')">All</button>
+      <button class="ph-link" (click)="selectText('start')">Start</button>
+      <button class="ph-link" (click)="selectText('end')">End</button>
+    } @else {
+      <button class="ph-action symbols" aria-label="Code symbols" [attr.aria-pressed]="showSymbols()" (click)="showSymbols.set(!showSymbols()); focus()">
+        <ex-icon [name]="showSymbols() ? 'back' : 'code'" [size]="21" />
+      </button>
+      @if (showSymbols()) {
+        @for (pair of symbols; track pair[0]) {
+          <button class="ph-action key" [attr.aria-label]="'Insert ' + pair.join('')" (click)="symbol(pair)">{{ pair.join('') }}</button>
+        }
+      } @else {
+        <button class="ph-action" aria-label="Undo" [disabled]="!file.canUndo() || composing()" (click)="history(false)"><ex-icon name="reset" [size]="19" /></button>
+        <button class="ph-action redo" aria-label="Redo" [disabled]="!file.canRedo() || composing()" (click)="history(true)"><ex-icon name="reset" [size]="19" /></button>
+        <button class="ph-action key" aria-label="Indent" (click)="tab(false)">⇥</button>
+        <button class="ph-action key" aria-label="Outdent" (click)="tab(true)">⇤</button>
+        <button class="ph-link" aria-label="Select text" (click)="tools('select')">Select</button>
+        <button class="ph-link" aria-label="Indent size" [attr.aria-description]="file.indent() === '\t' ? 'Tab' : file.indent().length + ' spaces'"
+          (click)="changeIndent()">
+          @if (file.indent() === '\t') { Tab } @else {
+            <span>{{ file.indent().length }}<span class="wide-unit"> spaces</span><span class="small-unit"> sp</span></span>
+          }
+        </button>
+      }
+    }
+  </div>
+} @else {
+  @if (file.base().readOnly) { <small class="ph-warning">{{ file.base().readOnly }}</small> }
+  <ex-phone-source [path]="file.base().path" [text]="file.text()" [line]="line()" [column]="column()" [wrap]="file.wrapping()" [reveal]="reveal" />
+}

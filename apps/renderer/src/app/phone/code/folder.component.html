@@ -1,0 +1,103 @@
+@let tree = folder();
+@let options = settings();
+<section class="ph-group">
+  <div class="ph-row">
+    @if (tree.path) {
+      <button class="ph-action" aria-label="Parent folder" data-focus="parent" (click)="open({path:parent(tree.path)})"><ex-icon name="arrow-up" [size]="20" /></button>
+    } @else { <ex-icon name="repo" [size]="20" /> }
+    <h2 class="ph-grow">{{ tree.path || 'Workspace' }}</h2>
+    <button class="ph-action" aria-label="Refresh folder" (click)="refresh.emit()"><ex-icon name="refresh" [size]="19" /></button>
+    @if (tree.path) {
+      <button class="ph-action" aria-label="Folder actions" data-focus="folder-options" [disabled]="!canManage()" (click)="manage.emit()"><ex-icon name="more" [size]="20" /></button>
+    }
+  </div>
+  <div class="ph-row search">
+    <ex-icon name="search" [size]="20" />
+    <input #field class="ph-field" type="search" data-focus="file-search" aria-label="Search this folder" maxlength="256" enterkeyhint="search"
+      [placeholder]="options.mode === 'text' ? 'Find text in files' : 'Find files by name'" [value]="options.query"
+      spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"
+      (compositionstart)="composing = true" (compositionend)="composing = false; update({query:field.value})"
+      (input)="!composing && update({query:field.value})"
+      (keydown)="$event.key === 'Enter' && !$event.isComposing && update({query:field.value}, true)" />
+  </div>
+  <div class="ph-row search-mode" role="group" aria-label="Search by">
+    <button class="ph-press choice" [attr.aria-pressed]="options.mode === 'names'" data-focus="names" (click)="update({mode:'names'}, true)">Name</button>
+    <button class="ph-press choice" [attr.aria-pressed]="options.mode === 'text'" data-focus="text" (click)="update({mode:'text'}, true)">Text</button>
+    @if (options.mode === 'text') {
+      <button class="ph-action choice" aria-label="Match case" [attr.aria-pressed]="options.matchCase" (click)="update({matchCase:!options.matchCase})">Aa</button>
+      <button class="ph-press choice" [attr.aria-pressed]="options.word" (click)="update({word:!options.word})">Word</button>
+    }
+  </div>
+</section>
+@if (options.query) {
+  <section class="ph-group">
+    <div class="ph-row">
+      <h2 class="ph-grow">{{ search.rows().length }} {{ search.rows().length === 1 ? 'result' : 'results' }}</h2>
+      @if (search.loading() || search.more()) { <button class="ph-link" (click)="search.cancel()">Stop</button> }
+      <button class="ph-link" (click)="update({query:''})">Clear</button>
+    </div>
+    @if (search.error()) { <p class="ph-error" role="alert">{{ search.error() }}</p> }
+    @if (search.stopped() || search.error() || search.limited()) {
+      <div class="ph-row">
+        <small class="ph-grow" role="status">{{ search.stopped() ? 'Search stopped.' : search.limited() ? 'Partial results. Refine the search or check again.' : 'Search interrupted.' }}</small>
+        <button class="ph-link" (click)="update({}, true)">Search again</button>
+      </div>
+    }
+    <div class="ph-stack">
+      @for (hit of hits(); track hit.key) {
+        <button class="ph-line match" [attr.data-focus]="hit.key" (click)="open(hit)">
+          <ex-icon [name]="sensitive(hit.path) ? 'lock' : 'file'" [size]="19" />
+          <span class="ph-info"><strong>{{ hit.path }}</strong>
+            @if (hit.line) {
+              <small>Line {{ hit.line }} · @if ('matched' in hit) {{{ hit.prefix }}<mark>{{ hit.matched }}</mark>{{ hit.suffix }}} @else {{{ hit.snippet ?? 'Preview hidden' }}}</small>
+            }
+          </span>
+          <ex-icon name="chevron-right" />
+        </button>
+      } @empty {
+        @if (!search.loading() && !search.stopped() && !search.error() && !search.more() && !search.limited()) {
+          <p class="ph-empty">No matches here. Ignored files are skipped.</p>
+        }
+      }
+    </div>
+    @if (search.loading()) { <small role="status">Searching…</small> }
+    @if (search.more()) { <button class="ph-link" data-focus="search-next" (click)="search.next()">More results</button> }
+  </section>
+} @else {
+  @if (!tree.path && drafts().length) {
+    <section class="ph-group">
+      <h2>Unsaved on this phone</h2>
+      <div class="ph-stack">
+        @for (draft of drafts(); track draft) {
+          <button class="ph-line entry" [attr.data-focus]="'draft-' + draft.base().path" (click)="open(draft.base())">
+            <ex-icon name="pencil" [size]="19" /><span class="ph-grow">{{ draft.base().path }}</span><ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    </section>
+  }
+  <section class="ph-group">
+    @if (cursors().length || tree.next) {
+      <div class="ph-row">
+        <h2 class="ph-grow">Folder contents</h2>
+        @if (cursors().length) {
+          <button class="ph-link" (click)="turn([])">First</button>
+          <button class="ph-action" aria-label="Previous entries" (click)="turn(cursors().slice(0,-1))"><ex-icon name="back" /></button>
+        }
+        @if (tree.next) { <button class="ph-action" aria-label="Next entries" (click)="next(tree.next)"><ex-icon name="forward" /></button> }
+      </div>
+    }
+    <div class="ph-stack">
+      @for (entry of tree.entries; track entry.path) {
+        <button class="ph-line entry" [disabled]="!safe(entry.path)" [attr.data-focus]="'entry-' + entry.path" (click)="open(entry)">
+          <ex-icon [name]="entry.folder ? 'folder' : sensitive(entry.path) ? 'lock' : 'file'" [size]="20" [class.ph-accent]="entry.folder" />
+          <span class="ph-info"><span>{{ entry.name }}</span>
+            @if (!safe(entry.path)) { <small>Open on the computer</small> }
+            @else if (changed().has(entry.path)) { <small class="ph-accent">Unsaved</small> }
+          </span><ex-icon name="chevron-right" />
+        </button>
+      } @empty { <p class="ph-empty">{{ cursors().length ? 'No more entries. Refresh the folder.' : 'This folder is empty.' }}</p> }
+    </div>
+    @if (tree.next) { <button class="ph-link" data-focus="next-page" (click)="next(tree.next)">Next entries <ex-icon name="forward" /></button> }
+  </section>
+}
