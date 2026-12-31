@@ -77,6 +77,11 @@ open `http://127.0.0.1:4310`.
 pnpm desktop:preview
 ```
 
+The [phone client](docs/phone.md) has its own Angular entry. Open
+`http://127.0.0.1:4310/phone` on the same preview server for an isolated
+workspace. Run `pnpm phone:test` for focused checks or `pnpm phone:build` for
+the release assets served by a paired computer.
+
 ### Build And Package
 
 Build and package the desktop from the repository root.

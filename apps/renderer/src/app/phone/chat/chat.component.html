@@ -1,0 +1,112 @@
+@let target = route();
+@let task = hub.task();
+@let row = session();
+@let state = chat.state();
+<ex-phone-page [latest]="true" [title]="row?.name || task?.name || 'Conversation'"
+  [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + target.taskId">
+  <button phoneAction class="ph-action" aria-label="Task tools" [disabled]="!task" (click)="hub.nav.tools(target.taskId)">
+    <ex-icon name="grid" [size]="22" />
+  </button>
+  @if (hub.error()) {
+    <div class="ph-empty" role="alert">{{ hub.error() }}<button class="ph-link" (click)="hub.retry()">Retry</button></div>
+  } @else if (!current()) {
+    <p class="ph-empty" role="status">{{ hub.scope() ? 'Opening conversation…' : 'Reconnect to open this conversation.' }}</p>
+  } @else {
+    @if (chat.before()) {
+      <button class="ph-link" [disabled]="chat.historyLoading()" (click)="chat.older()">Earlier messages</button>
+    }
+    @if (chat.historyError()) { <p class="ph-error" role="alert">{{ chat.historyError() }}</p> }
+    @for (exchange of chat.exchanges(); track exchange.renderId ?? exchange.id) {
+      <article>
+        @if (exchange.prompt) { <div class="mine">{{ exchange.prompt }}</div> }
+        <div class="author ph-row">
+          <ex-agent-mark [mark]="exchange.mark ?? agent().slice(0, 2)" [harness]="exchange.harness ?? state?.provider" appearance="tinted" />
+          <strong>{{ exchange.author || agent() }}</strong>
+          @if (exchange.time) { <time>{{ exchange.time }}</time> }
+          @if (exchange.status === 'live') { <ex-status-glyph status="running" /> }
+        </div>
+        @if (exchange.steps.length) {
+          <details>
+            <summary>Activity · {{ exchange.steps.length }}</summary>
+            @for (step of exchange.steps.slice(-40); track step.id) {
+              <p class="activity">{{ step.verb || step.kind }} {{ step.detail }}</p>
+            }
+          </details>
+        }
+        @if (exchange.answer) {
+          <ex-markdown [source]="exchange.answer" [streaming]="!!exchange.streaming" [copiedCode]="copied()"
+            (openFile)="file($event)" (openLink)="link($event)" (openPage)="file($event)" (copyCode)="copy($event)" />
+        }
+        @if (exchange.error) { <p class="ph-error">{{ exchange.error }}</p> }
+        @if (exchange.filesTotal || exchange.files?.length || exchange.reviewAvailable) {
+          <button class="ph-line changes" data-focus="changes" (click)="hub.nav.open({screen:'changes', taskId:target.taskId})">
+            <ex-icon name="changes" [size]="21" />
+            <strong class="ph-grow">Review changes</strong>
+            @if (exchange.filesDiff; as diff) { <span class="add">+{{ diff.add }}</span><span class="del">−{{ diff.del }}</span> }
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </article>
+    } @empty {
+      @if (chat.loading()) { <p class="ph-empty" role="status">Reading messages…</p> }
+      @else if (!chat.error() && state && !state.error) { <div class="ph-empty"><ex-icon name="chat" [size]="26" /> Start a conversation with {{ agent() }}</div> }
+    }
+    @if (chat.next()) { <button class="ph-link" [disabled]="chat.historyLoading()" (click)="chat.newer()">Newer messages</button> }
+    @if (chat.error() || chat.streamError()) {
+      <div class="ph-group" role="alert">{{ chat.error() || chat.streamError() }}
+        <button class="ph-link" [disabled]="!hub.scope()" (click)="chat.refresh()">Reload conversation</button>
+      </div>
+    } @else if (state?.error) {
+      <p class="ph-warning" role="alert">{{ state?.error }}</p>
+    }
+    @if (state?.permission; as request) {
+      <section class="ph-group permission">
+        <h2 class="ph-row"><ex-status-glyph status="attention" /> {{ request.title }}</h2>
+        <p>{{ request.description }}</p>
+        <pre>{{ request.input }}</pre>
+        <div class="ph-row">
+          <button exButton class="ph-button ph-grow" [disabled]="!writable()" (click)="decide(request.id,'denied')">Decline</button>
+          <button exButton class="ph-button ph-grow" variant="primary" [disabled]="!writable()" (click)="decide(request.id,'approved')">Allow once</button>
+        </div>
+      </section>
+    }
+    @if (state?.question; as question) { <p class="ph-warning">{{ question.message }} · Answer in Elevenex on your computer.</p> }
+    @for (delivery of chat.visibleRetained(); track delivery.id) {
+      <div class="ph-group">
+        <strong class="ph-warning">{{ delivery.rejected ? 'Message declined' : 'Delivery unconfirmed' }}</strong>
+        <p>{{ delivery.text }}</p>
+        @if (delivery.rejected) { <button class="ph-link" (click)="chat.removeRetained(delivery.id, true)">Restore draft</button> }
+      </div>
+    }
+    @if (feedback()) { <small role="status">{{ feedback() }}</small> }
+  }
+  <div phoneFooter>
+    @if (current()) {
+      <div class="foot">
+        @if (chat.draftError()) {
+          <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.draftError() }}</small><button class="ph-link" (click)="chat.retryDraft()">Retry</button></div>
+        }
+        @if (chat.sendError()) { <small class="ph-error" role="alert">{{ chat.sendError() }}</small> }
+        @if (chat.readOnly()) {
+          <small>{{ row?.status === 'archived' ? 'Archived conversation' : 'Read-only workspace' }}</small>
+        } @else {
+          @if (hub.leads.reserved()) { <small class="ph-warning">{{ hub.leads.reserved() }}</small> }
+          <small class="meta"><span class="ph-clip">{{ agent() }}{{ state?.model ? ' · ' + state?.model : '' }}</span>
+            <span class="ph-clip">{{ state?.permissionMode || 'Default permissions' }}{{ queue() ? ' · Queue' : '' }}</span>
+          </small>
+          <div class="compose">
+            <button class="ph-action" aria-label="Review task changes" (click)="hub.nav.open({screen:'changes', taskId:target.taskId})">
+              <ex-icon name="changes" [size]="21" />
+            </button>
+            <textarea #message rows="1" autocomplete="off" maxlength="64000" [value]="chat.draft()" (input)="chat.setDraft(message.value)"
+              [attr.aria-label]="'Message ' + agent()" [placeholder]="(queue() ? 'Queue a message' : 'Message ' + agent()) + '…'"
+              (keydown)="shortcut($event)" (compositionstart)="compose.set(true)" (compositionend)="compose.set(false)"
+              data-focus="composer"></textarea>
+            <button class="ph-action ph-main" [attr.aria-label]="queue() ? 'Queue message' : 'Send message'"
+              [disabled]="!canSend() || compose()" (click)="send()"><ex-icon [name]="queue() ? 'clock' : 'arrow-up'" [size]="23" /></button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</ex-phone-page>

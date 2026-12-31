@@ -1,11 +1,14 @@
-import { DestroyRef, Injectable, inject } from '@angular/core';
-import type { EnvironmentSelection, SessionChatDraftTarget } from '@elevenex/shared';
+import { DestroyRef, Injectable, InjectionToken, inject } from '@angular/core';
+import type { ElevenexBridge, EnvironmentSelection, SessionChatDraftTarget } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionDraft } from './session-chat-draft';
 import type { ChatSelection } from './session-chat.store';
 import { SessionChatHistoryCache } from './session-chat-history-cache';
 
 export { SessionDraft, type AttachmentDraft } from './session-chat-draft';
+
+export type DraftDevice = Pick<ElevenexBridge, 'sessionChatDraftRead' | 'sessionChatDraftSave'>;
+export const DRAFT_DEVICE = new InjectionToken<DraftDevice>('Device-local conversation drafts');
 
 /** A local conversation has no backend identity until creation is confirmed. */
 export interface StartingSession {
@@ -20,7 +23,7 @@ export interface StartingSession {
 /** Bounded live entries and transcript snapshots for the connected workspace. */
 @Injectable()
 export class SessionChatDrafts {
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly bridge = inject(DRAFT_DEVICE, { optional: true }) ?? inject(ELEVENEX_BRIDGE);
   private environment?: EnvironmentSelection;
   private scope = '';
   private readonly entries = new Map<number, SessionDraft>();

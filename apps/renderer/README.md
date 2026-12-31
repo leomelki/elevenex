@@ -17,6 +17,11 @@ APIs. `/lead-next` walks through planning, checking, fixing and accepting a goal
 with a preview-only transport. Example data lives only in `preview/`, under a separate Angular build
 configuration. It is absent from the production entry graph and packaged app.
 
+Open `/phone` for the phone workspace or `/phone?pair=1` for its pairing flow.
+Both use an in-memory preview transport and real stores. See the [phone guide](../../docs/phone.md)
+for the separate entry, typed routes, feature ownership, native machine picker
+and reusable capture scenario.
+
 The **Sidebar motion** and **Git motion** pages exercise repeated/bulk changes
 and interrupted transitions through the real components. Sidebar controls include
 keeping only the original fourth task, or the fourth and seventh, and 100-task
@@ -36,6 +41,7 @@ differences from the supplied component and motion specifications.
 
 | Folder | Responsibility | Public API |
 | --- | --- | --- |
+| `src/app/phone` | Separate phone shell, navigation, same-origin lease and mobile features | [Phone feature contracts](../../docs/phone.md#feature-contracts) |
 | `src/app/ui` | Native actions, glyphs, feedback, choices, tooltip, motion | `ui/index.ts` |
 | `src/app/artefacts` | Task catalogue, document viewer, charts and references | `artefacts/index.ts` |
 | `src/app/tasks` | Projects, task lifecycle, branch/workspace choice, sidebar, git and panel tabs | [Task APIs](src/app/tasks/README.md) |

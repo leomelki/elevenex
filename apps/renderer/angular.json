@@ -37,6 +37,18 @@
             ]
           },
           "configurations": {
+            "phone": {
+              "browser": "src/app/phone/main.ts",
+              "index": "src/app/phone/index.html",
+              "tsConfig": "tsconfig.phone.json",
+              "outputPath": { "base": "../desktop/phone", "browser": "" },
+              "assets": [
+                { "glob": "**/*", "input": "public/fonts", "output": "fonts" },
+                { "glob": "**/*", "input": "public/harnesses", "output": "harnesses" },
+                { "glob": "**/*", "input": "public/icons", "output": "icons" },
+                { "glob": "manifest.webmanifest", "input": "src/app/phone" }
+              ]
+            },
             "component-preview": {
               "browser": "preview/main.ts",
               "index": "src/index.html",

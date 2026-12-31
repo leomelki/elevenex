@@ -17,6 +17,7 @@ artifacts/
 # Existing tracked historical logs remain tracked; AGENTS.md freezes their upkeep.
 VERIFICATION.md
 apps/desktop/renderer/
+apps/desktop/phone/
 apps/desktop/.stage/
 apps/desktop/release/
 apps/desktop/assets/icons/

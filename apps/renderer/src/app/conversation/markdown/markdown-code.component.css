@@ -17,14 +17,15 @@ pre {
 }
 .code-actions {
   display: flex;
-  position: absolute;
+  position: var(--markdown-action-position, absolute);
+  justify-content: flex-end;
   right: var(--space-2);
   top: var(--space-1);
   align-items: center;
   gap: var(--space-2);
   color: var(--ink-muted);
   background: var(--surface-sunken);
-  opacity: 0;
+  opacity: var(--markdown-action-opacity, 0);
   font-size: var(--text-caption-size);
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -33,6 +34,8 @@ pre {
   opacity: 1;
 }
 button {
+  min-width: var(--markdown-action-size, 0);
+  min-height: var(--markdown-action-size, 0);
   border: 0;
   background: transparent;
   color: var(--ink-muted);

@@ -1,0 +1,12 @@
+.filename, code, pre { font-family: var(--font-mono); font-size: .875rem; line-height: 1.65; }
+.add, [data-kind=add] { color: var(--diff-add); }
+.del, [data-kind=del] { color: var(--diff-del); }
+.source, .diff { background: var(--surface-raised); padding-block: var(--space-3); margin-inline: calc(-1 * var(--phone-gutter)); }
+.source { overflow-x: auto; padding-inline: var(--phone-gutter); tab-size: 2; scrollbar-width: thin; }
+.source mark { color: var(--accent); background: var(--accent-soft); }
+.source mark:empty::after { content: ' '; }
+.diff { white-space: pre-wrap; font-size: .8125rem; }
+.diff span { display: block; padding: 2px var(--phone-gutter); }
+[data-kind=add] { background: var(--diff-add-soft); }
+[data-kind=del] { background: var(--diff-del-soft); }
+.entry { min-height: 51px; }

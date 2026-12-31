@@ -1,0 +1,64 @@
+<div class="notices">
+  @if (!host.online()) {
+    <div class="notice" role="status">
+      <ex-icon name="wifi" [size]="18" />
+      @switch (host.phase()) {
+        @case ('opening') { Reconnecting… }
+        @case ('logout') { Disconnecting… }
+        @default {
+          <span class="ph-grow">{{ host.message() }}</span>
+          <button class="ph-link" (click)="host.open()">Retry</button>
+        }
+      }
+    </div>
+  }
+  @if (nav.invalidLink()) { <div class="notice" role="alert">This link doesn’t identify an available screen.</div> }
+  @if (hub.store.error() !== hub.error() && hub.store.error(); as error) {
+    <div class="notice" role="alert"><span class="ph-grow">{{ error }}</span><button class="ph-link" (click)="hub.retry()">Refresh</button></div>
+  }
+</div>
+<div class="pages">
+  @for (route of [nav.route()]; track path(route)) {
+    <div class="page" [attr.data-screen]="route.screen" [attr.data-travel]="nav.motion()" (animate.leave)="leave($event)">
+      @switch (route.screen) {
+        @case ('machine') { <ex-phone-machine /> }
+        @case ('desk') { <ex-phone-desk [route]="route" /> }
+        @case ('lead') { <ex-phone-desk [route]="route" /> }
+        @case ('threads') { <ex-phone-threads /> }
+        @case ('thread') {
+          @defer (on immediate) {
+            <ex-phone-chat [route]="route" />
+          } @placeholder { <div class="ph-empty" role="status">Opening conversation…</div> }
+          @error { <div class="ph-empty" role="alert">Couldn’t load the conversation. Reopen Elevenex.</div> }
+        }
+        @case ('projects') { <ex-phone-work [route]="route" /> }
+        @case ('project') { <ex-phone-work [route]="route" /> }
+        @case ('task') { <ex-phone-work [route]="route" /> }
+        @case ('new') { <ex-phone-work [route]="route" /> }
+        @case ('settings') { <ex-phone-work [route]="route" /> }
+        @case ('switch') { <ex-phone-tools [route]="route" /> }
+        @case ('tools') { <ex-phone-tools [route]="route" /> }
+        @case ('changes') { <ex-phone-code [route]="route" /> }
+        @case ('files') { <ex-phone-code [route]="route" /> }
+        @case ('git') { <ex-phone-code [route]="route" /> }
+        @case ('terminal') { <ex-phone-terminal [route]="route" /> }
+        @case ('browser') { <ex-phone-viewers [route]="route" /> }
+        @case ('apps') { <ex-phone-viewers [route]="route" /> }
+        @case ('artefacts') { <ex-phone-viewers [route]="route" /> }
+      }
+    </div>
+  }
+</div>
+<nav aria-label="Primary" [hidden]="viewport.keyboard()">
+  <span class="thumb" aria-hidden="true" [attr.data-at]="nav.tab()"></span>
+  @for (tab of tabs; track tab.id) {
+    <button class="ph-press" [attr.data-tab]="tab.id"
+      [attr.aria-current]="nav.tab() === tab.id ? 'page' : null" (click)="nav.select(tab.id)">
+      <ex-icon [name]="tab.icon" [size]="22" />
+      <span>{{ tab.label }}</span>
+      @if (tab.id === 'desk' && hub.attention()) {
+        <span class="badge" [attr.aria-label]="hub.attention() + ' need attention'">{{ hub.attention() > 99 ? '99+' : hub.attention() }}</span>
+      }
+    </button>
+  }
+</nav>

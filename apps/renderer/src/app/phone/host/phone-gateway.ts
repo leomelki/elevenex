@@ -1,0 +1,137 @@
+import { InjectionToken } from '@angular/core';
+import type { BackendScope } from '@elevenex/shared';
+import { invalidResponse, readJson, type HttpTransport } from '../../backend/http/transport';
+import { object, required } from '../../backend/http/workspace-values';
+
+export interface PhoneLease {
+  readonly machineId: string;
+  readonly name: string;
+  readonly scope: BackendScope;
+}
+
+/** A preview can supply a private in-memory origin without changing browser globals. */
+export const PHONE_FETCH = new InjectionToken<typeof fetch>('Phone host fetch', {
+  providedIn: 'root', factory: () => (url, init) => fetch(url, init),
+});
+
+export function hasMachinePicker(agent: string): boolean {
+  return /(?:^|\s)ElevenexPhone\/1(?:\s|$)/.test(agent);
+}
+
+export class PhoneRefusal extends Error {
+  constructor(readonly status: number, readonly code: string) {
+    // In particular, never log or surface an echoed pairing code.
+    super('The phone host refused the request.');
+  }
+}
+
+function scopeKey(id: unknown): string {
+  if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw invalidResponse();
+  return id;
+}
+
+function readLease(value: unknown): PhoneLease {
+  const raw = object(value), scope = object(raw['scope']), environment = object(scope['environment']);
+  const kind = environment['kind'], backendSha = scope['backendSha'];
+  if (kind !== 'local' && kind !== 'remote') throw invalidResponse();
+  if (backendSha !== undefined && (typeof backendSha !== 'string' || !/^[a-f0-9]{40}$/.test(backendSha))) throw invalidResponse();
+  return {
+    machineId: required(raw['machineId'], 256), name: required(raw['name'], 256),
+    scope: {
+      id: scopeKey(scope['id']), backendSha,
+      environment: kind === 'local' ? { kind } : { kind, hostId: required(environment['hostId'], 256) },
+    },
+  };
+}
+
+async function refusal(response: Response): Promise<PhoneRefusal> {
+  try {
+    const code = object(await readJson(response, 4096))['code'];
+    if (typeof code === 'string' && code.length <= 80) return new PhoneRefusal(response.status, code);
+  } catch { /* The status still carries meaning without a JSON error. */ }
+  finally { void response.body?.cancel().catch(() => undefined); }
+  return new PhoneRefusal(response.status, '');
+}
+
+/** One origin, one lease, including both event streams. No desktop credentials. */
+export class PhoneGateway {
+  constructor(private readonly request: typeof fetch) {}
+
+  async open(signal: AbortSignal): Promise<PhoneLease> {
+    const response = await this.post('/phone/open', {}, signal);
+    try {
+      if (response.status !== 200) throw invalidResponse();
+      return readLease(await readJson(response, 4096));
+    } finally { void response.body?.cancel().catch(() => undefined); }
+  }
+
+  async pair(code: string, name: string, signal: AbortSignal): Promise<void> {
+    if (!/^\d{8}$/.test(code) || !name.trim() || name.length > 64) throw invalidResponse();
+    await this.post('/phone/pair', { code, name: name.trim() }, signal);
+  }
+
+  async logout(signal: AbortSignal): Promise<void> {
+    await this.post('/phone/logout', {}, signal);
+  }
+
+  async close(scope: string): Promise<void> {
+    await this.post('/phone/' + scopeKey(scope) + '/close', {}, AbortSignal.timeout(8000), true);
+  }
+
+  transport(lost: (scope: string, reason: 'unpaired' | 'stale' | 'unavailable') => void): HttpTransport {
+    return {
+      baseUrl: scope => '/phone/' + scopeKey(scope),
+      fetch: async (url, init) => {
+        const scope = typeof url === 'string' && /^\/phone\/([\w-]+)\/api\//.exec(url)?.[1];
+        if (!scope || typeof url !== 'string' || !new URL(url, location.origin).pathname.startsWith('/phone/' + scopeKey(scope) + '/api/')) {
+          throw invalidResponse();
+        }
+        let response: Response;
+        try {
+          response = await this.send(url, init ?? {});
+        } catch (error) {
+          if (!init?.signal?.aborted) lost(scope, 'unavailable');
+          throw error;
+        }
+        if (response.status === 401) lost(scope, 'unpaired');
+        else if (response.status === 409 && (await refusal(response.clone())).code === 'stale-scope') lost(scope, 'stale');
+        else if (response.status === 503) {
+          // A single optional engine service (for example no-browser) can
+          // be unavailable while both the lease and workspace stream are healthy.
+          const { code } = await refusal(response.clone());
+          if (!code || ['unavailable', 'host-unavailable', 'engine-unavailable', 'temporarily-unavailable'].includes(code)) {
+            lost(scope, 'unavailable');
+          }
+        }
+        return response;
+      },
+    };
+  }
+
+  private async post(url: string, body: object, signal: AbortSignal, keepalive = false): Promise<Response> {
+    const response = await this.send(url, {
+      method: 'POST', signal, keepalive, body: JSON.stringify(body),
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) throw await refusal(response);
+    if (url !== '/phone/open' && response.status !== 204) {
+      void response.body?.cancel().catch(() => undefined);
+      throw invalidResponse();
+    }
+    return response;
+  }
+
+  private send(url: string, init: RequestInit): Promise<Response> {
+    const headers = new Headers({ 'X-Elevenex-Phone': '1' });
+    const requested = new Headers(init.headers);
+    for (const key of ['Accept', 'Last-Event-ID']) {
+      const value = requested.get(key);
+      if (value) headers.set(key, value);
+    }
+    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+    return this.request(url, {
+      ...init, headers, mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
+      redirect: 'error', referrerPolicy: 'no-referrer',
+    });
+  }
+}

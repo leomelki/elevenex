@@ -1,0 +1,3 @@
+.working .ph-link { flex: none; font-size: .875rem; }
+.tool-icon { display: flex; justify-content: center; flex: none; width: 32px; color: var(--accent); }
+@media (max-width: 350px) { .working { flex-wrap: wrap; } .working .ph-info { min-width: 112px; } }

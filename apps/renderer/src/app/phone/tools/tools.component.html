@@ -1,0 +1,70 @@
+@let place = route();
+@let task = hub.task();
+@let choosing = place.screen === 'switch' || !place.taskId;
+<ex-phone-page [title]="choosing ? (place.taskId ? 'Change task' : 'Tools') : 'Tools'"
+  [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? ''">
+  @if (!choosing && thread(); as chat) {
+    <button phoneAction class="ph-action" aria-label="Return to chat" (click)="nav.open(chat)"><ex-icon name="chat" [size]="22" /></button>
+  }
+  @if (choosing) {
+    <section class="ph-group">
+      <h2>Choose a task</h2>
+      <input #query type="search" class="ph-field" placeholder="Find a task or branch" aria-label="Find a task"
+        maxlength="160" (input)="search.query.set(query.value)" data-focus="task-search" />
+      @if (search.loading()) { <small role="status">Finding tasks…</small> }
+      @if (search.error()) { <small role="alert">{{ search.error() }}</small> }
+      <div class="ph-stack">
+        @for (choice of choices(); track choice.id) {
+          <button class="ph-line" [attr.data-focus]="'choose-' + choice.id" [attr.data-task]="choice.id" (click)="nav.tools(choice.id)">
+            @if (hub.projects().get(choice.projectId); as project) { <ex-phone-mark [face]="project" /> }
+            <span class="ph-info"><strong>{{ choice.name }}</strong>
+              <small class="ph-clip">{{ hub.projects().get(choice.projectId)?.name ?? 'Project #' + choice.projectId }} · {{ choice.branchName }}</small>
+            </span>
+            <ex-icon [name]="choice.id === place.taskId ? 'check' : 'chevron-right'" />
+          </button>
+        } @empty {
+          @if (!search.loading()) { <p class="ph-empty">No active tasks here. Search across projects to find another task.</p> }
+        }
+      </div>
+    </section>
+  } @else if (task) {
+    <div class="ph-row working">
+      <ex-phone-mark [face]="hub.mark(task.projectId, task.projectName)" />
+      <span class="ph-info"><strong>{{ task.name }}</strong><small class="ph-clip">{{ task.branchName || task.state }}</small></span>
+      <button class="ph-link" data-focus="switch" (click)="nav.open({screen:'switch',taskId:task.id})">Change task</button>
+    </div>
+    @for (group of groups; track group.title) {
+      <section class="ph-group">
+        <h2>{{ group.title }}</h2>
+        <div class="ph-stack">
+          @for (tool of group.tools; track tool.screen) {
+            <button class="ph-line" [attr.data-tool]="tool.screen" [attr.data-focus]="tool.screen"
+              (click)="nav.open({screen:tool.screen,taskId:task.id})">
+              <span class="tool-icon"><ex-icon [name]="tool.icon" [size]="23" /></span>
+              <span class="ph-info"><strong>{{ tool.title }}</strong><small>{{ tool.note }}</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+  } @else {
+    <p role="status">{{ hub.error() || 'Reading task…' }}</p>
+    @if (hub.error()) { <button class="ph-link" (click)="hub.retry()">Retry</button> }
+    <button class="ph-link" (click)="nav.open({screen:'switch'})">Change task</button>
+  }
+  @if (recent().length) {
+    <section class="ph-group">
+      <h2>Recent places</h2>
+      <div class="ph-stack">
+        @for (item of recent(); track item.key) {
+          <button class="ph-line" [attr.data-focus]="'recent-' + item.key" (click)="nav.open(item.route)">
+            <span class="tool-icon"><ex-icon [name]="item.icon" [size]="22" /></span>
+            <span class="ph-info"><strong class="ph-clip">{{ item.label }}</strong><small>{{ item.name }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    </section>
+  }
+</ex-phone-page>

@@ -12,6 +12,9 @@ code {
 button {
   appearance: none;
   display: inline;
+  min-width: var(--markdown-action-size, 0);
+  min-height: var(--markdown-action-size, 0);
+  max-width: var(--markdown-action-width, none);
   border: 0;
   padding: 0;
   background: transparent;
@@ -33,11 +36,11 @@ button:focus-visible {
 button.file {
   font-family: var(--font-mono);
   font-size: var(--text-code-size);
-  background: var(--surface-sunken);
+  background: var(--markdown-file-fill, var(--surface-sunken));
   padding: 1px var(--space-1);
   border-radius: var(--radius-xs);
   text-decoration: none;
-  color: var(--ink);
+  color: var(--markdown-file-ink, var(--ink));
 }
 .external {
   margin-left: var(--space-1);

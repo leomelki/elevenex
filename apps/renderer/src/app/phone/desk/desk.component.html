@@ -1,0 +1,159 @@
+@let page = route();
+@if (page.screen === 'lead') {
+  <ex-phone-page [title]="goal()?.title ?? hub.task()?.name ?? 'Lead question'" [subtitle]="(hub.task()?.projectName ?? 'Desk') + ' · Lead question'">
+    <button phoneAction class="ph-action" aria-label="Open conversation" (click)="nav.thread(page, 'desk')"><ex-icon name="chat" [size]="22" /></button>
+    @if (goal()?.question; as question) {
+      @let choice = question.choice;
+      <section class="ph-group">
+        <p class="ph-row ph-warning"><ex-status-glyph status="attention" /> {{ choice.waiting }}</p>
+        <h2 class="question">{{ choice.title }}</h2>
+        <p>{{ choice.reason }}</p>
+        @if (choice.evidence) { <small>{{ choice.evidence }}</small> }
+      </section>
+      <section class="ph-group">
+        <h2>Choose an approach</h2>
+        @for (option of choice.options; track $index) {
+          <button class="ph-press choice" [attr.aria-pressed]="leads.pick() === $index" (click)="leads.pick.set($index)"
+            [disabled]="leads.busy()" [attr.data-focus]="'option-' + $index">
+            <span class="ph-row"><strong class="ph-grow">{{ option.title }}</strong>
+              @if (choice.recommend === $index) { <small class="ph-accent">Recommended</small> }
+            </span>
+            @for (value of option.values; track $index) { <small>{{ choice.measures[$index] }} · {{ value }}</small> }
+            <small>{{ option.risk }}</small>
+          </button>
+        }
+      </section>
+      <label class="ph-group">Add a note
+        <textarea #message class="ph-field" placeholder="Optional" rows="2" maxlength="4000" [value]="leads.draft(question.id)"
+          (input)="leads.write(question.id, message.value)" data-focus="note"></textarea>
+      </label>
+      @if (leads.error()) { <p class="ph-error" role="alert">{{ leads.error() }}</p> }
+    } @else if (leads.loading() || !leads.known()) {
+      <div class="ph-empty" role="status">Reading the question…</div>
+    } @else {
+      <p class="ph-note" role="status">{{ leads.error() || 'This question is no longer waiting for an answer.' }}</p>
+      <button class="ph-link" (click)="nav.thread(page, 'desk')">Open conversation</button>
+    }
+    <div phoneFooter>
+      @if (goal()?.question; as question) {
+        <div class="ph-row decisions">
+          <button class="ph-link" (click)="nav.back()">Later</button>
+          <button class="ph-button ph-grow" exButton variant="primary" [disabled]="!hub.scope() || leads.disabled()"
+            (click)="decide(leads.draft(question.id))">{{ leads.busy() ? 'Sending…' : 'Use ' + question.choice.options[leads.pick()]?.title }}</button>
+        </div>
+      }
+    </div>
+  </ex-phone-page>
+} @else {
+  <ex-phone-page title="Desk">
+    <button phoneAction class="ph-press machine" aria-label="Machine settings" data-focus="machine" (click)="nav.open({screen:'machine'})">
+      <span class="island"><i [class.off]="!hub.scope()"></i><span class="ph-clip">{{ hub.connection.machine()?.name }}</span></span>
+    </button>
+    <button phoneAction class="ph-action find" aria-label="Find a thread" (click)="nav.open({screen:'threads'})"><ex-icon name="search" [size]="21" /></button>
+    <button phoneAction class="ph-action ph-main" aria-label="New work" (click)="nav.open({screen:'new'})"><ex-icon name="plus" [size]="23" /></button>
+    @if (leads.error()) {
+      <div class="ph-row"><p class="ph-error ph-grow" role="alert">{{ leads.error() }}</p><button class="ph-link" (click)="leads.retry()">Retry</button></div>
+    }
+    @if (leads.answered(); as reply) {
+      <div class="ph-row" role="status">
+        <ex-icon name="check" /><strong class="ph-grow ph-accent">{{ reply.chosen }}</strong>
+        @if (reply.undo) { <button class="ph-link" [disabled]="leads.disabled()" (click)="leads.undoAnswer()">Undo</button> }
+      </div>
+    }
+    @if (leads.notice()) { <p class="ph-note" role="status">{{ leads.notice() }}</p> }
+    @if (leads.count()) {
+      <section class="ph-group">
+        <h2>Needs you <span class="ph-count">{{ leads.count() }}</span></h2>
+        @for (card of leads.questions().slice(0, limit()); track card.task) {
+          @if (card.question; as q) {
+            <button class="ph-card hero" [attr.data-focus]="'lead-' + card.task"
+              (click)="nav.open({screen:'lead', taskId:card.task, sessionId:card.session, question:q.id})">
+              <small class="ph-row">
+                @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" [size]="21" /> }
+                <span class="ph-clip">{{ card.projectName }} · {{ card.title }}</span>
+              </small>
+              <strong class="question">{{ q.title }}</strong>
+              <span class="ph-row ph-warning">
+                <ex-status-glyph status="attention" />
+                <span class="ph-grow">{{ q.blocked ? q.blocked + (q.blocked === 1 ? ' agent waiting' : ' agents waiting') : 'Waiting for you' }}</span>
+                <ex-icon name="chevron-right" />
+              </span>
+            </button>
+          }
+        }
+        <div class="ph-stack">
+          @for (request of leads.requests().slice(0, limit()); track request.session) {
+            <button class="ph-line" [attr.data-focus]="'request-' + request.session" (click)="nav.thread({ taskId:request.task, sessionId:request.session }, 'desk')">
+              <ex-phone-mark [face]="hub.mark(request.project, request.projectName)" />
+              <span class="ph-info"><strong>{{ request.name }}</strong><small class="ph-row"><ex-status-glyph status="attention" /> {{ request.projectName }} · Needs you</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (card of leads.concerns().slice(0, limit()); track card.task) {
+            <button class="ph-line" (click)="nav.thread({ taskId:card.task, sessionId:card.session }, 'desk')">
+              <ex-status-glyph status="failed" />
+              <span class="ph-info"><strong>{{ card.title }}</strong><small>{{ card.projectName }} · {{ labels[leads.summary(card).phase] }}</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+    @if (replies().length) {
+      <section class="ph-group">
+        <h2>Latest replies <span class="ph-count">{{ replies().length }}</span></h2>
+        <div class="ph-stack">
+          @for (reply of replies().slice(0, limit()); track reply.talk.id) {
+            <button class="ph-line" (click)="nav.thread({taskId:reply.card.task, sessionId:reply.card.session}, 'desk')">
+              <ex-status-glyph status="review" />
+              <span class="ph-info"><strong>{{ reply.card.title }}</strong><small class="ph-clip">{{ reply.talk.reply || reply.talk.text }}</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+    @if (ready().length) {
+      <section class="ph-group">
+        <h2>Ready for review</h2>
+        @for (card of ready().slice(0, limit()); track card.task) {
+          <button class="ph-card hero" [attr.data-focus]="'review-' + card.task" (click)="nav.thread({taskId:card.task,sessionId:card.session}, 'desk')">
+            <small class="ph-row">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" [size]="21" /> }
+              {{ card.projectName }}
+            </small>
+            <strong>{{ card.title }}</strong>
+            <small>{{ card.headline || card.next }}</small>
+            <span class="ph-row ph-accent">
+              <span class="ph-grow">{{ card.checks?.length ? card.checks.length + (card.checks.length === 1 ? ' check passed' : ' checks passed') : '' }}</span>
+              Review <ex-icon name="chevron-right" />
+            </span>
+          </button>
+        }
+      </section>
+    }
+    @for (group of sectionRows(); track group.title) {
+      <section class="ph-group">
+        <h2>{{ group.title }} <span class="ph-count">{{ group.rows.length }}</span></h2>
+        <div class="ph-stack">
+          @for (row of group.rows.slice(0, limit()); track row.session.id) {
+            <ex-phone-thread-row [row]="row" [now]="threads.now()" (opened)="nav.thread({taskId:row.task.id,sessionId:row.session.id}, 'desk')" />
+          }
+        </div>
+      </section>
+    }
+    @if (empty()) {
+      <div class="ph-empty" role="status">
+        @if (hub.store.loading() || !leads.known() && !leads.error()) { <strong>Reading your workspace…</strong> }
+        @else {
+          <ex-icon name="check" [size]="28" /><strong>Nothing waiting for you</strong>
+          <span>Pick up a conversation or start something new.</span>
+          <button class="ph-link" (click)="nav.select('threads')">Open Threads</button>
+        }
+      </div>
+    }
+    @if (more()) {
+      <button class="ph-link" (click)="limit.set(limit() + 20)">Show more</button>
+    }
+  </ex-phone-page>
+}
