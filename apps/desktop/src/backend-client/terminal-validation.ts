@@ -1,3 +1,5 @@
+import type { TaskTerminalOperation } from '@elevenex/shared';
+
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid terminal object");
@@ -39,3 +41,18 @@ export function size(value: unknown): { cols: number; rows: number } {
 }
 export const terminalsPath = (task: number, terminal?: number): string =>
   `/api/desktop-workspace/tasks/${task}/terminals${terminal === undefined ? '' : '/' + terminal}`;
+
+export function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('Invalid terminal option');
+  return value;
+}
+
+export function operation(value: Record<string, unknown>): TaskTerminalOperation {
+  const type = value['type'];
+  switch (type) {
+    case 'interrupt': case 'rerun': case 'take-keyboard': case 'hand-back': case 'unshare': return { type };
+    case 'share': return { type, sessionId: integer(value['sessionId'], 1), typing: flag(value['typing']) };
+    case 'decide': return { type, allow: flag(value['allow']) };
+    default: throw new Error('Invalid terminal action');
+  }
+}

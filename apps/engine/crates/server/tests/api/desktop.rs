@@ -45,3 +45,68 @@ async fn the_desktop_accepts_every_answer() {
 async fn the_desktop_accepts_every_answer_from_afar() {
     check(true).await;
 }
+
+/// A real workspace and shell, with Echo and the deterministic app helper.
+/// Only the gateway talks to the engine. No agent credential reaches Node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "node scripts/phone-host-test.mjs builds the desktop and browser host first"]
+async fn paired_phone() {
+    use crate::browser::Agent;
+    use serde_json::json;
+
+    let apps = crate::apps::program().await;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let script = root.join("browser-host/dist/main.cjs").canonicalize().unwrap();
+    let script = script.to_str().unwrap().trim_start_matches(r"\\?\").into();
+    let mut world = World::start(move |config| {
+        config.browser = Some(browser::Program {
+            script,
+            node: Some(apps.helper.clone()),
+            ffmpeg: None,
+            source: None,
+            runtime: None,
+            helper: None,
+        });
+        config.apps = Some(apps);
+    })
+    .await;
+    let (_, repo) = world.project("Phone").await;
+    let task = world.task(repo, "Existing").await;
+    let (agent, _) = Agent::start(&world, task).await;
+    let document = json!({"id":"plan","title":"Plan","format":"text","content":"On the phone"});
+    agent.call(&world, "save_task_artefact", document).await.unwrap();
+    let app = json!({"requestId":"trial-app","argv":["node","stay"]});
+    agent.call(&world, "start_app", app).await.unwrap();
+    // Use real bridge framing on the child's private pipes, without SSH,
+    // enrolling a device or exposing a listening transport to another host.
+    let mut node = tokio::process::Command::new("node")
+        .args([
+            "--test",
+            "--experimental-test-isolation=none",
+            "--test-reporter=spec",
+            "--test-reporter-destination=stderr",
+        ])
+        .arg(root.join("desktop/test/phone-engine.cjs"))
+        .env("PHONE_TEST_ENGINE", &world.base)
+        .env("PHONE_TEST_KEY", KEY)
+        .env("PHONE_TEST_REPO", repo.to_string())
+        .env("PHONE_TEST_TASK", task.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let wanted = remote::Wanted::Running {
+        place: remote::Place::Port(world.engine.as_ref().unwrap().address().unwrap().port()),
+        key: remote::Key::new(KEY).unwrap(),
+    };
+    let bridge = remote::run(node.stdout.take().unwrap(), node.stdin.take().unwrap(), wanted);
+    let run = async { tokio::join!(node.wait_with_output(), bridge).0 };
+    let result = tokio::time::timeout(Duration::from_secs(120), run).await;
+    world.close().await;
+    let done = result.expect("two minutes").unwrap();
+    let report = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{report}");
+    println!("{report}");
+}

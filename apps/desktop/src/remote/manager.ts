@@ -179,6 +179,14 @@ export class RemoteManager {
     return { phase: 'failed', version: null, message: connection?.snapshot().failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
   }
   backendSelection(windowId: number): EnvironmentSelection { return { ...this.window(windowId).saved.selection }; }
+  /** A passive Home window can see a shared local engine started elsewhere. */
+  backendSelected(windowId: number): boolean { return this.window(windowId).intent === 'connected'; }
+  beforeBackendDisconnect(windowId: number, stop: () => Promise<void>): () => void {
+    const window = this.remoteWindow(windowId);
+    const connection = this.connections.get(this.hostId(window));
+    if (!connection || window.intent !== 'connected') throw new Error('Remote connection changed');
+    return connection.onDisconnect(stop);
+  }
   /** Main-process domain adapters only; this capability is never registered as IPC. */
   backendAccess(windowId: number) {
     const window = this.window(windowId);

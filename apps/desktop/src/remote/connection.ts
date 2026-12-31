@@ -91,6 +91,7 @@ export const disconnected = (hostId: string): RemoteConnectionStatus => ({
 export class RemoteConnection {
   private status: RemoteConnectionStatus;
   private readonly owners = new Set<number>();
+  private readonly beforeDisconnect = new Set<() => Promise<void>>();
   private readonly diagnostics: RemoteDiagnostic[] = [];
   private lifetime: AbortController | undefined;
   private loop: Promise<void> | undefined;
@@ -114,6 +115,13 @@ export class RemoteConnection {
   logs(): readonly RemoteDiagnostic[] { return structuredClone(this.diagnostics); }
   get active(): boolean { return this.owners.size > 0; }
   currentTransport(): RemoteTransport | undefined { return this.status.phase === 'ready' ? this.transport : undefined; }
+  /** Run bounded engine cleanup on the existing transport only. This does
+   * not acquire a connection, keep a window selected or schedule a retry. */
+  onDisconnect(stop: () => Promise<void>): () => void {
+    if (!this.currentTransport() || this.disposed) throw new Error('Remote connection changed');
+    this.beforeDisconnect.add(stop);
+    return () => this.beforeDisconnect.delete(stop);
+  }
   /** Main-only capability. Never include its headers in an IPC snapshot. */
   backendAccess() {
     if (this.status.phase !== 'ready' || !this.engine || !this.transport) return null;
@@ -148,6 +156,11 @@ export class RemoteConnection {
       this.options.changed();
     }
     if (this.owners.size) return;
+    if (this.beforeDisconnect.size) {
+      const current = this.lifetime;
+      await this.finishClients();
+      if (this.owners.size || current !== this.lifetime) return;
+    }
     this.lifetime?.abort(); this.wakeup?.abort();
     await this.loop;
     if (!this.active) this.publish({ ...disconnected(this.options.host.id), generation: this.status.generation });
@@ -193,7 +206,21 @@ export class RemoteConnection {
   }
   async dispose(): Promise<void> {
     this.disposed = true;
-    this.owners.clear(); this.lifetime?.abort(); this.wakeup?.abort(); await this.loop;
+    this.owners.clear();
+    if (this.beforeDisconnect.size) await this.finishClients();
+    this.lifetime?.abort(); this.wakeup?.abort(); await this.loop;
+  }
+
+  private async finishClients(): Promise<void> {
+    // Aborting the connection also destroys its streams. Allow the terminal
+    // owner's five-second DELETE to finish first, even on a machine switch.
+    const timer = new AbortController();
+    try {
+      await Promise.race([
+        Promise.allSettled([...this.beforeDisconnect].map(async stop => stop())),
+        delay(5500, undefined, { signal: timer.signal }),
+      ]);
+    } finally { timer.abort(); }
   }
 
   private publish(status: RemoteConnectionStatus): void {

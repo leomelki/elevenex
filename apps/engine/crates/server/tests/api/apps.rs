@@ -9,15 +9,18 @@ use http::Method;
 use serde_json::{Value, json};
 use std::path::Path;
 
-async fn world() -> World {
+pub(super) async fn program() -> ::apps::Program {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/tests/helper.mjs");
     let script = script.canonicalize().unwrap();
     // Node does not know Windows' longest way to write a path.
     let script = script.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
     let helper = proc::Environment::current().find("node").await.expect("these tests need Node.js");
     let system = ::apps::System::Windows;
-    World::with_apps(::apps::Program { system, helper, before: vec![script.into()], ffmpeg: None })
-        .await
+    ::apps::Program { system, helper, before: vec![script.into()], ffmpeg: None }
+}
+
+async fn world() -> World {
+    World::with_apps(program().await).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
