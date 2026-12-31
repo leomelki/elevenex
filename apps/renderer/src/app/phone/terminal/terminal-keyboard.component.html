@@ -1,0 +1,31 @@
+<div class="keys" role="group" aria-label="Terminal keys">
+  @for (item of keys; track item.key) {
+    <button class="ph-press key" [attr.aria-label]="item.key"
+      [attr.aria-pressed]="item.key === 'Control' ? ctrl() : null" [disabled]="composing()"
+      (mousedown)="$event.preventDefault()" (click)="accessory(item.key)">
+      @if ('icon' in item) { <ex-icon [name]="item.icon" [size]="20" /> } @else { {{ item.label }} }
+    </button>
+  }
+</div>
+<div class="entry">
+  <button class="ph-action" [attr.aria-label]="focused() ? 'Hide keyboard' : 'Show keyboard'"
+    (mousedown)="$event.preventDefault()" (click)="focused() ? stop() : focus()">
+    <ex-icon [name]="focused() ? 'chevron-down' : 'keyboard'" [size]="21" />
+  </button>
+  <div class="field">
+    <textarea #entry aria-label="Type in terminal" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off"
+      spellcheck="false" inputmode="text" enterkeyhint="enter" wrap="off" (focus)="arm()" (blur)="clear()"
+      (compositionstart)="startComposition()" (compositionend)="finishComposition($event)"
+      (keydown)="keydown($event)" (beforeinput)="before($event)" (input)="changed($event)"
+      (paste)="paste($event)" (drop)="$event.preventDefault()"></textarea>
+    @if (!composing()) {
+      <span class="ph-clip" aria-hidden="true">
+        <span class="long">{{ ctrl() ? 'Ctrl + key' : focused() ? 'Typing live' : 'Tap to type' }}</span>
+        <span class="short">{{ ctrl() ? 'Ctrl' : focused() ? 'Live' : 'Type' }}</span>
+      </span>
+    }
+  </div>
+  @if (receipt()) { <small class="receipt">{{ receipt() }}</small> }
+  <button class="ph-press enter" aria-label="Enter" [disabled]="composing()"
+    (mousedown)="$event.preventDefault()" (click)="accessory('Enter')">Enter</button>
+</div>

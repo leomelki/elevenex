@@ -1,0 +1,70 @@
+:host {
+  display: grid;
+  gap: var(--space-1);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-1) var(--space-2);
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.key, .enter {
+  font-size: .9rem;
+  font-weight: 580;
+  border-radius: var(--radius-md);
+  min-width: 44px;
+}
+.key[aria-pressed=true], .enter { background: var(--accent-soft); color: var(--accent); }
+.enter { padding-inline: var(--space-3); }
+.entry {
+  display: flex;
+  align-items: center;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  border-radius: var(--radius-md);
+}
+.field { flex: 1; position: relative; min-width: 44px; container-type: inline-size; }
+.field .short { display: none; }
+@container (width < 96px) {
+  .field .short { display: inline; }
+  .field .long { display: none; }
+}
+.field > span {
+  position: absolute;
+  inset: 0;
+  align-content: center;
+  color: var(--ink-muted);
+  font-size: .9375rem;
+  pointer-events: none;
+}
+textarea {
+  display: block;
+  width: 100%;
+  height: var(--phone-hit);
+  resize: none;
+  border: none;
+  background: none;
+  font: max(1rem, 16px)/var(--phone-hit) var(--font-mono);
+  color: var(--ink);
+  padding: 0;
+  overflow: hidden;
+}
+.entry:focus-within { box-shadow: 0 0 0 2px var(--accent); }
+.entry:focus-within .field > span { color: var(--accent); padding-inline-start: var(--space-2); }
+textarea:focus { outline: none; }
+.receipt { font-size: .8125rem; color: var(--accent); padding-inline: var(--space-2); }
+@container terminal (width < 328px) {
+  :host { padding-inline: var(--space-1); }
+}
+@container terminal (width >= 520px) and (height < 420px) {
+  :host { grid-template-columns: minmax(308px, 1.2fr) minmax(188px, 1fr); gap: var(--space-2); }
+}
+@container terminal (520px <= width < 610px) and (height < 420px) {
+  :host { padding-inline: var(--space-1); }
+  .enter { padding-inline: var(--space-1); }
+  .receipt { padding-inline: var(--space-1); font-size: .75rem; }
+}

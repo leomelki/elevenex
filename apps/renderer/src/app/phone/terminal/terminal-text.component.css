@@ -1,0 +1,24 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--phone-gutter) var(--space-3);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:host > * { flex: none; }
+:host textarea.ph-field {
+  flex: 1;
+  min-height: 88px;
+  resize: none;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  line-height: 1.5;
+}
+:host textarea[readonly] { background: var(--surface-sunken); }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+@container terminal (height < 390px) {
+  :host { gap: var(--space-1); padding-block: 0 var(--space-1); }
+  :host textarea.ph-field { min-height: 56px; }
+}
