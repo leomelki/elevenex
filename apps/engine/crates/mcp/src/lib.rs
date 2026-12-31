@@ -21,7 +21,7 @@ mod stream;
 mod tool;
 mod tools;
 
-pub use instructions::guidance;
+pub use instructions::{SHELL_GUIDANCE, guidance};
 pub use rpc::Reply;
 pub use stream::Stream;
 pub use tool::{Answer, Effect, Info, Picture, ToolSet};

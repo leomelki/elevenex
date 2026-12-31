@@ -190,6 +190,12 @@ command checks. A prompt alone cannot grant access.
   reads return `unchanged` unless `full` is requested. Workers see only their
   assignment. The initial prompt, receipts and automatic return messages
   carry the revision, candidate and relevant task tips.
+- Leads and workers use their own shell tools for read-only Git commands,
+  builds, tests and background jobs. The engine handles commits through
+  `worker_report` and integration through `lead_integrate`. Reserve
+  `run_terminal` for cases where the person benefits from typing or taking
+  over, such as an interactive setup wizard. Both MCP initialization and
+  managed prompts carry the same guidance from `mcp/src/instructions.rs`.
 - The display revision advances with each update. Progress notes leave the
   decision revision and ticket intact. Plans, integration, questions and
   results require a current decision revision. Dispatch and hold check the

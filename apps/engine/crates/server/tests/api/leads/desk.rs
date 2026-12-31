@@ -62,6 +62,18 @@ async fn promotion_and_dispatch_offer_only_the_tools_each_owner_can_use() {
     let assignment = worker.tools(&w).await;
     assert!(!has(&assignment, "lead_plan") && !has(&assignment, "send_session_message"));
     assert!(has(&assignment, "lead_brief") && has(&assignment, "review_changes"));
+    // A windowless command alone is no reason to open a terminal for the person.
+    for tools in [&ordinary, &manager, &assignment] {
+        let description = |name: &str| {
+            tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap()
+        };
+        let run = description("run_terminal");
+        assert!(run.contains("only when") && run.contains("take over"), "{run}");
+        for name in ["run_terminal", "write_terminal", "start_app"] {
+            assert!(description(name).contains("own shell tool"), "{name}");
+        }
+        assert!(!description("start_app").contains("run_terminal"));
+    }
     let report = assignment.iter().find(|t| t["name"] == "worker_report").unwrap();
     assert!(report["inputSchema"]["properties"].get("revision").is_none());
     w.close().await;

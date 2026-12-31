@@ -238,7 +238,7 @@ impl Tools {
             "protocolVersion": version.unwrap_or(&VERSIONS[0]),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "elevenex", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": guide,
+            "instructions": format!("{guide}\n\n{}", instructions::SHELL_GUIDANCE),
         })
     }
 

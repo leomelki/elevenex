@@ -186,8 +186,9 @@ async fn real_checkout_return_integration_and_independent_check() {
     w.agent.go_on();
     let received = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let received = w.agent.prompts();
-            if received.iter().any(|text| !session::Envelope::decode(text).updates.is_empty()) {
+            let received: Vec<_> =
+                w.agent.prompts().iter().map(|text| session::Envelope::decode(text)).collect();
+            if received.iter().any(|prompt| !prompt.updates.is_empty()) {
                 return received;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -195,23 +196,22 @@ async fn real_checkout_return_integration_and_independent_check() {
     })
     .await
     .expect("the lead should receive its cross-task outcome");
-    assert!(
-        received.iter().any(|text| text.contains("lead_plan") && text.contains("lead_integrate"))
-    );
-    assert!(
-        received
+    for (tool, context) in
+        [("lead_plan", "lead_integrate"), ("worker_report", ticket.as_str().unwrap())]
+    {
+        let note = received
             .iter()
-            .any(|text| text.contains("worker_report") && text.contains(ticket.as_str().unwrap()))
-    );
-    assert!(
-        received.iter().any(|text| !session::Envelope::decode(text).updates.is_empty()),
-        "the caller received a cross-task outcome"
-    );
+            .filter_map(|prompt| prompt.note.as_deref())
+            .find(|note| note.contains(tool) && note.contains(context))
+            .unwrap_or_else(|| panic!("missing instructions for {tool}"));
+        assert!(note.contains("own shell tool") && note.contains("read-only Git"), "{note}");
+        assert!(note.contains("run_terminal only") && note.contains("take over"), "{note}");
+        assert!(note.contains("Leave Git writes to the Elevenex engine"), "{note}");
+    }
     let update = received
-        .iter()
-        .map(|text| session::Envelope::decode(text))
-        .find(|e| !e.updates.is_empty())
-        .unwrap()
+        .into_iter()
+        .find(|prompt| !prompt.updates.is_empty())
+        .expect("the caller received a cross-task outcome")
         .note
         .unwrap();
     let tip = &first["updates"]["workers"][0]["tip"];
