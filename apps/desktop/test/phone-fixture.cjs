@@ -14,19 +14,21 @@ const { startPhoneHost } = require('../dist/phone/server');
 const loopback = '127.0.0.1';
 
 // A one-run self-signed TLS fixture, following the fixed P-256 certificate
-// layout used by Connect, with a v3 SAN for localhost and 127.0.0.1. No
+// layout used by Connect, with a v3 SAN for localhost and 127.0.0.1 by default. No
 // machine trust store, saved private key or external certificate utility.
-function certificate() {
+function certificate({ names = ['localhost'], addresses = [Buffer.from([127, 0, 0, 1])], until = '20991231235959Z' } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const sequence = (...items) => {
+  const block = (tag, ...items) => {
     const body = Buffer.concat(items), n = body.length;
-    return Buffer.concat([Buffer.from(n < 128 ? [48, n] : n < 256 ? [48, 129, n] : [48, 130, n >> 8, n & 255]), body]);
+    return Buffer.concat([Buffer.from(n < 128 ? [tag, n] : n < 256 ? [tag, 129, n] : [tag, 130, n >> 8, n & 255]), body]);
   };
+  const sequence = (...items) => block(48, ...items);
   const hex = value => Buffer.from(value, 'hex');
   const algorithm = hex('300a06082a8648ce3d040302');
   const name = hex('30143112301006035504030c096c6f63616c686f7374');
-  const validity = sequence(Buffer.from('\x17\x0d200101000000Z\x18\x0f20991231235959Z'));
-  const subjectNames = hex('a31e301c301a0603551d110413301182096c6f63616c686f737487047f000001');
+  const validity = sequence(Buffer.from('\x17\x0d200101000000Z\x18\x0f' + until));
+  const sans = sequence(...names.map(item => block(130, Buffer.from(item))), ...addresses.map(ip => block(135, ip)));
+  const subjectNames = block(163, sequence(sequence(hex('0603551d11'), block(4, sans))));
   const tbs = sequence(hex('a003020102021101'), randomBytes(16), algorithm, name, validity, name,
     publicKey.export({ type: 'spki', format: 'der' }), subjectNames);
   const signature = sign('sha256', tbs, privateKey);
@@ -43,10 +45,10 @@ async function freePort() {
   return port;
 }
 
-async function profile(t) {
+async function profile(t, options) {
   const folder = await mkdtemp(join(tmpdir(), 'elevenex-phone-'));
   t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
-  const { cert, key } = certificate();
+  const { cert, key } = certificate(options);
   const address = { origin: 'https://' + loopback + ':' + await freePort(), certificate: join(folder, 'cert.pem'), privateKey: join(folder, 'key.pem') };
   const assets = join(folder, 'phone'), file = join(folder, 'phone-host.json');
   await mkdir(assets);

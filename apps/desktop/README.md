@@ -33,13 +33,23 @@ servers, see [servers](REMOTE_DEVELOPMENT.md).
 
 ## Phone access
 
-Open a machine, then choose **File → Pair Phone…** or use the tray.
-**Stop Phone Access and Revoke…** is available in both places. These commands
-also work on systems without a visible menu bar via Ctrl+Alt+P and
-Ctrl+Alt+Shift+P (Command+Option on macOS). Access is off at every launch.
-The [phone host guide](../../docs/phone-host.md) covers the dedicated HTTPS
-origin, certificate, optional loopback proxy, native approvals, access to the
-selected machine, expiry and disposable trial. Pairing grants shell access.
+Install Elevenex for [iOS](../ios/README.md) or [Android](../android/README.md).
+Open a machine, then choose **File → Pair Phone…** or use the tray. First use
+guides you through choosing the local PEM chain, matching key and one private
+interface or a loopback proxy. You need a dedicated HTTPS address your phone
+trusts. See [getting a trusted address](../../docs/phone-host.md#get-a-trusted-private-address)
+for existing VPNs and private sites.
+
+**Save settings** stores only paths and connection settings in
+`phone-host.json` in the [desktop profile](#data-locations). Access is off at
+every launch. Check the address and machine before choosing **Start pairing**.
+In **Machines** on your phone, choose **Save and connect** with that address.
+Enter the code, then confirm **Allow access** on the computer. Pairing grants
+shell access. Use **Stop Phone Access and Revoke…** to end it. The two menu
+commands are also available via Ctrl+Alt+P and Ctrl+Alt+Shift+P (Command+Option
+on macOS). Choose **Change settings…** at the start question to edit a setup.
+The [phone host guide](../../docs/phone-host.md) covers administrator settings,
+expiry, troubleshooting and the disposable trial.
 
 ## Antigravity
 
@@ -441,7 +451,8 @@ ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> node_modules/electron/dist/electro
 ```
 
 `--browser` adds the suites of the task browser that need no engine.
-`--phone` checks the native phone menu with simulated consent and a disposable,
+`--phone` drives first use and cancellation in the native setup sheet, then
+checks the phone menu with simulated picker results, consent and a disposable,
 certificate-pinned loopback client. It reports whether the bundled phone app or
 a fixture supplied the shell.
 [`real-engine.mjs`](../../scripts/desktop-capture/scenarios/real-engine.mjs) goes further:
