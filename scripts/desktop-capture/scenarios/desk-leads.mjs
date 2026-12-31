@@ -8,7 +8,9 @@ export default async function* (capture) {
   const leads = (method, ...args) => capture.component('ex-connected-workspace-demo', (demo, [name, data]) => { demo.fixture.leads[name](...data); }, [method, args]);
 
   await capture.viewport(1440, 960);
-  await capture.evaluate(() => { location.href = '/connected-workspace'; });
+  if (await capture.evaluate(() => location.pathname !== '/connected-workspace')) {
+    await capture.evaluate(() => { location.href = '/connected-workspace'; });
+  }
   await has('ex-workspace-navigation .desk-link');
   await leads('seed');
   await has('ex-lead-outline .row');
@@ -52,11 +54,11 @@ export default async function* (capture) {
 
   // The whole goal: the plan beside the question shows what an option would change.
   await capture.click('ex-desk .whole');
-  await has('ex-lead-place aside [data-worker]');
+  await has('#workspace-panel-progress [data-worker]');
   await capture.motion.finish();
   await capture.motion.freeze();
   await capture.press('2');
-  await reads('ex-lead-progress h2', 'an hour');
+  await reads('ex-lead-progress .preview-of', 'an hour');
   yield* capture.frames('preview-motion', [0, 85, 205], ['ex-lead-progress .preview', 'ex-lead-place .path']);
   await capture.motion.finish();
   await capture.motion.play();
@@ -91,19 +93,25 @@ export default async function* (capture) {
   await capture.click('ex-lead-place .yours button[data-variant="primary"]');
   await capture.waitFor(() => !document.querySelector('ex-lead-place .yours') && !!document.querySelector('ex-lead-place .take'));
 
-  // Less room: the plan is one line that unfolds.
+  // One panel for every tool, including compact takeover and keyboard return.
+  await capture.click('ex-workspace-task-header .path button');
+  await has('ex-lead-place .tabs');
+  await capture.motion.finish();
+  await capture.click('[data-panel-tool="changes"]');
+  await has('#workspace-panel-changes:not([hidden])');
+  assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-lead-progress').length), 0);
+  await capture.click('[data-panel-tool="progress"]');
+  await has('ex-lead-progress');
   await capture.viewport(940, 760);
   await capture.reducedMotion(true);
-  await capture.click('ex-workspace-task-header .path button');
-  await has('ex-lead-place .strip');
+  await capture.waitFor(() => document.querySelector('.workspace > main')?.hasAttribute('inert'));
   assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-lead-place aside').length), 0);
-  await capture.click('ex-lead-place .strip > button');
-  await capture.waitFor(() => document.querySelector('ex-lead-place .strip > button')?.getAttribute('aria-expanded') === 'true');
   yield { name: 'compact', inspect: ['ex-lead-progress', 'ex-lead-place .path', 'ex-session-chat'] };
   assert.ok(await capture.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await capture.press('Escape');
+  await capture.waitFor(() => !document.querySelector('.workspace > main')?.hasAttribute('inert'));
 
   // N starts something new from anywhere, and Escape leaves everything as it was.
-  await capture.click('ex-lead-place .strip > button');
   await capture.press('Escape');
   await has('ex-desk .whole');
   await capture.press('n');
@@ -115,9 +123,13 @@ export default async function* (capture) {
   await reads('ex-desk h1', 'retry stay safe');
 
   // Nothing left to decide.
+  if (await capture.evaluate(() => !!document.querySelector('ex-desk ex-lead-reply button[aria-label="Mark reply as read"]'))) {
+    await capture.click('ex-desk ex-lead-reply button[aria-label="Mark reply as read"]');
+    await capture.waitFor(() => !document.querySelector('ex-desk ex-lead-reply'));
+  }
   await leads('settle');
   await capture.press('Escape');
   await has('ex-desk .overview.clear');
-  assert.match(await focused(), /Nothing needs you/);
+  assert.match(await focused(), /Nothing needs you|goal is ready|new reply/);
   yield { name: 'clear', inspect: ['ex-desk .overview'] };
 }

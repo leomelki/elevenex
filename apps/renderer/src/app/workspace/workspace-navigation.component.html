@@ -23,7 +23,22 @@
   @if (!store.closed()) {
     @if (leads) {
       <div class="places">
-      <button type="button" class="desk-link" [attr.aria-current]="leads.desk() && !leads.creating() ? 'page' : null" (click)="leads.showDesk(leads.desk() ? null : store.deskQuestion())"><ex-icon name="target" [size]="15" /><span>Desk</span>@if (leads.count()) { <strong><ex-ticker [value]="leads.count()" />{{ leads.moreRequests() ? '+' : '' }}</strong> } @else if (leads.cards().length) { <small>Clear</small> }</button>
+      <button type="button" class="desk-link" [attr.aria-current]="leads.desk() && !leads.creating() ? 'page' : null"
+        (click)="leads.showDesk(leads.desk() ? null : store.deskQuestion())">
+        <ex-icon name="target" [size]="15" /><span>Desk</span>
+        @if (leads.unread()) {
+          <small class="replies" role="img" [attr.aria-label]="leads.unread() + (leads.unread() === 1 ? ' new reply' : ' new replies')" exTooltip="New replies">
+            <ex-icon name="chat" [size]="13" /><ex-ticker [value]="leads.unread()" />
+          </small>
+        }
+        @if (leads.count()) {
+          <strong role="img" [attr.aria-label]="leads.count() + ' needing attention'" exTooltip="Needs your attention">
+            <ex-status-glyph status="attention" [size]="12" /><ex-ticker [value]="leads.count()" />{{ leads.moreRequests() ? '+' : '' }}
+          </strong>
+        }
+        @else if (!leads.unread() && leads.readyCount()) { <small>{{ leads.readyCount() }} ready</small> }
+        @else if (!leads.unread() && leads.cards().length) { <small>Clear</small> }
+      </button>
       @if (history) {
         <ex-icon-button icon="back" label="Back" [disabled]="!history.back()" (pressed)="history.go(-1)" />
         <ex-icon-button icon="forward" label="Forward" [disabled]="!history.forward()" (pressed)="history.go(1)" />

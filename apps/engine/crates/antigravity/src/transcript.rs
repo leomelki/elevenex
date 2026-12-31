@@ -2,7 +2,7 @@
 //!
 //! The CLI appends one JSON line per finished step to `transcript_full.jsonl`,
 //! a few milliseconds after it happened. Steps are numbered from zero, the
-//! live stream uses the same numbers, and a tool's result is the step right
+//! live stream can use the same numbers, and a tool's result is the step right
 //! after its call. So the log alone defines the items, live and saved alike;
 //! the stream only fills in text while a step is still being written.
 //!
@@ -63,7 +63,7 @@ impl Step<'_> {
     pub fn is_prompt(&self) -> bool {
         self.r#type == "USER_INPUT"
     }
-    fn is_reply(&self) -> bool {
+    pub fn is_reply(&self) -> bool {
         self.r#type == "PLANNER_RESPONSE"
     }
     /// A reply that calls no tool, which is how the agent stops.
@@ -219,8 +219,22 @@ impl Projector {
         let output = without_times(&step.content);
         // A failed step repeats its error in the content, cut short.
         let text = if step.error.is_empty() { output } else { &step.error };
+        // Some CLI versions only record the exit status in the command
+        // header. Never infer it from arbitrary lines in a program's output.
+        let exit_code = step.exit_code.or_else(|| {
+            if call.name != "run_command" {
+                return None;
+            }
+            output
+                .lines()
+                .next()?
+                .strip_prefix("Command exited with code ")?
+                .strip_suffix('.')?
+                .parse()
+                .ok()
+        });
         let failed = !matches!(step.status.as_ref(), "DONE" | "RUNNING")
-            || step.exit_code.is_some_and(|code| code != 0);
+            || exit_code.is_some_and(|code| code != 0);
         let id = call.item.id.clone();
         let result = ToolResult {
             call_id: id.clone(),
@@ -228,7 +242,7 @@ impl Projector {
             failed,
             images: images(&step.media),
             execution: (call.name == "run_command").then(|| Execution {
-                exit_code: step.exit_code,
+                exit_code,
                 interrupted: step.is_canceled().then_some(true),
                 ..Execution::default()
             }),
@@ -418,7 +432,7 @@ fn typed(content: &str) -> &str {
     inner.and_then(|rest| Some(&rest[..rest.rfind("\n</USER_REQUEST>")?])).unwrap_or(content)
 }
 
-/// Results start with two lines of timestamps.
+/// The CLI sometimes writes the same timestamp pair twice.
 fn without_times(content: &str) -> &str {
     let mut rest = content;
     for label in ["Created At: ", "Completed At: "] {
@@ -426,7 +440,8 @@ fn without_times(content: &str) -> &str {
             rest = rest.split_once('\n').map_or("", |(_, rest)| rest);
         }
     }
-    rest
+    let header = &content[..content.len() - rest.len()];
+    rest.strip_prefix(header).unwrap_or(rest)
 }
 
 fn finished(text: &str) -> Option<(&str, &str)> {

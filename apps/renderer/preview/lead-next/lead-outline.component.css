@@ -1,6 +1,0 @@
-.ready { color: var(--accent); font-weight: var(--text-ui-weight); }
-.dot { flex: none; width: 7px; height: 7px; margin: 0 3px; border-radius: 50%; background: var(--accent); }
-@media (prefers-reduced-motion: no-preference) {
-  .pop { animation: pop var(--dur-deliberate) var(--ease-spring); }
-  @keyframes pop { from { opacity: 0; transform: scale(.4); } }
-}

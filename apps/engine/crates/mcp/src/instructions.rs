@@ -5,6 +5,9 @@
 
 use session::Guidance;
 
+pub const LEAD: &str = "Own the goal through independent verification. Use lead_task and lead_dispatch for isolated, non-overlapping work. Results wake this conversation with exact tips. Use receipt revisions, never poll. Only the person may approve permissions, accept a result or publish. Repeat a requestId only for identical arguments after a lost reply. Never repeat an unconfirmed action.";
+pub const WORKER: &str = "Your assignment includes the ticket, exact scope and acceptance checks. Use worker_report without a revision. Work directly, do not delegate or publish. The lead receives your final reply automatically. Never repeat an unconfirmed action. Only the person can grant permission.";
+
 pub const SERVER: &str = "
 Elevenex runs coding agents side by side. A project has repositories. A task owns a branch and a checkout of its own. Sessions are conversations with agents in a task and share its files. You are one session of one task; ids you leave out mean yours.
 

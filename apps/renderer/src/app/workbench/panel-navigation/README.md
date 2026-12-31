@@ -13,4 +13,10 @@ When the engine supports workspace task search, supply `searchTasks(text, signal
 
 **Customize tools** on the rail opens its device-local preferences. Drag the handle or use the named move buttons to reorder tools. The switches control visibility. Changes apply immediately in other windows and survive restart through local storage. Newly supported tools join the end of a saved order. **Restore defaults** restores the original arrangement. The workspace passes the full available tools to the palette and rail. Its digit shortcut handler reads `PanelToolPreferences.arrange(available)` so the shortcut and its displayed number always agree. A hidden tool can still be opened from search, a task, or a decision.
 
+Progress is available for lead and worker tasks. It opens through the same
+tool rail, palette, pin, history and saved workspace view as Changes. Opening
+Progress automatically on a first visit does not insert a second history
+entry. A compact view waits for an explicit open. A pinned goal uses its own
+plan and ignores previews of a different goal's decisions.
+
 Run `scripts/desktop-capture/scenarios/task-panel-navigation.mjs` against the connected workspace preview to check search, keyboard focus, pinning and switching conversations in both themes. The capture guide describes preview setup.

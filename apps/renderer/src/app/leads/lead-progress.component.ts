@@ -1,78 +1,89 @@
-import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, linkedSignal, signal } from '@angular/core';
-import type { LeadGoal } from '@elevenex/shared';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, signal } from '@angular/core';
+import type { LeadCard, LeadDetail, LeadMoment } from '@elevenex/shared';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map, timer } from 'rxjs';
 import { AgentMarkComponent } from '../conversation';
-import { FlipDirective, FoldComponent, IconComponent, TickerComponent, TooltipDirective } from '../ui';
-import { LeadBarComponent } from './lead-bar.component';
-import { WorkerGlyphComponent } from './worker-glyph.component';
-import { WORKER_LABELS, barMarks, type WorkerMark, type WorkerRow } from './lead-view';
+import { FlipDirective, FoldComponent, IconComponent, TooltipDirective } from '../ui';
+import { ago, workerRow, type WorkerMark, type WorkerRow } from './lead-view';
 import { LeadStore } from './lead.store';
+import { WorkerGlyphComponent } from './worker-glyph.component';
+import { DoingLineComponent } from './doing-line.component';
+import { goalView, stagesOf, working } from './goal-view';
+import { LiveClockComponent } from './live-clock.component';
 
-type Filter = 'running' | 'waiting';
-const WAITING: readonly WorkerMark[] = ['you', 'waiting', 'failed'];
+const NOW: readonly WorkerMark[] = ['running', 'you', 'yours', 'returned'];
+const RECENT = 5;
 
-/** Where a goal stands: how far, what done means, and every task with what it does or waits for. */
+/** The work behind a goal, as one tool of the side panel: who is at it, what comes next, and how it got here. */
 @Component({
-  selector: 'ex-lead-progress',
-  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'ex-lead-progress', changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [AgentMarkComponent, DoingLineComponent, FlipDirective, FoldComponent, IconComponent, LiveClockComponent, TooltipDirective, WorkerGlyphComponent],
   templateUrl: './lead-progress.component.html',
   styleUrls: ['./lead-scroll.css', './lead-progress.component.css'],
-  imports: [AgentMarkComponent, FlipDirective, FoldComponent, IconComponent, LeadBarComponent, TickerComponent, TooltipDirective, WorkerGlyphComponent],
-  host: { '[class.previewing]': '!!leads.looking()' },
 })
 export class LeadProgressComponent {
-  readonly goal = input.required<LeadGoal>();
-  /** Inside the strip, which already says how far it is. */
-  readonly folded = input(false);
+  readonly card = input.required<LeadCard>();
   protected readonly leads = inject(LeadStore);
-  protected readonly labels = WORKER_LABELS;
-  protected readonly rows = this.leads.rows;
-  protected readonly bar = computed(() => barMarks(this.rows()));
-  protected readonly done = computed(() => this.rows().filter(row => row.mark === 'done'));
-  protected readonly running = computed(() => this.rows().filter(row => row.mark === 'running').length);
-  protected readonly waiting = computed(() => this.rows().filter(row => WAITING.includes(row.mark)).length);
-  protected readonly you = computed(() => this.rows().some(row => row.mark === 'you'));
-  /** A filter that has nothing left to show lets go by itself. */
-  protected readonly filter = linkedSignal<{ running: number; waiting: number }, Filter | null>({
-    source: () => ({ running: this.running(), waiting: this.waiting() }),
-    computation: (counts, previous) => previous?.value && counts[previous.value] ? previous.value : null,
-  });
-  protected readonly groups = computed(() => {
-    const filter = this.filter(), groups = new Map<string, WorkerRow[]>();
-    for (const row of this.rows()) {
-      if (row.mark === 'done' || filter === 'running' && row.mark !== 'running' || filter === 'waiting' && !WAITING.includes(row.mark)) continue;
-      const list = groups.get(row.worker.group);
-      if (list) list.push(row); else groups.set(row.worker.group, [row]);
-    }
-    return [...groups].map(([name, rows]) => ({ name, rows }));
-  });
-  protected readonly order = computed(() => this.groups().map(group => group.name + ':' + group.rows.map(row => row.worker.task).join()).join('|') + this.done().length);
-  protected readonly unfolded = signal<boolean | null>(null);
-  protected readonly showDone = computed(() => this.unfolded() ?? (this.done().length > 0 && this.done().length === this.rows().length && this.done().length <= 8));
-  /** What the last change to the plan touched, lit once. */
-  protected readonly changed = linkedSignal<LeadGoal, ReadonlySet<number>>({
-    source: this.goal,
-    computation: (goal, before) => {
-      if (!before || before.source.task !== goal.task) return new Set();
-      if (before.source.revision === goal.revision) return before.value;
-      return new Set(goal.workers.filter(worker => worker.changed > before.source.revision).map(worker => worker.task));
-    },
-  });
-  protected readonly current = computed(() => this.leads.worker()?.task);
-  protected readonly checks = computed(() => {
-    const goal = this.goal(), proof = goal.proof;
-    return goal.criteria.map((text, index) => {
-      const check = proof?.checks.find(item => item.criterion === text) ?? proof?.checks[index];
-      return { text, verdict: proof?.stale ? undefined : check?.verdict, said: check?.observation ?? '', stale: !!proof?.stale && !!check };
-    });
-  });
+  private readonly own = computed(() => this.card().task === this.leads.current()?.task);
+  private readonly targetId = computed(() => this.leads.workspace.scopeId() + '/' + this.card().task);
+  private readonly pinned = linkedSignal({ source: this.targetId, computation: (): LeadDetail | null => null });
+  protected readonly problem = signal('');
+  protected readonly goal = computed(() => this.own() ? this.leads.goal() :
+    this.pinned()?.goal.task === this.card().task ? this.pinned()?.goal ?? null : null);
+  protected readonly view = computed(() => this.own() ? this.leads.view() :
+    goalView(this.goal(), !!this.leads.working(this.card()), this.leads.summary(this.card()).since, null, this.card().stopped));
+  protected readonly option = computed(() => this.own() ? this.leads.looking() : null);
+  private readonly retry = signal(0);
 
   constructor() {
-    const root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-    // A change comes into view wherever the list was. Nothing moves while its rows are in sight.
-    afterRenderEffect(() => {
-      const task = this.current() ?? this.leads.lastChild() ?? this.changed().values().next().value;
-      if (task) root.querySelector(`[data-worker="${task}"]`)?.scrollIntoView?.({ block: 'nearest' });
+    // When pinned to a different task the panel follows that goal alone.
+    const target = computed(() => this.own() ? null : { task: this.card().task, revision: this.card().revision },
+      { equal: (a, b) => a?.task === b?.task && a?.revision === b?.revision });
+    effect(onCleanup => {
+      const current = target(), scope = this.leads.workspace.scopeId();
+      this.retry();
+      this.problem.set('');
+      if (!current || !scope || this.leads.workspace.offline()) { this.pinned.set(null); return; }
+      let active = true;
+      void this.leads.readPlan(current.task, true).then(result => {
+        if (!active || this.leads.workspace.scopeId() !== scope) return;
+        if (result.ok) this.pinned.set(result.value);
+        else this.problem.set(result.error.message);
+      });
+      onCleanup(() => { active = false; });
     });
   }
-  protected toggle(filter: Filter): void { this.filter.update(now => now === filter ? null : filter); }
+  protected reload(): void { this.retry.update(value => value + 1); }
+  protected readonly live = computed(() => working(this.view().phase));
+  protected readonly stages = computed(() => stagesOf(this.view().phase, this.view().checks));
+  protected readonly finished = computed(() => this.view().phase === 'ready' || this.view().phase === 'done');
+  /** A task that failed and was done again is one task. The story still tells it. */
+  protected readonly rows = computed(() => {
+    const goal = this.goal();
+    if (!goal) return [];
+    const hidden = new Set(this.view().replaced);
+    const rows = this.own() ? this.leads.rows() : goal.workers.map(w => {
+      const live = this.pinned()?.live.find(row => row.session === w.session);
+      return workerRow(w, goal, live ? { ...live, status: this.leads.atWork(w.session) ? 'running' : live.status === 'running' ? 'done' : live.status } : undefined);
+    });
+    return rows.filter(row => !hidden.has(row.worker.task) || row.worker.task === this.current());
+  });
+  protected readonly now = computed(() => this.rows().filter(row => NOW.includes(row.mark)));
+  protected readonly next = computed(() => this.rows().filter(row => row.mark !== 'done' && !NOW.includes(row.mark)));
+  protected readonly done = computed(() => this.rows().filter(row => row.mark === 'done'));
+  protected readonly order = computed(() => [this.now(), this.next(), this.done()].map(rows => rows.map(row => row.worker.task).join()).join('/'));
+  /** A check that found something is not over: it runs again after the fix. */
+  protected readonly again = (row: WorkerRow) => row.mark === 'failed' && row.worker.role === 'verifier';
+  protected readonly agents = computed(() => new Set(this.goal()?.workers.map(worker => worker.session)).size + 1);
+  protected readonly current = computed(() => this.leads.worker()?.task);
+  protected readonly unfolded = linkedSignal({ source: this.targetId, computation: () => false });
+  protected readonly whole = linkedSignal({ source: this.targetId, computation: () => false });
+  protected readonly detail = linkedSignal({ source: this.targetId, computation: (): number | null => null });
+  protected readonly moments = computed(() => { const all = this.view().moments; return this.whole() ? all : all.slice(0, RECENT); });
+  protected readonly older = computed(() => this.view().moments.length - RECENT);
+  protected readonly icons: Readonly<Record<LeadMoment['kind'], string>> = { plan: 'plan', joined: 'merged', failed: 'x', fixed: 'reset', passed: 'check', asked: 'chat', added: 'plus', done: 'check', pause: 'stop', blocked: 'clock', returned: 'back', decided: 'check', closed: 'archive', reopened: 'reset' };
+  protected startOf(session: number): number { return this.leads.started()[session] ?? this.pinned()?.started?.[session] ?? 0; }
+  private readonly time = toSignal(timer(30000, 30000).pipe(map(() => Date.now())), { initialValue: Date.now() });
+  protected ago(at: number): string { return at ? ago(at, this.time()) : ''; }
+  protected open(task: number | null): void { const worker = this.goal()?.workers.find(row => row.task === task); if (worker) void this.leads.open(worker); }
 }

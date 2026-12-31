@@ -1,0 +1,6 @@
+@if (shots(); as proof) {
+  <span class="stack">@for (src of pictures().slice(0, 3); track $index) { <img [src]="src" alt="" /> } @empty { <ex-icon name="layers" [size]="15" /> }</span><b>{{ proof.shots.length }} {{ proof.shots.length === 1 ? 'image' : 'images' }}</b>
+  } @else if (change(); as proof) {
+    <span class="bars" aria-hidden="true"><i [style.width.%]="share(proof.before, proof.after)"></i><i [style.width.%]="share(proof.after, proof.before)"></i></span>
+    <span>{{ proof.before }} →</span><b>{{ proof.after }} {{ proof.unit }}</b>
+  } @else if (count(); as proof) { <b>{{ proof.value }}</b><span>{{ proof.unit }}</span> }

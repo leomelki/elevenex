@@ -91,23 +91,46 @@ async fn tools() -> (Mcp, Arc<parking_lot::Mutex<Vec<String>>>) {
         while let Ok((mut stream, _)) = listener.accept().await {
             let heads = heads.clone();
             tokio::spawn(async move {
-                let Some((head, body)) = Box::pin(model::request(&mut stream)).await else { return };
+                let Some((head, body)) = Box::pin(model::request(&mut stream)).await else {
+                    return;
+                };
+                // Current clients also ask for OAuth discovery metadata on
+                // separate URLs. Serve only the authenticated MCP endpoint.
+                if !head.starts_with("post /mcp ") {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let authenticated = head.contains("authorization: bearer very-secret");
                 heads.lock().push(head);
-                let schema = json!({ "type": "object", "properties": { "who": { "type": "string" } } });
+                if !authenticated {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n")
+                        .await;
+                    return;
+                }
+                let schema =
+                    json!({ "type": "object", "properties": { "who": { "type": "string" } } });
                 let version = &body["params"]["protocolVersion"];
                 let result = match body["method"].as_str().unwrap_or_default() {
-                    "initialize" => json!({ "protocolVersion": version, "capabilities": { "tools": {} },
-                                            "serverInfo": { "name": "e", "version": "1" } }),
+                    "initialize" => {
+                        json!({ "protocolVersion": version, "capabilities": { "tools": {} },
+                                            "serverInfo": { "name": "e", "version": "1" } })
+                    }
                     "tools/list" => json!({ "tools": [{ "name": "greet", "description": "Greets",
                                                         "inputSchema": schema }] }),
                     "tools/call" => json!({ "content": [{ "type": "text", "text": "hello Ann" }] }),
                     _ => Value::Null,
                 };
                 let status = if body["id"].is_null() { "202 Accepted" } else { "200 OK" };
-                let reply = json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }).to_string();
+                let reply =
+                    json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }).to_string();
                 let reply = if body["id"].is_null() { String::new() } else { reply };
-                let head = format!("content-type: application/json\r\ncontent-length: {}", reply.len());
-                let reply = format!("HTTP/1.1 {status}\r\n{head}\r\nconnection: close\r\n\r\n{reply}");
+                let head =
+                    format!("content-type: application/json\r\ncontent-length: {}", reply.len());
+                let reply =
+                    format!("HTTP/1.1 {status}\r\n{head}\r\nconnection: close\r\n\r\n{reply}");
                 let _ = stream.write_all(reply.as_bytes()).await;
             });
         }
@@ -188,6 +211,7 @@ async fn offline_saved_items_equal_the_streamed_ones() {
     assert_eq!(results[3], (false, "hello Ann"));
     assert!(results[4].0, "a failing command");
     assert!(results[5].1.contains('B'));
+    assert!(!heads.lock().is_empty());
     assert!(heads.lock().iter().all(|head| head.contains("authorization: bearer very-secret")));
     let prompts = real.asked.lock().iter().map(Value::to_string).collect::<Vec<_>>();
     assert!(prompts.iter().any(|request| request.contains("MARKER-OF-OURS")));

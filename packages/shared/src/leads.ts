@@ -8,7 +8,50 @@ export interface LeadIdentity extends LeadTarget {
   readonly revision: number;
   readonly paused: boolean;
 }
-export interface LeadChild extends LeadTarget { readonly name: string }
+export interface LeadChild extends LeadTarget {
+  readonly name: string;
+  readonly state?: 'planned' | 'assigned' | 'returned' | 'integrated' | 'checked' | 'failed' | 'held' | 'blocked';
+  readonly finished?: boolean;
+  readonly replaces?: number | null;
+}
+/** A message to the lead, identified by its actual delivery receipt. */
+export interface LeadTalk {
+  readonly id: string;
+  readonly item?: string | null;
+  /** Number of unread answers on this goal, capped at 100. */
+  readonly unread?: number;
+  readonly text: string;
+  readonly at: number;
+  readonly state: 'waiting' | 'replying' | 'answered' | 'stopped';
+  /** Delivery waits for a person to resume the conversation's queue. */
+  readonly held?: boolean;
+  readonly reply: string;
+  readonly tasks: readonly number[];
+  readonly cut?: boolean;
+}
+export interface ClosedGoal extends LeadTarget {
+  readonly revision: number;
+  readonly title: string;
+  readonly project: number;
+  readonly published: boolean;
+}
+export type LeadVerdict = 'passed' | 'failed' | 'untested';
+export interface LeadImage { readonly id: string; readonly version: number; readonly label: string }
+export type LeadEvidence =
+  | { readonly kind: 'shots'; readonly shots: readonly LeadImage[] }
+  | { readonly kind: 'change'; readonly before: number; readonly after: number; readonly unit: string }
+  | { readonly kind: 'count'; readonly value: number; readonly unit: string; readonly items?: readonly string[] };
+export interface LeadOpenPoint {
+  readonly kind: 'untested' | 'risk';
+  readonly text: string;
+}
+export interface LeadMoment {
+  readonly revision: number;
+  readonly at: number;
+  readonly kind: 'plan' | 'asked' | 'decided' | 'added' | 'joined' | 'fixed' | 'passed' | 'blocked' | 'returned' | 'failed' | 'done' | 'pause' | 'closed' | 'reopened';
+  readonly text: string;
+  readonly task: number | null;
+}
 export interface DeskChoice {
   readonly id: string;
   readonly created: number;
@@ -19,15 +62,27 @@ export interface DeskChoice {
   readonly reason: string;
 }
 export interface LeadCard extends LeadIdentity {
+  /** Available even if the project's rail page is not loaded. */
+  readonly projectName?: string;
   readonly children: readonly LeadChild[];
   readonly done: number;
   readonly question: DeskChoice | null;
+  readonly talks?: readonly LeadTalk[];
+  readonly checks?: readonly (LeadVerdict | 'open')[];
+  readonly checking?: boolean;
+  readonly headline?: string;
+  readonly accepted?: boolean;
+  readonly stale?: boolean;
+  readonly closing?: boolean;
+  readonly stopped?: boolean;
 }
 export interface DeskRequest extends LeadChild {
   readonly project: number;
   readonly projectName: string;
 }
 export interface LeadPage {
+  readonly closed?: readonly ClosedGoal[];
+  readonly started?: Readonly<Record<number, number>>;
   readonly requests?: readonly DeskRequest[];
   readonly moreRequests?: boolean;
   readonly items: readonly LeadCard[];
@@ -38,8 +93,8 @@ export interface LeadPage {
   readonly more: boolean;
 }
 export interface LeadLimits {
-  readonly parallel: number;
-  readonly assignments: number;
+  readonly parallel: number | null;
+  readonly assignments: number | null;
   readonly integrate: boolean;
   readonly builder: string | null;
   readonly investigator: string | null;
@@ -47,6 +102,7 @@ export interface LeadLimits {
 }
 export type LeadRole = 'builder' | 'verifier' | 'investigator';
 export interface LeadWorker extends LeadChild {
+  readonly replaces?: number | null;
   readonly group: string;
   readonly branch: string;
   readonly role: LeadRole;
@@ -91,7 +147,11 @@ export interface LeadProof extends LeadTarget {
   readonly stale: boolean;
   readonly accepted: boolean;
   readonly result?: { readonly id: string; readonly version: number; readonly title: string };
-  readonly checks: readonly { readonly criterion: string; readonly verdict: 'passed' | 'failed' | 'untested'; readonly observation: string }[];
+  readonly headline?: string;
+  readonly checkedAt?: number;
+  readonly attempts?: readonly number[];
+  readonly open?: readonly LeadOpenPoint[];
+  readonly checks: readonly { readonly criterion: string; readonly verdict: LeadVerdict; readonly observation: string; readonly proof?: LeadEvidence }[];
 }
 export interface LeadGoal extends LeadIdentity {
   readonly branch: string;
@@ -107,6 +167,10 @@ export interface LeadGoal extends LeadIdentity {
   readonly changes: readonly string[];
   /** When each of `changes` happened. Shorter where that is not known. */
   readonly dated?: readonly number[];
+  readonly moments?: readonly LeadMoment[];
+  readonly started?: number;
+  readonly closed?: { readonly remote: string | null; readonly at: number };
+  readonly published?: { readonly candidate: string; readonly remote: string };
   readonly canUndo: boolean;
   /** The option that `canUndo` would take back. */
   readonly chosen?: string;
@@ -120,6 +184,9 @@ export interface LeadLive {
   readonly doing?: string | null;
 }
 export interface LeadDetail {
+  readonly talks?: readonly LeadTalk[];
+  readonly started?: Readonly<Record<number, number>>;
+  readonly remote?: string | null;
   readonly goal: LeadGoal;
   readonly live: readonly LeadLive[];
   readonly problem: string | null;
@@ -129,14 +196,16 @@ export type LeadCommand =
   | { readonly action: 'start'; readonly session: number; readonly brief: string; readonly limits: LeadLimits }
   | { readonly action: 'limits'; readonly limits: LeadLimits }
   | { readonly action: 'pause'; readonly paused: boolean }
-  | { readonly action: 'add'; readonly name: string; readonly brief: string; readonly role: LeadRole; readonly group: string; readonly after: readonly number[]; readonly scope: readonly string[]; readonly mine: boolean }
+  | { readonly action: 'read'; readonly prompt: string }
+  | { readonly action: 'close'; readonly candidate: string; readonly remote: string | null; readonly children: readonly number[] }
+  | { readonly action: 'reopen' }
   | { readonly action: 'decide'; readonly question: string; readonly answer: LeadAnswer }
   | { readonly action: 'defer'; readonly question: string }
   | { readonly action: 'undo' }
   | { readonly action: 'accept'; readonly candidate: string }
   | { readonly action: 'take'; readonly child: number }
   | { readonly action: 'handback'; readonly child: number; readonly note: string }
-  | { readonly action: 'tell'; readonly text: string; readonly mode: 'auto' | 'queue' | 'steer'; readonly question?: string; readonly candidate?: string };
+  | { readonly action: 'tell'; readonly text: string; readonly mode: 'auto' | 'queue' | 'steer'; readonly question?: string; readonly candidate?: string; readonly replyTo?: string };
 export interface LeadRequest {
   readonly requestId: string;
   readonly task: number;
@@ -144,13 +213,14 @@ export interface LeadRequest {
   readonly command: LeadCommand;
 }
 export interface LeadReceipt extends LeadTarget {
+  readonly closedTasks?: readonly number[];
   readonly revision: number;
   readonly child: number | null;
   readonly prompt: string | null;
   readonly delivery: string | null;
 }
 export interface LeadsApi {
-  workspaceLeads(scope: string, before?: number, task?: number): Promise<BackendResult<LeadPage>>;
+  workspaceLeads(scope: string, before?: number, task?: number, options?: { readonly project?: number; readonly keep?: readonly number[] }): Promise<BackendResult<LeadPage>>;
   workspaceLead(scope: string, task: number): Promise<BackendResult<LeadDetail>>;
   workspaceChangeLead(scope: string, request: LeadRequest): Promise<BackendResult<LeadReceipt>>;
 }

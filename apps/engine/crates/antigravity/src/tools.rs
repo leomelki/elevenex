@@ -20,7 +20,12 @@ pub fn describe(name: &str, arguments: Value) -> Classified {
         Value::Object(data) => data,
         other => return classify(name, other),
     };
-    // Tools of a server the session was given are called through this one.
+    // Recent clients expose each Elevenex tool directly. The server name is
+    // fixed here, so underscores inside a tool name stay intact.
+    if let Some(tool) = name.strip_prefix("mcp_elevenex_").filter(|tool| !tool.is_empty()) {
+        return classify(&format!("mcp__elevenex__{tool}"), data.into());
+    }
+    // Older clients route everything through one tool.
     if name == "call_mcp_tool" {
         let take = |data: &mut Map<String, Value>, key: &str| {
             data.remove(key).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
@@ -35,9 +40,7 @@ pub fn describe(name: &str, arguments: Value) -> Classified {
         }
     }
     if let Some(Value::Array(edits)) = data.remove("Edits") {
-        let edit = |edit: Value| {
-            json!({ "old_string": edit["Target"], "new_string": edit["Replacement"] })
-        };
+        let edit = |edit: Value| json!({ "old_string": edit["Target"], "new_string": edit["Replacement"] });
         data.insert("edits".into(), edits.into_iter().map(edit).collect());
     }
     if let Some(Value::Array(steps)) = data.remove("steps") {
@@ -87,6 +90,9 @@ mod tests {
         let mcp = json!({ "ServerName": "db", "ToolName": "run", "Arguments": { "sql": "1" } });
         check("call_mcp_tool", mcp.clone(), K::Mcp, "sql", json!("1"));
         check("call_mcp_tool", mcp, K::Mcp, "tool", json!("run"));
+        let direct = json!({ "child": 4, "toolSummary": "Start verification" });
+        check("mcp_elevenex_lead_dispatch", direct.clone(), K::Mcp, "tool", json!("lead_dispatch"));
+        check("mcp_elevenex_lead_dispatch", direct, K::Mcp, "server", json!("elevenex"));
         let steps = json!({ "steps": [{ "title": "One", "status": "done" }] });
         let todo = json!([{ "content": "One", "status": "completed" }]);
         check("update_steps", steps, K::Todos, "todos", todo);

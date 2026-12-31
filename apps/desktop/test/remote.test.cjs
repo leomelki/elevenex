@@ -194,6 +194,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
     panel: 'browser', panelOpen: true, wideReview: false, closed: false, filter: null,
     openPanelTaskIds: [2, 8], collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
   };
+  assert.equal(validate.context({ ...context, workspace: { ...workspace, panel: 'progress' } }).workspace.panel, 'progress');
   await manager.saveContext(1, { ...context, workspace }, local);
   await manager.saveContext(2, context, local);
   await manager.select(1, remote);

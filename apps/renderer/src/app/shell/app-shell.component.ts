@@ -3,6 +3,7 @@ import {
   Component,
   computed,
   DestroyRef,
+  type OnChanges,
   signal,
   ElementRef,
   afterNextRender,
@@ -29,7 +30,6 @@ const EXPAND_DISARM_THRESHOLD = 64;
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     "[class.embedded]": "!titleBar()",
-    "[class.split-main]": "splitMain()",
     "[class.panel-open]": "panelOpen()",
     "[class.panel-retained]": "panelPresent()",
     "[class.wide-review]": "takingOver()",
@@ -42,11 +42,9 @@ const EXPAND_DISARM_THRESHOLD = 64;
   templateUrl: "./app-shell.component.html",
   styleUrl: "./app-shell.component.css",
 })
-export class AppShellComponent {
+export class AppShellComponent implements OnChanges {
   /** MachineApp owns native chrome; standalone compositions include it here. */
   readonly titleBar = input(true);
-  /** The main content brings regions of its own, side by side, each with its surface. */
-  readonly splitMain = input(false);
   readonly panelOpen = input(false);
   private readonly retainedPanel = signal(false);
   private readonly retainedWide = signal(false);
@@ -251,6 +249,15 @@ export class AppShellComponent {
 
   private clampWidth(width: number): number {
     return Math.max(this.panelMinimum(), Math.min(this.panelMaximum(), width));
+  }
+
+  ngOnChanges(): void {
+    // The trigger can be in the region about to become inert. Release it
+    // before aria-hidden changes. The render effect restores focus afterwards.
+    const active = this.root.ownerDocument.activeElement;
+    if (active instanceof HTMLElement && this.root.contains(active) &&
+      ((!this.panelOpen() && active.closest('.panel')) ||
+       (this.panelOpen() && this.takingOver() && active.closest('main')))) active.blur();
   }
 
   protected rememberFocus(event: FocusEvent): void {

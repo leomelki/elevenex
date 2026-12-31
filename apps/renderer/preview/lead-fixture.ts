@@ -1,7 +1,7 @@
 import type { SessionChatItem } from '@elevenex/shared';
 import { previewChatState, type SessionChatFixture } from './session-chat-fixture';
-import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadWorker } from '@elevenex/shared';
-import { previewSession, previewTask, type WorkspaceRowsFixture } from './workspace-rows-fixture';
+import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadTalk, ClosedGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadWorker } from '@elevenex/shared';
+import { previewSession, previewStamp, previewTask, type WorkspaceRowsFixture } from './workspace-rows-fixture';
 
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
 const candidate = '2e89f11962dd8576cb70f4321bded359f1430f18';
@@ -80,6 +80,47 @@ const DOING: Readonly<Record<number, readonly string[]>> = {
 /** No harness output or credentials. Only the scoped workspace adapter is replaced. */
 export class LeadFixture {
   private goals: LeadGoal[] = [];
+  private readonly talks = new Map<number, LeadTalk[]>();
+  private readonly closed = new Map<number, { receipt: ClosedGoal; goal: LeadGoal }>();
+  private readonly since = new Map<number, number>();
+  onAsk?: (goal: LeadGoal, talk: LeadTalk) => void;
+
+  sent(session: number, text: string, id: string): void {
+    const goal = this.goals.find(item => item.session === session);
+    if (!goal) return;
+    const talk: LeadTalk = { id, text, state: 'replying', at: Date.now(), tasks: [], reply: '' };
+    this.talks.set(goal.task, [talk, ...this.talks.get(goal.task) ?? []]);
+    this.rows.announce({ leads: [goal.task] });
+    this.onAsk?.(goal, talk);
+  }
+  message(goal: number, talk: LeadTalk): void {
+    this.talks.set(goal, [talk, ...this.talks.get(goal)?.filter(t => t.id !== talk.id) ?? []]);
+    this.rows.announce({ leads: [goal] });
+  }
+  scenario(goals: LeadGoal[]): void {
+    // The viewer may have edited the plan or reopened a goal between scenes.
+    // A real engine never moves a task's revision backwards.
+    const revisions = new Map(this.goals.map(goal => [goal.task, goal.revision]));
+    for (const [task, row] of this.closed) revisions.set(task, row.receipt.revision);
+    this.goals = goals.map(goal => ({ ...goal, revision: Math.max(goal.revision, (revisions.get(goal.task) ?? 0) + 1) }));
+    this.talks.clear(); this.closed.clear(); this.since.clear(); this.undo.clear();
+    this.rows.tasks = goals.flatMap(g => [previewTask(g.task, g.project, g.title, g.branch),
+      ...g.workers.map(w => previewTask(w.task, g.project, w.name, w.branch))]);
+    this.rows.sessions = goals.flatMap(g => [previewSession(g.session, g.task, g.title, g.workers.length ? 'done' : 'running'),
+      ...g.workers.map(w => previewSession(w.session, w.task, w.name, w.state === 'assigned' ? 'running' : 'done'))]);
+    for (const goal of goals) {
+      this.talk(goal.session, 'codex', [[goal.brief, goal.summary]]);
+      for (const w of goal.workers) this.talk(w.session, 'claude', [[w.brief, w.note || 'Ready for review.']]);
+    }
+    this.rows.announce({ reset: true, leads: goals.map(g => g.task) });
+  }
+  assign(task: number, worker: LeadWorker): void {
+    const goal = this.goals.find(item => item.task === task);
+    if (!goal) return;
+    this.rows.tasks = [...this.rows.tasks, previewTask(worker.task, goal.project, worker.name, worker.branch)];
+    this.rows.sessions = [...this.rows.sessions, previewSession(worker.session, worker.task, worker.name, 'running')];
+    this.replace(goal, { workers: [...goal.workers, worker], proof: goal.proof ? { ...goal.proof, stale: true } : null });
+  }
   private undo = new Map<number, { readonly question: LeadQuestion; readonly option: LeadOption }>();
   private step = 0;
   /** The next change waits for this, to look at what is shown meanwhile. */
@@ -98,8 +139,11 @@ export class LeadFixture {
       ...(running ? { phase: 'running' as const, canInterrupt: true } : {}) } });
   }
   /** The lead writes back to the last message, like after a real turn. */
-  answer(goal: number, text: string): void {
-    const session = this.goals.find(item => item.task === goal)!.session;
+  answer(goal: number, text: string, id?: string): void {
+    const talk = this.talks.get(goal)?.find(row => !id || row.id === id);
+    const session = this.goals.find(item => item.task === goal)?.session;
+    if (!session || !talk) return;
+    this.message(goal, { ...talk, reply: text, state: 'answered' });
     this.chat.appendAssistant(text, session);
     this.chat.finishQueuedPrompt(session);
     this.rows.patchSession(session, { status: 'done' });
@@ -131,10 +175,14 @@ export class LeadFixture {
     const goal = this.goals.find(item => item.workers.some(row => row.task === task))!;
     this.replace(goal, { workers: goal.workers.map(row => row.task === task ? { ...row, state: 'integrated', changed: goal.revision + 1 } : row),
       changes: [goal.workers.find(row => row.task === task)!.name + ' joined ' + goal.branch + '', ...goal.changes], dated: [Date.now(), ...goal.dated ?? []] });
-    this.rows.patchSession(1000 + task, { status: 'done' });
+    this.rows.patchSession(goal.workers.find(row => row.task === task)!.session, { status: 'done' });
   }
 
-  private doing(session: number): string { const all = DOING[session] ?? []; return all[this.step % Math.max(1, all.length)] ?? ''; }
+  private doing(session: number): string {
+    const owner = this.goals.find(g => g.session === session);
+    if (owner && this.talks.get(owner.task)?.[0]?.state === 'replying') return 'Reading your message';
+    const worker = this.goals.flatMap(g => g.workers).find(w => w.session === session);
+    const all = DOING[session] ?? []; return all[this.step % Math.max(1, all.length)] ?? worker?.note ?? owner?.next ?? ''; }
   private running(): number[] { return this.rows.sessions.filter(row => row.status === 'running').map(row => row.id); }
   private replace(goal: LeadGoal, patch: Partial<LeadGoal>): LeadGoal {
     const next = { ...goal, revision: goal.revision + 1, ...patch };
@@ -143,23 +191,69 @@ export class LeadFixture {
     return next;
   }
 
-  page = async () => success<LeadPage>({ more: false, running: this.running(),
+  private starts() {
+    return Object.fromEntries(this.running().map(id => {
+      if (!this.since.has(id)) this.since.set(id, minutes(2.5));
+      return [id, this.since.get(id)!];
+    }));
+  }
+  page = async () => success<LeadPage>({ more: false, running: this.running(), started: this.starts(),
+    closed: [...this.closed.values()].map(item => item.receipt),
     requests: this.goals.length ? this.rows.sessions.filter(row => row.status === 'attention').map(row => ({ task: row.taskId, session: row.id, name: row.name, project: 1, projectName: 'Payments' })) : [],
-    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, done: goal.workers.filter(row => row.state === 'integrated' || row.state === 'checked').length,
+    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, talks: this.talks.get(goal.task)?.slice(0, 1),
+      checks: goal.criteria.map((_, i) => goal.proof && !goal.proof.stale ? goal.proof.checks[i]?.verdict ?? 'open' : 'open'),
+      stopped: this.talks.get(goal.task)?.[0]?.held, stale: goal.proof?.stale, accepted: goal.proof?.accepted,
+      checking: goal.workers.some(w => w.role === 'verifier' && w.state === 'assigned'),
+      headline: goal.proof?.headline, done: goal.workers.filter(row => row.state === 'integrated' || row.state === 'checked').length,
       question: goal.question ? { ...goal.question, ...goal.question.choice, created: minutes(goal.task === 100 ? 18 : 50), urgent: false, blocked: goal.workers.filter(row => row.state === 'blocked').length } : null })) });
 
   detail = async (_scope: string, task: number) => {
     const goal = this.goals.find(item => item.task === task)!, running = this.running();
-    return success<LeadDetail>({ goal, problem: null, live: [{ session: goal.session, agent: 'opus', task: goal.task }, ...goal.workers].map(row => ({ session: row.session, agent: row.agent,
+    return success<LeadDetail>({ goal, remote: goal.proof?.accepted && !goal.published ? 'origin' : null,
+      talks: this.talks.get(task) ?? [], started: this.starts(), problem: null, live: [{ session: goal.session, agent: 'opus', task: goal.task }, ...goal.workers].map(row => ({ session: row.session, agent: row.agent,
       harness: row.agent === 'opus' ? 'claude' : 'codex', status: running.includes(row.session) ? 'running' : 'done', doing: running.includes(row.session) ? this.doing(row.session) : null })) });
   };
 
   change = async (_scope: string, request: LeadRequest) => {
     await this.hold;
-    const goal = this.goals.find(item => item.task === request.task)!;
+    const { task, command } = request;
+    if (command.action === 'start') {
+      const row = this.rows.tasks.find(item => item.id === task)!;
+      const goal: LeadGoal = { task, session: command.session, project: row.projectId, title: row.name, branch: row.branchName,
+        brief: command.brief, limits: command.limits, candidate, revision: 1, paused: false, summary: 'Brief received', next: 'Reading the project',
+        used: 0, workers: [], criteria: [], proof: null, question: null, changes: [], canUndo: false };
+      this.goals = [goal, ...this.goals];
+      this.since.set(command.session, Date.now());
+      this.talk(command.session, 'codex', [[command.brief, '']], true);
+      this.rows.patchSession(command.session, { status: 'running', canDelete: undefined });
+      this.rows.announce({ leads: [task] });
+      return success({ task, session: command.session, revision: goal.revision, child: null, prompt: null, delivery: 'queued' });
+    }
+    if (command.action === 'reopen') {
+      const row = this.closed.get(task)!;
+      this.closed.delete(task);
+      this.goals = [...this.goals, row.goal];
+      this.setClosed(row.goal, false);
+    }
+    const goal = this.goals.find(item => item.task === task)!;
+    if (command.action === 'close') {
+      const revision = goal.revision + 1;
+      const published = command.remote ? { candidate: command.candidate, remote: command.remote } : goal.published;
+      this.closed.set(task, { receipt: { ...goal, revision, published: !!published }, goal: { ...goal, revision, published } });
+      this.goals = this.goals.filter(item => item.task !== task);
+      this.setClosed(goal, true);
+    } else if (command.action === 'read') {
+      this.talks.set(task, this.talks.get(task)?.filter(item => item.id !== command.prompt) ?? []);
+    }
     const next = this.replace(goal, this.apply(goal, request.command));
     return success({ task: next.task, session: next.session, revision: next.revision, child: null, prompt: null, delivery: request.command.action === 'tell' ? 'queued' : null });
   };
+
+  private setClosed(goal: LeadGoal, closed: boolean): void {
+    const tasks = new Set([goal.task, ...goal.workers.map(w => w.task)]);
+    this.rows.tasks = this.rows.tasks.map(row => tasks.has(row.id)
+      ? { ...row, state: closed ? 'finished' : 'ready', archivedAt: closed ? previewStamp : null } : row);
+  }
 
   private apply(goal: LeadGoal, command: LeadCommand): Partial<LeadGoal> {
     const revision = goal.revision + 1, log = (text: string) => ({ changes: [text, ...goal.changes].slice(0, 12), dated: [Date.now(), ...goal.dated ?? []].slice(0, 12) });
@@ -178,13 +272,20 @@ export class LeadFixture {
         return { paused: command.paused };
       case 'accept': return { proof: { ...goal.proof!, accepted: true } };
       case 'limits': return { limits: command.limits };
-      case 'take': this.chat.finishQueuedPrompt(1000 + command.child); this.rows.patchSession(1000 + command.child, { status: 'done' }); return { workers: goal.workers.map(row => row.task === command.child ? { ...row, state: 'held', changed: revision } : row) };
-      case 'handback': this.rows.patchSession(1000 + command.child, { status: 'running' }); return { workers: goal.workers.map(row => row.task === command.child ? { ...row, state: 'assigned', note: command.note, changed: revision } : row) };
+      case 'take':
+      case 'handback': {
+        const worker = goal.workers.find(row => row.task === command.child)!;
+        if (command.action === 'take') this.chat.finishQueuedPrompt(worker.session);
+        this.rows.patchSession(worker.session, { status: command.action === 'take' ? 'done' : 'running' });
+        return { workers: goal.workers.map(row => row !== worker ? row : { ...row, changed: revision,
+          state: command.action === 'take' ? 'held' : 'assigned', note: command.action === 'take' ? row.note : command.note }) };
+      }
       case 'tell':
+        if (command.replyTo) this.talks.set(goal.task, this.talks.get(goal.task)?.filter(item => item.id !== command.replyTo) ?? []);
         void this.chat.command({ taskId: goal.task, sessionId: goal.session, action: { type: 'send', text: command.text, queue: false }, deliveryId: crypto.randomUUID() });
         this.rows.patchSession(goal.session, { status: 'running' });
-        return log('You · ' + command.text);
-      case 'add': return { ...log('Added ' + command.name), workers: [...goal.workers, worker(190 + goal.workers.length, command.name, command.group, command.mine ? 'held' : 'planned', { brief: command.brief, after: command.after, scope: command.scope, changed: revision })] };
+        this.sent(goal.session, command.text, crypto.randomUUID());
+        return {};
       default: return {};
     }
   }

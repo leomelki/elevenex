@@ -40,7 +40,3 @@
     @for (change of picked()?.impacts; track change.task) { <li><strong>{{ nameOf(change.task) }}</strong><span>{{ change.brief }}</span></li> }
   </ul>
 </ex-fold>
-@if (!compact() && asked(); as said) {
-  <ex-lead-reply class="asked" animate.enter="arrive" [text]="said.text" [reply]="said.reply" [harness]="leads.live().get(said.session)?.harness"
-    [doing]="leads.live().get(said.session)?.doing ?? ''" (opened)="leads.open(said)" (dismissed)="leads.dismissAsked(said.question)" />
-}

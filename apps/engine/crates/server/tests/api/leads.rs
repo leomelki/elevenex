@@ -1,5 +1,6 @@
 use crate::{browser::Agent, world::World};
 use serde_json::{Value, json};
+mod desk;
 const API: &str = "/api/desktop-workspace/leads";
 
 async fn start(w: &World) -> (i64, Agent) {
@@ -49,12 +50,16 @@ async fn direct_steering_advances_the_plan_and_fences_old_reports() {
     let chat = format!("/api/desktop-workspace/tasks/{task}/sessions/{session}/chat");
     let say = json!({"type":"send","text":"Keep one region only","queue":true,"deliveryId":crate::chat::uuid()});
     w.post(&chat, say.clone()).await.ok();
-    w.post(&chat, say).await.ok();
+    w.post(&chat, say.clone()).await.ok();
     let report = json!({"revision":4,"requestId":"old","status":"progress","ticket":ticket,"note":"Old plan"});
     assert_eq!(worker.call(&w, "worker_report", report).await.unwrap_err()["code"], "stale-plan");
     let actual = lead.call(&w, "lead_brief", json!({})).await.unwrap();
     assert_eq!(actual["goal"]["revision"], 5);
     assert_ne!(actual["goal"]["workers"][0]["note"], "Old plan");
+    let talks = w.get(format!("{API}/{task}")).await.ok()["talks"].clone();
+    assert_eq!(talks.as_array().unwrap().len(), 1);
+    assert_eq!(talks[0]["id"], say["deliveryId"]);
+    assert_eq!(talks[0]["text"], "Keep one region only");
     w.close().await;
 }
 
@@ -152,7 +157,19 @@ async fn real_checkout_return_integration_and_independent_check() {
     let mut w = World::new().await;
     let (task, lead) = start(&w).await;
     let child = add(&w, &lead, 2, "builder").await;
-    let (worker, ticket) = dispatch(&w, &lead, 3, child).await;
+    // Keep the mock provider in its turn while it submits its report, just as
+    // an agent does before returning to the lead.
+    lead.call(
+        &w,
+        "lead_dispatch",
+        json!({"revision":3,"requestId":"go","child":child,"instruction":"Build and wait"}),
+    )
+    .await
+    .unwrap();
+    let worker = Agent::launched(&w, 2).await;
+    let ticket =
+        worker.call(&w, "lead_brief", json!({})).await.unwrap()["goal"]["workers"][0]["ticket"]
+            .clone();
     let folder = w.checkout(child).await;
     assert_ne!(folder, w.checkout(task).await);
     std::fs::write(folder.join("src/main.rs"), "fn main(){println!(\"works\");}\n").unwrap();
@@ -164,7 +181,9 @@ async fn real_checkout_return_integration_and_independent_check() {
         worker.call(&w, "create_task", json!({"name":"Unplanned","requestId":"x"})).await.is_err()
     );
     let first = worker.call(&w, "worker_report", report.clone()).await.unwrap();
+    assert_eq!(first["updates"]["workers"][0]["state"], "returned");
     assert_eq!(worker.call(&w, "worker_report", report).await.unwrap(), first);
+    w.agent.go_on();
     let received = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let received = w.agent.prompts();
@@ -188,9 +207,19 @@ async fn real_checkout_return_integration_and_independent_check() {
         received.iter().any(|text| !session::Envelope::decode(text).updates.is_empty()),
         "the caller received a cross-task outcome"
     );
-    let plan = w.get(format!("{API}/{task}")).await.ok()["goal"].clone();
-    let tip = &plan["workers"][0]["tip"];
-    let integrate = json!({"revision":5,"requestId":"join","child":child,"tip":tip,"candidate":plan["candidate"]});
+    let update = received
+        .iter()
+        .map(|text| session::Envelope::decode(text))
+        .find(|e| !e.updates.is_empty())
+        .unwrap()
+        .note
+        .unwrap();
+    let tip = &first["updates"]["workers"][0]["tip"];
+    let plan: Value = serde_json::from_str(&update[update.find('{').unwrap()..]).unwrap();
+    let returned = &plan["returns"][0];
+    assert_eq!(&returned["tip"], tip);
+    assert_eq!(returned["task"], child);
+    let integrate = json!({"revision":plan["revision"],"requestId":"join","child":returned["task"],"tip":returned["tip"],"candidate":plan["candidate"]});
     lead.call(&w, "lead_integrate", integrate).await.unwrap();
     assert!(
         std::fs::read_to_string(w.checkout(task).await.join("src/main.rs"))

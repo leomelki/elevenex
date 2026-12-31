@@ -11,6 +11,15 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub async fn tools(&self, world: &World) -> Vec<Value> {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let mut request = world.request(Method::POST, "/api/mcp", Some(body));
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {}", self.token).parse().unwrap());
+        world.receive(request).await.ok()["result"]["tools"].as_array().unwrap().clone()
+    }
+
     pub async fn launched(world: &World, count: usize) -> Self {
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             loop {

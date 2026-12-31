@@ -25,6 +25,12 @@ use std::sync::Arc;
 /// Delegates of delegates, counted from the person's conversation.
 const DEPTH: usize = 4;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GoalRole {
+    Lead,
+    Worker,
+}
+
 /// A conversation to start with work for it.
 #[derive(Clone, Debug, Default)]
 pub struct NewChild {
@@ -199,6 +205,27 @@ impl Sessions {
         }
         self.check_worker(caller, child).await?;
         self.handoff(caller, child, message, Some(instructions)).await
+    }
+
+    /// Identify the goal for MCP discovery and prompt ordering. Actions still
+    /// check ownership, permissions and the relevant task or ticket.
+    pub async fn goal_membership(&self, id: SessionId) -> Result<Option<(base::TaskId, GoalRole)>> {
+        self.0
+            .store
+            .read(move |db| {
+                use store::OptionalExtension;
+                Ok(db
+                    .prepare_cached(
+                        "SELECT lead_id,task_id=lead_id FROM lead_member WHERE session_id=?1",
+                    )?
+                    .query_row([id.get()], |r| {
+                        let role =
+                            if r.get::<_, bool>(1)? { GoalRole::Lead } else { GoalRole::Worker };
+                        Ok((base::TaskId::from_row(r.get(0)?), role))
+                    })
+                    .optional()?)
+            })
+            .await
     }
 
     /// Used at the tool boundary to keep managed agents inside their assignment.
@@ -489,7 +516,13 @@ impl Sessions {
             note,
             ..Envelope::default()
         };
-        let text = envelope.encode(&self.0.guidance);
+        // A linked assignment comes with role instructions. The ordinary
+        // delegation guide would suggest messaging tools unavailable to it.
+        let text = if purpose == Purpose::Assignment && envelope.note.is_some() {
+            envelope.encode(&crate::Guidance::default())
+        } else {
+            envelope.encode(&self.0.guidance)
+        };
         let draft = Draft { id, envelope, images: vec![], mode };
         NewPrompt::prepare(&self.0.images, scope, draft, text, Origin::Agent, Some(from.id)).await
     }

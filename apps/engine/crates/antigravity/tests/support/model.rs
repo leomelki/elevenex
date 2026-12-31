@@ -106,7 +106,30 @@ fn choose(body: &Value) -> Vec<Value> {
     let script = prompt.split_once("SAY:").and_then(|(_, rest)| rest.split_once(":END"));
     let script: Value = script.map(|(s, _)| serde_json::from_str(s).unwrap()).unwrap_or_default();
     let reply = script.get(asked).cloned().unwrap_or_else(|| json!([{ "text": "OK" }]));
-    reply.as_array().cloned().unwrap()
+    let mut parts = reply.as_array().cloned().unwrap();
+    // Follow the client's offered tools. Older clients expose one wrapper,
+    // newer ones expose named MCP functions with an extra display summary.
+    for part in &mut parts {
+        let Some(call) = part.get_mut("call") else { continue };
+        if call[0] != "call_mcp_tool" {
+            continue;
+        }
+        let server = call[1]["ServerName"].as_str().unwrap();
+        let tool = call[1]["ToolName"].as_str().unwrap();
+        let name = format!("mcp_{server}_{tool}");
+        let direct = body["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|group| group["functionDeclarations"].as_array().into_iter().flatten())
+            .any(|declaration| declaration["name"] == name);
+        if direct {
+            let mut input = call[1]["Arguments"].take();
+            input["toolSummary"] = json!("Check workspace");
+            *call = json!([name, input]);
+        }
+    }
+    parts
 }
 
 async fn answer(mut stream: TcpStream, asked: Asked) {

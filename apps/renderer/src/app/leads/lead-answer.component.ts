@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { LeadAnswer, LeadQuestion } from '@elevenex/shared';
 import { ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent } from '../ui';
@@ -23,10 +23,11 @@ export class LeadAnswerComponent {
   readonly field = input(false);
   protected readonly choice = computed(() => this.question().choice);
   protected readonly option = computed(() => this.choice().options[this.leads.pick()]);
-  protected readonly text = linkedSignal({ source: () => this.key(), computation: key => this.leads.draft(key) });
+  private readonly key = computed(() => (this.field() ? 'desk-' : 'answer-') + this.question().id);
+  protected readonly text = linkedSignal({ source: this.key, computation: key => this.leads.draft(key) });
   protected readonly writing = computed(() => !!this.text().trim());
   /** On a lead's page another answer needs a field of its own. */
-  protected readonly own = signal(false);
+  protected readonly own = linkedSignal({ source: this.key, computation: () => false });
   protected readonly disabled = computed(() => this.leads.disabled() || !!this.leads.goal()?.paused);
   protected readonly label = computed(() => {
     if (this.field() && this.writing()) return 'Ask the lead';
@@ -35,7 +36,6 @@ export class LeadAnswerComponent {
   });
   private readonly editor = viewChild<ElementRef<HTMLTextAreaElement>>('editor');
   protected readonly alt = /Mac/i.test(navigator.userAgent) ? '⌥' : 'Alt ';
-  private key(): string { return (this.field() ? 'desk-' : 'answer-') + this.question().id; }
 
   constructor() {
     this.leads.keys.pipe(takeUntilDestroyed()).subscribe(event => {

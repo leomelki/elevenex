@@ -6,12 +6,15 @@ impl Goal {
         if self.question.is_some() {
             return Err(Error::conflict("A decision is already open. Continue independent work."));
         }
-        for field in
-            [&choice.title, &choice.reason, &choice.evidence, &choice.waiting, &choice.continues]
-        {
-            check(field, 900)?;
-        }
+        short("Question", &choice.title, 80)?;
+        short("Reason", &choice.reason, 180)?;
+        check(&choice.evidence, 900)?;
+        short("Waiting work", &choice.waiting, 100)?;
+        short("Continuing work", &choice.continues, 100)?;
         lines(&choice.measures, 6)?;
+        for measure in &choice.measures {
+            short("Measure", measure, 32)?;
+        }
         if !(2..=4).contains(&choice.options.len()) || choice.recommend >= choice.options.len() {
             return Err(Error::invalid("Offer 2–4 options and a valid recommendation."));
         }
@@ -24,9 +27,12 @@ impl Goal {
             ));
         }
         for option in &choice.options {
-            check(&option.title, 140)?;
-            check(&option.risk, 500)?;
+            short("Option title", &option.title, 40)?;
+            short("Option risk", &option.risk, 100)?;
             lines(&option.values, 6)?;
+            for value in &option.values {
+                short("Option value", value, 40)?;
+            }
             if option.values.len() != choice.measures.len() || option.impacts.len() > 12 {
                 return Err(Error::invalid(
                     "Compare the same measures and identify up to 12 affected tasks.",
@@ -44,6 +50,7 @@ impl Goal {
                 }
             }
         }
+        self.moment(MomentKind::Asked, choice.title.clone(), None);
         self.question =
             Some(Question { id: base::uuid(), created: Millis::now().0, deferred: false, choice });
         Ok(())
@@ -103,7 +110,7 @@ impl Leads {
         };
         let message = format!("{}\n\n{selected}", choice.title);
         goal.question = None;
-        goal.log(format!("Chose {}", selected.replace("\n\n", ". ")));
+        goal.moment(MomentKind::Decided, format!("Chose {}", selected.replace("\n\n", ". ")), None);
         Ok(message)
     }
 
@@ -112,7 +119,7 @@ impl Leads {
         self.revise(goal, &undo.previous).await?;
         goal.question = Some(undo.question);
         let text = "Reopened the choice and restored the previous briefs. The affected tasks are paused and their edits are preserved.";
-        goal.log(text.into());
+        goal.moment(MomentKind::Asked, "Reopened the choice".into(), None);
         Ok(text.into())
     }
 }

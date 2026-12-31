@@ -55,6 +55,7 @@ const firstChart: TaskArtefactView = {
 };
 
 export class ArtefactsFixture {
+  extra: readonly TaskArtefactView[] = [];
   revision = 0;
   mode: 'ready' | 'loading' | 'error' = 'ready';
   private release?: () => void;
@@ -76,15 +77,15 @@ export class ArtefactsFixture {
     });
   }
   list(taskId: number): BackendResult<TaskArtefactPage> {
-    return { ok: true, value: { taskId, items: taskId === base.taskId ? latest.map(item => item.artefact) : [], next: null } };
+    return { ok: true, value: { taskId, items: taskId === base.taskId ? latest.map(item => item.artefact) : this.extra.filter(v => v.artefact.taskId === taskId).map(v => v.artefact), next: null } };
   }
   versions(taskId: number, id: string): BackendResult<TaskArtefactPage> {
-    const items = [...latest, firstChart].map(view => view.artefact).filter(row => row.taskId === taskId && row.id === id);
+    const items = [...latest, firstChart, ...this.extra].map(view => view.artefact).filter(row => row.taskId === taskId && row.id === id);
     return { ok: true, value: { taskId, items, next: null } };
   }
   async open(address: TaskArtefactAddress): Promise<BackendResult<TaskArtefactView>> {
     if (this.mode === 'loading') await new Promise<void>(resolve => { this.release = resolve; });
-    const item = [...latest, firstChart].find(item => item.artefact.taskId === address.taskId && item.artefact.id === address.id &&
+    const item = [...latest, firstChart, ...this.extra].find(item => item.artefact.taskId === address.taskId && item.artefact.id === address.id &&
       (address.revision === undefined || item.artefact.revision === address.revision));
     return item && this.mode !== 'error' ? { ok: true, value: item } :
       { ok: false, error: { code: 'transport', message: 'The artefact is temporarily unavailable.' } };

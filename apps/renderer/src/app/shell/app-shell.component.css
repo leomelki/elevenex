@@ -69,12 +69,6 @@
     opacity var(--dur-slow) var(--ease-in-out),
     scale var(--dur-slow) var(--ease-in-out);
 }
-:host(.split-main) .main {
-  overflow: visible;
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
 .panel {
   position: absolute;
   top: 0;

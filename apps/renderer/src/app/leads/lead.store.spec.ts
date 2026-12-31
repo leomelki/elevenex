@@ -1,12 +1,12 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import type { BackendResult, LeadCard, LeadDetail, LeadGoal, LeadPage, LeadReceipt, LeadWorker, SessionChatPage, WorkspaceChange, WorkspaceSession, WorkspaceTask } from '@elevenex/shared';
+import type { BackendResult, LeadCard, LeadDetail, LeadGoal, LeadPage, LeadReceipt, LeadWorker, WorkspaceChange, WorkspaceSession, WorkspaceTask } from '@elevenex/shared';
 import { Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BACKEND_API } from '../backend/backend-client.service';
 import { WorkspaceStore } from '../workspace/workspace.store';
-import { chatItem, chatPage, workspaceChange, workspaceSession, workspaceTask } from '../testing/samples';
-import { LeadStore, initialLimits, rankQuestions, replyTo } from './lead.store';
+import { workspaceChange, workspaceSession, workspaceTask } from '../testing/samples';
+import { LeadStore, initialLimits, rankQuestions } from './lead.store';
 
 function card(task:number, blocked:number, urgent=false): LeadCard {
   return { task, project:task, session:100+task, title:'Goal ' + task, next:'Next', children:[], done:0, revision:1, paused:false,
@@ -27,8 +27,8 @@ function setup() {
   const deskQuestion = signal<string | null>(null);
   const selected = signal<{taskId:number; sessionId:number}|null>(null);
   const openSession = vi.fn(async (_scope:string, target:{taskId:number; sessionId:number}) => {selected.set(target);return target;});
-  const workspace = { scopeId, deskQuestion, selected, openSession, activeProject:signal('all'), leadChanges:new Subject<WorkspaceChange>(),
-    taskChanges:new Subject<WorkspaceTask>(), offline:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
+  const workspace = { scopeId, deskQuestion, selected, openSession, activeProject:signal('all'), shownGit:signal(null), leadChanges:new Subject<WorkspaceChange>(),
+    taskChanges:new Subject<WorkspaceTask>(), projects:signal([]), offline:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
     showDesk:(id:string|null)=>{deskQuestion.set(id);selected.set(null);} };
   const task = workspaceTask(17), session = workspaceSession(24,17);
   const api = {
@@ -38,7 +38,6 @@ function setup() {
     sessionChatCommand:vi.fn(async ()=>ok({accepted:true})),
     workspaceChangeLead:vi.fn(async ():Promise<BackendResult<LeadReceipt>>=>ok({task:17, session:24, revision:1, child:null, delivery:'queued',prompt:'abc'})),
     workspaceLead:vi.fn<(scope:string,task:number)=>Promise<BackendResult<LeadDetail>>>(async ()=>({ok:false,error:{code:'unavailable',message:'Offline'}})),
-    sessionChatRead:vi.fn(async ():Promise<BackendResult<SessionChatPage>>=>ok(chatPage())),
   };
   TestBed.configureTestingModule({providers:[LeadStore,{provide:WorkspaceStore,useValue:workspace},{provide:BACKEND_API,useValue:api}]});
   const store=TestBed.inject(LeadStore);
@@ -74,6 +73,105 @@ describe('Desk and lead ownership',()=>{
     expect(await start).toBe(false);
     expect(api.workspaceChangeLead).not.toHaveBeenCalled();
     expect(workspace.openSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps older rows on live updates and drops closed ones',async()=>{
+    const {store,api}=setup();
+    api.workspaceLeads.mockResolvedValue(ok({items:[card(40,0)],more:true}));
+    await store.refresh();
+    api.workspaceLeads.mockResolvedValue(ok({items:[card(8,0),card(7,0)],more:false}));
+    await store.refresh(true);
+    api.workspaceLeads.mockResolvedValue(ok({items:[card(41,0)],pinned:[{...card(8,0),revision:2}],more:true}));
+    await store.refresh();
+    expect(api.workspaceLeads).toHaveBeenLastCalledWith('scope',undefined,undefined,expect.objectContaining({keep:[8,7]}));
+    expect(store.cards().map(c=>c.task)).toEqual([41,8]);
+    expect(store.more()).toBe(false);
+    await store.latest();
+    expect(store.older()).toEqual([]);
+    expect(store.more()).toBe(true);
+  });
+
+  it('coalesces reports arriving during slow Desk and goal reads into one fresh snapshot',async()=>{
+    const {store,api}=setup();
+    await store.refresh();
+    const before = { ...card(10,0), question:null, revision:1 };
+    const after = { ...before, revision:7 };
+    let finishPage!: (reply:BackendResult<LeadPage>)=>void;
+    api.workspaceLeads.mockClear().mockImplementationOnce(()=>new Promise(resolve=>{finishPage=resolve;}))
+      .mockResolvedValue(ok({items:[after],more:false}));
+    const pages = Array.from({length:9},()=>store.refresh());
+    expect(api.workspaceLeads).toHaveBeenCalledOnce();
+    finishPage(ok({items:[before],more:false}));
+    await Promise.all(pages);
+    expect(api.workspaceLeads).toHaveBeenCalledTimes(2);
+    expect(store.cards()).toEqual([after]);
+
+    let finishPlan!: (reply:BackendResult<LeadDetail>)=>void;
+    const detail = (revision:number)=>ok({goal:goal(10,{revision,question:null}),problem:null,live:[]});
+    api.workspaceLead.mockClear().mockImplementationOnce(()=>new Promise(resolve=>{finishPlan=resolve;}))
+      .mockResolvedValue(detail(7));
+    const initial=store.readPlan(10);
+    const updates=Array.from({length:9},()=>store.readPlan(10,true));
+    expect(api.workspaceLead).toHaveBeenCalledOnce();
+    finishPlan(detail(1));
+    await initial;
+    expect(await Promise.all(updates)).toEqual(updates.map(()=>detail(7)));
+    expect(api.workspaceLead).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not follow a pending refresh into a new scope even with the same task IDs',async()=>{
+    const {store,workspace,api}=setup();
+    await store.refresh();
+    let finishPage!: (reply:BackendResult<LeadPage>)=>void;
+    api.workspaceLeads.mockClear().mockImplementationOnce(()=>new Promise(resolve=>{finishPage=resolve;}))
+      .mockResolvedValue(ok({items:[{...card(1,1), title:'Second machine'}],more:false}));
+    const loading=store.refresh(), again=store.refresh();
+    workspace.scopeId.set('second');
+    TestBed.tick();
+    finishPage(ok({items:[card(1,0)],more:false}));
+    await Promise.all([loading,again]);
+    expect(api.workspaceLeads).toHaveBeenCalledTimes(2);
+    expect(store.cards()[0]?.title).toBe('Second machine');
+  });
+
+  it('surfaces idle failures across projects, then gets out of the way while the team retries',async()=>{
+    const {store,workspace,api}=setup();
+    const idle = { ...card(1,0), question: null, checks: ['failed'] as const, projectName: 'Another project' };
+    const retry = { ...card(2,0), question: null, checks: ['failed'] as const, children:[worker(10,'assigned')] };
+    api.workspaceLeads.mockResolvedValue(ok({more:false,running:[110],items:[
+      idle, retry, { ...card(3,0), question:null, stale:true }, { ...card(4,0), stopped:true, question:null },
+      { ...card(5,0), question:null, closing:true }, { ...card(6,0), question:null, paused:true, stale:true },
+      { ...card(7,0), stale:true, question:{ ...card(7,0).question!, deferred:true } },
+    ]}));
+    await store.refresh();
+    workspace.activeProject.set('2');
+    expect(store.visible().map(c=>c.task)).toEqual([2]);
+    expect(store.projectFor(idle)?.name).toBe('Another project');
+    expect(store.concerns().map(c=>c.task)).toEqual([1,3,4,5]);
+    expect(store.count()).toBe(4);
+    workspace.leadChanges.next(workspaceChange({sessions:[{ ...workspaceSession(101,1),status:'running' }]}));
+    expect(store.concerns().map(c=>c.task)).toEqual([3,4,5]);
+    expect(store.summary(idle).phase).toBe('fixing');
+    expect(store.summary(retry).phase).toBe('fixing');
+  });
+
+  it('keeps a tab for each goal and resets it at a new machine boundary',async()=>{
+    const { store,workspace,api } = setup();
+    api.workspaceLead.mockImplementation(async(_scope,task)=>ok({goal:goal(task),problem:null,live:[]}));
+    await store.refresh();
+    await store.open(card(1,1)); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
+    store.showTab('Conversation');
+    await store.open(card(2,2)); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(2));
+    expect(store.tab()).toBe('Question');
+    await store.open(card(1,1)); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
+    expect(store.tab()).toBe('Conversation');
+    workspace.scopeId.set('another'); TestBed.tick();
+    await store.refresh(); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
+    expect(store.tab()).toBe('Question');
   });
 
   it.each([false,true])('starts one exact destination once, with lead = %s',async goal=>{
@@ -119,6 +217,23 @@ describe('an answer on the Desk',()=>{
     expect(store.answered()).toBeNull();
   });
 
+  it('preserves the pending choice and context when another agent updates the same goal',async()=>{
+    const {store,change}=await desk();
+    store.pick.set(0);
+    store.showBranch.set(true);
+    store.about.set('The keyboard path');
+    change(2,{ next:'A worker reported back', question:goal(2).question });
+    await store.retry();
+    expect(store.pick()).toBe(0);
+    expect(store.showBranch()).toBe(true);
+    expect(store.about()).toBe('The keyboard path');
+    store.showDesk('q1'); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
+    expect(store.pick()).toBe(1);
+    expect(store.showBranch()).toBe(false);
+    expect(store.about()).toBeNull();
+  });
+
   it('says so when it is too late to take an answer back',async()=>{
     const {store,api,change}=await desk();
     api.workspaceChangeLead.mockImplementationOnce(async()=>{change(2,{question:null,canUndo:false});return ok({task:2,session:102,revision:2,child:null,delivery:'queued',prompt:null});});
@@ -128,20 +243,35 @@ describe('an answer on the Desk',()=>{
     expect(store.notice()).toContain('already finished');
   });
 
-  it('shows the reply to a question where it was asked, once there is one',async()=>{
+  it('keeps the original question open, and acknowledges only the exact reply',async()=>{
     const {store,workspace,api}=await desk();
-    expect(await store.ask('Is it safe?')).toBe(true);
-    expect(store.asked().get('q2')).toMatchObject({text:'Is it safe?',reply:'',waiting:true});
+    const talk = { id: 'one', state: 'answered' as const, text: 'Is it safe?', reply: 'Yes.', tasks: [9], at: 1 };
+    const plan = goal(2);
+    api.workspaceLead.mockResolvedValue(ok({goal:plan, problem:null, live:[], talks:[talk]}));
+    const ask = store.ask(talk.text);
+    expect(store.talk()).toMatchObject({text:talk.text,state:'waiting'});
+    expect(await ask).toBe(true);
     expect(workspace.deskQuestion()).toBe('q2');
-    const stopped=()=>workspace.leadChanges.next(workspaceChange({sessions:[workspaceSession(102,2,{status:'done'})]}));
-    stopped();
-    await vi.waitFor(()=>expect(api.sessionChatRead).toHaveBeenCalledTimes(1));
-    expect(store.asked().get('q2')?.waiting).toBe(true);
-    api.sessionChatRead.mockResolvedValue(ok(chatPage({items:[chatItem('1','user','Is it safe?'),chatItem('2','assistant','Yes.')]})));
-    stopped();
-    await vi.waitFor(()=>expect(store.asked().get('q2')).toMatchObject({reply:'Yes.',waiting:false}));
-    store.dismissAsked('q2');
-    expect(store.asked().size).toBe(0);
+    expect(store.talk()).toMatchObject(talk);
+    expect(api.workspaceChangeLead).toHaveBeenCalledWith('scope',expect.objectContaining({task:2,command:{ action:'tell',mode:'auto',text:talk.text,question:'q2' }}));
+    api.workspaceLead.mockResolvedValue(ok({goal:plan,problem:null,live:[],talks:[{...talk,id:'two'}]}));
+    await store.read(plan,talk);
+    expect(api.workspaceChangeLead).toHaveBeenLastCalledWith('scope',expect.objectContaining({task:2, command:{action:'read',prompt:'one'}}));
+    expect(store.talk()?.id).toBe('two');
+  });
+
+  it('allows independent goals to receive messages while preventing a duplicate send',async()=>{
+    const {store,api}=await desk();
+    let done!: (result: BackendResult<LeadReceipt>)=>void;
+    api.workspaceChangeLead.mockImplementationOnce(()=>new Promise(resolve=>{done=resolve;}));
+    const first = store.tell(goal(2),'Continue');
+    expect(store.pending(2)).toBe(true);
+    expect(await store.tell(goal(2),'Continue')).toBe(false);
+    expect(await store.tell(goal(1),'Start')).toBe(true);
+    expect(store.pending(2)).toBe(true);
+    done(ok({task:2,session:102,revision:2,child:null,delivery:'queued',prompt:'one'}));
+    expect(await first).toBe(true);
+    expect(store.pending(2)).toBe(false);
   });
 
   it('follows what agents do without reading the plan again',async()=>{
@@ -171,11 +301,4 @@ describe('a task of a goal',()=>{
     workspace.selected.set({taskId:9,sessionId:108});
     expect(store.reserved()).toContain('earlier conversation');
   });
-});
-
-it('finds the last words of the turn that answered a text',()=>{
-  const items=[chatItem('1','user','Why?'),chatItem('2','assistant','Looking.'),chatItem('3','assistant','Because.'),chatItem('4','user','And then?'),chatItem('5','assistant','Nothing.')];
-  expect(replyTo(chatPage({items}),' Why? ')).toBe('Because.');
-  expect(replyTo(chatPage({items:items.slice(0,1)}),'Why?')).toBe('');
-  expect(replyTo(chatPage({items}),'Something else')).toBe('');
 });

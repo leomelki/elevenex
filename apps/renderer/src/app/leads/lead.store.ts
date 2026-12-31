@@ -1,13 +1,16 @@
 import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, filter, firstValueFrom, timeout } from 'rxjs';
-import type { BackendResult, DeskRequest, LeadAnswer, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadLimits, LeadLive, LeadOption, LeadReceipt, LeadTarget, SessionChatPage, WorkspaceChange, WorkspaceRepository, WorkspaceTask } from '@elevenex/shared';
+import type { BackendResult, DeskRequest, LeadAnswer, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadLimits, LeadLive, LeadOption, LeadReceipt, LeadTarget, LeadTalk, ClosedGoal, WorkspaceChange, WorkspaceRepository, WorkspaceTask } from '@elevenex/shared';
 import { BACKEND_API } from '../backend/backend-client.service';
+import { projectFace } from '../projects';
+import type { ProjectMark } from '../tasks';
 import { WorkspaceStore } from '../workspace/workspace.store';
+import { cardView, goalView, unread, type GoalSummary } from './goal-view';
 import { LeadTravel } from './lead-travel';
 import { aboutQuestion, aboutResult, workerRow } from './lead-view';
 
-export const initialLimits: LeadLimits = { parallel: 3, assignments: 24, integrate: true, builder: null, investigator: null, verifier: null };
+export const initialLimits: LeadLimits = { parallel: null, assignments: null, integrate: true, builder: null, investigator: null, verifier: null };
 
 export function rankQuestions(cards: readonly LeadCard[]): LeadCard[] {
   return cards.filter(card => card.question && !card.paused && !card.question.deferred).sort((a, b) => {
@@ -17,28 +20,15 @@ export function rankQuestions(cards: readonly LeadCard[]): LeadCard[] {
 }
 
 export type LeadTab = 'Question' | 'Result' | 'Conversation';
-export type LeadExtra = 'limits' | 'subtask' | 'promote';
+export type LeadExtra = 'limits' | 'promote';
 
-/** Something said to a lead without leaving the page, and what came back. */
-export interface Asked extends LeadTarget { readonly question: string; readonly text: string; readonly reply: string; readonly waiting: boolean }
 /** An answer given on the Desk. The next question is already in front of the person. */
 export interface Answered extends LeadTarget { readonly question: string; readonly title: string; readonly chosen: string; readonly undo: boolean }
 /** Where a new piece of work is on its way to an agent. */
 export type StartPhase = 'branch' | 'workspace' | 'brief';
 
-/** What the agent wrote back to this text, from the newest part of its conversation. */
-export function replyTo(page: SessionChatPage, text: string): string {
-  const said = text.trim();
-  for (let index = page.items.length - 1; index >= 0; index--) {
-    const item = page.items[index]!;
-    if (item.kind !== 'user' || item.text.trim() !== said) continue;
-    const next = page.items.findIndex((other, at) => at > index && other.kind === 'user');
-    const after = item.completedTurn?.reply ?? page.items.slice(index + 1, next < 0 ? undefined : next);
-    return after.filter(row => row.kind === 'assistant' && row.text.trim()).at(-1)?.text.trim() ?? '';
-  }
-  return '';
-}
 const KEPT_PLANS = 8;
+const KEPT_OLDER = 64;
 
 /** One machine, one visible plan. Never infer ownership from task names or the current page. */
 @Injectable()
@@ -48,16 +38,39 @@ export class LeadStore {
   private readonly destroy = inject(DestroyRef);
   readonly cards = signal<readonly LeadCard[]>([]);
   readonly more = signal(false);
+  readonly paging = signal(false);
+  readonly older = signal<readonly number[]>([]);
+  private first = new Set<number>();
   /** The first answer arrived, whatever it was. Until then nobody can tell whose a task is. */
   readonly known = signal(false);
   /** Conversations at work, of every lead. Follows the workspace after the first read. */
   private readonly running = signal<ReadonlySet<number> | null>(null);
   readonly requests = signal<readonly DeskRequest[]>([]);
   readonly moreRequests = signal(false);
-  readonly count = computed(() => this.questions().length + this.requests().length);
-  readonly busy = signal(false);
+  readonly concerns = computed(() => this.cards().filter(card => {
+    if (card.question?.deferred || this.requests().some(r => r.session === card.session)) return false;
+    const phase = this.summary(card).phase;
+    return phase === 'stopped' || phase === 'failed' || phase === 'stale' || phase === 'closing';
+  }));
+  readonly count = computed(() => this.questions().length + this.requests().length + this.concerns().length);
+  readonly closed = signal<readonly ClosedGoal[]>([]);
+  private readonly changing = signal<ReadonlySet<number>>(new Set());
+  readonly busy = computed(() => this.pending(this.current()?.task ?? this.workspace.selected()?.taskId ?? 0));
+  pending(task: number): boolean { return this.changing().has(task); }
+  readonly replies = computed(() => this.cards().flatMap(card => (card.talks ?? []).map(talk => ({ card, talk })))
+    .sort((a, b) => Number(unread(b.talk)) - Number(unread(a.talk)) || b.talk.at - a.talk.at));
+  readonly unread = computed(() => this.replies().reduce((sum, { talk }) => sum + (unread(talk) ? talk.unread || 1 : 0), 0));
+  private readonly starts = signal<Readonly<Record<number, number>>>({});
+  readonly started = computed(() => ({ ...this.detail()?.started, ...this.starts() }));
+  private since(card: LeadCard): number {
+    const starts = this.started();
+    const times = [card.session, ...card.children.map(c => c.session)].flatMap(id => this.atWork(id) && starts[id] ? [starts[id]!] : []);
+    return times.length ? Math.min(...times) : 0;
+  }
+  readonly summaries = computed(() => new Map(this.cards().map(card => [card.task, cardView(card, this.working(card) > 0, this.since(card))])));
+  readonly readyCount = computed(() => this.cards().filter(c => this.summary(c).phase === 'ready').length);
+  summary(card: LeadCard): GoalSummary { return this.summaries().get(card.task) ?? cardView(card, false, 0); }
   readonly phase = signal<StartPhase | null>(null);
-  private readonly starting = computed(() => this.phase() !== null);
   /** Plain keys that no field, menu or dialog took. Whoever uses one prevents its default. */
   readonly keys = new Subject<KeyboardEvent>();
   private readonly travel = inject(LeadTravel, { optional: true });
@@ -80,12 +93,28 @@ export class LeadStore {
   readonly lead = computed(() => !!this.current() && this.workspace.selected()?.sessionId === this.current()?.session);
   private readonly detail = signal<LeadDetail | null>(null);
   readonly goal = computed(() => this.detail()?.goal.task === this.current()?.task ? this.detail()?.goal ?? null : null);
-  readonly composerOnly = computed(() => this.lead() && !!this.goal() && this.tab() !== 'Conversation');
+  readonly view = computed(() => {
+    const card = this.current();
+    const stopped = card?.stopped || this.live().get(card?.session ?? 0)?.status === 'failed';
+    return goalView(this.goal(), !!card && !!this.working(card), card ? this.since(card) : 0, this.workspace.shownGit()?.summary, stopped);
+  });
+  readonly remote = computed(() => this.goal() ? this.detail()?.remote ?? null : null);
+  // Only an identity change should reset an unfinished interaction. Each
+  // roster refresh supplies new objects, including for the same goal.
+  private readonly currentTask = computed(() => this.current()?.task);
+  readonly about = linkedSignal<number | undefined, string | null>({ source: this.currentTask, computation: () => null });
+  private readonly sending = signal<ReadonlyMap<number, LeadTalk>>(new Map());
+  readonly talk = computed(() => {
+    const goal = this.goal();
+    return goal ? this.sending().get(goal.task) ?? this.detail()?.talks?.[0] ?? null : null;
+  });
+  readonly composerOnly = computed(() => this.lead() && this.tab() !== 'Conversation');
   readonly context = computed(() => {
     const goal = this.goal();
     if (!goal || !this.lead()) return '';
+    if (this.about()) return 'About the check “' + this.about() + '”';
     if (this.tab() === 'Question' && goal.question) return aboutQuestion(goal.question.choice.title);
-    if (this.tab() === 'Result') return aboutResult(goal.proof?.candidate ?? goal.candidate);
+    if (this.tab() === 'Result' && goal.proof && !goal.proof.stale) return aboutResult(goal.proof?.candidate ?? goal.candidate);
     return '';
   });
   readonly worker = computed(() => this.goal()?.workers.find(w => w.task === this.workspace.selected()?.taskId));
@@ -95,6 +124,7 @@ export class LeadStore {
     if (!this.current()) return '';
     const goal = this.goal(), worker = this.worker();
     if (!goal) return 'Reading the plan';
+    if (goal.closed) return 'Reopen this goal to continue';
     if (goal.paused) return 'Paused with its goal. Resume the lead to continue here';
     if (this.workspace.selected()?.sessionId !== this.assigned()) return 'An earlier conversation. The work goes on in the assigned one';
     if (!worker || worker.state === 'assigned') return '';
@@ -108,7 +138,7 @@ export class LeadStore {
     const worker = this.worker();
     return worker?.role === 'builder' && worker.state !== 'held' && worker.state !== 'integrated' && !this.disabled() && !this.workspace.closed();
   });
-  readonly showBranch = linkedSignal({ source: () => this.current()?.task, computation: () => false });
+  readonly showBranch = linkedSignal({ source: this.currentTask, computation: () => false });
   /** What the window was told since the plan was read. An agent it does not name has stopped. */
   private readonly doing = signal<ReadonlyMap<number, string> | null>(null);
   readonly live = computed<ReadonlyMap<number, LeadLive>>(() => {
@@ -122,23 +152,40 @@ export class LeadStore {
     return goal ? goal.workers.map(worker => workerRow(worker, goal, live.get(worker.session), option)) : [];
   });
   readonly problem = computed(() => this.goal() && this.detail()?.problem);
-  readonly tab = linkedSignal<LeadGoal | null, LeadTab>({
-    source: this.goal,
-    computation: (goal, previous) => goal && goal.task === previous?.source?.task && (previous.value !== 'Question' || goal.question)
-      ? previous.value : goal?.question ? 'Question' : goal?.proof ? 'Result' : 'Conversation',
+  private readonly tabs = new Map<number, { tab: LeadTab; question?: string }>();
+  showTab(tab: LeadTab): void {
+    const card = this.current();
+    if (!card) return;
+    this.tabs.delete(card.task);
+    this.tabs.set(card.task, { tab, question: card.question?.id });
+    if (this.tabs.size > 64) this.tabs.delete(this.tabs.keys().next().value!);
+    this.preview.set(null);
+    this.about.set(null);
+    this.tab.set(tab);
+  }
+  readonly tab = linkedSignal<{ scope: string | null; goal: LeadGoal | null }, LeadTab>({
+    source: () => ({ scope: this.workspace.scopeId(), goal: this.goal() }),
+    computation: ({ scope, goal }, previous) => {
+      if (!goal) return 'Result';
+      if (scope === previous?.source.scope && goal.task === previous.source.goal?.task &&
+          (previous.value !== 'Question' || goal.question)) return previous.value;
+      const saved = this.tabs.get(goal.task);
+      if (saved && saved.question === goal.question?.id && (saved.tab !== 'Question' || goal.question)) return saved.tab;
+      return goal.question && !goal.question.deferred ? 'Question' : 'Result';
+    },
   });
   /** The option that would be taken. The recommended one until somebody picks. */
-  readonly pick = linkedSignal<string | undefined, number>({ source: () => this.goal()?.question?.id,
+  private readonly questionId = computed(() => this.goal()?.question?.id);
+  readonly pick = linkedSignal<string | undefined, number>({ source: this.questionId,
     computation: () => untracked(() => this.goal()?.question?.choice.recommend ?? 0) });
   /** The option under the pointer or the focus. */
-  readonly preview = signal<LeadOption | null>(null);
+  readonly preview = linkedSignal({ source: this.questionId, computation: (): LeadOption | null => null });
   /** The option whose plan is shown instead of the real one. Beside a plan only, so not on the Desk. */
   readonly looking = computed<LeadOption | null>(() => {
     const choice = this.goal()?.question?.choice;
     if (!choice || !this.lead() || this.tab() !== 'Question') return null;
     return this.preview() ?? (this.pick() === choice.recommend ? null : choice.options[this.pick()] ?? null);
   });
-  readonly asked = signal<ReadonlyMap<string, Asked>>(new Map());
   readonly answered = signal<Answered | null>(null);
   readonly lastChild = signal<number | null>(null);
   readonly extra = signal<LeadExtra | null>(null);
@@ -158,57 +205,76 @@ export class LeadStore {
         ? [{ ...task, sessions, canAddSession: false }] : [];
     });
   });
-  readonly disabled = computed(() => this.starting() || this.busy() || this.workspace.offline() || !this.workspace.scopeId());
+  readonly disabled = computed(() => this.busy() || this.workspace.offline() || !this.workspace.scopeId());
   private readonly drafts = new Map<string, string>();
   /** Plans read lately. A page opens with one of these and is brought up to date behind it. */
   private readonly plans = new Map<number, LeadDetail>();
+  private readonly reading = new Map<number, Promise<BackendResult<LeadDetail>>>();
+  private listing?: Promise<void>;
   private listRequest = 0;
   private planRequest = 0;
   private before?: number;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private refreshCards = false;
+  private refreshAfterPage = false;
   private refreshPlan = false;
 
   constructor() {
     effect(() => {
       const scope = this.workspace.scopeId();
       untracked(() => {
-        this.listRequest++; this.planRequest++;
-        this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.more.set(false);
+        this.listRequest++; this.planRequest++; this.listing = undefined; this.reading.clear();
+        clearTimeout(this.refreshTimer); this.refreshTimer = undefined;
+        this.refreshCards = this.refreshPlan = this.refreshAfterPage = false; this.tabs.clear(); this.loading.set(false);
+        this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
         this.known.set(typeof this.api.workspaceLeads !== 'function');
-        this.running.set(null); this.doing.set(null); this.asked.set(new Map()); this.answered.set(null);
+        this.running.set(null); this.starts.set({}); this.doing.set(null); this.sending.set(new Map()); this.answered.set(null); this.closed.set([]);
+        this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
         this.requests.set([]); this.moreRequests.set(false);
-        this.error.set(''); this.notice.set(''); this.busy.set(false); this.phase.set(null); this.creating.set(false);
+        this.error.set(''); this.notice.set(''); this.changing.set(new Set()); this.phase.set(null); this.creating.set(false);
         if (scope && typeof this.api.workspaceLeads === 'function') void this.refresh();
       });
     });
-    const destination = computed(() => this.current()?.task);
     effect(() => {
-      const task = destination();
+      const task = this.currentTask();
       untracked(() => {
         this.planRequest++;
-        this.doing.set(null);
+        this.doing.set(null); this.loading.set(false);
         this.detail.set(task ? this.plans.get(task) ?? null : null);
-        if (task) void this.load(task);
+        if (task) void this.load(task, false);
       });
     });
     effect(() => {
       const selection = this.workspace.selected();
       this.workspace.activeProject();
+      this.notice.set('');
       this.preview.set(null); this.extra.set(null); this.creating.set(false);
       if (selection) untracked(() => {
         if (this.more() && !this.current()) void this.refresh();
       });
     });
+    let project = this.project();
+    effect(() => {
+      const current = this.project();
+      if (project === current) return;
+      project = current;
+      untracked(() => {
+        if (this.more() || this.older().length) void this.latest();
+      });
+    });
     this.workspace.leadChanges.pipe(takeUntilDestroyed()).subscribe(change => {
       this.follow(change);
-      const card = this.current();
-      this.refreshCards ||= change.reset || !!change.leads?.length ||
-        change.sessions.some(s => s.status === 'attention' || this.requests().some(r => r.session === s.id)) ||
+      const card = this.current(), previousGit = this.workspace.shownGit()?.summary;
+      const localChange = change.git && change.git.taskId === card?.task &&
+        (change.git.taskId !== previousGit?.taskId || change.git.changesRevision !== previousGit.changesRevision);
+      this.refreshCards ||= change.reset || !!change.projects || !!change.leads?.length ||
+        change.sessions.some(s => s.status === 'attention' || s.status === 'failed' || this.requests().some(r => r.session === s.id) ||
+          this.cards().some(c => c.stopped && c.session === s.id) ||
+          this.replies().some(r => r.card.session === s.id && !unread(r.talk))) ||
         change.gone.some(id => this.requests().some(r => r.session === id)) || change.tasks.some(task => this.cards().some(c => c.task === task.id));
       this.refreshPlan ||= !!card && (change.reset || !!change.leads?.includes(card.task) ||
         change.sessions.some(s => s.id === card.session || card.children.some(w => w.session === s.id)) ||
-        !!change.git && this.lead() && !!this.goal()?.proof);
+        !!localChange && this.lead() && !!this.goal()?.proof);
       if ((this.refreshCards || this.refreshPlan) && this.refreshTimer === undefined) {
         this.refreshTimer = setTimeout(() => {
           this.refreshTimer = undefined;
@@ -230,10 +296,12 @@ export class LeadStore {
       const running = new Set(before);
       for (const row of moved) if (row.status === 'running') running.add(row.id); else running.delete(row.id);
       for (const id of change.gone) running.delete(id);
+      const starts = { ...this.starts() };
+      for (const id of running) starts[id] ??= Date.now();
+      for (const id of Object.keys(starts)) if (!running.has(+id)) delete starts[+id];
+      this.starts.set(starts);
       this.running.set(running);
     }
-    for (const asked of this.asked().values())
-      if (asked.waiting && change.sessions.some(row => row.id === asked.session && row.status !== 'running' && row.status !== 'queued')) void this.readReply(asked);
   }
 
   atWork(session: number): boolean { return this.running()?.has(session) ?? false; }
@@ -250,20 +318,63 @@ export class LeadStore {
   async refresh(older = false): Promise<void> {
     const scope = this.workspace.scopeId();
     if (!scope || !this.valid(scope) || typeof this.api.workspaceLeads !== 'function') return;
+    if (older && (this.paging() || !this.before)) return;
+    // Transport shares identical GETs. An invalidation received during a slow
+    // read needs one *subsequent* snapshot, however many agents reported.
+    if (!older && this.listing) {
+      await this.listing;
+      if (!this.valid(scope)) return;
+      if (this.listing) return this.listing;
+    }
+    if (this.paging()) { this.refreshAfterPage = true; return; }
+    if (older) {
+      this.refreshAfterPage ||= !!this.listing;
+      return this.loadPage(scope, true);
+    }
+    const reading = this.loadPage(scope, false);
+    this.listing = reading;
+    try { await reading; }
+    finally { if (this.listing === reading) this.listing = undefined; }
+  }
+
+  private async loadPage(scope: string, older: boolean): Promise<void> {
+    this.paging.set(older);
     const generation = ++this.listRequest;
     const focus = this.current()?.task ?? this.workspace.selected()?.taskId;
-    const reply = await this.api.workspaceLeads(scope, older ? this.before : undefined, focus);
-    if (!this.valid(scope) || generation !== this.listRequest) return;
+    const project = this.project(), keep = this.older();
+    const reply = await this.api.workspaceLeads(scope, older ? this.before : undefined, focus,
+      { project: project === 'all' ? undefined : Number(project), keep: older ? undefined : keep });
+    if (generation !== this.listRequest) return;
+    this.paging.set(false);
+    if (!this.valid(scope)) return;
     this.known.set(true);
-    if (!reply.ok) { this.error.set(reply.error.message); return; }
+    if (!reply.ok) {
+      this.error.set(reply.error.message);
+      if (older && this.refreshAfterPage) { this.refreshAfterPage = false; void this.refresh(); }
+      return;
+    }
     const items = reply.value.items;
     const cards = new Map<number, LeadCard>();
-    if (older) for (const card of this.cards()) cards.set(card.task, card);
+    if (older) {
+      // Retain two older pages alongside the newest and priority rows. The
+      // next live refresh asks for those exact IDs, including any closures.
+      const window = [...keep, ...items.map(c => c.task)].slice(-KEPT_OLDER);
+      this.older.set(window);
+      for (const card of this.cards()) if (this.first.has(card.task) || window.includes(card.task)) cards.set(card.task, card);
+    } else {
+      this.first = new Set([...items, ...(reply.value.pinned ?? [])].map(c => c.task).filter(id => !keep.includes(id)));
+    }
     for (const card of [...items, ...(reply.value.pinned ?? [])]) cards.set(card.task, card);
-    this.before = items.at(-1)?.task;
+    if (older || !keep.length) {
+      this.before = items.at(-1)?.task;
+      this.more.set(reply.value.more);
+    }
     this.cards.set([...cards.values()]);
-    this.more.set(reply.value.more);
-    this.running.set(new Set(reply.value.running ?? []));
+    const running = new Set(reply.value.running ?? []);
+    const previous = this.starts();
+    this.starts.set(Object.fromEntries([...running].map(id => [id, reply.value.started?.[id] ?? previous[id] ?? Date.now()])));
+    this.running.set(running);
+    if (!older) this.closed.set(reply.value.closed ?? []);
     this.requests.set(reply.value.requests ?? []);
     this.moreRequests.set(reply.value.moreRequests ?? false);
     const id = this.workspace.deskQuestion();
@@ -275,6 +386,20 @@ export class LeadStore {
       this.workspace.deskQuestion.set(next);
     }
     this.readAhead();
+    if (older && this.refreshAfterPage) { this.refreshAfterPage = false; void this.refresh(); }
+  }
+
+  async retry(): Promise<void> {
+    this.error.set('');
+    await this.refresh();
+    const card = this.current();
+    if (card) await this.load(card.task);
+  }
+
+  async latest(): Promise<void> {
+    this.listRequest++;
+    this.older.set([]); this.paging.set(false); this.refreshAfterPage = false;
+    await this.refresh();
   }
 
   /** The question after this one is read while this one is thought about, so answering goes straight on. */
@@ -285,10 +410,25 @@ export class LeadStore {
     if (next && this.plans.get(next.task)?.goal.revision !== next.revision) void this.readPlan(next.task);
   }
 
-  private async readPlan(task: number): Promise<BackendResult<LeadDetail>> {
+  async readPlan(task: number, fresh = false): Promise<BackendResult<LeadDetail>> {
     const scope = this.workspace.scopeId() ?? '';
-    const reply = await this.api.workspaceLead(scope, task);
-    if (reply.ok && this.valid(scope)) {
+    const pending = this.reading.get(task);
+    if (pending) {
+      const previous = await pending;
+      if (!this.valid(scope)) return previous;
+      // Selecting a prefetched question can race a newer card. The old
+      // answer is usable only if the question has not changed meanwhile.
+      if (!fresh && (!previous.ok || previous.value.goal.revision >= (this.cards().find(c => c.task === task)?.revision ?? 0)))
+        return previous;
+      const next = this.reading.get(task);
+      if (next) return next;
+    }
+    const read = this.api.workspaceLead(scope, task);
+    this.reading.set(task, read);
+    let reply: BackendResult<LeadDetail>;
+    try { reply = await read; }
+    finally { if (this.reading.get(task) === read) this.reading.delete(task); }
+    if (reply.ok && this.valid(scope) && (this.plans.get(task)?.goal.revision ?? 0) <= reply.value.goal.revision) {
       this.plans.delete(task);
       this.plans.set(task, reply.value);
       if (this.plans.size > KEPT_PLANS) this.plans.delete(this.plans.keys().next().value ?? 0);
@@ -296,12 +436,12 @@ export class LeadStore {
     return reply;
   }
 
-  private async load(task: number): Promise<void> {
+  private async load(task: number, fresh = true): Promise<void> {
     const scope = this.workspace.scopeId();
     if (!scope || !this.valid(scope)) return;
-    const generation = ++this.planRequest;
+    const generation = this.planRequest;
     this.loading.set(true);
-    const reply = await this.readPlan(task);
+    const reply = await this.readPlan(task, fresh);
     if (!this.valid(scope) || generation !== this.planRequest || this.current()?.task !== task) return;
     this.loading.set(false);
     if (!reply.ok) { this.error.set(reply.error.message); return; }
@@ -311,7 +451,14 @@ export class LeadStore {
     this.readAhead();
   }
 
-  projectFor(card: LeadCard) { return this.workspace.projects().find(p => +p.id === card.project); }
+  private readonly projects = computed(() => {
+    const marks = new Map<number, ProjectMark>(this.workspace.projects().map(p => [+p.id, p]));
+    for (const card of this.cards()) {
+      if (card.projectName && !marks.has(card.project)) marks.set(card.project, projectFace({ name: card.projectName }));
+    }
+    return marks;
+  });
+  projectFor(card: LeadCard) { return this.projects().get(card.project); }
   draft(key: string) { return this.drafts.get(key) ?? ''; }
   write(key: string, text: string) {
     if (!text) this.drafts.delete(key);
@@ -328,7 +475,7 @@ export class LeadStore {
     this.creating.set(false);
   }
 
-  async open(target: LeadTarget): Promise<void> {
+  async open(target: LeadTarget, tab?: LeadTab): Promise<void> {
     const scope = this.workspace.scopeId();
     if (!scope) return;
     this.preview.set(null);
@@ -340,7 +487,10 @@ export class LeadStore {
     if (project !== 'all' && card && card.project !== +project) await this.workspace.selectProject('all', { restoreSession: false });
     if (!this.valid(scope)) return;
     await this.workspace.openSession(scope, { taskId: target.task, sessionId: target.session, projectId: card?.project });
-    if (this.valid(scope) && this.workspace.selected()?.sessionId === target.session) this.creating.set(false);
+    if (this.valid(scope) && this.workspace.selected()?.sessionId === target.session) {
+      this.creating.set(false);
+      if (tab && this.current()?.session === target.session) this.showTab(tab);
+    }
   }
 
   up(): boolean {
@@ -360,31 +510,41 @@ export class LeadStore {
 
   private async change(task: number, revision: number, command: LeadCommand): Promise<LeadReceipt | null> {
     const scope = this.workspace.scopeId();
-    if (this.busy() || !scope || !this.valid(scope)) return null;
-    this.busy.set(true); this.error.set(''); this.notice.set('');
+    if (this.pending(task) || !scope || !this.valid(scope)) return null;
+    this.changing.update(tasks => new Set(tasks).add(task));
+    this.error.set(''); this.notice.set('');
     // One way back at a time: the latest change offers it.
-    if (command.action !== 'tell') this.answered.set(null);
+    if (command.action !== 'tell' && command.action !== 'read') this.answered.set(null);
     const destination = this.workspace.deskQuestion();
-    const reply = await this.api.workspaceChangeLead(scope, { task, revision, requestId: crypto.randomUUID(), command });
-    if (!this.valid(scope)) return null;
-    this.busy.set(false);
-    if (!reply.ok) {
-      this.error.set(reply.error.message);
+    try {
+      const reply = await this.api.workspaceChangeLead(scope, { task, revision, requestId: crypto.randomUUID(), command });
+      if (!this.valid(scope)) return null;
+      if (!reply.ok) {
+        this.error.set(reply.error.message);
+        await this.refresh();
+        if (task === this.current()?.task) await this.load(task);
+        return null;
+      }
+      if (command.action === 'close' && this.workspace.selected()?.taskId === task) this.showDesk(null);
+      const answering = command.action === 'decide' || command.action === 'defer';
+      if (answering && this.desk() && destination === command.question && this.workspace.deskQuestion() === destination) {
+        const queue = this.questions(), at = queue.findIndex(c => c.task === task);
+        this.showDesk((queue[at + 1] ?? queue.find(c => c.task !== task))?.question?.id ?? null);
+      }
       await this.refresh();
-      if (task === this.current()?.task) await this.load(task);
-      return null;
+      if (!this.valid(scope)) return null;
+      if (task === this.current()?.task) {
+        if (command.action === 'start') this.extra.set(null);
+        await this.load(task);
+      }
+      return this.valid(scope) ? reply.value : null;
+    } finally {
+      if (this.workspace.scopeId() === scope) this.changing.update(tasks => {
+        const next = new Set(tasks);
+        next.delete(task);
+        return next;
+      });
     }
-    const answering = command.action === 'decide' || command.action === 'defer';
-    if (answering && this.desk() && destination === command.question && this.workspace.deskQuestion() === destination) {
-      const queue = this.questions(), at = queue.findIndex(c => c.task === task);
-      this.showDesk((queue[at + 1] ?? queue.find(c => c.task !== task))?.question?.id ?? null);
-    }
-    await this.refresh();
-    if (task === this.current()?.task) {
-      this.extra.set(null);
-      await this.load(task);
-    }
-    return reply.value;
   }
 
   /** Answer the open question. On the Desk the next one follows at once and the way back stays in reach. */
@@ -402,7 +562,7 @@ export class LeadStore {
   async undoAnswer(): Promise<void> {
     const answered = this.answered(), desk = this.desk();
     if (!answered) return;
-    const reply = await this.readPlan(answered.task);
+    const reply = await this.readPlan(answered.task, true);
     if (this.answered() !== answered) return;
     if (!reply.ok) { this.error.set(reply.error.message); return; }
     if (!reply.value.goal.canUndo) {
@@ -414,26 +574,39 @@ export class LeadStore {
     if (receipt && desk && this.desk()) this.showDesk(answered.question);
   }
 
-  /** Ask about the open question without choosing. The reply is shown where it was asked. */
+  /** Ask without making a decision. A delivery ID identifies the answer,
+   * even when a question was repeated or a different window sent it. */
   async ask(text: string): Promise<boolean> {
-    const goal = this.goal(), question = goal?.question;
-    if (!goal || !question || !text.trim()) return false;
-    const receipt = await this.command({ action: 'tell', mode: 'auto', question: question.id, text }, goal);
-    if (!receipt) return false;
-    this.keep({ task: goal.task, session: goal.session, question: question.id, text, reply: '', waiting: true });
-    return true;
+    const goal = this.goal();
+    return !!goal?.question && this.tell(goal, text, { question: goal.question.id });
   }
-  dismissAsked(question: string): void { this.asked.update(all => new Map([...all].filter(([id]) => id !== question))); }
-  private keep(asked: Asked): void { this.asked.update(all => new Map([...all, [asked.question, asked] as const].slice(-20))); }
 
-  private async readReply(asked: Asked): Promise<void> {
-    const scope = this.workspace.scopeId();
-    if (!scope) return;
-    const page = await this.api.sessionChatRead(scope, { taskId: asked.task, sessionId: asked.session, requestId: crypto.randomUUID() });
-    if (!this.valid(scope) || !page.ok || this.asked().get(asked.question) !== asked) return;
-    const reply = replyTo(page.value, asked.text);
-    // Its turn may have ended before this message was read. The next one answers it.
-    if (reply) this.keep({ ...asked, reply, waiting: false });
+  async tell(target: LeadCard | LeadGoal, text: string, context: { question?: string; candidate?: string; replyTo?: string } = {}): Promise<boolean> {
+    const { task, revision } = target, scope = this.workspace.scopeId();
+    if (!text.trim() || !scope || target.paused || this.pending(task)) return false;
+    const pending: LeadTalk = { id: crypto.randomUUID(), text, reply: '', state: 'waiting', tasks: [], at: Date.now() };
+    this.sending.update(map => new Map(map).set(task, pending));
+    try {
+      return !!await this.change(task, revision, { action: 'tell', mode: 'auto', text, ...context });
+    } finally {
+      if (this.workspace.scopeId() === scope && this.sending().get(task) === pending)
+        this.sending.update(map => { const next = new Map(map); next.delete(task); return next; });
+    }
+  }
+
+  async read(target: LeadCard | LeadGoal, talk: LeadTalk): Promise<boolean> {
+    return unread(talk) && !!await this.change(target.task, target.revision, { action: 'read', prompt: talk.id });
+  }
+
+  async openConversation(target: LeadCard | LeadGoal, talk: LeadTalk): Promise<void> {
+    await this.open(target);
+    if (this.workspace.selected()?.sessionId !== target.session) return;
+    this.showTab('Conversation');
+    if (unread(talk)) await this.read(target, talk);
+  }
+
+  async reopen(goal: ClosedGoal): Promise<void> {
+    if (await this.change(goal.task, goal.revision, { action: 'reopen' })) this.notice.set(goal.published ? 'Reopened locally. The push is unchanged.' : 'Goal and tasks reopened.');
   }
 
   async promote(brief: string, limits: LeadLimits) {
@@ -466,8 +639,8 @@ export class LeadStore {
 
   async start(repo: number, brief: string, goal: boolean, limits: LeadLimits): Promise<boolean> {
     const scope = this.workspace.scopeId();
-    if (!scope || this.disabled() || !brief.trim()) return false;
-    this.phase.set('branch'); this.busy.set(true); this.error.set('');
+    if (!scope || this.phase() || this.disabled() || !brief.trim()) return false;
+    this.phase.set('branch'); this.error.set('');
     const original = this.workspace.selected();
     try {
       const name = Array.from(brief.trim().split(/\r?\n/)[0] ?? '').slice(0, 76).join('');
@@ -484,7 +657,6 @@ export class LeadStore {
       if (!session) throw new Error('Open the new task to check its session. No message was sent.');
       this.phase.set('brief');
       if (goal) {
-        this.busy.set(false);
         const receipt = await this.change(task.id, 0, { action: 'start', session, brief, limits });
         if (!receipt) return false;
       } else {
@@ -497,6 +669,6 @@ export class LeadStore {
     } catch (error) {
       if (this.valid(scope)) this.error.set(error instanceof Error ? error.message : 'Check the task before trying again.');
       return false;
-    } finally { if (this.workspace.scopeId() === scope) { this.busy.set(false); this.phase.set(null); } }
+    } finally { if (this.workspace.scopeId() === scope) { this.phase.set(null); } }
   }
 }

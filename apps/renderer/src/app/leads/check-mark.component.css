@@ -1,0 +1,16 @@
+:host { display: inline-flex; flex: none; color: var(--line-strong); }
+svg { display: block; }
+:host([data-state="passed"]) { color: var(--accent); }
+:host([data-state="failed"]) { color: var(--danger); }
+:host([data-state="running"]) { color: var(--running); }
+.ground { fill: color-mix(in oklab, currentColor 17%, transparent); }
+.runs { stroke-dasharray: 26 74; transform-origin: 9px 9px; }
+.draw { stroke-dasharray: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .runs { animation: turn 1s linear infinite; animation-play-state: var(--ex-live-play-state, running); }
+  .draw { animation: draw var(--dur-glide) var(--ease-out) backwards; }
+  .ground { transform-origin: 9px 9px; animation: pop var(--dur-deliberate) var(--ease-spring); }
+}
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes draw { from { stroke-dashoffset: 1; opacity: 0; } 15% { opacity: 1; } }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } }

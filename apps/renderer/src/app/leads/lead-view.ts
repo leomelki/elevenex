@@ -1,14 +1,12 @@
 import type { LeadCard, LeadGoal, LeadLive, LeadOption, LeadWorker } from '@elevenex/shared';
-import type { Status } from '../ui';
 
-/** How one task of a goal is doing, in the order the bar fills. */
+/** The current responsibility of one task in the goal. */
 export type WorkerMark = 'done' | 'running' | 'yours' | 'returned' | 'you' | 'failed' | 'waiting' | 'planned';
 
 export const WORKER_LABELS: Readonly<Record<WorkerMark, string>> = {
   done: 'Finished', running: 'Running', yours: 'Yours', returned: 'Returned', you: 'Needs you',
   failed: 'Failed', waiting: 'Waiting', planned: 'Not started',
 };
-const ORDER = Object.keys(WORKER_LABELS);
 
 /** One row of Progress. `line` says what matters now, `tone` how loudly. */
 export interface WorkerRow {
@@ -50,37 +48,16 @@ export function markOf(worker: LeadWorker, goal: LeadGoal, live?: LeadLive): Wor
 export function workerRow(worker: LeadWorker, goal: LeadGoal, live?: LeadLive, option?: LeadOption | null): WorkerRow {
   const mark = markOf(worker, goal, live), impact = option?.impacts.find(change => change.task === worker.task);
   const before = waitsFor(worker, goal);
+  const activity = live?.doing || worker.note;
   const line = impact?.brief
     ?? (mark === 'you' ? live?.status === 'waiting' ? 'Asked something in its conversation' : 'Waits for your answer'
-      : mark === 'running' ? live?.doing || worker.note || 'Starting'
+      : mark === 'running' ? activity && activity !== worker.name ? activity : 'Starting'
       : mark === 'yours' ? 'With you. Hand it back when you are done'
       : before.length ? 'After ' + before.map(other => other.name).join(', ')
       : goal.paused && mark === 'waiting' ? 'Paused with the goal'
       : mark === 'returned' && worker.state === 'returned' ? 'Back with the lead'
       : worker.note || worker.brief);
   return { worker, mark, line, harness: live?.harness, preview: !!impact };
-}
-
-/** Marks sorted so that the bar fills from the left and never reorders by itself. */
-export function barMarks(rows: readonly WorkerRow[]): readonly WorkerMark[] {
-  return rows.map(row => row.mark).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-}
-
-/** The same bar where only totals are known. */
-export function cardMarks(card: LeadCard, running: number): readonly WorkerMark[] {
-  const total = card.children.length, open = Math.max(0, total - card.done), busy = Math.min(open, running);
-  const asked = card.question && !card.question.deferred ? Math.min(open - busy, card.question.blocked) : 0;
-  return [
-    ...Array<WorkerMark>(card.done).fill('done'), ...Array<WorkerMark>(busy).fill('running'),
-    ...Array<WorkerMark>(asked).fill('you'), ...Array<WorkerMark>(open - busy - asked).fill('planned'),
-  ];
-}
-
-/** Leads are conversations, so they wear the glyph of one. */
-export function cardStatus(card: LeadCard, running: boolean): Status {
-  if (card.question && !card.question.deferred && !card.paused) return 'attention';
-  if (running && !card.paused) return 'running';
-  return card.children.length > 0 && card.done === card.children.length ? 'done' : 'queued';
 }
 
 export function count(number: number, one: string, many = one + 's'): string {
@@ -109,7 +86,7 @@ export function ago(at: number, now = Date.now()): string {
 export function aboutQuestion(title: string): string { return 'About “' + title + '” (still open)'; }
 export function aboutResult(candidate: string): string { return 'About the result at ' + candidate.slice(0, 12); }
 /** What the person wrote below that line. */
-export function withoutContext(text: string): string { return text.replace(/^About (?:“[^\n]*” \(still open\)|the result at \w{1,12})\n\n/, ''); }
+export function withoutContext(text: string): string { return text.replace(/^About (?:“[^\n]*” \(still open\)|the result at \w{1,12}|the check “[^\n]*”)\n\n/, ''); }
 
 const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 /** Small counts read as words in a headline. */

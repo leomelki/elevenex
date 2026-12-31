@@ -40,6 +40,7 @@ fn settle(db: &Transaction<'_>) -> Outcome<()> {
     let now = Millis::now().0;
     let doubt = "Elevenex stopped before the agent confirmed this message.";
     let lost = "Elevenex stopped while this was in progress.";
+    db.execute("UPDATE lead_reply SET state='stopped', reply=?1 WHERE state='replying'", [lost])?;
     // In this order: each step reads what the next one clears.
     db.execute(
         "UPDATE session SET queue_paused = 1 WHERE queue_paused = 0 AND (

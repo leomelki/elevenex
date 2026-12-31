@@ -252,6 +252,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
 
     let reviews = Reviews::new(git.clone(), life.child());
     let leads = crate::leads::Leads {
+        coordination: Default::default(),
         store: store.clone(),
         bus: bus.clone(),
         life: life.child(),

@@ -44,7 +44,6 @@ h1:focus { outline: 0; }
 .changes li { display: grid; grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: var(--space-4); padding: var(--space-1) 0; line-height: 20px; }
 .changes strong { font-weight: var(--text-ui-weight); }
 .changes span { color: var(--ink-muted); }
-.asked { margin-top: var(--space-4); }
 
 /* Too narrow for a table: each option carries its own labels. */
 @container choice (max-width: 600px) {

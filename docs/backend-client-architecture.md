@@ -45,7 +45,12 @@ stay until they have been read again, so nothing blinks.
 
 The ordinary workspace scope can read `GET …/leads` and `GET …/leads/{task}`.
 A Desk page holds up to 32 leads before a task ID. The first page also pins the
-top 32 open questions and an optional selected task's owner. Provider requests
+top 32 open questions, up to 32 leads with unread replies, 16 results needing
+review and 16 interrupted leads or paused queues. It can include 16 goals
+for the selected `project`, a selected task's
+owner, and two earlier pages named by `keep` (up to 64 comma-separated task
+IDs). Pins are deduplicated against the page. Each card includes the project
+name so the Desk still identifies a project outside the rail's page. Provider requests
 include only the destination and labels. The original conversation still
 renders and answers them. Workspace changes name the affected lead IDs in
 `leads`. The workspace-scoped `LeadStore` coalesces these with changed session
@@ -67,6 +72,28 @@ or prompt created. An uncertain reply triggers a read. Never send the operation
 under a fresh ID on reconnect. A Desk question has its own ID and optional
 free-text answer, separate from a message asking for more information.
 Task conversations use the normal chat endpoints and outbox.
+
+Lead messages from either composer carry the original delivery ID. The Desk
+shows one short preview per goal. Its oldest unread answer takes priority
+over queued asks. A waiting message with `held` needs the user to resume its
+queue. A detail carries up to eight messages, newest first, with matching
+transcript item IDs and tasks created during each reply. A `tell` can name
+the delivery it answers in `replyTo`. The engine supplies the context from
+that goal and acknowledges the old answer when recording the new prompt.
+A `read` names a specific answered prompt and
+does not advance the plan. The focused conversation can acknowledge a
+specific completed turn. Merely loading a hidden transcript cannot.
+
+A goal's optional limits are nullable. The engine enforces 40 characters per
+outcome, 60 for the headline, 50 per open point and 120 for an observation.
+A measurement, count or set of saved images can accompany the observation.
+An image is opened through the existing artefact client using the checking
+task, document ID and saved revision. No URL from a plan is loaded.
+
+A close command carries the accepted candidate and exact list of linked tasks.
+An explicit remote requests a push before closing. A null remote keeps it
+local. Desktop retires browsers only for a matching, bounded `closedTasks`
+receipt. Recent closures on Desk can be reopened without affecting the remote.
 
 ## The selected conversation
 
@@ -151,7 +178,7 @@ Chromium with the right request to the engine. Electron drops the caller's heade
 the window's token and scope. The engine's key never goes along: `/api/client/v1/` knows
 only tokens. The engine checks token, scope, origin, role, method and resource before it
 does anything (`crates/server/src/web`). There is no general proxy.
-Main reads one reply, that of finishing a task, to close its browser here.
+Main checks individual and group finish receipts to retire the corresponding task browsers.
 
 **Refusals** carry `{code, message}`. The words come from the engine and are written for the
 person; show `error.message`. Decide by `error.reason`, which is the engine's code, never by

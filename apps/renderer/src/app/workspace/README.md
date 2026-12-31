@@ -37,33 +37,55 @@ first project; the machine container owns its flight into the rail.
 what was written. The branch picker and the normal New task shortcut remain
 available. A goal starts a lead in an isolated task.
 **Give to a lead** reuses an existing idle conversation on a clean private branch.
-New workers use the session defaults unless you choose saved presets in Limits.
-The default budget is 24 assignments with three parallel slots. One of the three
-is reserved for verification. The local integration switch never authorizes a push.
+New workers use the session defaults unless you choose saved presets in
+**Goal actions → Limits**. Leave either limit blank to run without that budget.
+The integration switch permits combining work locally on the goal branch.
 
-The Desk spans the current machine. It lists open questions and conversations
-that wait for an answer, then the goals that go on without anybody. A question
-stays selected as new ones arrive. **Not now** keeps it under For later. The
-field under a question asks the lead by default. It picks nothing, and the reply
-appears below the question. Text can also go with an option as a condition, or be
-the answer itself. After an answer the next question follows at once, read ahead,
-and a receipt in the sidebar offers **Undo**. Undo reopens the decision and
-restores its briefs until a task that it affected is finished or taken over. It
-does not roll back files.
+The Desk spans the current machine. It puts open decisions and provider
+requests first, followed by interrupted leads, unfinished closes and idle
+goals with failed or outdated checks. A retry in progress stays under
+**Under way** until it needs help or is ready for review. A question stays
+selected as others arrive. **Not now** keeps it under For later. The field below
+a question asks the lead without choosing. Text can also go with an option as
+a condition, or be the answer itself. After an answer the next question follows
+at once and a receipt offers **Undo**. Undo restores the previous briefs while
+the affected tasks are still available. It leaves files alone.
 
-Lead pages combine the selected conversation with Question, Result and
-Progress. An owner sees all tasks through Progress even when a task lies outside
-the current sidebar window. From 860px on, Progress is a region of its own beside
-the page (`AppShell.splitMain`). With less room it is one line that unfolds.
-Pointing at an option, or picking another than the recommended one, shows there
-which tasks it would change. While a plan is shown its rows follow what every
-agent does. **Take over** waits for dispatch to stop. Hand back with a note to
-resume the existing worker.
+Use the lead composer for questions, new work or a change in direction.
+The lead names the tasks it creates. A pending message shows its activity
+and elapsed time. The answer stays on the Desk until acknowledged, answered
+or read in the conversation. Use the reply count above a long queue to jump
+to the next reply. A lead's oldest unread answer stays in place while you
+write. Following up carries that exchange to the lead and acknowledges
+only that answer. A paused queue can be resumed from its conversation.
+The window remembers which lead tab you chose and keeps drafts
+with their original destination. The Desk retains two older pages when the
+first page refreshes. **Latest** returns to the newest window.
+
+Result counts verified outcomes on the current candidate. Expand a row to
+read how it was checked, compare measurements or open the exact image in
+Artefacts. **Check it** and **Fix it** send the visible open point to the lead.
+**Changes** shows local edits when present and the branch comparison otherwise.
+A new check replaces the earlier failure in the total. The timeline keeps
+the history. Earlier results are labelled when the candidate changes.
+
+Progress opens as a tool in the one side panel. It follows the panel target,
+including when pinned, and shares the normal sizing, keyboard and compact
+takeover behavior. An explicit panel choice wins over automatic opening.
+Pointing at an option or picking a different one previews the affected
+briefs. **Take over** waits for dispatch to stop. Hand back with a note
+to resume the existing worker.
+
+**Accept** records a local decision. **Push and close** asks for confirmation
+with the exact commit and remote branch. **Close without pushing** keeps it
+local. Close waits for idle work and closes linked tasks before the goal.
+**Recently closed → Undo** reopens the tasks closed with that goal and leaves
+any push in place.
 
 | Key | Where | What it does |
 | --- | --- | --- |
 | `N` | Everywhere | Something new |
-| `↵`, `↑` `↓` | Desk overview | Open the first question, walk the rows |
+| `↵`, `↑` `↓` | Desk overview | Open the first action, walk the rows |
 | `←` `→` | Desk question | The question before or after |
 | `1`–`4`, `E` | Question | Pick an option, unfold the evidence |
 | `↵`, `L`, `Y` | Question | Take the picked option, not now, let the lead decide |
@@ -80,7 +102,7 @@ is already shown. A page whose way in has disappeared takes the focus at its
 title (`h1[exArrive]`).
 
 The `leads` folder owns the page components and one `LeadStore` per connected
-workspace. `lead-view.ts` holds the rules for marks, reasons and labels as pure
+workspace. `goal-view.ts` and `lead-view.ts` hold the rules for checks, phases, marks and labels as pure
 functions, so the sidebar, the Desk and Progress cannot disagree about a task.
 `WorkspaceStore` owns selection and per-project session memory. `LeadTravel`
 remembers where a goal's name stood on the Desk, so that it can move to the title
