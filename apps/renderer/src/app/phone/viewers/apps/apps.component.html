@@ -1,0 +1,110 @@
+@let task = route().taskId;
+@if (error()) {
+  <div class="ph-row" role="alert">
+    <small class="ph-grow ph-error">{{ error() }}</small>
+    <button class="ph-link" [disabled]="refreshing()" (click)="refresh()">Try again</button>
+  </div>
+}
+@if (!list()) {
+  @if (!error()) { <p class="ph-empty" role="status">Reading apps…</p> }
+} @else if (!route().runId) {
+  <section class="ph-group">
+    <div class="ph-row">
+      <h2 class="ph-grow">Task apps <span class="ph-count">{{ list()?.length }}</span></h2>
+      <button class="ph-action" aria-label="Refresh apps" [disabled]="refreshing()" (click)="refresh()"><ex-icon name="refresh" [size]="20" /></button>
+    </div>
+    <div class="ph-stack">
+      @for (run of list(); track run.id) {
+        <button class="ph-line" [attr.data-focus]="'viewer-app-' + run.id" (click)="hub.nav.open({screen:'apps',taskId:task,runId:run.id})">
+          <ex-icon [name]="run.state === 'asking' ? 'hand' : 'window'" [size]="22" class="ph-accent" />
+          <span class="ph-info"><strong>{{ run.name }}</strong>
+            <small class="ph-row"><ex-status-glyph [status]="status(run)" />{{ label(run) }}</small>
+          </span>
+          <ex-icon name="chevron-right" />
+        </button>
+      } @empty {
+        <div class="ph-empty" role="status">
+          <ex-icon name="window" [size]="28" /><strong>No apps yet</strong>
+          <span>Ask an agent to start an app in this task. Its window and output will appear here.</span>
+        </div>
+      }
+    </div>
+  </section>
+} @else if (selected(); as run) {
+  @let ended = possible(run, 'again');
+  @let logs = showingOutput() && run.state !== 'asking' && run.state !== 'declined';
+  <div class="ph-row title">
+    <span class="ph-info"><h2>{{ run.name }}</h2><small class="ph-row" role="status"><ex-status-glyph [status]="status(run)" />{{ label(run) }}</small></span>
+    @if (run.state !== 'asking' && run.state !== 'declined') {
+      <button class="ph-link" [attr.aria-pressed]="logs" data-focus="toggle-output" (click)="toggleOutput()">
+        <ex-icon [name]="logs ? 'window' : 'terminal'" [size]="19" />{{ logs ? (ended ? 'Details' : 'Window') : 'Output' }}
+      </button>
+    }
+  </div>
+  @if (notice()) { <p class="ph-note ph-warning" role="status">{{ notice() }}</p> }
+  @if (busy()) { <p class="ph-note" role="status">Waiting for {{ machine }}…</p> }
+  @if (confirmation(); as choice) {
+    <section class="ph-group confirm" aria-label="Confirm app action">
+      <h2>{{ actions[choice.action] }}?</h2>
+      <p>{{ run.name }} · {{ machine }}</p>
+      @switch (choice.action) {
+        @case ('stop') { <p>Stopping this run can lose unsaved work.</p> }
+        @case ('help') { <p>Setup will open on the computer. Finish there.</p> }
+        @case ('decline') { <p>The requested program won’t start.</p> }
+        @default {
+          <small>Run in {{ run.folder ? argument(run.folder) : 'the task workspace' }}</small>
+          <pre>{{ command() }}</pre>
+        }
+      }
+      <div class="ph-row decision">
+        <button class="ph-link" (click)="confirmation.set(null)">Cancel</button>
+        <button exButton class="ph-button" [variant]="choice.action === 'stop' || choice.action === 'decline' ? 'danger' : 'primary'"
+          data-focus="confirm-app" [disabled]="!!error() || busy()" (click)="confirm()">{{ actions[choice.action] }}</button>
+      </div>
+    </section>
+  } @else {
+    @if (run.problem && !ended && !logs) {
+      <section class="ph-group setup" aria-label="Setup needed">
+        <p>{{ setup[run.problem] }}</p>
+        @if (possible(run, 'help')) {
+          <button class="ph-link" [disabled]="!!error() || busy()" (click)="ask(run, 'help')">Open setup on computer</button>
+        }
+      </section>
+    }
+    @if (logs) {
+      <ex-phone-app-output [runId]="run.id" [active]="!ended" />
+    } @else if (run.state === 'running') {
+      <ex-phone-app-screen [run]="run" />
+    } @else {
+      <div class="ph-group">
+        @if (run.state === 'asking') {
+          <h2>Launch on {{ machine }}?</h2>
+          <p>Review the program and arguments requested by the agent.</p>
+        } @else if (run.state === 'starting') {
+          <p class="ph-note">Waiting for the app to open on {{ machine }}.</p>
+        }
+        @if (run.detail) { <p class="ph-note" [class.ph-error]="status(run) === 'failed'">{{ run.detail }}</p> }
+        <small>{{ run.folder ? argument(run.folder) : 'Task workspace' }}</small>
+        <pre tabindex="0" aria-label="App command">{{ command() }}</pre>
+      </div>
+    }
+    <div class="ph-row decision">
+      @if (run.state === 'asking') {
+        <button class="ph-link" [disabled]="!!error() || busy()" (click)="ask(run, 'decline')">Decline</button>
+        <button exButton class="ph-button" variant="primary" [disabled]="!!error() || busy()" (click)="ask(run, 'allow')">Launch</button>
+      } @else {
+        <button class="ph-link" data-focus="all-apps" (click)="hub.nav.open({screen:'apps',taskId:task})">All apps</button>
+        @if (possible(run, 'stop')) {
+          <button class="ph-link stop" [disabled]="!!error() || busy()" (click)="ask(run, 'stop')"><ex-icon name="stop" />Stop app</button>
+        } @else if (ended) {
+          <button exButton class="ph-button" [disabled]="!!error() || busy()" (click)="ask(run, 'again')">Launch again</button>
+        }
+      }
+    </div>
+  }
+} @else {
+  <div class="ph-empty" role="status">
+    <strong>App not found</strong><span>This run is no longer listed in the task.</span>
+    <button class="ph-link" (click)="hub.nav.open({screen:'apps',taskId:task})">All apps</button>
+  </div>
+}

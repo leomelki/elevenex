@@ -1,0 +1,43 @@
+<div #viewport class="viewport">
+  <div class="pan" [hidden]="!scene()" [class.zoomed]="zoom() > 1">
+  <canvas #canvas width="0" height="0" role="group" [attr.aria-label]="label()" [attr.tabindex]="interactive() ? 0 : -1"
+    [class.pan-only]="zoom() > 1 && !dragging()"
+    [class.enabled]="interactive()" [class.visible]="!!scene()" [style.width.px]="shown().width" [style.height.px]="shown().height"
+    (pointerdown)="start($event)" (pointermove)="move($event)" (pointerup)="end($event)"
+    (pointercancel)="cancelPointer($event)" (lostpointercapture)="cancelPointer($event)" (blur)="release()" (contextmenu)="$event.preventDefault()"
+    (wheel)="wheel($event)" (keydown)="key($event, true)" (keyup)="key($event, false)"></canvas>
+  </div>
+  @if (!scene()) {
+    <div class="placeholder"><ng-content /></div>
+  }
+</div>
+
+<div class="commands" [hidden]="!controls()">
+  <div class="toolbar" role="group" aria-label="Screen controls">
+    <button class="ph-action" #keyboardButton aria-label="Keyboard" [attr.aria-expanded]="keyboard()"
+      [class.ph-main]="keyboard()" data-focus="screen-keyboard" (click)="toggleKeyboard()"><ex-icon name="keyboard" [size]="22" />
+      @if (draft() && !keyboard()) { <span class="draft" aria-label="Unsent text"></span> }
+    </button>
+    <button class="ph-link" [attr.aria-pressed]="dragging()" (click)="dragging.set(!dragging())"
+      aria-label="Drag instead of scrolling" data-focus="screen-drag"><ex-icon [name]="dragging() ? 'hand' : 'cursor'" [size]="18" />Drag</button>
+    <button class="ph-action" aria-label="Scroll up" [disabled]="!interactive()" (click)="page(-1)"><ex-icon name="arrow-up" [size]="19" /></button>
+    <button class="ph-action" aria-label="Scroll down" [disabled]="!interactive()" (click)="page(1)"><ex-icon name="arrow-down" [size]="19" /></button>
+    <ng-content select="[screenAction]" />
+  </div>
+  <div class="keys" [hidden]="!keyboard()" role="group" aria-label="Send a key">
+    @for (key of softKeys; track key[0]) {
+      <button class="ph-press" [attr.aria-label]="'Send ' + key[0]" [disabled]="!interactive()"
+        (pointerdown)="$event.preventDefault()" (click)="press(key[0], key[1])">{{ key[2] }}</button>
+    }
+  </div>
+  <div class="entry" [hidden]="!keyboard()">
+    <button class="ph-action hide" aria-label="Close keyboard" (click)="toggleKeyboard()"><ex-icon name="chevron-down" [size]="20" /></button>
+    <textarea #field class="ph-field" [value]="draft()" (input)="draft.set(field.value); rememberCursor(field)" rows="1" maxlength="4096"
+      (select)="rememberCursor(field)" (selectionchange)="rememberCursor(field)" (blur)="rememberCursor(field)"
+      [attr.aria-label]="'Text for ' + label()" placeholder="Text to type" spellcheck="false" autocorrect="off"
+      autocomplete="off" autocapitalize="off" (keydown.control.enter)="$event.preventDefault(); type($event)"></textarea>
+    <button class="ph-link" data-focus="screen-type" (pointerdown)="$event.preventDefault()" [disabled]="!interactive() || !draft() || typing()"
+      (click)="type()">{{ typing() ? 'Typing…' : 'Type' }}</button>
+  </div>
+  @if (warning()) { <small class="ph-warning" role="alert">{{ warning() }}</small> }
+</div>

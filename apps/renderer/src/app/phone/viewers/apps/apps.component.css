@@ -1,0 +1,25 @@
+:host { display: flex; flex-direction: column; flex: 1 0 auto; gap: var(--space-2); min-width: 0; }
+.title { gap: var(--space-3); }
+.title button { flex: none; }
+.decision { flex-wrap: wrap; justify-content: space-between; }
+.decision .stop { color: var(--danger); }
+.confirm, .setup { padding: var(--space-4); background: var(--surface-raised); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
+.setup { padding: var(--space-3); color: var(--attention); background: var(--attention-soft); }
+pre {
+  font: 400 .875rem/1.55 var(--font-mono); background: var(--surface-sunken); padding: var(--space-3); white-space: pre-wrap;
+  border-radius: var(--radius-md); overflow-wrap: anywhere; direction: ltr; unicode-bidi: isolate; max-height: 36dvh; overflow: auto;
+}
+@media (max-height: 470px) {
+  .title .ph-info { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+  :host { gap: var(--space-1); }
+}
+@media (min-width: 550px) and (max-height: 470px) {
+  :host:has(ex-phone-app-screen) {
+    display: grid; grid-template: auto 1fr / minmax(0, 1fr) auto; column-gap: var(--space-4);
+  }
+  :host:has(ex-phone-app-screen) .decision { grid-area: 1 / 2; gap: var(--space-4); }
+  :host:has(ex-phone-app-screen) .title { grid-area: 1 / 1; }
+  :host > :not(.decision, .title) { grid-column: 1 / -1; }
+}
+:host-context(ex-phone.keyboard):has(ex-phone-app-screen:focus-within) { display: flex; }
+:host-context(ex-phone.keyboard):has(ex-phone-app-screen:focus-within) :is(.title, .decision, .setup) { display: none; }

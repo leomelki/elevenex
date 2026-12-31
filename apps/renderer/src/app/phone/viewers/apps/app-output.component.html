@@ -1,0 +1,15 @@
+<div class="ph-row">
+  <small class="ph-grow">{{ clipped() ? 'Earlier output omitted' : 'App output' }}</small>
+  @if (paused()) {
+    <button class="ph-link" data-focus="latest-output" (click)="resume()"><ex-icon name="arrow-down" />Latest</button>
+  } @else if (active()) {
+    <button class="ph-link" data-focus="pause-output" [disabled]="text() === null" (click)="pause()">Pause</button>
+  }
+</div>
+<pre #log tabindex="0" role="region" aria-label="App output" data-focus="app-output" (scroll)="scroll()">{{ text() === null ? (failure() ? 'No output loaded.' : 'Loading output…') : text() || (active() ? 'No output yet.' : 'No output was kept.') }}</pre>
+@if (failure()) {
+  <div class="ph-row" role="alert">
+    <small class="ph-error ph-grow">{{ failure() }}</small>
+    <button class="ph-link" (click)="resume()">Try again</button>
+  </div>
+}

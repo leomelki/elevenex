@@ -1,0 +1,63 @@
+@let reply = page.value();
+@let document = versions();
+<div class="ph-row">
+  <h2 tabindex="-1" #heading class="ph-grow">{{ document ? 'Versions' : old() ? 'Older artefacts' : 'Saved in this task' }}</h2>
+  @if (old() || changed()) {
+    <button class="ph-link" [disabled]="page.isLoading()" (click)="move('latest')">{{ changed() ? 'Updates' : 'Latest' }}</button>
+  } @else {
+    <button class="ph-action" aria-label="Refresh list" [disabled]="page.isLoading()" (click)="move('latest')"><ex-icon name="refresh" [size]="20" /></button>
+  }
+</div>
+@if (page.isLoading()) { <small role="status">Reading {{ document ? 'versions' : 'artefacts' }}…</small> }
+@if (reply && !reply.ok) {
+  <div class="ph-empty" role="alert">
+    <strong>Couldn’t open this list</strong>
+    {{ reply.error.message }}
+    <button class="ph-link" (click)="page.reload()">Try again</button>
+  </div>
+}
+@if (reply?.ok) {
+  @for (group of groups(); track group.key) {
+    <section class="ph-group">
+      @if (group.key) {
+        <button class="ph-press folder" [attr.aria-expanded]="!collapsed().has(group.key)"
+          [attr.data-focus]="'folder-' + group.key" (click)="toggle(group.key)">
+          <ex-icon name="folder" [size]="20" class="ph-accent" />
+          <strong class="ph-grow">{{ group.title }}</strong><small>{{ group.items.length }}</small>
+          <ex-icon [name]="collapsed().has(group.key) ? 'chevron-right' : 'chevron-down'" />
+        </button>
+      }
+      @if (!collapsed().has(group.key)) {
+        <div class="ph-stack">
+          @for (item of group.items; track item.id + '/' + item.revision) {
+            <button class="ph-line" [attr.data-focus]="'viewer-doc-' + item.id + '-' + item.revision"
+              [attr.aria-current]="document?.revision === item.revision ? 'true' : null" (click)="opened.emit(item)">
+              <ex-icon [name]="document ? 'clock' : icons[item.format]" [size]="21" class="ph-accent" />
+              <span class="ph-info">
+                <strong>{{ document ? 'v' + item.revision + (item.versionLabel ? ' · ' + item.versionLabel : '') : item.title }}</strong>
+                <small>{{ formats[item.format] }} · {{ document ? when(item.publishedAt) : 'v' + item.revision + (item.versionLabel ? ' · ' + item.versionLabel : '') }}</small>
+              </span>
+              <ex-icon [name]="document?.revision === item.revision ? 'check' : 'chevron-right'" />
+            </button>
+          }
+        </div>
+      }
+    </section>
+  } @empty {
+    @if (!page.isLoading()) {
+      <div class="ph-empty" role="status">
+        <ex-icon name="layers" [size]="28" />
+        <strong>{{ document ? 'No versions here' : 'No artefacts yet' }}</strong>
+        @if (!document) { <span>Documents, charts and images saved by agents will appear here.</span> }
+      </div>
+    }
+  }
+}
+@if (old() || reply?.ok && reply.value.next) {
+  <div class="ph-row pages">
+    @if (old()) { <button class="ph-link" [disabled]="page.isLoading()" (click)="move('previous')"><ex-icon name="back" />Newer</button> }
+    @if (reply?.ok && reply.value.next) {
+      <button class="ph-link" data-focus="older" [disabled]="page.isLoading()" (click)="move('older')">Older<ex-icon name="forward" /></button>
+    }
+  </div>
+}
