@@ -2,14 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { symlink, writeFile } = require('node:fs/promises');
+const fs = require('node:fs/promises');
+const { chmod, link, mkdir, readFile, readdir, stat, symlink, writeFile } = fs;
 const { createServer } = require('node:http');
+const os = require('node:os');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { gzipSync } = require('node:zlib');
 const { WebSocketServer } = require('ws');
 const { certificate, handset, host, loopback, profile } = require('./phone-fixture.cjs');
 const { readPhoneSettings } = require('../dist/phone/config');
+const { PhoneSetup } = require('../dist/phone/setup');
 const { RemoteConnection } = require('../dist/remote/connection');
 const { APP_ORIGIN } = require('../dist/security');
 
@@ -104,6 +107,231 @@ test('configuration requires an exact HTTPS origin, one local interface and the 
   const privateProxy = await read({ origin: 'https://localhost', port: 7443 });
   assert.equal(privateProxy.listen, loopback);
   assert.equal(privateProxy.port, 7443);
+});
+
+const site = 'desk.example.test';
+const lan = '192.168.10.8';
+const direct = { host: site, listen: lan, proxy: false, phonePort: '7443', upstreamPort: '7443' };
+const proxy = { ...direct, listen: loopback, proxy: true, phonePort: '443' };
+
+async function setupFiles(t, names = [site]) {
+  const f = await profile(t, { names, addresses: [
+    Buffer.from([192, 168, 10, 8]), Buffer.from([127, 0, 0, 1]), Buffer.from([198, 51, 100, 1]),
+    Buffer.from('fd01000000000000000000000000000a', 'hex'),
+  ] });
+  const file = join(f.folder, 'first-use.json');
+  const networks = {
+    'Wi-Fi': [{ address: lan }, { address: lan }, { address: 'fe80::a' }, { address: '169.254.1.1' }],
+    'VPN\u202e': [{ address: 'fd01:0:0:0:0:0:0:a' }, { address: 'fd01::a%2' }],
+    Other: [{ address: '10.3.2.1', internal: true }, { address: '100.64.1.1' },
+      { address: '0.0.0.0' }, { address: loopback }, { address: '::1' }, { address: '198.51.100.1' }],
+  };
+  t.mock.method(os, 'networkInterfaces', () => networks);
+  const setup = new PhoneSetup(file);
+  assert.deepEqual(await setup.load(), {});
+  const selected = async () => {
+    await setup.chooseCertificate(f.address.certificate);
+    await setup.chooseKey(f.address.privateKey);
+  };
+  return { ...f, networks, setup, selected, file };
+}
+
+test('guided setup only offers exact certified names and local private interfaces, with no files in the view', async t => {
+  const { setup, file, selected, address } = await setupFiles(t, [
+    site.toUpperCase(), site, '*.example.test', 'localhost', 'dev.localhost', '127.1', '198.51.100.1',
+    'other.example.test', 'bad.test, DNS:injected.test', 'path.test/foo', '-bad.test',
+  ]);
+  assert.equal(setup.view().keyReady, false);
+  await assert.rejects(setup.chooseKey(address.privateKey), /chain first/);
+  await selected();
+  const view = setup.view();
+  assert.deepEqual(view.names, [site, 'other.example.test', lan, 'fd01::a']);
+  assert.deepEqual(view.interfaces, [{ address: lan, name: 'Wi-Fi' }, { address: 'fd01::a', name: 'VPN' }]);
+  assert.ok(view.keyReady && view.expires > Date.now());
+  assert.doesNotMatch(JSON.stringify(view), /pem|privateKey|BEGIN|Buffer|filePaths/i);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  await assert.rejects(setup.save(direct, () => false), /cancelled/);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  const settings = await setup.save(direct, () => true);
+  assert.equal(settings.origin, 'https://' + site + ':7443');
+  assert.equal(settings.listen, lan);
+  assert.equal(settings.port, 7443);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved, { ...address, origin: settings.origin, listen: lan, port: 7443 });
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await readPhoneSettings(file), settings);
+  const next = new PhoneSetup(file);
+  assert.ok((await next.load()).settings);
+  assert.deepEqual(next.view().saved, direct);
+  assert.equal(next.view().keyReady, true);
+  assert.doesNotMatch(JSON.stringify(next.view()), /pem|privateKey|BEGIN|Buffer|filePaths/i);
+  const changed = await next.save({ ...direct, host: 'fd01::a', listen: 'fd01::a', phonePort: '443' }, () => true);
+  assert.equal(changed.origin, 'https://[fd01::a]');
+  assert.equal(changed.listen, 'fd01::a');
+  assert.equal(changed.port, 443);
+  assert.deepEqual(await readPhoneSettings(file), changed);
+});
+
+test('setup rejects forged choices, stale NICs and invalid direct binds without persisting or falling back', async t => {
+  const { file, setup, selected, networks } = await setupFiles(t);
+  await selected();
+  for (const patch of [
+    { host: 'other.example.test' }, { host: 'dev:443@' + site }, { host: 'https://' + site }, { host: '*' },
+    { host: 'fd01::a' }, { host: lan, listen: 'fd01::a' }, { listen: '127.0.0.1' }, { listen: '::1' },
+    { listen: '0.0.0.0' }, { listen: '::' }, { listen: '10.3.2.1' }, { listen: '192.168.10.9' },
+    { listen: '198.51.100.1' }, { listen: site }, { proxy: true }, { proxy: 'false' }, { phonePort: 7443 },
+    { phonePort: '0' }, { phonePort: '65536' }, { phonePort: '-1' }, { phonePort: '443\n' },
+    { phonePort: '5e3' }, { phonePort: '0443' }, { ...proxy, upstreamPort: '0' },
+    { certificate: 'elsewhere' }, { privateKey: 'elsewhere' }, { origin: 'https://example.test' },
+  ]) await assert.rejects(setup.save({ ...direct, ...patch }, () => true));
+  networks['Wi-Fi'] = [];
+  networks.Other.push({ address: lan });
+  // The same address moved to a different adapter after the sheet was shown.
+  await assert.rejects(setup.save(direct, () => true), /unavailable/);
+  networks.Other = [];
+  await assert.rejects(setup.save(direct, () => true), /unavailable/);
+  assert.deepEqual(setup.view().interfaces.map(item => item.address), ['fd01::a']);
+  networks['Wi-Fi'] = [{ address: lan }];
+  setup.refresh();
+  assert.ok(setup.view().interfaces.some(item => item.address === lan));
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+});
+
+test('a saved address on two adapters returns to setup and is checked again after the start prompt', async t => {
+  const { setup, file, selected, networks } = await setupFiles(t);
+  await selected();
+  await setup.save(direct, () => true);
+  networks.Other.push({ address: lan });
+  const edit = new PhoneSetup(file);
+  assert.match((await edit.load()).problem, /interface is unavailable/);
+  assert.ok(!edit.view().interfaces.some(item => item.address === lan));
+  assert.equal(edit.view().keyReady, true);
+  networks.Other = [];
+  edit.refresh();
+  edit.verifyInterface(lan);
+  networks['Wi-Fi'] = [];
+  assert.throws(() => edit.verifyInterface(lan), /unavailable/);
+});
+
+test('an explicit private proxy can use an independent HTTPS port on loopback with no eligible LAN', async t => {
+  const { file, setup, selected, networks } = await setupFiles(t);
+  await selected();
+  for (const nic of Object.keys(networks)) delete networks[nic];
+  setup.refresh();
+  assert.deepEqual(setup.view().interfaces, []);
+  const value = await setup.save(proxy, () => true);
+  assert.equal(value.origin, 'https://' + site);
+  assert.equal(value.listen, loopback);
+  assert.equal(value.port, 7443);
+  const edit = new PhoneSetup(file);
+  await edit.load();
+  assert.deepEqual(edit.view().saved, proxy);
+  const v6 = await edit.save({ ...proxy, listen: '::1', phonePort: '8443', upstreamPort: '9443' }, () => true);
+  assert.equal(v6.origin, 'https://' + site + ':8443');
+  assert.equal(v6.listen, '::1');
+  assert.equal(v6.port, 9443);
+});
+
+test('chain and key errors disclose no file contents, and replaced files must pass validation again', async t => {
+  const { setup, file, folder, address, selected } = await setupFiles(t);
+  const bad = join(folder, 'invalid.pem');
+  const denied = async (data, reason) => {
+    await writeFile(bad, data, { mode: 0o600 });
+    await assert.rejects(setup.chooseCertificate(bad), reason);
+    assert.deepEqual(setup.view().names, []);
+    assert.equal(setup.view().keyReady, false);
+  };
+  await denied('secret input', /PEM certificate chain/);
+  await denied(certificate({ names: [site], until: '20210101000000Z' }).cert, /expired/);
+  await denied(certificate({ names: ['*.example.test'] }).cert, /exact DNS/);
+  await denied(certificate().cert, /localhost/);
+  await denied(Buffer.alloc(128 * 1024 + 1), /128 KiB/);
+  await assert.rejects(setup.chooseCertificate('../chain.pem'), /local file/);
+  await assert.rejects(setup.chooseCertificate('\\\\invalid\\share\\chain.pem'), /local file/);
+  await selected();
+  await writeFile(bad, certificate().key);
+  await assert.rejects(setup.chooseKey(bad), /match the certificate/);
+  assert.equal(setup.view().keyReady, false);
+  await assert.rejects(setup.save(proxy, () => true), /matching key/);
+  await writeFile(bad, 'secret input');
+  await assert.rejects(setup.chooseKey(bad), error => !/secret input|invalid\.pem|BEGIN/.test(error.message));
+  if (process.platform !== 'win32') {
+    await chmod(bad, 0o644);
+    await assert.rejects(setup.chooseKey(bad), /0600/);
+  }
+  await selected();
+  const firstKey = await readFile(address.privateKey);
+  await writeFile(address.privateKey, certificate().key);
+  await assert.rejects(setup.save(proxy, () => true), /match the certificate/);
+  assert.equal(setup.view().keyReady, false);
+  await writeFile(address.privateKey, firstKey);
+  await selected();
+  const renewed = certificate({ names: [site] });
+  await writeFile(address.certificate, renewed.cert);
+  await writeFile(address.privateKey, renewed.key);
+  await assert.rejects(setup.save(proxy, () => true), /certificate changed/);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+});
+
+test('setup preserves administrator changes, refuses checkout writes and leaves no partial settings', async t => {
+  const { setup, file, folder, address, selected } = await setupFiles(t);
+  await selected();
+  const original = '{malformed ADMIN-ONLY';
+  await writeFile(file, original);
+  await assert.rejects(setup.save(proxy, () => true), /changed elsewhere/);
+  const edit = new PhoneSetup(file);
+  const { problem } = await edit.load();
+  assert.match(problem, /invalid/);
+  assert.doesNotMatch(problem, /ADMIN-ONLY/);
+  assert.equal(edit.view().replacing, true);
+  await edit.chooseCertificate(address.certificate);
+  await edit.chooseKey(address.privateKey);
+  await assert.rejects(edit.save(proxy, () => false), /cancelled/);
+  assert.equal(await readFile(file, 'utf8'), original);
+  const marker = join(folder, '.git');
+  await mkdir(marker);
+  await assert.rejects(edit.save(proxy, () => true), /outside a Git checkout/);
+  assert.equal(await readFile(file, 'utf8'), original);
+  assert.equal((await readdir(folder)).filter(entry => entry.endsWith('.tmp')).length, 0);
+});
+
+test('a failed atomic replacement keeps the old settings intact and a retry is explicit', async t => {
+  const { setup, file, folder, selected } = await setupFiles(t);
+  await selected();
+  await setup.save(proxy, () => true);
+  const original = await readFile(file, 'utf8');
+  const edit = new PhoneSetup(file);
+  await edit.load();
+  const attempts = [];
+  const publish = t.mock.method(fs, 'rename', async (from, to) => {
+    attempts.push({ to, current: await readFile(file, 'utf8'), proposedPort: (await readPhoneSettings(from)).port });
+    throw new Error('test-only write failure with private data');
+  });
+  const change = { ...proxy, upstreamPort: '9443' };
+  await assert.rejects(edit.save(change, () => true), error =>
+    error.message.includes('write access') && !error.message.includes('private data'));
+  assert.deepEqual(attempts, [{ to: file, current: original, proposedPort: 9443 }]);
+  publish.mock.restore();
+  assert.equal(await readFile(file, 'utf8'), original);
+  assert.equal((await edit.save(change, () => true)).port, 9443);
+  assert.equal((await readPhoneSettings(file)).port, 9443);
+  assert.deepEqual((await readdir(folder)).filter(name => name.endsWith('.tmp')), []);
+});
+
+test('an empty profile file can be replaced explicitly, a linked administrator file cannot', async t => {
+  const { address, file, folder } = await setupFiles(t);
+  await writeFile(file, '');
+  const setup = new PhoneSetup(file);
+  assert.ok((await setup.load()).problem);
+  assert.equal(setup.view().replacing, true);
+  await setup.chooseCertificate(address.certificate);
+  await setup.chooseKey(address.privateKey);
+  await setup.save(proxy, () => true);
+  await link(file, join(folder, 'managed.json'));
+  const readOnly = new PhoneSetup(file);
+  assert.ok((await readOnly.load()).settings);
+  await assert.rejects(readOnly.save(direct, () => true), /linked settings file/);
+  assert.equal((await readPhoneSettings(file)).listen, loopback);
 });
 
 test('the only HTML is the nonce-bearing shell, including history fallback, with no CORS, secrets or traversal', async t => {
