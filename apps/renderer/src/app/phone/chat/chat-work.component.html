@@ -1,0 +1,30 @@
+@let row = turn();
+@let saved = row.deferredWork;
+<h2 #heading tabindex="-1">{{ row.author || session.agent() }} · {{ row.time || 'Activity' }}</h2>
+@if (saved?.busy) { <p role="status">Reading saved activity…</p> }
+@if (saved?.error; as error) {
+  <div class="ph-group" role="alert">
+    @if (error === 'too-large') { <p>This activity is too large to open. The reply is still available.</p> }
+    @else if (error === 'changed') {
+      <p>The conversation changed.</p>
+      <button class="ph-link" (click)="session.chat.refresh()">Refresh conversation</button>
+    } @else {
+      <p>Couldn’t load the saved activity.</p>
+      <button class="ph-link" (click)="session.chat.work.retry(row.id)">Retry</button>
+    }
+  </div>
+}
+@if (row.steps.length > rows().length) {
+  <div class="ph-row">
+    <button class="ph-link" [disabled]="!offset()" (click)="move(-1,heading)"><ex-icon name="arrow-up" />Earlier</button>
+    <small class="ph-grow">{{ offset() + 1 }}–{{ offset() + rows().length }} of {{ row.steps.length }}</small>
+    <button class="ph-link" [disabled]="!after()" (click)="move(1,heading)">Later<ex-icon name="arrow-down" /></button>
+  </div>
+}
+@for (item of rows(); track item.id) {
+  @if (item.id === row.answerBeforeStepId) { <small>After the reply</small> }
+  <ex-phone-chat-step [step]="item" />
+} @empty {
+  @if (!saved || saved.ready) { <p class="ph-empty">No saved activity.</p> }
+}
+@if (after()) { <button class="ph-link" (click)="move(1,heading)">Later steps <ex-icon name="arrow-down" /></button> }

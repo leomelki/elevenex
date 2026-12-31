@@ -1,0 +1,21 @@
+:host {
+  display: grid; align-content: start; gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+:host .ph-line { min-height: 56px; }
+:host .ph-stack { --phone-divider: var(--space-3); }
+:host .inset { padding: var(--space-3) var(--space-4); }
+:host .ph-field { display: block; }
+:host textarea.ph-field { min-height: 96px; line-height: 1.5; }
+:host code, :host pre { font: 400 .875rem/1.5 var(--font-mono); }
+:host pre {
+  padding: var(--space-3); overflow: auto; overscroll-behavior-inline: contain;
+  border-radius: var(--radius-md); background: var(--surface-sunken); tab-size: 2;
+}
+:host .prose { white-space: pre-wrap; user-select: text; }
+:host .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.actions > .ph-button { flex: 1 1 auto; }
+:host .confirm { background: var(--attention-soft); color: var(--attention); border-radius: var(--radius-lg); }
+:host .ph-link.danger { color: var(--danger); }
+:host .selected { color: var(--accent); background: var(--accent-soft); }
+:host .ph-button:focus-visible { outline-offset: -3px; }

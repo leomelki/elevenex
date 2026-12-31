@@ -1,0 +1,17 @@
+@if (data.value(); as result) {
+  @if (result.ok) {
+    @let output = result.value;
+    <div class="ph-row">
+      <small class="ph-grow">{{ output.offset + 1 }}–{{ output.offset + output.text.length }} of {{ output.total }}</small>
+      <button class="ph-link" (click)="session.copy(output.text, 'Text')">Copy page</button>
+    </div>
+    <pre class="prose">{{ output.text }}</pre>
+    <div class="ph-row">
+      <button class="ph-link ph-grow" [disabled]="offsets().length === 1" (click)="page(null)">Previous</button>
+      <button class="ph-link ph-grow" [disabled]="output.nextOffset === null" (click)="page(output.nextOffset)">Next</button>
+    </div>
+  } @else {
+    <p class="ph-error" role="alert">{{ result.error.message }}</p>
+    <button class="ph-link" (click)="data.reload()">Retry</button>
+  }
+} @else if (data.isLoading()) { <p role="status">Reading original text…</p> }

@@ -1,0 +1,3 @@
+:host .ph-field { min-height: 76px; }
+:host .prose { unicode-bidi: plaintext; }
+:host .ph-line.selected ex-icon { color: var(--accent); }

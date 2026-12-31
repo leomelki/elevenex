@@ -1,0 +1,27 @@
+:host {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2); scroll-margin-block: var(--space-2);
+}
+:host:focus-visible { outline-offset: 3px; border-radius: var(--radius-md); }
+.mine {
+  max-width: 92%; justify-self: end; padding: var(--space-3) var(--space-4);
+  border-radius: 21px 21px 6px 21px; background: var(--accent-soft); white-space: pre-wrap;
+  user-select: text;
+}
+.mine.delegated { justify-self: start; border-radius: var(--radius-lg); background: var(--surface-sunken); }
+.mine small { margin-top: var(--space-1); }
+.author { --agent-mark-size: 27px; font-size: .9375rem; }
+.author time, .author small { font-size: .8125rem; }
+.author .ph-action { margin-inline-start: auto; color: var(--ink-muted); }
+:host .activity {
+  min-height: var(--phone-hit); font-size: .875rem; padding-block: var(--space-2);
+  background: var(--surface-sunken); border-radius: var(--radius-md);
+}
+.activity strong { font-weight: 560; }
+.activity + .activity::before { display: none; }
+:host .changes { min-height: 56px; gap: var(--space-2); background: var(--surface-raised); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
+.changes strong { font-size: .9375rem; }
+.changes small { font-size: .8125rem; }
+.add, .del { font: 500 .8125rem var(--font-mono); }
+.add { color: var(--diff-add); } .del { color: var(--diff-del); }
+:host .sender { justify-self: start; }
