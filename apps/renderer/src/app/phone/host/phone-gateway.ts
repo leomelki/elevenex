@@ -131,7 +131,10 @@ export class PhoneGateway {
     if (init.body !== undefined) headers.set('Content-Type', 'application/json');
     return this.request(url, {
       ...init, headers, mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
-      redirect: 'error', referrerPolicy: 'no-referrer',
+      // Fetch can serialize the Origin of a same-origin write as null under
+      // no-referrer. Suppress Referer with an empty source instead. The host
+      // still requires the browser's exact Origin, including on bodyless DELETE.
+      redirect: 'error', referrer: '', referrerPolicy: 'strict-origin',
     });
   }
 }
