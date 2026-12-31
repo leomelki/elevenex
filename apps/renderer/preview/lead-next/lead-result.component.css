@@ -1,0 +1,54 @@
+:host { display: block; container: result / inline-size; font-size: var(--text-body-size); line-height: var(--text-body-line); overflow-wrap: anywhere; }
+h1, h2, p, blockquote { margin: 0; }
+.hero { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-3) var(--space-6); }
+.count { font-size: 19px; line-height: 1; font-weight: var(--text-title-weight); letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.count { display: inline-flex; align-items: baseline; }
+.count span { color: var(--ink-muted); font-size: 13px; font-weight: var(--text-ui-weight); }
+h1 { display: flex; align-items: baseline; gap: 10px; font-size: 24px; line-height: 30px; font-weight: var(--text-title-weight); letter-spacing: -.018em; white-space: nowrap; }
+h1 ex-live-clock { color: var(--ink-muted); font-size: 15px; font-weight: var(--text-ui-weight); letter-spacing: 0; }
+.says { display: grid; gap: 3px; min-width: 0; }
+.says p { overflow: hidden; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+.doing { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
+ex-agent-mark { --agent-mark-size: 15px; }
+.ways { display: flex; align-items: center; gap: var(--space-2); }
+.diff { gap: 5px; padding: 0 var(--space-2); color: var(--ink-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.plus { color: var(--diff-add); }
+.minus { color: var(--diff-del); }
+
+.checks { display: grid; gap: 1px; }
+blockquote { display: -webkit-box; overflow: hidden; padding: 0 var(--space-3); color: var(--ink-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 3; text-wrap: pretty; }
+.blank { display: grid; gap: var(--space-4); padding: var(--space-6) var(--space-3); }
+.blank i { display: block; width: 62%; height: 12px; border-radius: var(--radius-xs); background: color-mix(in oklab, var(--ink) 8%, transparent); }
+.blank i:nth-child(2) { width: 48%; animation-delay: 140ms; }
+.blank i:nth-child(3) { width: 70%; animation-delay: 280ms; }
+.blank i:nth-child(4) { width: 39%; animation-delay: 420ms; }
+
+.by { display: inline-flex; align-items: center; gap: 7px; height: 26px; margin: var(--space-2) 0 0 6px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.by:hover { background: color-mix(in oklab, var(--ink) 5%, transparent); color: var(--ink); }
+
+.ends { margin-top: var(--space-6); }
+h2 { padding: 0 var(--space-3) var(--space-1); color: var(--ink-muted); font-size: 12.5px; line-height: 18px; font-weight: var(--text-ui-weight); }
+.end { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-3); min-height: 42px; padding: 0 var(--space-2) 0 var(--space-3); border-radius: var(--radius-sm); }
+.end:hover { background: color-mix(in oklab, var(--ink) 3%, transparent); }
+.end > :first-child { justify-self: center; color: var(--ink-muted); }
+.end[data-kind="risk"] > ex-icon:first-child { color: var(--attention); }
+.end small { grid-column: 3 / -1; padding-right: var(--space-2); color: var(--ink-muted); font-size: 12.5px; }
+.end ex-icon-button { margin-left: calc(-1 * var(--space-2)); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .arrive { animation: arrive var(--dur-slow) var(--ease-out) calc(var(--i, 0) * 45ms) backwards; }
+  .soft { animation: soft var(--dur-slow) var(--ease-out) backwards; }
+  .gone { animation: gone var(--dur-fast) var(--ease-in) forwards; }
+  .blank i { animation-name: breathe; animation-duration: 1.4s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate; animation-play-state: var(--ex-live-play-state, running); }
+  @keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes soft { from { opacity: 0; filter: blur(3px); } }
+  @keyframes gone { to { opacity: 0; } }
+  @keyframes breathe { to { opacity: .35; } }
+}
+@container result (max-width: 640px) {
+  /* Without a decision to take, the counter is all there is, and it stays beside the title. */
+  .hero:has([data-variant="primary"]) { grid-template-columns: auto minmax(0, 1fr); padding-bottom: var(--space-4); }
+  .hero:has([data-variant="primary"]) .ways { grid-column: 1 / -1; flex-wrap: wrap; }
+  .ways .diff { margin-right: auto; }
+  .says p { white-space: normal; }
+}

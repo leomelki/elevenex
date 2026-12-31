@@ -1,0 +1,83 @@
+@let g = leads.goal();
+@let worker = leads.worker();
+<div class="page">
+  @if (leads.lead()) {
+    @if (workspace.selectedTask(); as task) {
+      <header class="path">
+        <nav aria-label="Where you are">
+          <ex-project-mark [size]="20" [name]="project()?.name ?? task.projectName" [hue]="project()?.hue ?? 'steel'" [logo]="project()?.logo" [icon]="project()?.icon" [emoji]="project()?.emoji" [decorative]="true" />
+          <button type="button" class="crumb" [exTooltip]="'Show ' + task.projectName" (click)="workspace.selectProject('' + task.projectId)">{{ project()?.name ?? task.projectName }}</button>
+          <span class="slash" aria-hidden="true">/</span>
+          <h1 exArrive>@for (id of [task.id]; track id) { <span [exTravelTo]="'lead-' + task.id" [exTooltip]="task.name">{{ task.name }}</span> }</h1>
+        </nav>
+        @if (g) {
+          @if (g.paused || busy()) {
+            <ex-icon-button [icon]="g.paused ? 'play' : 'stop'" [label]="g.paused ? 'Resume' : 'Pause every agent'" [active]="g.paused" [disabled]="leads.disabled()" (pressed)="leads.command({ action: 'pause', paused: !g.paused })" />
+          }
+          <button type="button" class="dots" aria-label="More" exTooltip="More" [cdkMenuTriggerFor]="more"><ex-icon name="more" [size]="16" /></button>
+          <ng-template #more><ex-dropdown-menu label="More about this goal">
+            <button exDropdownItem (triggered)="leads.showBranch.set(!leads.showBranch())"><ex-icon name="branch" [size]="14" />{{ leads.showBranch() ? 'Hide branch' : 'Branch and pull request' }}</button>
+            @if (view().phase === 'done') { <button exDropdownItem (triggered)="views.close(g.task)"><ex-icon name="archive" [size]="14" />Close without pushing</button> }
+            <button exDropdownItem (triggered)="limitsOpen.set(!limitsOpen())"><ex-icon name="shield" [size]="14" />Limits<span class="off">{{ limitText() }}</span></button>
+          </ex-dropdown-menu></ng-template>
+          <ex-icon-button icon="panel" label="Toggle side panel" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
+        }
+      </header>
+    }
+  }
+  <ng-content select="[taskBar]" />
+  <ex-fold class="form scroll" [open]="leads.extra() === 'promote'">
+    @for (open of form() ? [form()!] : []; track open.id) { <ex-lead-form [form]="open.kind" [presets]="presets()" /> }
+  </ex-fold>
+  @if (g && leads.lead()) {
+    <ex-fold [open]="limitsOpen()"><div class="limits">
+      <span>Agents at once</span><ex-dropdown label="Agents at once" appearance="subtle" [options]="parallel" [value]="'' + (view().limits?.parallel ?? '')" (changed)="limit('parallel', $event)" />
+      <span>Agent runs in total</span><ex-dropdown label="Agent runs in total" appearance="subtle" [options]="runs" [value]="'' + (view().limits?.assignments ?? '')" (changed)="limit('assignments', $event)" />
+      <ex-icon-button icon="x" size="sm" label="Close limits" (pressed)="limitsOpen.set(false)" />
+    </div></ex-fold>
+    <div class="intro" animate.enter="arrive">
+      <div class="tabs">
+        <ex-segmented label="What to look at" [options]="tabs()" [value]="leads.tab()" (changed)="show($event)" />
+        @if (leads.tab() !== 'Result' && (busy() || view().phase === 'ready')) {
+          <button type="button" class="pulse" animate.enter="pulse-in" animate.leave="pulse-out" (click)="show('Result')">
+            <ex-goal-ring [checks]="view().checks" [phase]="view().phase" [size]="16" />
+            <ex-ease-swap [value]="phases[view().phase]" />
+            @if (busy()) { <ex-live-clock [since]="view().since" />@for (face of faces(); track face) { <ex-agent-mark [harness]="face" mark="A" /> } }
+          </button>
+        }
+      </div>
+      @if (g.canUndo) {
+        <div class="undo" animate.enter="arrive"><ex-icon name="check" [size]="14" /><span>You chose <b>{{ g.chosen || 'an option' }}</b></span><button exButton size="sm" [disabled]="leads.disabled()" (click)="leads.command({ action: 'undo' })">Undo</button></div>
+      }
+    </div>
+    @if (leads.tab() !== 'Conversation') {
+      @for (tab of [leads.tab()]; track tab) {
+        <section class="reading scroll" animate.enter="arrive"><div class="sheet" [class.goal]="tab === 'Result'">
+          @if (tab === 'Question' && g.question) { <ex-lead-question [question]="g.question" [compact]="true" /> }
+          @else { <ex-lead-result (trial)="trial.emit($event)" (changes)="changes.emit()" /> }
+        </div></section>
+      }
+      @if (leadLive()?.status === 'waiting') {
+        <div class="asks"><ex-status-glyph status="attention" [size]="14" /><span>The lead asks something in its conversation</span><button exButton size="sm" (click)="show('Conversation')">Open</button></div>
+      }
+      @if (leads.tab() === 'Question' && g.question) { <ex-lead-answer class="decide" [question]="g.question" animate.enter="arrive" /> }
+    }
+  } @else if (g && worker) {
+    <div class="assignment">
+      <button type="button" class="disclose" [attr.aria-expanded]="briefOpen()" (click)="briefOpen.set(!briefOpen())">
+        <ex-icon name="chevron-right" [size]="13" /><b>Brief</b><span>{{ worker.brief }}</span>
+      </button>
+      @if (leads.canTake() || worker.state === 'held') {
+        <button exButton size="sm" class="take" [disabled]="worker.state === 'held' || leads.disabled()" exTooltip="Stop the agent and continue here yourself (H)" tooltipSide="bottom" (click)="leads.command({ action: 'take', child: worker.task })"><ex-icon name="hand" [size]="13" />{{ worker.state === 'held' ? 'Yours' : 'Take over' }}</button>
+      }
+      <ex-fold [open]="briefOpen()"><div class="lines"><p>{{ worker.brief }}</p></div></ex-fold>
+    </div>
+  }
+  <ng-content />
+  @if (g && worker && worker.state === 'held') {
+    <form class="yours" animate.enter="arrive" (submit)="$event.preventDefault()">
+      <div class="line"><textarea #field rows="1" maxlength="4000" [attr.aria-label]="'Note for ' + worker.agent" placeholder="What should the agent do next?" [value]="note()" (input)="write(field.value)" (keydown)="handing($event, worker.task)"></textarea>@if (!note()) { <ex-kbd aria-hidden="true">H</ex-kbd> }</div>
+      <div class="acts"><span><b>This is yours.</b></span><button exButton variant="primary" [disabled]="leads.disabled() || g.paused" (click)="handback(worker.task)">Hand back<ex-kbd>↵</ex-kbd></button></div>
+    </form>
+  }
+</div>
