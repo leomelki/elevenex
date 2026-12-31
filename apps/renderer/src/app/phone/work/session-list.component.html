@@ -1,0 +1,84 @@
+@let view = work();
+@if (view.group(); as group) {
+  <section class="ph-group">
+    <div class="ph-row">
+      <h2 class="ph-grow">Conversations</h2>
+      @if (mutable()) {
+        <button class="ph-link" [disabled]="view.disabled()" data-focus="new-session" (click)="create.emit()">
+          <ex-icon name="plus" /> New session
+        </button>
+      }
+    </div>
+    @if (group.older.error) { <small class="ph-error" role="alert">{{ group.older.error }}</small> }
+    @if (group.older.next) {
+      <button class="ph-link" data-focus="older-sessions" [disabled]="group.older.loading || !view.hub.scope()"
+        (click)="older()">{{ group.older.loading ? 'Reading…' : 'Earlier conversations' }}</button>
+    }
+    <div class="ph-stack">
+      @for (row of rows(); track row.id) {
+        @if (!row.parentSessionId || !folded().has(row.parentSessionId)) {
+          <div class="entry" [class.nested]="row.parentSessionId">
+            <button class="ph-line ph-grow" [attr.data-focus]="'session-' + row.id" (click)="view.open(row)">
+              @if (row.parentSessionId) { <ex-icon name="subtask" [size]="17" /> }
+              <ex-status-glyph [status]="row.status === 'archived' ? 'done' : row.status" [size]="18" />
+              <span class="ph-info"><strong>{{ row.name }}</strong>
+                <small>{{ row.provider }} · {{ row.status === 'archived' ? 'Archived' : labels[row.status] }}@if (row.commandCount) { · {{ row.commandCount }} running {{ row.commandCount === 1 ? 'command' : 'commands' }} }</small>
+                @if (row.delegatedBy?.title) { <small>From {{ row.delegatedBy.title }}</small> }
+              </span>
+              @if (!mutable()) { <ex-icon name="chevron-right" /> }
+            </button>
+            @if (mutable()) {
+              <button class="ph-action" [attr.aria-label]="'Manage ' + row.name" [disabled]="view.disabled()"
+                [attr.data-focus]="'manage-' + row.id" (click)="edit.emit(row)"><ex-icon name="more" [size]="22" /></button>
+            }
+          </div>
+          @if (row.childCount) {
+            @let child = group.children.get(row.id);
+            <div class="ph-row nesting">
+              <button class="ph-link ph-grow" [attr.data-focus]="'nested-' + row.id" [disabled]="child?.loading || !view.hub.scope()"
+                [attr.aria-expanded]="!!child?.loaded && !folded().has(row.id)"
+                (click)="child?.loaded ? view.fold(row.id) : view.children(row.id)">
+                <ex-icon [name]="child?.loaded && !folded().has(row.id) ? 'chevron-up' : 'chevron-down'" />
+                {{ child?.loading ? 'Reading…' : (child?.loaded && !folded().has(row.id) ? 'Hide' : 'Show') + ' nested · ' + row.childCount }}
+              </button>
+              @if (child?.next && !folded().has(row.id)) {
+                <button class="ph-link" [attr.data-focus]="'earlier-' + row.id" [disabled]="child?.loading || !view.hub.scope()"
+                  (click)="view.children(row.id)">Earlier</button>
+              }
+            </div>
+            @if (child?.error) { <small class="ph-error" role="alert">{{ child?.error }}</small> }
+          }
+        }
+      } @empty {
+        <p class="ph-empty">{{ view.task()?.state === 'preparing' ? 'The first session opens after setup.' : 'No active conversations.' }}</p>
+      }
+    </div>
+  </section>
+  @if (group.archive.exists || group.archive.rows.length) {
+    <section class="ph-group">
+      <h2>Archive</h2>
+      @if (group.archive.rows.length) {
+        <div class="ph-stack">
+          @for (row of group.archive.rows; track row.id) {
+            <div class="entry">
+              <button class="ph-line ph-grow" [attr.data-focus]="'session-' + row.id" (click)="view.open(row)">
+                <ex-icon name="archive" /><span class="ph-info"><strong>{{ row.name }}</strong><small>Archived</small></span>
+                @if (!mutable()) { <ex-icon name="chevron-right" /> }
+              </button>
+              @if (mutable()) {
+                <button class="ph-action" [attr.aria-label]="'Manage ' + row.name" [disabled]="view.disabled()"
+                  [attr.data-focus]="'manage-' + row.id" (click)="edit.emit(row)"><ex-icon name="more" [size]="22" /></button>
+              }
+            </div>
+          }
+        </div>
+      }
+      @if (group.archive.error) { <small class="ph-error" role="alert">{{ group.archive.error }}</small> }
+      @if (!group.archive.loaded || group.archive.next) {
+        <button class="ph-link" data-focus="archive-sessions" [disabled]="group.archive.loading || !view.hub.scope()" (click)="view.archive()">
+          {{ group.archive.loading ? 'Reading…' : group.archive.loaded ? 'Earlier archived conversations' : 'Show archived conversations' }}
+        </button>
+      }
+    </section>
+  }
+}

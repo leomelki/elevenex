@@ -1,0 +1,87 @@
+@let form = draft();
+@let values = limits();
+@let options = choices();
+@let chosen = form.agent();
+@if (form.section() === 'limits') {
+  <div class="ph-group">
+    <strong>{{ rules().optional ? 'Team limits' : 'This machine requires limits' }}</strong>
+    <small>{{ rules().guidance }}</small>
+    <div class="ph-row">
+      <label class="ph-group ph-grow">At once
+        <input #slots class="ph-field" type="number" inputmode="numeric" min="1" [max]="rules().parallel"
+          aria-label="Agents at once" [placeholder]="rules().optional ? 'No limit' : 'Required'" data-focus="parallel"
+          [required]="!rules().optional" [value]="values.parallel ?? ''" [disabled]="disabled()" (input)="limit('parallel', slots)" />
+      </label>
+      <label class="ph-group ph-grow">Assignments
+        <input #budget class="ph-field" type="number" inputmode="numeric" min="1" [max]="rules().assignments"
+          aria-label="Total assignments" [placeholder]="rules().optional ? 'No limit' : 'Required'" data-focus="assignments"
+          [required]="!rules().optional" [value]="values.assignments ?? ''" [disabled]="disabled()" (input)="limit('assignments', budget)" />
+      </label>
+    </div>
+    @if (!hub.leads.validLimits(values)) { <small class="ph-error" role="alert">Check the two limits before starting.</small> }
+    <button class="ph-line ph-stack combine" [attr.aria-pressed]="values.integrate" [disabled]="disabled()"
+      data-focus="integrate" (click)="patch({integrate:!values.integrate})">
+      <span class="ph-info"><strong>Combine finished work</strong>
+        <small>{{ values.integrate ? 'On the lead’s branch. Publishing stays with you.' : 'Wait for you to combine it.' }}</small>
+      </span>
+      <ex-icon [name]="values.integrate ? 'check' : 'minus'" [size]="20" />
+    </button>
+    @if (options?.presets?.length || stale().size) {
+      <strong>Team presets</strong>
+      @for (role of roles; track role.id) {
+        <label class="ph-group">{{ role.name }}
+          <select #rolePreset class="ph-field" [disabled]="disabled()" [attr.data-focus]="'role-' + role.id"
+            (change)="patchRole(role.id, rolePreset.value)">
+            @if (stale().has(role.id)) { <option disabled selected>Preset changed · choose again</option> }
+            <option value="" [selected]="!values[role.id]">Session default</option>
+            @for (preset of options?.presets; track preset.id) {
+              <option [value]="preset.id" [selected]="!stale().has(role.id) && values[role.id] === preset.id">{{ preset.name }} · {{ preset.modelLabel }}</option>
+            }
+          </select>
+        </label>
+      }
+    }
+  </div>
+} @else if (options) {
+  <label class="ph-group">
+    <strong>Agent or saved preset</strong>
+    <select #agent class="ph-field" data-focus="agent" [disabled]="disabled()" (change)="select(agent.value)">
+      @if (outdated()) { <option disabled selected>Choice changed · choose again</option> }
+      <option value="" [selected]="!chosen">Machine default · {{ defaultAgent() }}</option>
+      @if (options.presets.length) {
+        <optgroup label="Saved presets">
+          @for (preset of options.presets; track preset.id) {
+          <option [value]="'preset-' + preset.id" [selected]="!outdated() && chosen?.kind === 'preset' && chosen.preset.id === preset.id">
+              {{ preset.name }} · {{ preset.modelLabel }}
+            </option>
+          }
+        </optgroup>
+      }
+      <optgroup label="Agents">
+        @for (provider of options.providers; track provider.id) {
+          <option [value]="'agent-' + provider.id" [selected]="chosen?.kind === 'provider' && chosen.id === provider.id">
+            {{ provider.label }}
+          </option>
+        }
+      </optgroup>
+    </select>
+  </label>
+  @if (chosen?.kind === 'preset') {
+    <small>{{ chosen.preset.providerLabel }} · {{ chosen.preset.modelLabel }}@if (chosen.preset.reasoning) { · {{ chosen.preset.reasoning }} }@if (chosen.preset.fast) { · Fast }</small>
+  }
+  <small>You can adjust model and permissions in Chat.</small>
+}
+@if (loading()) { <small role="status">Reading agent choices…</small> }
+@else if (error()) {
+  <div class="ph-row">
+    <small class="ph-error ph-grow" role="alert">{{ error() }}</small>
+    <button class="ph-link" [disabled]="disabled()" (click)="retry()">Retry</button>
+  </div>
+} @else if (!options) {
+  <small>Agent choices become available with the first session.</small>
+  @if (!form.pending()) {
+    <button class="ph-link" [disabled]="disabled() || form.manual()" data-focus="review-first" (click)="form.manual.set(true)">
+      {{ form.manual() ? 'You’ll choose before sending' : 'Prepare first and choose an agent' }}
+    </button>
+  }
+}

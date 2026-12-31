@@ -1,0 +1,6 @@
+:host { display: block; height: 100%; }
+.repository { cursor: auto; user-select: text; -webkit-user-select: text; }
+.repository .ph-action { margin-inline-end: calc(-1 * var(--space-2)); }
+.ph-line.danger { color: var(--danger); }
+.submit:not(:empty) { padding: var(--space-2) var(--phone-gutter); text-align: center; }
+.submit p { max-height: max(44px, calc(var(--phone-height, 100dvh) * .17)); overflow-y: auto; font-size: .9375rem; }

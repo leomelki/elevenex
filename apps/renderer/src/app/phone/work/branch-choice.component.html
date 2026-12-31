@@ -1,0 +1,63 @@
+@let form = draft();
+@let picking = form.picking();
+@if (picking) {
+  <div class="ph-row">
+    <strong class="ph-grow">{{ picking === 'base' ? 'Start from' : 'Use existing branch' }}</strong>
+    <button class="ph-link" [disabled]="disabled()" data-focus="cancel-branch" (click)="search(null)">Cancel</button>
+  </div>
+  <input #queryField type="search" class="ph-field" [attr.maxlength]="maxQuery" [disabled]="disabled()"
+    data-focus="branch-search" aria-label="Search local and remote branches" placeholder="Find a branch"
+    autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search"
+    [value]="form.search()" (input)="form.search.set(queryField.value)" (compositionstart)="composing.set(true)"
+    (compositionend)="form.search.set(queryField.value); composing.set(false)" />
+  @if (loading()) { <small role="status">Finding branches…</small> }
+  @else if (error()) {
+    <div class="ph-row"><small role="alert" class="ph-error ph-grow">{{ error() }}</small>
+      <button class="ph-link" data-focus="retry-branches" (click)="again()">Retry</button>
+    </div>
+  } @else if (!composing()) {
+    <div class="ph-stack">
+      @for (row of rows(); track row.ref || row.name) {
+        @let held = picking === 'existing' && row.heldTaskName;
+        <button class="ph-line" [disabled]="disabled() || !!held"
+          [attr.aria-label]="(row.ref?.startsWith('refs/remotes/') ? 'Remote branch ' : 'Local branch ') + row.name +
+            (row.isDefault ? ', default' : '') + (row.current ? ', checked out' : '') +
+            (held ? ', in use by ' + row.heldTaskName : '')"
+          [attr.data-focus]="'branch-' + $index" (click)="choose(row)">
+          <ex-icon name="branch" />
+          <span class="ph-info"><span class="ref">{{ row.name }}</span>
+            <small>{{ row.ref?.startsWith('refs/remotes/') ? 'Remote' : 'Local' }}@if (row.isDefault) { · Default }@if (row.current) { · Checked out }</small>
+            @if (held) { <small>In use by {{ row.heldTaskName }}</small> }
+          </span>
+          @if (!held) { <ex-icon name="chevron-right" /> }
+        </button>
+      } @empty { <p class="ph-empty">No matching branches.</p> }
+    </div>
+    @if (rows().length === 50) { <small>Showing 50 branches. Type more to narrow the results.</small> }
+  }
+} @else if (form.existing(); as existing) {
+  <strong class="ref">{{ existing.name }}</strong>
+  <small>This keeps the branch history. If the branch is checked out, you’ll choose how to proceed.</small>
+  <div class="ph-row">
+    <button class="ph-link ph-grow" data-focus="change-existing" [disabled]="disabled()" (click)="search('existing')">Change branch</button>
+    <button class="ph-link ph-grow" [disabled]="disabled()" (click)="form.existing.set(null); search(null)">New branch</button>
+  </div>
+} @else {
+  <label class="ph-group">New branch
+    <input #branch class="ph-field" [disabled]="disabled()" data-focus="branch-name" [attr.maxlength]="maxName"
+      [placeholder]="suggest(title()) || 'Name automatically'" autocapitalize="none" autocorrect="off" spellcheck="false"
+      autocomplete="off" [value]="form.branch()" (input)="form.branch.set(branch.value)" />
+  </label>
+  @if (form.branch() && (!validName(form.branch()) || form.branch().startsWith('refs/'))) {
+    <small role="alert" class="ph-error">Use a valid branch name without spaces or a refs/ prefix.</small>
+  }
+  <button class="ph-line ph-stack base" [disabled]="disabled()" data-focus="choose-base" (click)="search('base')">
+    <ex-icon name="branch" /><span class="ph-info"><small>Start from</small>
+      <span class="ref">{{ form.base()?.name || short(repository().defaultBase || 'Default branch') }}</span>
+    </span><ex-icon name="chevron-right" />
+  </button>
+  @if (form.base()) { <button class="ph-link" [disabled]="disabled()" (click)="form.base.set(null)">Use default base</button> }
+  @if (!lead()) {
+    <button class="ph-link" data-focus="choose-existing" [disabled]="disabled()" (click)="search('existing')">Use existing branch</button>
+  } @else { <small>A lead needs its own new branch.</small> }
+}

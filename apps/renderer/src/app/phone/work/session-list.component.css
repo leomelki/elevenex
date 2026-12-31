@@ -1,0 +1,9 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+.entry { display: flex; align-items: center; }
+.entry + .entry { border-block-start: 1px solid var(--line); }
+.entry .ph-action { margin-inline-end: var(--space-1); }
+.nesting { padding-inline: var(--space-3); }
+.nesting .ph-link { justify-content: flex-start; }
+.nested { margin-inline-start: var(--space-4); border-inline-start: 1px solid var(--line); }
+.nested .ph-line { gap: var(--space-2); padding-inline: var(--space-2); }
+.nested ex-icon { color: var(--ink-muted); }

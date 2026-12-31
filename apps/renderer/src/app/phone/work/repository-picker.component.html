@@ -1,0 +1,48 @@
+<label class="ph-group">
+  <strong>Folder on {{ machine() }}</strong>
+  <input #folder class="ph-field" [value]="query()" data-focus="folder" type="text" placeholder="~/code/"
+    [disabled]="disabled()" autocapitalize="none" autocorrect="off" autocomplete="off" spellcheck="false"
+    maxlength="4096" enterkeyhint="search" (input)="query.set(folder.value)"
+    (compositionstart)="composing.set(true)" (compositionend)="query.set(folder.value); composing.set(false)" />
+</label>
+@if (parent(); as up) {
+  <div class="ph-row">
+    <button class="ph-link" [disabled]="disabled()" (click)="query.set(up)"><ex-icon name="arrow-up" /> Up a folder</button>
+    <button class="ph-link" [disabled]="disabled()" (click)="query.set('~/')">Home</button>
+  </div>
+}
+@if (external()) {
+  <small role="alert">Use a folder on {{ machine() }}. Clone remote repositories on the machine first.</small>
+} @else if (suggestions.error()) {
+  <div class="ph-row">
+    <small role="alert" class="ph-grow ph-error">Couldn’t read this folder. Check the path.</small>
+    <button class="ph-link" [disabled]="disabled()" (click)="suggestions.retry()">Retry</button>
+  </div>
+} @else if (!query().trim()) {
+  <small>Enter a full path or start at ~/.</small>
+} @else if (suggestions.pending() && suggestions.showPending()) {
+  <small role="status">Reading folders…</small>
+} @else if (suggestions.ready() && !composing()) {
+  <div class="ph-stack">
+    @for (item of items(); track item.path) {
+      @let added = paths().includes(item.path);
+      <div class="ph-row folder">
+        <button class="ph-line ph-grow" [attr.aria-label]="'Browse ' + item.name" [disabled]="disabled()"
+          [attr.data-focus]="'browse-' + $index" (click)="browse(item)">
+          <ex-icon [name]="item.git ? 'repo' : 'folder'" [size]="20" />
+          <span class="ph-info"><strong>{{ item.name }}</strong>
+            <small>{{ item.git || 'Folder' }}</small>
+          </span>
+          <ex-icon name="chevron-right" />
+        </button>
+        @if (added) { <small class="picked">Added</small> }
+        @else if (item.git || initialize()) {
+          <button class="ph-link pick" [attr.data-focus]="'pick-' + $index"
+            [attr.aria-label]="(item.git ? 'Choose repository ' : 'Choose folder ') + item.name" [disabled]="disabled()"
+            (click)="choose(item)">{{ item.git ? 'Choose' : 'Use folder' }}</button>
+        }
+      </div>
+    } @empty { <p class="ph-empty">No folders found. Try a different path.</p> }
+  </div>
+  @if (items().length === 50) { <small>First 50 matches. Type more of the name to narrow the results.</small> }
+}

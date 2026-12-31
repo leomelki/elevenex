@@ -1,0 +1,3 @@
+.activity { flex-wrap: wrap; }
+.branch { font: var(--text-code-size)/var(--text-code-line) var(--font-mono); }
+.submit { padding: var(--space-2) var(--phone-gutter); }

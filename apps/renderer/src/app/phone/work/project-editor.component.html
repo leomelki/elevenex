@@ -1,0 +1,157 @@
+@let editor = draft();
+@let writing = editor.writing;
+@let project = data()?.project;
+@let action = confirm();
+<ex-phone-page [title]="action === 'archive' ? 'Archive project' : action === 'delete' ? 'Delete project' :
+    projectId() ? 'Project settings' : 'New project'" [subtitle]="project?.name || machine()">
+  @if (loading() && !data()) { <p role="status">Reading project…</p> }
+  @if (error()) {
+    <p class="ph-error" role="alert">{{ error() }}</p>
+    <button class="ph-link" [disabled]="!hub.scope() || loading()" (click)="retry()">Retry</button>
+  }
+  @if (writing.uncertain()) {
+    <section class="ph-group">
+      <h2>Check the project</h2>
+      <p role="alert">{{ writing.uncertain() }} wasn’t confirmed. The machine may have saved the change.</p>
+      @if (more()) { <small>There are more projects to check for “{{ editor.name().trim() }}”.</small> }
+      <button class="ph-button" exButton [disabled]="loading() || !hub.scope()" data-focus="check-project" (click)="reconcile()">
+        {{ loading() ? 'Checking…' : more() ? 'Check next projects' : 'Check projects' }}
+      </button>
+    </section>
+  } @else if (action && project) {
+    <section class="ph-group">
+      <h2 data-focus="review-project" tabindex="-1">{{ action === 'delete' ? 'Delete' : 'Archive' }} {{ project.name }}?</h2>
+      <p>This stops agents, terminals and apps across the project on {{ machine() }}.</p>
+      @if (action === 'delete') {
+        <p>All tasks will close. The project and its conversation history will be permanently deleted.</p>
+        <p class="ph-note">Repository folders and workspaces with local changes stay on the machine.</p>
+        <label class="ph-group">Type {{ project.name }} to confirm
+          <input #name class="ph-field" [value]="typed()" [disabled]="!!writing.busy()" data-focus="confirm-name"
+            (input)="typed.set(name.value)" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="none" />
+        </label>
+      } @else {
+        <p>Tasks, conversations and files stay on the machine. You can restore the project from Recently archived while this phone workspace is open.</p>
+      }
+      @if (dirty()) { <p class="ph-warning">Your unsaved settings will be discarded.</p> }
+      <button class="ph-link" data-focus="cancel" [disabled]="!!writing.busy()" (click)="review(null)">Cancel</button>
+    </section>
+  } @else if (!projectId() || project) {
+    @if (conflict() && project) {
+      <div class="ph-group">
+        <p class="ph-warning" role="alert">This project changed elsewhere. Your edits are still here.</p>
+        <button class="ph-link" (click)="editor.setOriginal(project)">Use saved settings</button>
+      </div>
+    }
+    @if (project || editor.folders().length) {
+      <section class="ph-group">
+        <label class="ph-group">
+          <strong>Project name</strong>
+          <input #name class="ph-field" [value]="editor.name()" [disabled]="locked()" maxlength="100" data-focus="project-name"
+            autocomplete="off" (input)="editor.name.set(name.value); notice.set('')" />
+        </label>
+        @if (editor.name().trim() && !check() && hub.scope()) { <small role="status">Checking name…</small> }
+        @if (check()?.error) {
+          <div class="ph-row">
+            <small class="ph-grow ph-error" role="alert">{{ check()?.error }}</small>
+            @if (check()?.retry) { <button class="ph-link" (click)="checkName()">Retry</button> }
+          </div>
+        }
+        <ex-phone-project-look [name]="editor.name()" [(appearance)]="editor.appearance" [disabled]="locked()" />
+      </section>
+    }
+    <section class="ph-group">
+      <h2>Repositories</h2>
+      @if (project) {
+        <div class="ph-stack">
+          @for (repo of data()?.repositories?.items; track repo.id) {
+            <div class="ph-line repository">
+              <ex-icon name="repo" [size]="20" />
+              <div class="ph-info"><strong>{{ repo.name }}</strong><small>{{ repo.path }}</small>
+                @if (repo.defaultBase) { <small>From {{ repo.defaultBase }}</small> }
+              </div>
+            </div>
+          } @empty { <p class="ph-empty">No repositories yet.</p> }
+        </div>
+      } @else if (!editor.folders().length) {
+        <p class="ph-note">Browse a folder or choose a repository. You can add up to 20 to this project.</p>
+      }
+      @if (editor.folders().length) {
+        <div class="ph-stack">
+          @for (folder of editor.folders(); track folder.path) {
+            <div class="ph-line repository">
+              <ex-icon [name]="folder.initialize ? 'folder' : 'repo'" [size]="20" />
+              <div class="ph-info">
+                <strong>{{ folder.name }}</strong><small>{{ folder.path }}</small>
+                @if (folder.initialize) { <small class="ph-warning">Create a Git repository here. Files stay uncommitted.</small> }
+              </div>
+              <button class="ph-action" [disabled]="locked()" [attr.aria-label]="'Remove ' + folder.name" (click)="remove(folder)">
+                <ex-icon name="x" [size]="18" />
+              </button>
+            </div>
+          }
+        </div>
+      }
+      @if (project && editor.folders().length) {
+        <button class="ph-button" exButton [disabled]="locked() || !hub.scope()" data-focus="link-repository" (click)="link()">
+          Add repository
+        </button>
+      } @else if (browse()) {
+        <ex-phone-repository-picker [machine]="machine()" [(query)]="editor.query" [paths]="paths()"
+          [initialize]="!project" [disabled]="locked() || !hub.scope()" [provider]="hub.store.folderProvider()"
+          (selected)="choose($event)" />
+        @if (project || editor.folders().length) {
+          <button class="ph-link" (click)="editor.browsing.set(false)">Cancel</button>
+        }
+      } @else if (paths().length < (project ? 100 : 20)) {
+        <button class="ph-link" [disabled]="locked()" data-focus="add-repository" (click)="editor.browsing.set(true)">
+          <ex-icon name="plus" /> Add repository
+        </button>
+      }
+    </section>
+    @if (project) {
+      <section class="ph-group">
+        <button class="ph-link" [attr.aria-expanded]="editor.details()" data-focus="instructions"
+          (click)="editor.details.set(!editor.details())">
+          <ex-icon [name]="editor.details() ? 'chevron-up' : 'chevron-down'" /> Agent instructions
+        </button>
+        <ex-fold [open]="editor.details()">
+          <label class="ph-group">
+            <small>Shared with sessions in this project.</small>
+            <textarea #instructions rows="5" class="ph-field" data-focus="project-instructions" maxlength="100000"
+              aria-label="Project instructions" [value]="editor.instructions()" [disabled]="locked()"
+              (input)="editor.instructions.set(instructions.value); notice.set('')"></textarea>
+          </label>
+        </ex-fold>
+      </section>
+      <section class="ph-group">
+        <h2>Manage project</h2>
+        <div class="ph-stack">
+          <button class="ph-line" [disabled]="locked() || conflict() || !hub.scope()" data-focus="archive-project" (click)="review('archive')">
+            <ex-icon name="archive" /> <span class="ph-grow">Archive project</span><ex-icon name="chevron-right" />
+          </button>
+          <button class="ph-line danger" [disabled]="locked() || conflict() || !hub.scope()" data-focus="delete-project" (click)="review('delete')">
+            <ex-icon name="trash" /> <span class="ph-grow">Delete project</span><ex-icon name="chevron-right" />
+          </button>
+        </div>
+      </section>
+    } @else if (hub.store.projects().length) {
+      <button class="ph-link" data-focus="existing-project" (click)="places.adding.set(null)">Use existing project</button>
+    }
+  }
+  <div phoneFooter class="submit ph-group">
+    @if (writing.error()) { <p class="ph-error" role="alert">{{ writing.error() }}</p> }
+    @else if (notice() && !dirty()) { <small role="status">{{ notice() }}</small> }
+    @if (!writing.uncertain()) {
+      @if (action && project) {
+        <button class="ph-button" exButton variant="danger" [disabled]="!hub.scope() || !!writing.busy() ||
+            (action === 'delete' && typed() !== project.name)" data-focus="confirm-project" (click)="finish()">
+          {{ writing.busy() ? writing.busy() + '…' : action === 'archive' ? 'Stop and archive' : 'Delete permanently' }}
+        </button>
+      } @else if (!projectId() || dirty()) {
+        <button class="ph-button" exButton variant="primary" data-focus="save-project" [disabled]="!enabled()" (click)="save()">
+          {{ writing.busy() ? writing.busy() + '…' : projectId() ? 'Save changes' : initializes() ? 'Create project and initialize Git' : 'Create project' }}
+        </button>
+      }
+    }
+  </div>
+</ex-phone-page>

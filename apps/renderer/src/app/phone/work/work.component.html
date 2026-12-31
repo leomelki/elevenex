@@ -2,15 +2,71 @@
 @switch (place.screen) {
   @case ('projects') {
     <ex-phone-page title="Projects">
-      <button phoneAction class="ph-action ph-main" aria-label="New work" (click)="nav.open({screen:'new'})"><ex-icon name="plus" [size]="23" /></button>
+      @if (directory.rows().length || directory.earlier()) {
+        <button phoneAction class="ph-action ph-main" aria-label="New work" data-focus="new-work" (click)="start()">
+          <ex-icon name="plus" [size]="23" />
+        </button>
+      }
+      @if (places.saved().length) {
+        <section class="ph-group">
+          <h2>Unfinished briefs</h2>
+          <div class="ph-stack">
+            @for (saved of places.saved(); track saved.draft) {
+              @let pending = saved.draft.pending();
+              <button class="ph-line" [disabled]="!places.canResume(saved)" (click)="places.resume(saved)"
+                [attr.data-focus]="pending?.taskId ? 'brief-task-' + pending?.taskId : 'saved-brief-' + $index">
+                <ex-icon name="pencil" />
+                <span class="ph-info">
+                  <strong class="ph-clip">{{ pending?.input?.name || saved.draft.title() || saved.draft.text() || 'Task draft' }}</strong>
+                  <small class="ph-clip">{{ pending?.projectName || 'Draft' }} ·
+                    {{ pending?.delivery || pending?.leadRequest ? 'Check delivery' : pending?.planned ? 'Planned' :
+                      pending?.taskId ? 'Check setup' : pending ? 'Check task' : 'Continue editing' }}
+                  </small>
+                </span>
+                <ex-icon name="chevron-right" />
+              </button>
+            }
+          </div>
+          <small>Saved here until you reload or disconnect this phone.</small>
+        </section>
+      }
+      @if (recent().length && directory.rows().length) {
+        <section class="ph-group">
+          <h2>Recently opened</h2>
+          <div class="ph-stack">
+            @for (item of recent(); track item.id) {
+              <button class="ph-line" [attr.data-focus]="'recent-' + item.id" (click)="nav.open({screen:'project', projectId:item.id})">
+                <ex-icon name="clock" /><span class="ph-grow">{{ item.name }}</span><ex-icon name="chevron-right" />
+              </button>
+            }
+          </div>
+        </section>
+      }
       <section class="ph-group">
-        <h2>On {{ hub.connection.machine()?.name }}</h2>
+        <div class="ph-row">
+          <h2 class="ph-grow">On {{ hub.connection.machine()?.name }}</h2>
+          @if (directory.rows().length || directory.earlier()) {
+            <button class="ph-link" data-focus="add-project" (click)="start(undefined, true)">
+              <ex-icon name="plus" /> New project
+            </button>
+          }
+        </div>
+        @if (places.projectQuery() || directory.rows().length >= 8 || directory.earlier() || directory.next()) {
+          <input #filter class="ph-field" type="search" data-focus="project-search" [value]="places.projectQuery()"
+            [placeholder]="directory.earlier() || directory.next() ? 'Find on this page' : 'Find a project'"
+            aria-label="Filter visible projects" maxlength="100" autocapitalize="none" autocomplete="off" autocorrect="off"
+            spellcheck="false" (input)="places.projectQuery.set(filter.value)" />
+        }
+        @if (directory.error()) {
+          <p class="ph-error" role="alert">{{ directory.error() }}</p>
+          <button class="ph-link" (click)="directory.retry()">Retry</button>
+        }
         <div class="ph-stack">
-          @for (item of store.projects(); track item.id) {
+          @for (item of projectsShown(); track item.id) {
             <button class="ph-line" [attr.data-focus]="'project-' + item.id" (click)="nav.open({screen:'project', projectId:+item.id})">
               <ex-phone-mark [face]="item" />
               <span class="ph-info"><strong>{{ item.name }}</strong>
-                <small class="ph-row">
+                <small class="ph-row activity">
                   @if (item.attention) { <ex-status-glyph status="attention" /> {{ item.attention }} waiting }
                   @if (item.running) { <ex-status-glyph status="running" /> {{ item.running }} running }
                   @if (!item.attention && !item.running) { View tasks }
@@ -18,95 +74,124 @@
               </span>
               <ex-icon name="chevron-right" />
             </button>
-          } @empty { <p class="ph-empty">{{ store.loading() ? 'Reading projects…' : 'No projects on this machine yet.' }}</p> }
+          } @empty {
+            @if (directory.loading() || !hub.scope()) { <p class="ph-empty" role="status">Reading projects…</p> }
+            @else if (places.projectQuery()) { <p class="ph-empty">No matches on this page.</p> }
+            @else if (directory.earlier()) { <p class="ph-empty">No more projects here.</p> }
+            @else if (!store.error() && !directory.error()) {
+              <div class="ph-empty">
+                <ex-icon name="folder" [size]="32" /><strong>Start your first project</strong>
+                <p>Choose a repository or folder on {{ hub.connection.machine()?.name }}. Then start a task here.</p>
+              </div>
+            }
+          }
         </div>
-        @if (store.projectPage()) { <button class="ph-link" [disabled]="store.loading()" (click)="store.refresh()">First projects</button> }
-        @if (store.projectsCursor()) { <button class="ph-link" [disabled]="store.loading()" (click)="store.nextProjects()">Next projects</button> }
+        @if (directory.earlier() || directory.next()) {
+          <div class="ph-row">
+            @if (directory.earlier()) {
+              <button class="ph-link ph-grow" data-focus="first-projects" [disabled]="directory.loading()" (click)="projects()">First projects</button>
+            }
+            @if (directory.next(); as next) {
+              <button class="ph-link ph-grow" data-focus="next-projects" [disabled]="directory.loading()" (click)="projects(next)">Next projects</button>
+            }
+          </div>
+        }
+        @if (!directory.rows().length && !directory.earlier() && !directory.loading() && hub.scope() && !store.error() && !directory.error()) {
+          <button class="ph-button" exButton variant="primary" data-focus="add-project" (click)="start(undefined, true)">Create project</button>
+        }
       </section>
+      @if (places.archived().length) {
+        @let restoreState = places.restore;
+        <section class="ph-group">
+          <h2>Recently archived</h2>
+          @for (item of places.archived(); track item.id) {
+            <div class="ph-row">
+              <ex-icon name="archive" /><strong class="ph-grow">{{ item.name }}</strong>
+              <button class="ph-link" [attr.aria-label]="'Restore ' + item.name" [attr.data-focus]="'restore-' + item.id"
+                [disabled]="!!restoreState.busy() || !!restoreState.uncertain() || !hub.scope()" (click)="restore(item.id)">Restore</button>
+            </div>
+          }
+          @if (restoreState.error()) { <p class="ph-error" role="alert">{{ restoreState.error() }}</p> }
+          @if (restoreState.uncertain()) {
+            <p role="alert">Couldn’t confirm the restore. Check the project list.</p>
+            <button class="ph-link" data-focus="check-restore" [disabled]="!!restoreState.busy() || !hub.scope()" (click)="checkRestored()">Check projects</button>
+          }
+        </section>
+      }
     </ex-phone-page>
   }
   @case ('project') {
-    <ex-phone-page [title]="project()?.name || detail()?.project?.name || 'Project'" [subtitle]="hub.connection.machine()?.name ?? ''">
-      <button phoneAction class="ph-action" aria-label="Project settings" (click)="nav.open({screen:'settings', projectId:place.projectId})"><ex-icon name="sliders" [size]="22" /></button>
+    <ex-phone-page [title]="project()?.name || 'Project'" [subtitle]="hub.connection.machine()?.name ?? ''">
+      <button phoneAction class="ph-action" aria-label="Project settings" data-focus="settings"
+        (click)="nav.open({screen:'settings', projectId:place.projectId})"><ex-icon name="sliders" [size]="22" /></button>
       <section class="ph-group">
         <div class="ph-row">
+          @if (project(); as mark) { <ex-phone-mark [face]="mark" [size]="28" /> }
           <h2 class="ph-grow">{{ closed() ? 'Closed tasks' : 'Active tasks' }}</h2>
           <button class="ph-link" data-focus="closed" (click)="showClosed()">{{ closed() ? 'Show active' : 'Show closed' }}</button>
         </div>
-        @if (error()) { <p role="alert">{{ error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
-        @else if (loading()) { <p role="status">Reading tasks…</p> }
+        @if (error()) {
+          <p class="ph-error" role="alert">{{ error() }}</p>
+          <button class="ph-link" (click)="retry()">Retry</button>
+        } @else if (loading() || !hub.scope() && !project()) { <p role="status">Reading tasks…</p> }
         @else {
-          <div class="ph-stack">
-            @for (task of outline.tasks(); track task.id) {
-              <button class="ph-line" [attr.data-focus]="'task-' + task.id" (click)="nav.open({screen:'task', taskId: task.id})">
-                <ex-icon name="task" [size]="23" />
-                <span class="ph-info"><strong>{{ task.name }}</strong><small class="ph-clip">{{ task.branchName || task.state }}</small></span>
-                <ex-icon name="chevron-right" />
-              </button>
-            } @empty { <p class="ph-empty">No {{ closed() ? 'closed' : 'active' }} tasks here.</p> }
-          </div>
-          @if (outline.earlier()) { <button class="ph-link" (click)="pageOfTasks()">First tasks</button> }
-          @if (outline.next(); as next) { <button class="ph-link" (click)="pageOfTasks(next)">Next tasks</button> }
-        }
-        <button class="ph-link" (click)="nav.open({screen:'new', projectId:place.projectId})"><ex-icon name="plus" /> New work</button>
-      </section>
-    </ex-phone-page>
-  }
-  @case ('task') {
-    @let task = hub.task();
-    <ex-phone-page [title]="task?.name ?? 'Task'" [subtitle]="task?.projectName ?? ''">
-      <button phoneAction class="ph-action" aria-label="Task tools" (click)="nav.tools(place.taskId)"><ex-icon name="grid" [size]="22" /></button>
-      @if (task) {
-        <div class="ph-group"><h2>{{ task.name }}</h2><small class="ph-row"><ex-icon name="branch" /> {{ task.branchName || task.state }}</small></div>
-      }
-      @if (error() || hub.error()) { <p role="alert">{{ error() || hub.error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
-      @if (page(); as group) {
-        <section class="ph-group">
-          <h2>Conversations</h2>
-          <div class="ph-stack">
-            @for (session of group.rows; track session.id) {
-              <button class="ph-line" [attr.data-focus]="'session-' + session.id" (click)="nav.thread({taskId:place.taskId,sessionId:session.id})">
-                <ex-status-glyph [status]="session.status === 'archived' ? 'done' : session.status" [size]="18" />
-                <span class="ph-info"><strong>{{ session.name }}</strong><small>{{ session.provider }} · {{ session.status === 'archived' ? 'Archived' : labels[session.status] }}</small></span>
-                <ex-icon name="chevron-right" />
-              </button>
-              @let child = group.children.get(session.id);
-              @if (session.childCount && (!child?.loaded || child?.next)) {
-                <button class="ph-link" [disabled]="child?.loading" (click)="outline.loadChildren(place.taskId, session.id)">Show nested conversations · {{ session.name }}</button>
-              }
-              @if (child?.error) { <small role="alert">{{ child?.error }}</small> }
-            } @empty { <p class="ph-empty">No active conversations</p> }
-          </div>
-          @if (group.older.error) { <small role="alert">{{ group.older.error }}</small> }
-          @if (group.older.next) { <button class="ph-link" [disabled]="group.older.loading" (click)="outline.loadOlder(place.taskId, 20)">Earlier conversations</button> }
-        </section>
-        @if (group.archive.exists || group.archive.rows.length) {
-          <section class="ph-group">
-            <h2>Archive</h2>
+          @if (outline.next() || outline.earlier() || outline.tasks().length >= 6 || query()) {
+            <input #search class="ph-field" type="search" aria-label="Find a task or branch" placeholder="Find a task or branch"
+              autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="160"
+              [value]="query()" (input)="places.filter.set({projectId:place.projectId, query:search.value})" data-focus="task-search" />
+          }
+          @if (query().trim().length > 1) {
+            @if (finding()) { <p role="status">Finding tasks…</p> }
+            @else if (searchError()) {
+              <p class="ph-error" role="alert">{{ searchError() }}</p>
+              <button class="ph-link" [disabled]="!hub.scope()" (click)="retry()">Retry</button>
+            }
+            @else {
+              <div class="ph-stack">
+                @for (match of matches(); track match.id) {
+                  <button class="ph-line" [attr.data-focus]="'task-' + match.id" (click)="nav.open({screen:'task', taskId:match.id})">
+                    <ex-icon name="task" [size]="21" />
+                    <span class="ph-info"><strong>{{ match.name }}</strong><small class="branch ph-clip">{{ match.branchName }}</small></span>
+                    <ex-icon name="chevron-right" />
+                  </button>
+                } @empty { <p class="ph-empty">No matching tasks.</p> }
+              </div>
+              @if (matches().length === 24) { <small>Showing 24 matches. Type more to narrow the list.</small> }
+            }
+          } @else {
             <div class="ph-stack">
-              @for (session of group.archive.rows; track session.id) {
-                <button class="ph-line" [attr.data-focus]="'session-' + session.id" (click)="nav.thread({taskId:place.taskId, sessionId:session.id})">
-                  <ex-icon name="archive" /><span class="ph-grow">{{ session.name }}</span><ex-icon name="chevron-right" />
+              @for (task of outline.tasks(); track task.id) {
+                <button class="ph-line" [attr.data-focus]="'task-' + task.id" (click)="nav.open({screen:'task', taskId:task.id})">
+                  <ex-stage-glyph [stage]="closed() ? 'closed' : task.stage" [size]="20" />
+                  <span class="ph-info"><strong>{{ task.name }}</strong>
+                    <small class="ph-clip">{{ stage(task) }}@if (task.projectRepositoryCount > 1) { · {{ task.repoName }} }
+                      @if (task.branchName) { · <span class="branch">{{ task.branchName }}</span> }
+                    </small>
+                  </span>
+                  <ex-icon name="chevron-right" />
                 </button>
-              }
+              } @empty { <p class="ph-empty">No {{ closed() ? 'closed' : 'active' }} tasks here.</p> }
             </div>
-            @if (group.archive.error) { <small role="alert">{{ group.archive.error }}</small> }
-            @if (!group.archive.loaded || group.archive.next) { <button class="ph-link" [disabled]="group.archive.loading" (click)="archive(place.taskId)">Show archived conversations</button> }
-          </section>
+            <div class="ph-row">
+              @if (outline.earlier()) { <button class="ph-link ph-grow" (click)="pageOfTasks()">First tasks</button> }
+              @if (outline.next(); as next) { <button class="ph-link ph-grow" (click)="pageOfTasks(next)">Next tasks</button> }
+            </div>
+          }
         }
-      } @else if (loading()) { <p role="status">Reading conversations…</p> }
+      </section>
+      <div phoneFooter class="submit ph-group">
+        <button class="ph-button" exButton variant="primary" data-focus="new-work" [disabled]="!project() || !!error()" (click)="start(place.projectId)">
+          <ex-icon name="plus" /> New work
+        </button>
+      </div>
     </ex-phone-page>
   }
-  @case ('settings') {
-    <ex-phone-page title="Project settings" [subtitle]="project()?.name ?? ''">
-      <h2>Repositories</h2>
-      @if (error()) { <p role="alert">{{ error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
-      @if (detail(); as data) {
-        @for (repository of data.repositories.items; track repository.id) {
-          <div class="ph-group"><strong>{{ repository.name }}</strong><small>{{ repository.path }}</small></div>
-        }
-      } @else if (loading()) { <p role="status">Reading repositories…</p> }
-    </ex-phone-page>
+  @case ('task') { <ex-phone-task [taskId]="place.taskId" /> }
+  @case ('settings') { <ex-phone-project-editor [projectId]="place.projectId" /> }
+  @case ('new') {
+    @if (places.adding() === place || (!place.projectId && !places.hasStart(nav.key()) &&
+        !store.projects().length && !store.loading() && !store.error() && !!hub.scope())) {
+      <ex-phone-project-editor />
+    } @else { <ex-phone-new-work [route]="place" /> }
   }
-  @case ('new') { <ex-phone-new-work [route]="place" /> }
 }
