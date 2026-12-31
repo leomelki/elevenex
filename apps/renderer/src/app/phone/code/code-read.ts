@@ -1,82 +1,141 @@
-import type { BackendResult, TaskReviewFilePage, TaskReviewPage, WorkspaceGitSummary } from '@elevenex/shared';
+import { isTaskReviewPath, type BackendResult } from '@elevenex/shared';
 import { invalidResponse } from '../../backend/http/transport';
 import { count, list, nullable, object, required, text } from '../../backend/http/workspace-values';
-import type { PhoneTarget } from '../host/phone-engine';
-import type { CodeRoute } from '../navigation/phone-route';
-import type { PhoneWorkspace } from '../phone-workspace';
+import type { PhoneEngine, PhoneTarget } from '../host/phone-engine';
 
-type Folder = { readonly kind: 'folder'; readonly path: string; readonly next: string | null;
-  readonly entries: readonly { readonly name: string; readonly path: string; readonly folder: boolean }[] };
-type CodeData = Folder | { readonly kind: 'file'; readonly path: string; readonly content: string } |
-  { readonly kind: 'git'; readonly status: WorkspaceGitSummary } |
-  { readonly kind: 'diff'; readonly page: TaskReviewFilePage } |
-  { readonly kind: 'changes'; readonly page: TaskReviewPage };
+export interface Checkout extends PhoneTarget { readonly identity: string }
+export interface FileEntry { readonly name: string; readonly path: string; readonly folder: boolean }
+export interface Folder {
+  readonly kind: 'folder';
+  readonly path: string;
+  readonly entries: readonly FileEntry[];
+  readonly next: string | null;
+}
+export interface TextFile {
+  readonly kind: 'file';
+  readonly path: string;
+  readonly revision: string;
+  readonly content: string;
+  readonly bom: boolean;
+  readonly eol: '\n' | '\r\n' | '\r';
+  readonly readOnly: string;
+}
+export type FileView = Folder | TextFile | {
+  readonly kind: 'blocked' | 'sensitive'; readonly path: string; readonly message: string;
+};
 
-export async function readCode(hub: PhoneWorkspace, target: PhoneTarget, route: CodeRoute, signal: AbortSignal,
-  after: string | undefined, window: ReviewWindow): Promise<BackendResult<CodeData>> {
-  const { scopeId, taskId } = target;
-  if (route.screen === 'git') {
-    const result = await hub.api.workspaceGit(scopeId, taskId);
-    return result.ok ? { ok: true, value: { kind: 'git', status: result.value } } : result;
-  }
-  if (route.screen === 'files') return readFile(hub, target, route.path, signal, after);
-  const requestId = crypto.randomUUID(), comparison = route.comparison ?? 'uncommitted';
-  const cancel = () => void hub.api.taskReviewCancel(scopeId, requestId);
-  signal.addEventListener('abort', cancel, { once: true });
-  try {
-    const { offset, exact, fileRevision } = window;
-    let revision = route.revision ?? window.revision;
-    if (!route.path || !revision) {
-      const result = await hub.api.taskReviewList(scopeId, { taskId, requestId, revision, comparison, exact, offset: route.path ? 0 : offset });
-      if (!result.ok) return result;
-      if (!route.path) return { ok: true, value: { kind: 'changes', page: result.value } };
-      revision = result.value.revision;
-    }
-    signal.throwIfAborted();
-    const file = await hub.api.taskReviewFile(scopeId, { taskId, requestId, comparison, revision, fileRevision, path: route.path, offset });
-    return file.ok ? { ok: true, value: { kind: 'diff', page: file.value } } : file;
-  } finally { signal.removeEventListener('abort', cancel); }
+// Keep a complete, editable buffer. A clipped preview must never become a save baseline.
+export const maxFileBytes = 512 * 1024;
+const maximumBase64 = Math.ceil(maxFileBytes / 3) * 4;
+
+export function safePath(path: string): boolean {
+  return isTaskReviewPath(path) && path.length < 4096 && !/[\\:\p{Cc}\p{Bidi_Control}]/u.test(path) &&
+    path.split('/').every(part => !/^\.git[ .]*$/i.test(part));
 }
 
-export interface ReviewWindow {
-  readonly offset: number;
-  readonly revision?: string;
-  readonly fileRevision?: string;
-  readonly exact?: boolean;
+export function childPath(folder: string, name: string): string | undefined {
+  const path = folder ? folder + '/' + name : name;
+  return !name.includes('/') && name.trim() && safePath(path) ? path : undefined;
 }
 
-async function readFile(hub: PhoneWorkspace, target: PhoneTarget, path: string | undefined, signal: AbortSignal,
-  after?: string): Promise<BackendResult<CodeData>> {
-  const engine = hub.connection.engine;
-  const root = await engine.request(target, { kind: 'code' }, value => {
-    const raw = object(value);
-    if (raw['taskId'] !== target.taskId) throw invalidResponse();
-    return required(raw['identity'], 1024);
+export function parentPath(path: string): string {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')));
+}
+
+/** Include the engine's commit warnings. Don't reveal snippets or automatically open keys from links. */
+export function sensitive(path: string): boolean {
+  const name = path.split('/').at(-1) ?? '';
+  return /^(?:\.env|credentials|secrets?|\.npmrc|\.netrc|\.pypirc)(?:\.|$)|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx)$/i.test(name);
+}
+
+export function revision(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) throw invalidResponse();
+  return value;
+}
+
+export function accepted(value: unknown): true {
+  if (object(value)['accepted'] !== true) throw invalidResponse();
+  return true;
+}
+
+export function checkout(engine: PhoneEngine, target: PhoneTarget, signal: AbortSignal): Promise<BackendResult<Checkout>> {
+  return engine.request(target, { kind: 'code' }, value => {
+    const raw = object(value), identity = required(raw['identity'], 64);
+    if (raw['taskId'] !== target.taskId || !/^[\w-]+$/.test(identity)) throw invalidResponse();
+    return { ...target, identity };
   }, { signal });
-  if (!root.ok) return root;
-  const body = { identity: root.value, path: '/' + (path ?? '') };
+}
+
+export function fileStat(engine: PhoneEngine, target: Checkout, path: string, signal: AbortSignal) {
+  return engine.request(target, { kind: 'code', operation: 'stat', body: { identity: target.identity, path: '/' + path } }, value => {
+    const raw = object(value);
+    if (raw['type'] !== 1 && raw['type'] !== 2 || raw['permissions'] !== undefined && raw['permissions'] !== 1) throw invalidResponse();
+    return { folder: raw['type'] === 2, size: count(raw['size']), readOnly: raw['permissions'] === 1 };
+  }, { signal });
+}
+
+function decodeFile(path: string, value: unknown, readOnly: boolean): FileView {
+  const raw = object(value), digest = revision(raw['revision']);
+  const encoded = text(raw['content'], maximumBase64);
+  if (encoded.length % 4 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(encoded)) throw invalidResponse();
+  const bytes = atob(encoded);
+  if (bytes.length > maxFileBytes) throw invalidResponse();
+  const binary = { kind: 'blocked', path, message: 'Open binary or non-UTF-8 files on the computer.' } as const;
+  if (bytes.includes('\0')) return binary;
+  const data = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) data[i] = bytes.charCodeAt(i);
+  let source: string;
+  try { source = new TextDecoder('utf-8', { fatal: true }).decode(data); }
+  catch { return binary; }
+  // Native text controls always use LF. Preserve the file's actual bytes on the way out.
+  const eol = source.includes('\r\n') ? '\r\n' : source.includes('\r') ? '\r' : '\n';
+  const mixed = eol !== '\n' && /[\r\n]/.test(source.replaceAll(eol, ''));
+  return {
+    kind: 'file', path, content: source.replace(/\r\n?/g, '\n'), revision: digest,
+    bom: data[0] === 239 && data[1] === 187 && data[2] === 191, eol,
+    readOnly: readOnly ? 'The file is read-only on this computer.' :
+      mixed ? 'This file mixes line endings. Edit it on the computer to keep them intact.' : '',
+  };
+}
+
+export function encodeFile(file: Pick<TextFile, 'bom' | 'eol'>, content: string): string | null {
+  if (content.length > maxFileBytes || /[\0\r\uD800-\uDFFF]/u.test(content)) return null;
+  const data = new TextEncoder().encode((file.bom ? '\uFEFF' : '') + content.replaceAll('\n', file.eol));
+  if (data.byteLength > maxFileBytes) return null;
+  let bytes = '';
+  for (let at = 0; at < data.length; at += 8192) bytes += String.fromCharCode(...data.subarray(at, at + 8192));
+  return btoa(bytes);
+}
+
+export async function readCode(engine: PhoneEngine, target: Checkout, path: string, signal: AbortSignal,
+  after?: string, reveal = false): Promise<BackendResult<FileView>> {
+  const body = { identity: target.identity, path: '/' + path };
   if (path) {
-    const stat = await engine.request(target, { kind: 'code', operation: 'stat', body }, value => {
-      const raw = object(value);
-      return { type: count(raw['type']), size: count(raw['size']) };
-    }, { signal });
+    if (!safePath(path)) return { ok: false, error: { code: 'unavailable', message: 'This path can’t be opened on the phone.' } };
+    const stat = await fileStat(engine, target, path, signal);
     if (!stat.ok) return stat;
-    if (stat.value.type === 1) {
-      if (stat.value.size > 512 * 1024) return { ok: false, error: { code: 'unavailable', message: 'Open files larger than 512 KB on the computer.' } };
-      return engine.request<CodeData>(target, { kind: 'code', operation: 'read', body }, value => {
-        const bytes = atob(text(object(value)['content'], 700_000));
-        if (bytes.includes('\0')) throw invalidResponse();
-        return { kind: 'file', path, content: new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes, c => c.charCodeAt(0))) };
-      }, { signal });
+    if (!stat.value.folder) {
+      if (stat.value.size > maxFileBytes) return { ok: true, value: {
+        kind: 'blocked', path, message: 'This file is larger than 512 KiB. Open it on the computer.',
+      } };
+      if (!reveal && sensitive(path)) return { ok: true, value: {
+        kind: 'sensitive', path, message: 'This file may contain secrets. Only show it if your screen is private.',
+      } };
+      return engine.request(target, { kind: 'code', operation: 'read', body },
+        value => decodeFile(path, value, stat.value.readOnly), { signal, limit: maximumBase64 + 1024 });
     }
   }
-  return engine.request<CodeData>(target, { kind: 'code', operation: 'directory', body: { ...body, after } }, value => {
-    const raw = object(value);
+  return engine.request<Folder>(target, { kind: 'code', operation: 'directory', body: { ...body, after } }, value => {
+    const raw = object(value), names = new Set<string>();
     const entries = list(raw['entries'], 200, item => {
-      const row = object(item), name = text(row['name'], 1024);
-      if (!name || name === '.' || name === '..' || /[\\/\0]/.test(name)) throw invalidResponse();
+      const row = object(item), name = required(row['name'], 4096);
+      if (name.includes('/') || name === '.' || name === '..' || names.has(name) ||
+          row['type'] !== 1 && row['type'] !== 2) throw invalidResponse();
+      names.add(name);
       return { name, folder: row['type'] === 2, path: path ? path + '/' + name : name };
     });
-    return { kind: 'folder', entries, path: path ?? '/', next: nullable(raw['next'], 4096) };
-  }, { signal });
+    const next = nullable(raw['next'], 4096);
+    if (next === '' || next === after) throw invalidResponse();
+    return { kind: 'folder', entries, path, next };
+  }, { signal, limit: 512 * 1024 });
 }

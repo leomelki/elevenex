@@ -1,0 +1,8 @@
+.branch { font: 560 1rem/1.45 var(--font-mono); }
+.details, .recovery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-4); }
+.recovery { background: var(--attention-soft); border-radius: var(--radius-lg); }
+.footer { padding: var(--space-1) var(--phone-gutter) var(--space-2); }
+.message { white-space: pre-wrap; }
+.totals { flex-wrap: wrap; }
+.risk { border-radius: var(--radius-md); background-color: var(--surface-raised); }
+@media (max-height: 470px) { .footer { padding-block: 0; } }

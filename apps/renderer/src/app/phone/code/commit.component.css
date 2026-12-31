@@ -1,0 +1,6 @@
+:host { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.pick + .pick { border-top: 1px solid var(--line); }
+.pick .ph-action { margin-inline-end: var(--space-1); outline-offset: -3px; }
+.pick .ph-line { padding-right: 0; }
+.pick { gap: var(--space-1); }
+.stats { flex-wrap: wrap; row-gap: 0; }

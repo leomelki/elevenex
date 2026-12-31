@@ -1,0 +1,5 @@
+[data-token=keyword] { color: var(--code-keyword); }
+[data-token=number] { color: var(--code-number); }
+[data-token=function] { color: var(--code-function); }
+[data-token=string] { color: var(--code-string); }
+[data-token=comment] { color: var(--code-comment); }

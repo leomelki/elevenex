@@ -1,0 +1,48 @@
+@let file = content();
+@if (file.hasPreviousLines) { <button class="ph-link" (click)="more.emit('previous')"><ex-icon name="arrow-up" /> Previous lines</button> }
+@if (file.notice) { <p class="ph-note">{{ file.notice }}</p> }
+<div class="patch" [class.wrap]="wrap()">
+  @for (hunk of file.hunks; track hunk.id) {
+    @if (hunk.gap; as space) {
+      <div class="context" #row>
+        @if (space.start.length) { <ng-container *ngTemplateOutlet="lines; context: { $implicit: space.start }" /> }
+        <div class="ph-row gap">
+          @if (space.remaining && space.placement !== 'first') {
+            <button class="ph-action" aria-label="Show lines below" [disabled]="!!space.pending || expanded() >= max" (click)="expand(space, 'start', row)">
+              <ex-icon name="expand-down" [size]="20" />
+            </button>
+          }
+          <small class="ph-grow">{{ space.pending ? 'Loading context…' : space.remaining ? space.remaining + ' hidden ' + (space.remaining === 1 ? 'line' : 'lines') : 'All context shown' }}</small>
+          @if (space.start.length || space.end.length) {
+            <button class="ph-link" aria-label="Hide context" [disabled]="!!space.pending" (click)="expand(space, 'hide', row)">Hide</button>
+          }
+          @if (space.remaining && space.placement !== 'last') {
+            <button class="ph-action" aria-label="Show lines above" [disabled]="!!space.pending || expanded() >= max" (click)="expand(space, 'end', row)">
+              <ex-icon name="expand-up" [size]="20" />
+            </button>
+          }
+        </div>
+        @if (space.error) { <p class="ph-error" role="alert">{{ space.error }}</p> }
+        @if (expanded() >= max && space.remaining) { <small>Hide some context to show more lines.</small> }
+        @if (space.end.length) { <ng-container *ngTemplateOutlet="lines; context: { $implicit: space.end }" /> }
+      </div>
+    } @else {
+      <div class="hunk">
+        @if (hunk.heading) { <p class="heading">{{ hunk.heading }}</p> }
+        <ng-container *ngTemplateOutlet="lines; context: { $implicit: hunk.lines }" />
+      </div>
+    }
+  } @empty { @if (!file.notice) { <p class="ph-empty">No text changes in this file.</p> } }
+</div>
+@if (file.hasMoreLines) { <button class="ph-link" (click)="more.emit('more')"><ex-icon name="arrow-down" /> Next lines</button> }
+<ng-template #lines let-rows>
+  <pre tabindex="0" aria-label="Unified diff">@for (line of rows; track line.id; let i = $index) {
+    <span class="line" [attr.data-kind]="line.kind" [attr.data-line-id]="line.id"
+      [attr.data-change]="line.kind !== 'context' && (!i || rows[i - 1].kind === 'context') ? '' : null" tabindex="-1">
+      <span class="number">{{ line.kind === 'del' ? line.oldNumber : line.newNumber }}</span>
+      <span class="sign">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : '' }}</span>
+      <code>@if (line.spans) {@for (part of line.spans; track $index) {<span [attr.data-token]="part.token">{{ part.text }}</span>}} @else {{{ line.text }}}</code>
+      @if (line.lint) { <small class="lint ph-warning">{{ line.lint }}</small> }
+    </span>
+  }</pre>
+</ng-template>

@@ -1,0 +1,75 @@
+@let draft = git().writes;
+@let files = git().selection;
+@let preview = files.preview();
+@let all = files.selection().includeUnstaged;
+<section class="ph-group">
+  <label class="ph-group">
+    <strong>Commit message</strong>
+    <textarea #message class="ph-field" data-focus="commit-message" rows="3" maxlength="4000" placeholder="Describe this change"
+      [value]="draft.commitMessage()" (input)="draft.commitMessage.set(message.value)" autocomplete="off"></textarea>
+  </label>
+  <div class="ph-row" role="group" aria-label="Files to commit">
+    <button class="ph-press choice" [attr.aria-pressed]="all" data-focus="working" [disabled]="files.pending() || files.stale()" (click)="files.scope(true)">Working tree</button>
+    <button class="ph-press choice" [attr.aria-pressed]="!all" data-focus="staged" [disabled]="files.pending() || files.stale()" (click)="files.scope(false)">Staged only</button>
+  </div>
+  <small>{{ all ? 'Includes staged and unstaged edits in selected files. Possible secrets start unchecked.' :
+    'Uses the staged version only. The diff opens the working file, which can include other edits.' }}</small>
+  @if (files.error()) {
+    <div role="alert" class="ph-group">
+      <p class="ph-warning">{{ files.error() }}</p>
+      <button class="ph-link" (click)="files.stale() ? files.reset() : files.refresh()">{{ files.stale() ? 'Review new selection' : 'Refresh files' }}</button>
+    </div>
+  }
+</section>
+@if (!files.stale()) {
+  <section class="ph-group">
+    <div class="ph-row">
+      <span class="ph-info">
+        <strong>{{ preview ? preview.selected.files + ' of ' + preview.total + ' selected' : 'Choose files' }}</strong>
+        @if (preview) { <small>{{ preview.selected.staged }} staged · {{ preview.selected.unstaged }} unstaged</small> }
+      </span>
+      <button class="ph-action" aria-label="Refresh files" [disabled]="files.pending()" (click)="files.refresh()"><ex-icon name="refresh" [size]="20" /></button>
+    </div>
+    @if (preview?.running?.length) { <small class="ph-warning">Conversations are still working. Files may change.</small> }
+    <input class="ph-field" type="search" #needle maxlength="200" enterkeyhint="search" data-focus="commit-filter"
+      placeholder="Filter files" aria-label="Filter commit files" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
+      [value]="files.query()" (compositionstart)="composing = true" (compositionend)="composing = false; files.filter(needle.value)"
+      (input)="!composing && files.filter(needle.value)" />
+    @if (files.pending()) { <small role="status">Checking selection…</small> }
+    @if (preview) {
+      @if (files.query() || preview.nextCursor || files.previous().length) {
+        <small>Selected files outside this list will also be committed.</small>
+      }
+      @if (files.previous().length || preview.nextCursor || files.query()) {
+        <div class="ph-row">
+          <small class="ph-grow">{{ preview.matches }} {{ preview.matches === 1 ? 'match' : 'matches' }}</small>
+          <button class="ph-action" aria-label="Previous commit files" [disabled]="files.pending() || !files.previous().length" (click)="files.move(false)"><ex-icon name="back" /></button>
+          <button class="ph-action" aria-label="Next commit files" [disabled]="files.pending() || !preview.nextCursor" (click)="files.move(true)"><ex-icon name="forward" /></button>
+        </div>
+      }
+      <div class="ph-stack">
+        @for (file of preview.items; track file.path) {
+          <div class="ph-row pick">
+            <button class="ph-line ph-grow" [attr.data-focus]="'choose-file-' + file.path" [attr.aria-pressed]="files.picked(file)"
+              [disabled]="!canPick(file)" (click)="files.change(file)">
+              <span class="box">@if (files.picked(file)) { <ex-icon name="check" [size]="18" /> }</span>
+              <span class="ph-info">
+                <strong>{{ file.path }}</strong>
+                @if (file.flag) {
+                  <small class="ph-warning">{{ files.picked(file) ? 'Including possible secrets' : 'May hold secrets · Left out' }}</small>
+                }
+                <small class="ph-row stats">
+                  {{ labels[file.status] }} · {{ file.staged ? 'Staged' : 'Unstaged' }}
+                  <span class="add">+{{ file.add }}</span><span class="del">−{{ file.del }}</span>
+                </small>
+              </span>
+            </button>
+            <button class="ph-action" [attr.aria-label]="'Review working changes to ' + file.path" [attr.data-focus]="'inspect-' + file.path"
+              [disabled]="files.pending()" (click)="diff.emit(file.path)"><ex-icon name="changes" [size]="20" /></button>
+          </div>
+        } @empty { @if (!files.pending()) { <p class="ph-empty">No files here.</p> } }
+      </div>
+      @if (preview.nextCursor) { <button class="ph-link" [disabled]="files.pending()" (click)="files.move(true)">Next files</button> }
+    }
+  </section>
+}
