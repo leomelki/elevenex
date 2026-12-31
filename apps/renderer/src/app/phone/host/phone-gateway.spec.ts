@@ -36,7 +36,10 @@ describe('phone document transport', () => {
     ]);
     for (const [url, init] of request.mock.calls) {
       expect(url).not.toContain('01234567');
-      expect(init).toMatchObject({ credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' });
+      expect(init).toMatchObject({
+        credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+        referrer: '', referrerPolicy: 'strict-origin',
+      });
       const headers = new Headers(init?.headers);
       expect(headers.get('X-Elevenex-Phone')).toBe('1');
       expect(headers.has('Authorization') || headers.has('X-Elevenex-Key')).toBe(false);
@@ -49,6 +52,25 @@ describe('phone document transport', () => {
     await expect(transport.fetch(base + '/api/../../logout')).rejects.toThrow();
     expect(() => transport.baseUrl('../logout', '')).toThrow();
     expect(request).toHaveBeenCalledTimes(5);
+  });
+
+  it.each(['POST', 'PATCH', 'DELETE'])('leaves Origin to the browser and omits the page URL on %s', async method => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const transport = new PhoneGateway(request).transport(vi.fn());
+    const path = '/phone/tab_2/api/desktop-workspace/tasks/7';
+    await transport.fetch(path, {
+      method, body: method === 'DELETE' ? undefined : '{}', mode: 'cors', credentials: 'include',
+      referrer: location.origin + '/threads/7/23', referrerPolicy: 'no-referrer',
+      headers: { Origin: 'null', Referer: 'private', 'X-Elevenex-Phone': '0' },
+    });
+    const sent = new Request(new URL(path, location.origin), request.mock.calls[0]?.[1]);
+    expect(sent).toMatchObject({
+      method, mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+      referrer: '', referrerPolicy: 'strict-origin',
+    });
+    expect(sent.headers.has('Origin') || sent.headers.has('Referer')).toBe(false);
+    expect(sent.headers.get('X-Elevenex-Phone')).toBe('1');
+    expect(sent.headers.has('Content-Type')).toBe(method !== 'DELETE');
   });
 
   it('renews only an expired lease, preserving the original engine conflict reply', async () => {

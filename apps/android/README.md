@@ -65,9 +65,9 @@ The launcher vector preserves the paths from `elevenex-logo.svg`. Light and dark
 On an authorized, clean Android test installation, install both debug APKs from the same build. The platform instrumentation runner needs no external test framework. To run it on a chosen test target, use
 
 ```sh
-adb -s "$TEST_SERIAL" shell am instrument -w app.elevenex.phone.test/app.elevenex.phone.PhoneChecks
+adb -s "$TEST_SERIAL" shell am instrument -w -r app.elevenex.phone.test/app.elevenex.phone.PhoneChecks
 ```
 
-Look for the pass summary and `INSTRUMENTATION_CODE: -1`. The runner checks first launch, untrusted intent data, form validation, pause shielding, Privacy, the site-switch barrier, document picker flags and a real system WebView's configuration. It does not open a workspace.
+Use `-w` to wait for completion and `-r` for raw output so API 37 prints the numeric result. Look for the pass summary and `INSTRUMENTATION_CODE: -1`. The runner checks first launch, untrusted intent data, form validation, pause shielding, Privacy, the site-switch barrier, document picker flags and a real system WebView's configuration. It does not open a workspace.
 
 Before distribution, test with a real trusted machine. Exercise pairing, expired sessions, denial of a bad certificate, a blocked redirect, an explicit HTTPS link, file selection and cancellation, Back through a task, screen rotation, network loss and return, locking with a device credential and biometrics, switching and private-data removal. Check TalkBack, hardware and software keyboards, large text, narrow landscape, both themes, reduced motion and Recents. Test the oldest supported Android version and Android 17's local network permission flow.
