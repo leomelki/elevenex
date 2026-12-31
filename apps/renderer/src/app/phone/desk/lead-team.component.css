@@ -1,0 +1,17 @@
+.worker + .worker { border-top: 1px solid var(--line); }
+.worker > .ph-row { gap: 0; padding-right: var(--space-1); }
+.worker .ph-line { padding-right: var(--space-1); }
+.byline { font-variant-numeric: tabular-nums; }
+.byline ex-live-clock { margin-inline-start: var(--space-1); }
+.byline span { font-weight: 580; }
+.line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pad { border-top: 1px solid var(--line); font-size: .9375rem; }
+ol { padding: 0; margin: 0; }
+li {
+  display: flex; align-items: center; gap: var(--space-3); padding-block: var(--space-1);
+  min-height: var(--phone-hit); font-size: .9375rem;
+}
+li > ex-icon { color: var(--ink-muted); }
+li time { flex: none; font-size: .8125rem; }
+li button { border-radius: var(--radius-sm); }
+li button ex-icon { color: var(--accent); }

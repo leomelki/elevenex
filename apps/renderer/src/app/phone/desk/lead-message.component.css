@@ -1,0 +1,6 @@
+:host { display: block; padding: 0 var(--phone-gutter) var(--space-2); }
+.composer { align-items: flex-end; }
+textarea.ph-field {
+  min-height: 48px; field-sizing: content; resize: none; line-height: 1.35;
+  max-height: max(48px, calc(var(--phone-height, 100dvh) * .22)); border-radius: var(--radius-lg);
+}

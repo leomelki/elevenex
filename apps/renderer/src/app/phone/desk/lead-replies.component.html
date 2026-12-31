@@ -1,0 +1,75 @@
+@let p = plan();
+@let g = goal();
+@if (chosen(); as talk) {
+  <section class="ph-group" [attr.data-exchange]="talk.id">
+    <div class="ph-row">
+      <h2 class="ph-grow">{{ talk.state === 'stopped' ? 'Stopped' : unread(talk) ? 'New reply' :
+        talk.held ? 'On hold' : talk.state === 'waiting' ? 'Queued' : 'Replying' }}</h2>
+      @if (unread(talk) || talk.held) { <time>{{ ago(talk.at, p.now()) }}</time> }
+      @else { <ex-live-clock class="ph-note" [since]="talk.at" /> }
+    </div>
+    <div class="ph-stack pad prompt">
+      <small>You asked</small>
+      <p class="pre">{{ withoutContext(talk.text) || 'Attachment' }}</p>
+    </div>
+    @if (unread(talk)) {
+      @if (talk.reply) {
+        <ex-markdown [source]="talk.reply" [linksEnabled]="false" [copiedCode]="copied()" (copyCode)="copy($event)" />
+        @if (copyError()) { <small class="ph-error" role="alert">{{ copyError() }}</small> }
+      } @else { <p class="ph-note">No answer came back. Check the original conversation before continuing.</p> }
+    } @else if (!talk.held) {
+      <p class="ph-row ph-note"><ex-status-glyph [status]="talk.state === 'waiting' ? 'queued' : 'running'" />
+        {{ talk.state === 'waiting' ? 'Waiting in the lead’s queue' : p.live().get(g.session)?.doing || 'Working on your request' }}
+      </p>
+    }
+    @if (talk.cut) { <small>Only part of this exchange is shown. Open the conversation for the full text.</small> }
+    @if (children().length) {
+      <div class="ph-stack">
+        @for (child of children(); track child.task) {
+          <button class="ph-line" [attr.data-focus]="'started-' + child.task" (click)="p.desk.chat(child)">
+            <ex-icon name="subtask" /><span class="ph-info"><small>Task #{{ child.task }}</small><strong>{{ child.name }}</strong></span>
+            <ex-icon name="chat" [size]="18" />
+          </button>
+        }
+      </div>
+    }
+    @if (unread(talk) && !g.closed && !p.finished()) {
+      <div class="actions">
+        <button class="ph-link ph-grow" [disabled]="p.disabled() || active() === talk.id" data-focus="read-reply" (click)="read(talk)">
+          <ex-icon name="check" />{{ (talk.unread ?? 0) > 1 ? 'Read and next' : 'Mark read' }}
+        </button>
+        <button class="ph-link ph-grow" [disabled]="p.disabled() || g.paused" data-focus="follow-up" [attr.aria-pressed]="active() === talk.id"
+          (click)="followRequested.emit(talk.id)"><ex-icon name="back" /> Follow up</button>
+      </div>
+    }
+    @if (!talk.held) {
+      <button class="ph-link" data-focus="reply-chat" (click)="p.desk.chat(g)">Open conversation <ex-icon name="chat" /></button>
+    }
+  </section>
+} @else {
+  <div class="ph-empty">
+    <ex-icon name="chat" [size]="26" /><strong>No waiting messages</strong>
+    <span>Follow up here or open the conversation for earlier replies.</span>
+    <button class="ph-link" (click)="p.desk.chat(g)">Open conversation</button>
+  </div>
+}
+@if (held(); as waiting) {
+  <ex-phone-lead-queue [plan]="p" [goal]="g" [talk]="waiting" />
+}
+@if (others().length) {
+  <section class="ph-group">
+    <h2>More messages <span class="ph-count">{{ others().length }}</span></h2>
+    <div class="ph-stack">
+      @for (other of others(); track other.id) {
+        <button class="ph-line" [attr.data-focus]="'exchange-' + other.id" (click)="select(other)">
+          <ex-status-glyph [status]="unread(other) ? 'review' : other.held ? 'attention' : other.state === 'replying' ? 'running' : 'queued'" />
+          <span class="ph-info">
+            <strong class="ph-clip">{{ withoutContext(other.text) || 'Attachment' }}</strong>
+            <small>{{ other.held ? 'Queue paused' : unread(other) ? 'Unread' : other.state === 'waiting' ? 'Queued' : 'Replying' }} · {{ ago(other.at, p.now()) }}</small>
+          </span>
+          <ex-icon name="chevron-up" />
+        </button>
+      }
+    </div>
+  </section>
+}

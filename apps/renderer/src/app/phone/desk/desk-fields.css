@@ -1,0 +1,23 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-6); }
+.tabs {
+  position: relative; display: flex; padding: 3px; border-radius: var(--radius-full);
+  background: var(--surface-sunken); --highlight-radius: var(--radius-full);
+}
+.tabs button {
+  flex: 1; min-height: 44px; min-width: 44px; font-size: .90625rem; font-weight: 580;
+  border-radius: var(--radius-full); text-align: center; line-height: 1.25;
+}
+.tabs button[aria-pressed=true] { color: var(--accent); }
+.pad { padding: var(--space-3); }
+.pre { white-space: pre-wrap; }
+.actions { display: flex; align-items: center; gap: var(--space-3); }
+.actions > * { min-width: var(--phone-hit); }
+.actions .ph-button { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+code { font: var(--text-code-size)/var(--text-code-line) var(--font-mono); overflow-wrap: anywhere; user-select: text; }
+.ph-stack .ph-link:focus-visible { outline-offset: -3px; }
+/* A stack already clips its edges. Keep Fold's focus gutter inside its padded row. */
+.ph-stack ex-fold { overflow: clip; }
+@media (max-width: 350px), (max-height: 470px) {
+  :host { gap: var(--space-4); }
+  .tabs button { font-size: .875rem; }
+}

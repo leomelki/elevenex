@@ -1,0 +1,18 @@
+:host { display: block; height: 100%; }
+.tabs i {
+  position: absolute; right: 7%; top: 16%; border-radius: var(--radius-full);
+  width: 6px; height: 6px; background: var(--accent);
+}
+.actions { padding: var(--space-2) var(--phone-gutter); gap: var(--space-4); }
+.actions .ph-link { min-width: 54px; }
+.banner { min-height: var(--phone-hit); }
+.feedback {
+  padding: 0 var(--phone-gutter); background: var(--surface-raised);
+  min-height: var(--phone-hit); max-height: max(66px, calc(var(--phone-height, 100dvh) * .22)); overflow: auto;
+  border-top: 1px solid var(--line); font-size: .875rem;
+}
+.feedback small { align-self: stretch; padding-block: var(--space-2); }
+@media (max-height: 470px) {
+  .actions { padding-block: var(--space-1); }
+  .actions .ph-button { font-size: .9375rem; padding-inline: var(--space-2); }
+}

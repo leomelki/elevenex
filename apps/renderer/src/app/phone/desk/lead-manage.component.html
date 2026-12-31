@@ -1,0 +1,111 @@
+@let g = goal();
+@let p = plan();
+@let form = draft();
+@let budget = rules();
+@if (g.closed || p.finished()) {
+  <p class="ph-note">Reopen this work from Progress before changing the team.</p>
+} @else {
+  <section class="ph-group">
+    <h2>Team controls</h2>
+    @if (confirmation(); as confirm) {
+      @let changed = confirm.scope !== p.hub.scope() || confirm.goal.revision !== g.revision;
+      <div class="ph-stack ph-group pad">
+        @if (confirm.action === 'undo') {
+          <strong>Undo {{ confirm.goal.chosen || 'the last choice' }}?</strong>
+          <p>Reopen the question, restore the previous briefs and pause affected tasks. Keep their files.</p>
+        } @else if (confirm.goal.paused) {
+          <strong>Resume {{ confirm.goal.title }}?</strong>
+          <p>The lead will review checkpoints and may restart queued work.</p>
+        } @else {
+          <strong>Pause {{ confirm.goal.title }}?</strong>
+          <p>Stop the lead and assigned agents. Keep their work for when you resume.</p>
+        }
+        @if (changed) { <small class="ph-warning">This plan changed. Review it again.</small> }
+        <div class="actions">
+          <button class="ph-link" data-focus="cancel-control" (click)="confirmation.set(null)">Cancel</button>
+          <button exButton variant="primary" class="ph-button ph-grow" [disabled]="changed || p.disabled()"
+            (click)="applyControl()" data-focus="confirm-control">
+            {{ confirm.action === 'undo' ? 'Undo choice' : confirm.goal.paused ? 'Resume lead' : 'Pause team' }}
+          </button>
+        </div>
+      </div>
+    } @else {
+      <div class="ph-stack">
+        <button class="ph-line" [disabled]="p.disabled()" (click)="prepare('pause')" data-focus="pause">
+          <ex-icon [name]="g.paused ? 'play' : 'stop'" />
+          <span class="ph-info"><strong>{{ g.paused ? 'Resume lead' : 'Pause team' }}</strong>
+            <small>{{ g.paused ? 'The lead and assigned agents are paused' : p.running() + ' running' }}</small>
+          </span>
+          <ex-icon name="chevron-right" />
+        </button>
+        @if (g.canUndo && !g.question) {
+          <button class="ph-line" [disabled]="p.disabled() || g.paused" (click)="prepare('undo')" data-focus="undo-choice">
+            <ex-icon name="reset" />
+            <span class="ph-info"><strong>Undo choice</strong><small>{{ g.chosen || 'Restore the previous briefs' }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    }
+  </section>
+  <section class="ph-group">
+    <h2>Limits <span class="ph-count">{{ g.used }} assignments used</span></h2>
+    <div class="ph-group">
+      <label class="ph-row">Agents at once
+        <input #parallel class="ph-field" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="5"
+          data-focus="parallel" [value]="form.parallel" [required]="!budget.optional" [readOnly]="p.pending()"
+          [placeholder]="budget.optional ? 'No limit' : 'Required'" (input)="update({parallel:parallel.value})" />
+      </label>
+      <label class="ph-row">Total assignments
+        <input #assignments class="ph-field" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="6"
+          data-focus="assignments" [value]="form.assignments" [required]="!budget.optional" [readOnly]="p.pending()"
+          [placeholder]="budget.optional ? 'No limit' : 'Required'" (input)="update({assignments:assignments.value})" />
+      </label>
+      <small [class.ph-error]="!valid()" [attr.role]="!valid() ? 'alert' : null">
+        {{ budget.optional && valid() ? 'Leave a field blank for no limit.' : budget.guidance }}
+      </small>
+      @if (values().assignments !== null && g.used >= values().assignments!) {
+        <small class="ph-warning">No more assignments can start with this limit.</small>
+      }
+    </div>
+    <button class="ph-line ph-stack" role="switch" [attr.aria-checked]="form.options.integrate" [disabled]="p.pending()"
+      (click)="update({options:{...form.options,integrate:!form.options.integrate}})" data-focus="integrate">
+      <span class="ph-info"><strong>Combine finished work</strong><small>On this branch only. Publishing stays with you.</small></span>
+      <strong [class.ph-accent]="form.options.integrate">{{ form.options.integrate ? 'On' : 'Off' }}</strong>
+    </button>
+  </section>
+  <section class="ph-group">
+    <h2>Agent presets</h2>
+    @if (presets.isLoading()) { <small role="status">Reading saved presets…</small> }
+    @if (presets.value()?.error; as issue) {
+      <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ issue }} Existing choices are kept.</small>
+        <button class="ph-link" [disabled]="!p.hub.scope()" (click)="presets.reload()">Retry</button>
+      </div>
+    }
+    @for (role of roles; track role.key) {
+      @let selected = form.options[role.key];
+      <label class="ph-group">{{ role.label }}
+        <select #field class="ph-field" [attr.data-focus]="'preset-' + role.key" [disabled]="p.pending() || presets.isLoading()"
+          (change)="select(role.key, field.value)">
+          <option value="" [selected]="!selected">Session default</option>
+          @if (selected && !available().has(selected)) {
+            <option [value]="selected" selected disabled>Saved preset unavailable</option>
+          }
+          @for (preset of presets.value()?.items; track preset.id) {
+            <option [value]="preset.id" [selected]="selected === preset.id">{{ preset.name }} · {{ preset.modelLabel }}</option>
+          }
+        </select>
+      </label>
+    }
+  </section>
+  @if (changed()) { <small class="ph-warning" role="alert">Limits changed elsewhere. Reset to the current values before saving.</small> }
+  @if (p.hub.leads.known() && !p.limitsKnown()) {
+    <div class="ph-row"><small class="ph-error ph-grow" role="alert">Couldn’t confirm the machine’s limits.</small>
+      <button class="ph-link" (click)="p.retry()">Retry</button>
+    </div>
+  }
+  <div class="actions">
+    <button class="ph-link" [disabled]="!p.place().limits() || p.pending()" (click)="p.place().limits.set(null)" data-focus="reset-limits">Reset</button>
+    <button exButton variant="primary" class="ph-button ph-grow" [disabled]="!canSave()" (click)="save()" data-focus="save-limits">Save limits</button>
+  </div>
+}
