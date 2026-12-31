@@ -1,0 +1,35 @@
+@let file = visual();
+@let url = source();
+@if (file && url && !failed()) {
+  @if (expanded()) {
+    @if (file.kind === 'image') {
+      <div class="picture" [class.zoomed]="zoomed()" role="region" [attr.aria-label]="label()" tabindex="0">
+        <img [src]="url" [alt]="label()" (error)="fail()" />
+      </div>
+      <button class="ph-link" [attr.aria-pressed]="zoomed()" (click)="zoomed.set(!zoomed())">
+        <ex-icon [name]="zoomed() ? 'minus' : 'plus'" />{{ zoomed() ? 'Fit to screen' : 'Zoom in' }}
+      </button>
+    } @else {
+      <video #video playsinline controls preload="metadata" [src]="url" [attr.aria-label]="label()" (error)="fail()"></video>
+    }
+    <p>{{ label() }}</p>
+    <button class="ph-link" (click)="session.copy(path(), 'Path')"><ex-icon name="copy" /> Copy path</button>
+  } @else {
+    <button class="ph-press preview" (click)="open()" [attr.aria-label]="(file.kind === 'image' ? 'Enlarge ' : 'Play ') + label()">
+      @if (file.kind === 'image') {
+        <img [src]="url" [attr.width]="file.w" [attr.height]="file.h" loading="lazy" alt="" (error)="fail()" />
+      }
+      <span class="ph-row">
+        <ex-icon [name]="file.kind === 'image' ? 'plus' : 'play'" />
+        <span>{{ label() }}</span>
+      </span>
+    </button>
+  }
+} @else if (file?.loading) {
+  <small role="status">Loading {{ label() }}…</small>
+} @else {
+  <small>{{ file?.error || 'Preview unavailable' }}</small>
+  @if (canOpen()) {
+    <button class="ph-link" (click)="session.recordedFile(path())"><ex-icon name="file" />{{ label() }}</button>
+  } @else { <span>{{ label() }}</span> }
+}

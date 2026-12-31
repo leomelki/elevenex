@@ -1,0 +1,6 @@
+.queued { padding: var(--space-3) var(--space-3) var(--space-1); }
+.queued .ph-row { align-items: baseline; }
+:host .prose { max-height: max(96px, calc(var(--phone-height) * .32)); overflow: auto; scrollbar-width: thin; }
+.queued + .queued { border-top: 1px solid var(--line); }
+.queued .actions { justify-content: flex-end; gap: var(--space-1); }
+.actions .ph-action { color: var(--ink-muted); }

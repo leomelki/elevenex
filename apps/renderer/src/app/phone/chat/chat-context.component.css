@@ -1,0 +1,2 @@
+.ph-line.picked { padding-block: var(--space-2); cursor: auto; user-select: text; }
+.picked img { width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; }

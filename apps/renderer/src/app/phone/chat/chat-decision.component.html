@@ -1,0 +1,92 @@
+@let entry = review().decision;
+@if (submitted()) {
+  <div class="ph-empty" role="status"><ex-status-glyph status="done" /><strong>{{ submitted() }}</strong></div>
+  <button exButton variant="primary" class="ph-button" (click)="session.close()">Return to conversation</button>
+} @else if (busy()) {
+  <p class="ph-empty" role="status">Sending your response…</p>
+} @else if (!current()) {
+  <p class="ph-warning" role="alert">This request changed or is no longer waiting. Check the conversation before responding.</p>
+  <button exButton class="ph-button" (click)="session.close()">Return to conversation</button>
+} @else if (entry.kind === 'permission') {
+  @let request = entry.request;
+  <h2 class="ph-row"><ex-status-glyph status="attention" />{{ request.title || 'Review permission' }}</h2>
+  @if (request.description) { <p class="prose">{{ request.description }}</p> }
+  @if (plan(); as source) {
+    <ex-markdown [source]="source" [linksEnabled]="false" [copiedCode]="session.copied()" (copyCode)="session.copy($event)" />
+  } @else if (request.input) {
+    <pre class="prose" dir="ltr">{{ request.input }}</pre>
+  }
+  @if (request.input.includes('…') || request.input.length >= 15999) {
+    <small class="ph-warning">This preview may be shortened. Check the full request on the computer before approving.</small>
+  }
+  @if (remember()) {
+    <div class="ph-group confirm inset">
+      <strong>Remember this permission?</strong>
+      <p>{{ session.agent() }} can repeat matching actions without asking again.</p>
+      <div class="actions">
+        <button exButton class="ph-button" (click)="remember.set(false)">Cancel</button>
+        <button exButton variant="primary" class="ph-button" [disabled]="!allowed()" (click)="approve('always')">Always allow</button>
+      </div>
+    </div>
+  } @else {
+    <div class="actions">
+      <button exButton class="ph-button" [disabled]="!allowed()" (click)="approve('denied')">Decline</button>
+      <button exButton class="ph-button" variant="primary" [disabled]="!allowed()" (click)="approve('approved')">
+        {{ plan() ? 'Approve plan' : 'Allow once' }}
+      </button>
+    </div>
+    @if (request.allowAlways) { <button class="ph-link" [disabled]="!allowed()" (click)="remember.set(true)">Always allow…</button> }
+  }
+} @else {
+  @let request = entry.request;
+  <h2 class="ph-row"><ex-status-glyph status="attention" />{{ request.message || 'Response needed' }}</h2>
+  @if (request.decision?.kind === 'confirm' && canConfirm()) {
+    @let details = request.decision;
+    @if (details?.kind === 'confirm') {
+      @if (details.title !== request.message) { <strong>{{ details.title }}</strong> }
+      <small>{{ details.source }}</small>
+      <p class="prose">{{ details.description }}</p>
+    }
+  } @else if (!request.decision && request.url && validLink()) {
+    <p>Copy this link and complete the request in your browser. Confirm here when you’re done.</p>
+    <code class="prose">{{ request.url }}</code>
+    <button class="ph-link" (click)="session.copy(request.url, 'Link')"><ex-icon name="copy" /> Copy link</button>
+  } @else if (!request.decision && !request.url && request.questions.length) {
+    @for (question of request.questions; track $index; let number = $index) {
+      @let value = values().get(question.id);
+      <section class="ph-group">
+        @if (request.questions.length > 1) { <small>Question {{ number + 1 }} of {{ request.questions.length }}</small> }
+        <strong>{{ question.question }}</strong>
+        @if (question.options.length) {
+          <small>{{ question.multiple ? 'Choose any that apply' : 'Choose one' }}</small>
+          <div class="ph-stack">
+            @for (option of question.options; track $index) {
+              @let selected = !!value?.selected?.includes(option.label);
+              <button class="ph-line" [class.selected]="selected" [attr.aria-pressed]="selected" [disabled]="!allowed()"
+                (click)="choose(question, option.label)">
+                <span class="ph-info"><strong>{{ option.label }}</strong>
+                  @if (option.detail) { <small>{{ option.detail }}</small> }
+                </span>
+                @if (selected) { <ex-icon name="check" [size]="20" /> }
+              </button>
+            }
+          </div>
+        }
+        <textarea #customAnswer class="ph-field" rows="2" maxlength="4000" [value]="value?.custom || ''"
+          [attr.aria-label]="'Your answer to ' + question.question" placeholder="Your own answer"
+          (compositionstart)="composing.set(true)" (compositionend)="composing.set(false); custom(question, customAnswer.value)"
+          (blur)="composing.set(false)" (input)="custom(question, customAnswer.value)"></textarea>
+      </section>
+    }
+  } @else {
+    <p class="ph-warning">This request can only be declined here. Check the agent on the computer for other options.</p>
+  }
+  <div class="actions">
+    <button exButton class="ph-button" [disabled]="!allowed()" (click)="answer(true)">Decline</button>
+    @if (canConfirm() || (!request.decision && !request.url && request.questions.length)) {
+      <button exButton class="ph-button" variant="primary" [disabled]="!allowed() || (!canConfirm() && !answers())" (click)="answer()">
+        {{ canConfirm() ? 'Confirm once' : request.questions.length === 1 ? 'Send answer' : 'Send answers' }}
+      </button>
+    }
+  </div>
+}

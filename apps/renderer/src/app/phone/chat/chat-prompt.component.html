@@ -1,0 +1,112 @@
+@let row = turn();
+@switch (mode()) {
+  @case ('turn') {
+    @if (row.prompt) { <p class="ph-stack inset prose">{{ row.prompt }}</p> }
+    <div class="ph-stack">
+      @if (row.answer) {
+        <button class="ph-line" (click)="session.copy(row.answer,'Reply')"><ex-icon name="copy" /> Copy reply</button>
+      }
+      @if (row.prompt) {
+        <button class="ph-line" (click)="session.copy(row.prompt,'Message')"><ex-icon name="copy" /> Copy message</button>
+      }
+      @if (row.promptEditable && !row.sender && !chat.readOnly()) {
+        <button class="ph-line" [disabled]="!!chat.promptEditDisabledReason() || session.blocked()"
+          (click)="session.open({kind:'edit', turn:row})">
+          <ex-icon name="pencil" /><span class="ph-info"><strong>{{ draft() ? 'Continue edit' : 'Edit message' }}</strong>
+            @if (chat.promptEditDisabledReason()) { <small>{{ chat.promptEditDisabledReason() }}</small> }
+          </span>
+        </button>
+      }
+      @if (row.prompt && !row.sender && !chat.readOnly() && src()?.kind === 'user' && !src()?.truncated) {
+        <button class="ph-line" [disabled]="!session.writable() || session.blocked()" (click)="session.open({kind:'fork',id:row.id})">
+          <ex-icon name="fork" /><strong>New chat from this prompt</strong>
+        </button>
+      }
+      @if (row.steps.length || row.deferredWork) {
+        <button class="ph-line" (click)="session.open({kind:'work',id:row.id})"><ex-icon name="layers" /> Inspect activity</button>
+      }
+      @if (row.filesTotal || row.reviewAvailable) {
+        <button class="ph-line" (click)="session.open({kind:'changes',id:row.id})"><ex-icon name="changes" /> Changes in this turn</button>
+      }
+      <button class="ph-line" (click)="session.open({kind:'agents'})"><ex-icon name="agent" /> Agents and activity</button>
+      <button class="ph-line" (click)="session.open({kind:'history'})"><ex-icon name="clock" /> Conversation history</button>
+    </div>
+  }
+  @case ('fork') {
+    @if (creation(); as result) {
+      @switch (result.phase) {
+        @case ('creating') { <p role="status">Creating conversation…</p> }
+        @case ('created') {
+          <h2>Conversation created</h2>
+          <p>Open it with this draft. Nothing will be sent.</p>
+          <p class="ph-stack inset prose">{{ result.prompt }}</p>
+          <button exButton variant="primary" class="ph-button" [disabled]="!session.connected()" (click)="openCreated(result)">Open new chat</button>
+        }
+        @case ('uncertain') {
+          <p class="ph-warning" role="alert">{{ result.reason }}</p>
+          <p>Check Threads for a new conversation before trying again.</p>
+          <button class="ph-link" (click)="session.writing()?.creation?.set(null); error.set('')">I checked Threads</button>
+        }
+      }
+    } @else {
+      <h2>Start a new chat in {{ session.hub.task()?.name }}?</h2>
+      <p class="ph-stack inset prose">{{ row.prompt }}</p>
+      <p>Only the prompt text becomes a draft. History, attachments and mentions stay here. Both chats use this task’s workspace.</p>
+      <small>Nothing is sent until you review the new draft.</small>
+      <button exButton variant="primary" class="ph-button" [disabled]="!session.writable() || session.blocked()"
+        (click)="fork(row)">Create conversation</button>
+    }
+  }
+  @case ('edit') {
+    @if (saved() && !draft()) {
+      <p class="ph-warning">You have an unfinished edit on another message.</p>
+      <button class="ph-link" (click)="session.copy(saved()!.text,'Edit')">Copy that edit</button>
+      <button class="ph-link danger" (click)="session.writing()?.edit?.set(null)">Discard that edit</button>
+    } @else if (!editable()) {
+      @if (saving()) { <p role="status">Waiting for the revised conversation…</p> }
+      @else {
+        <p class="ph-warning">This prompt is no longer editable. Check the latest conversation.</p>
+        @if (draft()) { <p class="ph-stack inset prose">{{ value() }}</p> }
+      }
+    } @else if (info(); as snapshot) {
+      <label class="ph-group">
+        <strong>Message</strong>
+        <textarea #message class="ph-field" [value]="value()" [maxLength]="limit" rows="6"
+          [readOnly]="saving() || stale() || !!draft()?.interrupted" (input)="write(message.value,snapshot)"
+          (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)" (blur)="composing.set(false)"></textarea>
+      </label>
+      @if (draft()?.interrupted && !saving()) {
+        <p class="ph-warning">An earlier edit wasn’t confirmed. Check this conversation before making another edit.</p>
+      } @else if (stale()) {
+        <p class="ph-warning">The original changed. Review the current text before keeping your edit.</p>
+        <p class="ph-stack inset prose">{{ snapshot.text }}</p>
+        <button class="ph-link" (click)="session.writing()?.edit?.set({itemId:row.id,revision:snapshot.revision,text:value()})">Keep my text</button>
+      } @else {
+        <div class="ph-group confirm inset">
+          <strong>This replaces your message and its reply.</strong>
+          @if (snapshot.laterPrompts) {
+            <p>It also removes {{ snapshot.laterPrompts }} later {{ snapshot.laterPrompts === 1 ? 'message' : 'messages' }} and their replies.</p>
+          }
+          @if (snapshot.keepsContext) { <p>The original context will be sent again.</p> }
+        </div>
+        @if (conflict()) { <button class="ph-link" (click)="refresh()">Refresh edit details</button> }
+        @else {
+          <button exButton class="ph-button" variant="primary" [disabled]="!canSave()" (click)="save(snapshot)">
+            {{ saving() ? 'Resending…' : 'Replace and resend' }}
+          </button>
+        }
+        @if (chat.promptEditDisabledReason() && !saving()) { <small>{{ chat.promptEditDisabledReason() }}</small> }
+      }
+    } @else if (snapshot.isLoading()) { <p role="status">Reading the original message…</p> }
+    @else if (snapshot.value(); as reply) {
+      @if (!reply.ok) { <p class="ph-error" role="alert">{{ reply.error.message }}</p><button class="ph-link" (click)="refresh()">Retry</button> }
+    }
+    @if (draft() && !saving()) {
+      <div class="actions">
+        <button class="ph-link ph-grow" (click)="session.copy(value(),'Edit')">Copy edit</button>
+        <button class="ph-link danger ph-grow" (click)="session.writing()?.edit?.set(null); session.close()">Discard edit</button>
+      </div>
+    }
+  }
+}
+@if (error()) { <p class="ph-error" role="alert">{{ error() }}</p> }

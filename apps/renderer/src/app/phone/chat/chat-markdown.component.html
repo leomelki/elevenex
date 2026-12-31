@@ -1,0 +1,10 @@
+@for (part of sections(); track $index; let last = $last) {
+  @if ('text' in part) {
+    <ex-markdown [source]="part.text" [streaming]="streaming() && last" [active]="active()" [copiedCode]="session.copied()"
+      [resolve]="resolveMedia() ? session.media.resolve : undefined" (openFile)="session.file($event)"
+      (openLink)="session.link($event)" (openPage)="session.file($event)" (copyCode)="session.copy($event)" />
+  } @else {
+    <ex-phone-chat-media [asset]="resolveMedia() ? session.media.resolve(part.media.path) : null"
+      [caption]="part.media.caption" [path]="part.media.path" />
+  }
+}

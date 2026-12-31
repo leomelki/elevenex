@@ -1,0 +1,120 @@
+@let state = chat.state();
+@if (agentId()) {
+  <div class="ph-row">
+    <button class="ph-link ph-grow" (click)="session.open({kind:'agents'})"><ex-icon name="back" /> All agents</button>
+    <button class="ph-link ph-grow" [disabled]="agent.isLoading() || !session.connected()" (click)="latest()">
+      <ex-icon name="refresh" /> Refresh latest
+    </button>
+  </div>
+  @if (agent.value(); as result) {
+    @if (result.ok) {
+      @let pageData = result.value;
+      <section class="ph-group">
+        <h2>{{ pageData.title || pageData.agentName || 'Agent' }}</h2>
+        <span class="ph-row"><ex-status-glyph [status]="status(pageData.status).glyph" /> {{ status(pageData.status).label }}
+          <small>{{ pageData.model }} {{ pageData.role }}</small></span>
+        @if (pageData.context; as context) { <small>{{ context.percentage }}% of context used</small> }
+        @if (pageData.message) { <p>{{ pageData.message }}</p> }
+        @if (pageData.history === 'partial') { <small class="ph-warning">Only part of this history is available.</small> }
+        @if (pageData.prompt) { <p class="ph-stack inset prose">{{ pageData.prompt }}</p> }
+      </section>
+      @if (pageData.before) { <button class="ph-link" (click)="page(pageData.before)">Earlier messages</button> }
+      @for (row of rows(); track row.id) {
+        @if (row.prompt && row.prompt.trim() !== pageData.prompt.trim()) { <p class="prose">{{ row.prompt }}</p> }
+        @for (step of row.steps; track step.id) { <ex-phone-chat-step [step]="step" [resolveMedia]="false" /> }
+        @if (row.answer) {
+          <ex-phone-chat-markdown [source]="row.answer" [resolveMedia]="false" />
+        }
+      } @empty { @if (!pageData.message) { <p class="ph-empty">No recorded messages yet.</p> } }
+      @if (pageData.reportedMessage; as message) {
+        <div class="ph-group"><strong>Latest reported message</strong><p class="prose">{{ message.text }}</p>
+          @if (message.truncated) { <small>Partial message</small> }
+        </div>
+      }
+      @if (pageData.status === 'waiting' && session.decision()) {
+        <button class="ph-link" (click)="session.review()">Review request in the parent chat</button>
+      }
+    } @else { <p class="ph-error" role="alert">{{ result.error.message }}</p> }
+  } @else if (agent.isLoading()) { <p class="ph-empty" role="status">Reading agent messages…</p> }
+  @else if (!canInspect()) { <p class="ph-empty">This agent’s history is unavailable.</p> }
+  @if (cursors().length) { <button class="ph-link" (click)="page(null)">Newer messages</button> }
+} @else if (stopping(); as work) {
+  <h2>Stop {{ work.title }}?</h2>
+  @if (canStop()) { <p>This stops only the selected work. The rest of the conversation continues.</p> }
+  @else { <p role="alert" class="ph-warning">This work changed. Review the current activity before stopping it.</p> }
+  <div class="actions">
+    <button exButton class="ph-button" (click)="stopping.set(null)">Cancel</button>
+    <button exButton class="ph-button" variant="danger" [disabled]="!canStop() || !session.writable()" (click)="stop(work)">Stop work</button>
+  </div>
+} @else if (state) {
+  @if (state.delegation?.parent; as parent) {
+    <div class="ph-group">
+      <h2>Parent conversation</h2>
+      <button class="ph-line ph-stack" (click)="session.thread(parent)">
+        <span class="ph-info"><strong>{{ title(parent) }}</strong>
+          @if (state.delegation.parentWaiting) { <small>Waiting for this reply</small> }
+        </span><ex-icon name="chevron-right" />
+      </button>
+    </div>
+  }
+  @if (session.children().length) {
+    <section class="ph-group">
+      <h2>Delegated conversations</h2>
+      <div class="ph-stack">
+        @for (child of session.children(); track child.session.sessionId) {
+          <button class="ph-line" (click)="session.thread(child.session)">
+            <ex-status-glyph [status]="status(child.status).glyph" />
+            <span class="ph-info"><strong>{{ title(child.session) }}</strong>
+              <small>{{ status(child.status).label }} · {{ identity(child.session.selection, true) }}</small>
+              @if (child.detail) { <small>{{ child.detail }}</small> }
+            </span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    </section>
+  }
+  @if (state.work.totalRunning) {
+    <section class="ph-group">
+      <h2>In progress <span class="ph-count">{{ state.work.totalRunning }}</span></h2>
+      @for (work of state.work.running; track work.id) {
+        <div class="ph-stack inset ph-group">
+          <strong>{{ work.title }}</strong>
+          <div class="ph-row"><ex-status-glyph [status]="status(work.status).glyph" />
+            <small>{{ status(work.status).label }} · {{ work.background ? 'Background' : 'Foreground' }} {{ work.agentName }} {{ work.role }}</small>
+          </div>
+          @if (work.detail) { <p>{{ work.detail }}</p> }
+          @if (work.model || work.effort) { <small>{{ work.model }} {{ work.effort }}</small> }
+          @if (work.tokens || work.toolUses) { <small>{{ work.tokens || 0 }} tokens · {{ work.toolUses || 0 }} tools</small> }
+          <div class="actions">
+            @if (work.agentId && work.inspectable && canInspect()) {
+              <button class="ph-link" (click)="inspect(work.agentId)">Inspect</button>
+            }
+            @if (work.agentId && work.canBackground) {
+              <button class="ph-link" [disabled]="!session.writable()" (click)="background(work)">Run in background</button>
+            }
+            @if (work.stoppable) {
+              <button class="ph-link danger" [disabled]="!session.writable()" (click)="stopping.set(work)">Stop…</button>
+            }
+          </div>
+        </div>
+      }
+    </section>
+  }
+  @if (state.work.recent.length) {
+    <section class="ph-group">
+      <h2>Recent activity</h2>
+      @for (event of state.work.recent; track event.id) {
+        <div class="ph-group">
+          <strong [class.ph-error]="event.tone === 'danger'">{{ event.title }}</strong>
+          <small>{{ event.detail }}</small>
+          @if (event.agentId && canInspect()) {
+            <button class="ph-link" (click)="inspect(event.agentId)">Inspect agent</button>
+          }
+        </div>
+      }
+    </section>
+  } @else if (!session.children().length && !state.work.totalRunning) {
+    <p class="ph-empty">No other agents or background work here.</p>
+  }
+}

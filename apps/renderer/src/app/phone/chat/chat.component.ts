@@ -1,96 +1,158 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
-import { isTaskReviewPath, parseTaskArtefactLink } from '@elevenex/shared';
-import { AgentMarkComponent, MarkdownComponent, taskAppLinkId, taskTerminalLinkId } from '../../conversation';
+import { DOCUMENT } from '@angular/common';
+import {
+  ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input,
+  linkedSignal, untracked, viewChild,
+} from '@angular/core';
+import { SessionChatAttachments } from '../../session-chat/session-chat-attachments';
+import { SessionChatMedia } from '../../session-chat/session-chat-media';
 import { SessionChatStore } from '../../session-chat/session-chat.store';
 import { ButtonComponent, IconComponent, StatusGlyphComponent } from '../../ui';
 import { PhonePageComponent } from '../navigation/phone-page.component';
 import type { ThreadRoute } from '../navigation/phone-route';
-import { PhoneWorkspace } from '../phone-workspace';
+import { ChatAgentsComponent } from './chat-agents.component';
+import { ChatChangesComponent } from './chat-changes.component';
+import { ChatComposerComponent } from './chat-composer.component';
+import { ChatContentComponent } from './chat-content.component';
+import { ChatContextComponent } from './chat-context.component';
+import { ChatDecisionComponent } from './chat-decision.component';
+import { ChatMediaComponent } from './chat-media.component';
+import { ChatPresetsComponent } from './chat-presets.component';
+import { ChatPromptComponent } from './chat-prompt.component';
+import { ChatQueueComponent } from './chat-queue.component';
+import { ChatReadingDirective } from './chat-reading.directive';
+import { ChatSession, type ChatPanel } from './chat-session';
+import { ChatSettingsComponent } from './chat-settings.component';
+import { ChatTurnComponent } from './chat-turn.component';
+import { ChatWorkComponent } from './chat-work.component';
+
+const titles: Record<ChatPanel['kind'], string> = {
+  settings: 'Agent settings', presets: 'Presets', queue: 'Message queue', history: 'History',
+  agents: 'Agents and activity', native: 'Agent history', context: 'Add context', decision: 'Needs you',
+  stop: 'Stop turn', turn: 'Message actions', work: 'Activity', content: 'Original output',
+  media: 'Attachment', changes: 'Turn changes', edit: 'Edit message', fork: 'New conversation',
+};
 
 @Component({
   selector: 'ex-phone-chat',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: [SessionChatStore],
-  imports: [PhonePageComponent, MarkdownComponent, AgentMarkComponent, IconComponent, StatusGlyphComponent, ButtonComponent],
+  providers: [SessionChatStore, SessionChatAttachments, SessionChatMedia, ChatSession],
+  imports: [
+    PhonePageComponent, IconComponent, StatusGlyphComponent, ButtonComponent, ChatReadingDirective, ChatTurnComponent,
+    ChatComposerComponent, ChatSettingsComponent, ChatPresetsComponent, ChatContextComponent, ChatDecisionComponent,
+    ChatQueueComponent, ChatMediaComponent, ChatPromptComponent, ChatWorkComponent, ChatChangesComponent, ChatContentComponent, ChatAgentsComponent,
+  ],
+  host: { '(keydown)': 'key($event)' },
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.css',
 })
 export class ChatComponent {
   readonly route = input.required<ThreadRoute>();
-  protected readonly hub = inject(PhoneWorkspace);
-  protected readonly chat = inject(SessionChatStore);
-  private readonly page = viewChild.required(PhonePageComponent);
-  protected readonly session = computed(() => this.hub.selection() ? this.hub.store.selectedSession() : null);
-  protected readonly current = computed(() => {
-    const target = this.hub.selection();
-    return !!target && this.chat.ownsSelection(target) && this.hub.nav.route() === this.route();
+  protected readonly session = inject(ChatSession);
+  protected readonly hub = this.session.hub;
+  protected readonly chat = this.session.chat;
+  protected readonly titles = titles;
+  protected readonly panel = this.session.panel;
+  protected readonly query = linkedSignal({ source: this.panel, computation: () => '' });
+  protected readonly history = computed(() => {
+    const query = this.query().trim().toLocaleLowerCase();
+    return this.session.turns().filter(turn => !query ||
+      turn.prompt.toLocaleLowerCase().includes(query) || turn.answer.toLocaleLowerCase().includes(query)).reverse();
   });
-  protected readonly agent = computed(() => {
+  protected readonly selected = computed(() => {
+    const panel = this.panel();
+    // A successful rewrite can replace the original row before its command
+    // returns. Keep that editor mounted until its own operation settles.
+    if (panel?.kind === 'edit') return panel.turn;
+    return panel && 'id' in panel ? this.session.turns().find(turn => turn.id === panel.id) : null;
+  });
+  protected readonly row = computed(() => this.hub.selection() ? this.hub.store.selectedSession() : null);
+  protected readonly current = computed(() => !!this.session.target() && this.hub.nav.route() === this.route());
+  protected readonly hasWork = computed(() => {
     const state = this.chat.state();
-    return state?.providers.find(item => item.id === state.provider)?.label || state?.provider || this.session()?.provider || 'Agent';
+    return !!(state?.work.totalRunning || state?.work.recent.length || state?.work.sessions?.length || state?.delegation?.parent);
   });
-  protected readonly writable = computed(() => this.current() && this.hub.scope() === this.hub.selection()?.scopeId &&
-    !!this.chat.state() && !this.chat.readOnly() && !this.chat.confirmingLiveState() && !this.chat.loading() &&
-    !this.chat.busy() && !this.chat.streamError() && !this.chat.offline());
-  protected readonly canSend = computed(() => this.writable() && !this.chat.draftRestoring() && !this.chat.draftError() &&
-    !!this.chat.draft().trim() && !this.chat.submissionBlocked() && !!this.hub.leads.known() && !this.hub.leads.reserved() &&
-    !this.chat.state()?.permission && !this.chat.state()?.question);
-  protected readonly feedback = signal('');
-  protected readonly copied = signal<string | null>(null);
-  protected readonly compose = signal(false);
-  protected readonly queue = computed(() => this.chat.running() || !!this.chat.state()?.queueHeld);
+  protected readonly page = viewChild.required(PhonePageComponent);
+  private readonly reading = viewChild(ChatReadingDirective);
+  private readonly settings = viewChild(ChatSettingsComponent);
+  private readonly composer = viewChild(ChatComposerComponent);
+  private readonly detail = viewChild<ElementRef<HTMLElement>>('detail');
+  private readonly destroy = inject(DestroyRef);
+  private destination?: string;
 
   constructor() {
     effect(() => {
-      const selection = this.hub.selection(), task = this.hub.task(), row = this.session(), place = this.route();
-      if (!selection || !row || !task || selection.taskId !== place.taskId || selection.sessionId !== place.sessionId) return;
+      const selection = this.hub.selection(), task = this.hub.task(), row = this.row(), place = this.route();
+      if (!selection || !row || !task || selection.taskId !== place.taskId || selection.sessionId !== place.sessionId ||
+          this.hub.nav.route() !== place) return;
       const readOnly = task.state !== 'ready' || row.status === 'archived' || !!row.archivedAt;
       untracked(() => this.chat.open(selection, readOnly));
     });
     effect(() => {
-      if (this.current() && !this.page().away() && this.chat.state()?.unseenCompletionAt && !this.chat.loading() &&
-          !this.chat.confirmingLiveState() && !this.chat.offline()) untracked(() => void this.chat.markSeen());
+      if (this.current() && this.session.connected() && !this.panel() && !this.page().away() && this.chat.state()?.unseenCompletionAt &&
+          !this.chat.loading() && !this.chat.historyLoading() && !this.chat.historical() &&
+          !this.chat.confirmingLiveState() && !this.chat.streamError()) untracked(() => void this.chat.markSeen());
+    });
+
+    // Keep a single current screen and leave the browser's tab history with
+    // PhoneNavigation. Android WebView can also dismiss it via system Back.
+    const view: (Window & { CloseWatcher?: new () => EventTarget & { destroy(): void } }) | null = inject(DOCUMENT).defaultView;
+    const inDetail = computed(() => !!this.panel());
+    effect(onCleanup => {
+      if (!inDetail() || !view?.CloseWatcher) return;
+      const watcher = new view.CloseWatcher();
+      watcher.addEventListener('close', () => this.session.close());
+      onCleanup(() => watcher.destroy());
+    });
+    let wasOpen = false;
+    afterRenderEffect(() => {
+      const panel = this.panel(), area = this.detail()?.nativeElement;
+      untracked(() => {
+        if (area && panel) {
+          area.scrollTop = 0;
+          area.focus({ preventScroll: true });
+          if (panel.kind === 'settings' && panel.modes) this.settings()?.showModes();
+        } else if (wasOpen && this.current()) {
+          if (this.destination) this.reading()?.jump(this.destination);
+          else this.session.restoreFocus(this.composer()?.field()?.nativeElement);
+          this.destination = undefined;
+        }
+        wasOpen = !!panel;
+      });
     });
   }
 
-  protected send(): void {
-    if (!this.canSend() || this.compose()) return;
-    this.page().jumpToLatest();
-    void this.chat.submit({ text: this.chat.draft(), intent: this.queue() ? 'queue' : 'send', context: [] });
+  protected key(event: KeyboardEvent): void {
+    if (!this.panel() || event.defaultPrevented || event.isComposing || event.key !== 'Escape') return;
+    if (event.target instanceof HTMLElement && event.target.matches('input, textarea, select')) return;
+    event.preventDefault();
+    this.session.close();
   }
 
-  protected shortcut(event: KeyboardEvent): void {
-    if (!event.isComposing && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      this.send();
+  protected jump(id: string): void {
+    this.destination = id;
+    this.session.close();
+  }
+
+  protected adjacent(direction: 'older' | 'newer'): void {
+    this.reading()?.page(direction);
+  }
+
+  protected async latest(): Promise<void> {
+    const target = this.session.connected(), panel = this.panel();
+    if (!this.current()) return;
+    if (this.chat.historical()) {
+      if (!target || this.chat.loading() || this.chat.historyLoading() || !await this.chat.refresh() ||
+          !this.session.matches(target) || this.panel() !== panel || this.destroy.destroyed) return;
     }
+    if (this.panel()) this.session.close();
+    this.reading()?.release();
+    this.page().jumpToLatest();
   }
 
-  protected decide(id: string, decision: 'approved' | 'denied'): void {
-    if (this.writable() && this.chat.state()?.permission?.id === id) void this.chat.perform({ type: 'permission', id, decision });
-  }
-
-  protected file(path: string): void {
-    const match = /^(.*?)(?:(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)([1-9]\d{0,7}))?)?$/.exec(path);
-    if (!match || !isTaskReviewPath(match[1])) { this.feedback.set('This file isn’t in the current task.'); return; }
-    this.hub.nav.open({ screen: 'files', taskId: this.route().taskId, path: match[1],
-      line: match[2] ? Number(match[2]) : undefined, column: match[3] ? Number(match[3]) : undefined });
-  }
-
-  protected link(url: string): void {
-    const document = parseTaskArtefactLink(url);
-    const app = taskAppLinkId(url), terminal = taskTerminalLinkId(url), taskId = this.route().taskId;
-    if (document) this.hub.nav.open({ screen: 'artefacts', ...document });
-    else if (terminal) this.hub.nav.open({ screen: 'terminal', taskId, runId: terminal });
-    else if (app) this.hub.nav.open({ screen: 'apps', taskId, runId: app });
-    else void this.copy(url, true);
-  }
-
-  protected async copy(text: string, link = false): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      if (!link) this.copied.set(text);
-      this.feedback.set(link ? 'Link copied. Open it in your browser.' : 'Code copied.');
-    } catch { this.feedback.set('Clipboard access is unavailable on this phone.'); }
+  protected async stop(panel: Extract<ChatPanel, { kind: 'stop' }>): Promise<void> {
+    const state = this.chat.state();
+    if (this.panel() !== panel || !state?.canInterrupt || this.session.activePrompt() !== panel.prompt ||
+        !this.session.matches(panel.target)) return;
+    if (await this.session.perform({ type: 'stop' }) && this.panel() === panel) this.session.close();
   }
 }

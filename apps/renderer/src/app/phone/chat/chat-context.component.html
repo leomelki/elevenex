@@ -1,0 +1,115 @@
+@let current = tab();
+@if (current) {
+  <div class="ph-row">
+    <button class="ph-action" aria-label="All context options" (click)="tab.set(undefined)"><ex-icon name="back" /></button>
+    <h2>{{ current === 'commands' ? 'Skills and commands' : current === 'mentions' ? 'Mention a conversation' : 'Find a task file' }}</h2>
+  </div>
+  @if (current === 'files') {
+    <div class="ph-row">
+      <input #fileQuery class="ph-field ph-grow" type="search" enterkeyhint="search" autocapitalize="off" autocomplete="off"
+        spellcheck="false" aria-label="File name" maxlength="160" placeholder="File name" (input)="search.set('')"
+        (keydown)="$event.key === 'Enter' && !$event.isComposing && search.set(fileQuery.value.trim())" />
+      <button class="ph-link" [disabled]="!session.connected()" (click)="search.set(fileQuery.value.trim())">Find</button>
+    </div>
+    <small>Insert a path relative to this task. File contents stay on the machine.</small>
+    @if (files.value(); as result) {
+      @if (result.ok) {
+        <div class="ph-stack">
+          @for (path of result.value.paths; track path) {
+            <button class="ph-line" (click)="addPath(path)"><ex-icon name="file" /><code>{{ path }}</code></button>
+          } @empty { <p class="ph-empty">No matching files.</p> }
+        </div>
+        @if (result.value.limited) { <small>Showing the first matches. Refine the name to find more.</small> }
+      } @else {
+        <p class="ph-error" role="alert">{{ result.error.message }}</p>
+        <button class="ph-link" (click)="files.reload()">Retry</button>
+      }
+    } @else if (files.isLoading()) { <p role="status">Finding files…</p> }
+  } @else {
+    <input #filter class="ph-field" type="search" [value]="query()" (input)="query.set(filter.value)"
+      [attr.aria-label]="current === 'commands' ? 'Filter commands' : 'Filter conversations'"
+      placeholder="Filter by name" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="160" />
+    @if (current === 'mentions') {
+      <small>Include a snapshot of recent messages from up to eight conversations. Only loaded conversations appear here.</small>
+      <div class="ph-stack">
+        @for (item of conversations(); track item.id) {
+          <button class="ph-line" [disabled]="!session.writable() || chat.mentions().length >= 8" (click)="add(item)">
+            <ex-icon name="chat" [size]="20" /><span class="ph-info"><strong>{{ item.label }}</strong><small>{{ item.meta }}</small></span>
+            <ex-icon name="plus" />
+          </button>
+        } @empty { <p class="ph-empty">No other matching conversations.</p> }
+      </div>
+    } @else {
+      @if (loading()) { <p role="status">Loading commands…</p> }
+      @else if (commandError()) {
+        <p class="ph-error" role="alert">{{ commandError() }}</p>
+        <button class="ph-link" (click)="retry()">Retry</button>
+      } @else {
+        <div class="ph-stack">
+          @for (item of commands(); track item.token) {
+            <button class="ph-line" [disabled]="!session.writable()" (click)="invoke(item)">
+              <span class="ph-info"><strong>{{ item.label }}</strong><code>{{ item.token }}</code><small>{{ item.description }}</small></span>
+              <ex-icon name="plus" />
+            </button>
+          } @empty { <p class="ph-empty">No matching commands for {{ session.agent() }}.</p> }
+        </div>
+        <small>Choosing a command inserts it at the start of your draft.</small>
+      }
+    }
+  }
+} @else {
+  <input hidden #file type="file" multiple aria-label="Choose files" (change)="selected(file)" />
+  <input hidden #photoFile type="file" accept="image/*" multiple aria-label="Choose photos" (change)="selected(photoFile)" />
+  @if (uploads.files().length || chat.mentions().length) {
+    <div class="ph-group">
+      <h2>In this message</h2>
+      <div class="ph-stack">
+        @for (file of uploads.files(); track file.id) {
+          <div class="ph-line picked">
+            @if (file.preview && photo(file.preview); as source) { <img [src]="source" alt="" /> }
+            @else { <ex-icon name="attach" [size]="20" /> }
+            <span class="ph-info"><strong>{{ file.name }}</strong>
+              <small [class.ph-error]="file.status === 'error'">{{ file.status === 'uploading' ? file.progress + '%' : file.error || 'Uploaded' }}</small>
+            </span>
+            @if (file.status === 'error') {
+              <button class="ph-link" [disabled]="!session.writable()" (click)="uploads.retry(file.id)">Retry</button>
+            }
+            <button class="ph-action" [attr.aria-label]="'Remove ' + file.name" (click)="uploads.remove(file.id)"><ex-icon name="x" /></button>
+          </div>
+        }
+        @for (item of chat.mentions(); track item.id) {
+          <div class="ph-line picked"><ex-icon name="at" />
+            <span class="ph-info"><strong>{{ item.label }}</strong><small>{{ item.meta }}</small></span>
+            <button class="ph-action" [attr.aria-label]="'Remove ' + item.label" (click)="chat.removeMention(item.id)"><ex-icon name="x" /></button>
+          </div>
+        }
+      </div>
+      <small>Attachments and mentions stay with this draft while the app is open. Check them after a reload.</small>
+    </div>
+  }
+  @if (uploads.error()) { <small class="ph-error" role="alert">{{ uploads.error() }}</small> }
+  <div class="ph-group">
+    <h2>From this phone</h2>
+    <div class="ph-stack">
+      <button class="ph-line" [disabled]="!session.writable()" (click)="choose(photoFile)">
+        <ex-icon name="phone" [size]="21" /><span class="ph-info"><strong>Photos</strong>
+          <small>{{ chat.state()?.images ? 'PNG, JPEG, GIF or WebP' : 'This agent receives file links only' }}</small></span>
+      </button>
+      <button class="ph-line" [disabled]="!session.writable()" (click)="choose(file)">
+        <ex-icon name="attach" [size]="21" /><strong>Attach files</strong></button>
+    </div>
+    <small>Selections upload to the paired machine. Up to 8 files, 20 MB each, 32 MB total and 8 MB of images.</small>
+  </div>
+  <div class="ph-group">
+    <h2>From your workspace</h2>
+    <div class="ph-stack">
+      <button class="ph-line" (click)="tab.set('mentions')"><ex-icon name="at" [size]="21" /><strong>Mention a conversation</strong></button>
+      <button class="ph-line" (click)="tab.set('files')"><ex-icon name="file" [size]="21" /><strong>Insert a task path</strong></button>
+      <button class="ph-line" (click)="tab.set('commands')"><ex-icon name="bolt" [size]="21" /><strong>Skills and commands</strong></button>
+    </div>
+  </div>
+  <div class="ph-stack">
+    <button class="ph-line" (click)="session.open({kind:'history'})"><ex-icon name="clock" [size]="21" /><strong>Conversation history</strong></button>
+    <button class="ph-line" (click)="session.open({kind:'agents'})"><ex-icon name="agent" [size]="21" /><strong>Agents and activity</strong></button>
+  </div>
+}

@@ -1,0 +1,12 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+:host .step { min-height: var(--phone-hit); font-size: .9375rem; border-radius: var(--radius-md); background: var(--surface-sunken); }
+.step strong { font-weight: 540; }
+.text { white-space: pre-wrap; user-select: text; }
+ex-tool-content {
+  /* Small buttons in the shared tool viewer use the six-unit control size. */
+  --space-6: var(--phone-hit);
+  --text-caption-size: .875rem;
+  --text-caption-line: 1.4;
+  --text-code-size: .84375rem;
+  overflow-x: auto; min-width: 0;
+}

@@ -1,0 +1,75 @@
+@let current = comparison();
+@if (data.value(); as reply) {
+  @if (reply.ok) {
+    @let result = reply.value;
+    @let file = result.content;
+    @if (file) {
+      <div class="ph-row">
+        <button class="ph-link ph-grow" (click)="select(result)"><ex-icon name="back" /> All files</button>
+        <button class="ph-action" aria-label="Wrap lines" [attr.aria-pressed]="wrapped()" (click)="wrapped.set(!wrapped())">
+          <ex-icon name="wrap" [size]="20" /></button>
+        @if (selected()?.status !== 'D' && canOpen(file.path)) {
+          <button class="ph-link ph-grow" (click)="session.recordedFile(file.path, line())">Open file <ex-icon name="forward" /></button>
+        }
+      </div>
+      <code dir="ltr">{{ file.path }}</code>
+      @if (file.error) { <p class="ph-error" role="alert">{{ file.error }}</p> }
+      @if (file.lines.length) {
+        <div class="patch" [class.wrap]="wrapped()" tabindex="0" role="region" aria-label="Recorded changes">
+          @for (line of file.lines; track line.id) {
+            <div class="line" [attr.data-kind]="line.kind">
+              <span class="number">{{ line.newNumber ?? line.oldNumber ?? '' }}</span>
+              <span>{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span>
+              <span>{{ line.text }}</span>
+              @if (line.evidence) { <small>{{ line.evidence }}</small> }
+            </div>
+          }
+        </div>
+      } @else if (!file.error) { <small>No text diff recorded for this file.</small> }
+    } @else {
+      @if (result.sources?.includes('provider') || current.source === 'provider') {
+        <div class="ph-row">
+          <button class="ph-link ph-grow" [attr.aria-pressed]="current.source === 'net'" (click)="reset('net')">Net changes</button>
+          <button class="ph-link ph-grow" [attr.aria-pressed]="current.source === 'provider'" (click)="reset('provider')">Agent edits</button>
+        </div>
+      }
+      <div class="ph-row">
+        <h2 class="ph-grow">{{ result.total }} {{ result.total === 1 ? 'file' : 'files' }}</h2>
+        @if (result.lineTotals; as diff) { <code class="add">+{{ diff.add }}</code><code class="del">−{{ diff.del }}</code> }
+      </div>
+      <small>{{ current.source === 'provider' ? 'Edits reported by the agent’s file tools.' : 'Recorded between the start and end of this turn.' }}</small>
+      @if (result.shared || result.notice) {
+        <small class="ph-warning">{{ result.notice || 'Other work in this workspace may be included.' }}</small>
+      }
+      @if (current.query || result.total > 12) {
+        <div class="ph-row">
+          <input #query class="ph-field ph-grow" type="search" aria-label="Filter changed paths" placeholder="Filter paths"
+            maxlength="200" [value]="current.query || ''" (keydown)="$event.key === 'Enter' && !$event.isComposing && reset(current.source, query.value)" />
+          <button class="ph-link" (click)="reset(current.source, query.value)">Find</button>
+        </div>
+      }
+      <div class="ph-stack">
+        @for (item of result.files; track item.path) {
+          <button class="ph-line" (click)="select(result,item.path)">
+            <span class="ph-info"><code dir="ltr">{{ item.path }}</code>
+              <small>{{ item.status === 'A' ? 'Added' : item.status === 'D' ? 'Deleted' : 'Modified' }}</small>
+            </span>
+            <code class="add">+{{ item.add }}</code><code class="del">−{{ item.del }}</code><ex-icon name="chevron-right" />
+          </button>
+        } @empty { <p class="ph-empty">No matching changes.</p> }
+      </div>
+    }
+    @if (file ? lines().length || file.nextOffset !== null : previous().length || result.nextOffset !== null) {
+      <div class="ph-row">
+        <button class="ph-link ph-grow" [disabled]="!(file ? lines() : previous()).length" (click)="page(result,false)">Previous</button>
+        <button class="ph-link ph-grow" [disabled]="(file ? file.nextOffset : result.nextOffset) === null" (click)="page(result,true)">
+          {{ file ? 'Next lines' : 'Next files' }}
+        </button>
+      </div>
+    }
+  } @else {
+    <p role="alert" class="ph-error">{{ reply.error.message }}</p>
+    <button class="ph-link" (click)="reset(current.source)">Reload this turn</button>
+    <button class="ph-link" (click)="session.taskChanges()">View current task changes</button>
+  }
+} @else if (data.isLoading()) { <p class="ph-empty" role="status">Reading recorded changes…</p> }
