@@ -27,6 +27,7 @@
     </div>
   }
   @if (goal() || mode === 'limits') {
+    @let rules = leads.limitRules();
     @if (mode !== 'limits') {
       <button type="button" class="disclose" [attr.aria-expanded]="showLimits()" (click)="showLimits.set(!showLimits())"><ex-icon name="chevron-right" [size]="13" />Limits<span>{{ limitSummary() }}</span></button>
     }
@@ -34,17 +35,17 @@
       <div class="fields">
         <div class="field">
           <span>Agents at once</span>
-          <input #slots type="number" min="1" max="64" aria-label="Agents at once" placeholder="No limit" [value]="limits().parallel ?? ''" (input)="setLimit('parallel', slots)" />
-          @if (limits().parallel !== null) { <button exButton size="sm" variant="ghost" aria-label="Remove parallel limit" (click)="patch({ parallel: null })">Clear</button> }
+          <input #slots type="number" min="1" [max]="rules.parallel" [required]="!rules.optional" aria-label="Agents at once" [placeholder]="rules.optional ? 'No limit' : 'Required'" [value]="limits().parallel ?? ''" (input)="setLimit('parallel', slots)" />
+          @if (rules.optional && limits().parallel !== null) { <button exButton size="sm" variant="ghost" aria-label="Remove parallel limit" (click)="patch({ parallel: null })">Clear</button> }
         </div>
         <div class="field">
           <span>Assignments</span>
-          <input #budget type="number" min="1" max="10000" aria-label="Assignments in total" placeholder="No limit" [value]="limits().assignments ?? ''" (input)="setLimit('assignments', budget)" />
-          <div>@if (limits().assignments !== null) { <button exButton size="sm" variant="ghost" aria-label="Remove assignment limit" (click)="patch({ assignments: null })">Clear</button> }
+          <input #budget type="number" min="1" [max]="rules.assignments" [required]="!rules.optional" aria-label="Assignments in total" [placeholder]="rules.optional ? 'No limit' : 'Required'" [value]="limits().assignments ?? ''" (input)="setLimit('assignments', budget)" />
+          <div>@if (rules.optional && limits().assignments !== null) { <button exButton size="sm" variant="ghost" aria-label="Remove assignment limit" (click)="patch({ assignments: null })">Clear</button> }
             @if (mode === 'limits') { <small>{{ leads.goal()?.used }} used</small> }</div>
         </div>
-        @if (slots.validity.badInput || budget.validity.badInput || !slots.validity.valid || !budget.validity.valid) {
-          <small role="alert">Use whole numbers from 1 to 64 agents and 1 to 10,000 assignments, or leave blank.</small>
+        @if (!validLimits()) {
+          <small role="alert">{{ rules.guidance }}</small>
         }
         <div class="field"><span>Combine work</span><ex-switch label="Let the lead combine finished work on its branch" [on]="limits().integrate" (changed)="patch({ integrate: $event })" /><small>{{ limits().integrate ? 'Only on this branch. Publishing stays with you.' : 'waits for you' }}</small></div>
         @if (presets().length) {

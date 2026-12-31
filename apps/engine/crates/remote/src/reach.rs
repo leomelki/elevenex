@@ -42,6 +42,9 @@ pub struct About {
     /// engines do not advertise it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leads: bool,
+    /// The first Desk engines required both worker limits to be numbers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional_lead_limits: bool,
     /// The name of its folder, if it was installed for other computers.
     pub engine: Option<String>,
     /// On Windows: started while nobody was signed in, so apps have no screen.

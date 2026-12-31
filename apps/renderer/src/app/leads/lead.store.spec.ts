@@ -174,6 +174,40 @@ describe('Desk and lead ownership',()=>{
     expect(store.tab()).toBe('Question');
   });
 
+  it('checks legacy limits before creating a task, promoting one or changing its limits', async () => {
+    const { store, workspace, api } = setup();
+    api.workspaceLeads.mockResolvedValue(ok({ items: [], more: false, optionalLeadLimits: false }));
+    await store.refresh();
+    expect(await store.start(1, 'New goal', true, initialLimits)).toBe(false);
+    expect(store.error()).toContain('1–12 agents');
+    expect(api.workspaceCreateTask).not.toHaveBeenCalled();
+    workspace.selected.set({ taskId: 17, sessionId: 24 });
+    await store.promote('Promote', { ...initialLimits, parallel: 3 });
+    await store.command({ action: 'limits', limits: { ...initialLimits, parallel: 3, assignments: 201 } }, goal(17));
+    expect(api.workspaceChangeLead).not.toHaveBeenCalled();
+    await store.promote('Promote', store.limitRules().defaults);
+    expect(api.workspaceChangeLead).toHaveBeenCalledExactlyOnceWith('scope', expect.objectContaining({
+      task: 17, command: { action: 'start', session: 24, brief: 'Promote', limits: { ...initialLimits, parallel: 3, assignments: 24 } },
+    }));
+  });
+
+  it('waits for the new machine’s limits before creating a goal', async () => {
+    const { store, workspace, api } = setup();
+    await store.refresh();
+    expect(store.limitRules().defaults).toEqual(initialLimits);
+    let finish!: (page: BackendResult<LeadPage>) => void;
+    api.workspaceLeads.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    workspace.scopeId.set('older');
+    TestBed.tick();
+    const start = store.start(1, 'New goal', true, initialLimits);
+    expect(api.workspaceCreateTask).not.toHaveBeenCalled();
+    finish(ok({ items: [], more: false, optionalLeadLimits: false }));
+    expect(await start).toBe(false);
+    expect(api.workspaceCreateTask).not.toHaveBeenCalled();
+    expect(await store.start(1, 'Single task', false, initialLimits)).toBe(true);
+    expect(api.sessionChatCommand).toHaveBeenCalledOnce();
+  });
+
   it.each([false,true])('starts one exact destination once, with lead = %s',async goal=>{
     const {store,workspace,api}=setup();
     store.creating.set(true);

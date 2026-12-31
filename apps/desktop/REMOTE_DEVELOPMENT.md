@@ -77,8 +77,8 @@ again in a moment when somebody connects. A restart of the server ends it.
 
 Apps of different versions can share an engine that speaks the same protocol
 (`ENGINE_PROTOCOL`) and supports the workspace features they need. The SSH bridge
-for Desk checks that the engine advertises the leads API. Older engines can speak
-the same protocol and still lack that API.
+for Desk checks both `leads` and `optionalLeadLimits`. Early Desk engines speak
+the same protocol but reject blank limits when starting or promoting a goal.
 
 An idle engine updates automatically on connection. When an older engine is in
 use, the bridge joins it if compatible. Otherwise the app shows what is in use

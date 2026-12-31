@@ -50,6 +50,9 @@ export function leadPage(value: unknown): LeadPage {
       urgent: boolean(q['urgent']), blocked: count(q['blocked']), title: words(q['title']), reason: words(q['reason']) } };
   };
   return { more: boolean(page['more']), items: list(page['items'], 32, card),
+    // The first release with nullable limits always sent started, even on an empty Desk.
+    optionalLeadLimits: page['optionalLeadLimits'] === undefined
+      ? page['started'] != null : boolean(page['optionalLeadLimits']),
     started: started(page['started']), closed: list(page['closed'] ?? [], 5, item => {
       const row = object(item);
       return { ...target(row), title: words(row['title']), project: id(row['project']), revision: id(row['revision']), published: boolean(row['published']) };

@@ -81,6 +81,8 @@ export interface DeskRequest extends LeadChild {
   readonly projectName: string;
 }
 export interface LeadPage {
+  /** Older Desk engines require both parallel and assignments on start and limits. */
+  readonly optionalLeadLimits?: boolean;
   readonly closed?: readonly ClosedGoal[];
   readonly started?: Readonly<Record<number, number>>;
   readonly requests?: readonly DeskRequest[];

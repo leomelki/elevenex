@@ -382,9 +382,10 @@ crash could leave wrong.
 these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
 `GET /api/server` with who uses the engine, and `POST /api/server/stop`. New capabilities
 can be advertised as optional fields in the server event. For example, the SSH bridge
-requires `leads: true` because Desk reads the leads API on workspace open. An omitted
-field means the capability is unavailable. Older bridges ignore fields they do not
-need. Incompatible protocol changes raise `PROTOCOL` in `remote/src/lib.rs` and
+requires `leads: true` for Desk reads and `optionalLeadLimits: true` for commands
+with nullable worker limits. An omitted field means the capability is unavailable.
+Older bridges ignore fields they do not need. Incompatible protocol changes
+raise `PROTOCOL` in `remote/src/lib.rs` and
 `ENGINE_PROTOCOL` in the desktop together.
 
 What a server lacks is brought when it is needed: the browser host is fetched when an agent

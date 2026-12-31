@@ -198,7 +198,7 @@ enum Verdict {
 /// an older one, which could not read its data.
 fn judge(own: &Version, exact: bool, best: &Version, about: &About) -> Verdict {
     let running: Option<Version> = about.engine.as_deref().and_then(|name| name.parse().ok());
-    let compatible = about.protocol == own.protocol && about.leads;
+    let compatible = about.protocol == own.protocol && about.leads && about.optional_lead_limits;
     if compatible && running.as_ref() == Some(own) {
         return Verdict::Join;
     }
@@ -363,6 +363,7 @@ mod tests {
             version: String::new(),
             protocol: version.protocol,
             leads: true,
+            optional_lead_limits: true,
             engine: Some(version.to_string()),
             background: false,
             usage: Usage::default(),
@@ -399,6 +400,8 @@ mod tests {
         assert_eq!(judge(&own, false, &best, &about(&version(2, 30, 'c'))), Verdict::Refresh);
         let newer = About { leads: false, ..about(&best) };
         assert_eq!(judge(&own, false, &own, &newer), Verdict::Refuse);
+        let legacy = About { optional_lead_limits: false, ..about(&version(2, 10, 'c')) };
+        assert_eq!(judge(&own, false, &own, &legacy), Verdict::Replace);
     }
 
     /// Answers each connection with the next of these: an engine that says what
@@ -433,15 +436,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_terminal_on_an_engine_without_desk_prompts_for_an_update() {
+        expect_update_prompt(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_busy_desk_that_requires_numeric_limits_prompts_for_an_update() {
+        expect_update_prompt(true).await;
+    }
+
+    async fn expect_update_prompt(leads: bool) {
         use crate::frame::{Frame, Kind};
         let own = Version { protocol: PROTOCOL, built: 20, digest: "b".repeat(16) };
         let old = About {
-            leads: false,
+            leads,
+            optional_lead_limits: false,
             usage: Usage { terminals: 1, ..Usage::default() },
             ..about(&Version { built: 10, ..own.clone() })
         };
         // The first engine is compatible but another desktop replaces it before
-        // we join. The older engine omits the capability entirely.
+        // we join. The older engine omits the optional limits capability.
         let place = scripted(vec![Ok(about(&own)), Ok(old.clone()), Ok(old)]).await;
         let folder = testkit::folder().unwrap();
         let (home, key) = (Home::at(folder.path().to_owned()), Key::random());
@@ -463,7 +476,7 @@ mod tests {
             assert_eq!(ping.unwrap().unwrap().unwrap().kind, Kind::Ping);
         };
         tokio::select! {
-            _ = link.during_setup(search.find(&link, &mut orders)) => panic!("joined an engine without Desk"),
+            _ = link.during_setup(search.find(&link, &mut orders)) => panic!("joined an incompatible engine"),
             _ = link.write(writer) => panic!("the bridge stopped writing"),
             () = waiting => {}
         };

@@ -37,6 +37,19 @@ function setup() {
 }
 
 describe('workspace HTTP requests', () => {
+  it('distinguishes numeric-only Desk engines from those accepting blank limits', async () => {
+    const { api, reply } = setup();
+    const page = { items: [], more: false, running: [] };
+    reply(page);
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: false } });
+    reply({ ...page, started: {} });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: true } });
+    reply({ ...page, started: {}, optionalLeadLimits: false });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: false } });
+    reply({ ...page, optionalLeadLimits: 'true' });
+    expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+  });
+
   it('uses the exact visible IDs and validates Desk reply and progress shapes', async () => {
     const { api, reply, latest } = setup();
     const talk = { id: scope, text: 'Again?', state: 'answered', at: 1, reply: 'Done', tasks: [42], cut: false };

@@ -84,7 +84,14 @@ A `read` names a specific answered prompt and
 does not advance the plan. The focused conversation can acknowledge a
 specific completed turn. Merely loading a hidden transcript cannot.
 
-A goal's optional limits are nullable. The engine enforces 40 characters per
+A Desk page advertises `optionalLeadLimits`. With it, blank limits send `null`.
+The first release accepting nulls always included `started` on Desk pages, even
+when empty. The client recognizes that release when the flag is absent. Older
+Connect hosts require both numbers. The form shows their original defaults of
+3 simultaneous agents and 24 assignments, editable within 1–12 and 1–200.
+The store checks the selected machine's limits before creating a goal's task.
+
+The engine enforces 40 characters per
 outcome, 60 for the headline, 50 per open point and 120 for an observation.
 A measurement, count or set of saved images can accompany the observation.
 An image is opened through the existing artefact client using the checking

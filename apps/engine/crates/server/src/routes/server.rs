@@ -62,6 +62,7 @@ impl sse::Source for Follow {
             version,
             protocol: PROTOCOL,
             leads: true,
+            optional_lead_limits: true,
             engine,
             background: *background,
             usage,

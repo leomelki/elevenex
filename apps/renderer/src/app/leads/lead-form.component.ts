@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, effect, inject, input, linkedSignal, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadLimits, LeadRole, SessionChatPreset, WorkspaceRepository } from '@elevenex/shared';
 import { ButtonComponent, DropdownComponent, EaseSwapComponent, FoldComponent, IconComponent, KbdComponent, StatusGlyphComponent, SwitchComponent } from '../ui';
-import { LeadStore, initialLimits, type LeadExtra, type StartPhase } from './lead.store';
+import { LeadStore, type LeadExtra, type StartPhase } from './lead.store';
 
 /** Several parts, or more than a sentence or two, is worth somebody who coordinates. */
 const SEVERAL = /\b(and then|integrate|migrate|across|rollout|redesign|end to end)\b|\n\s*\S|.{140}|(?:,[^,]+){2}/i;
@@ -42,17 +42,25 @@ export class LeadFormComponent {
   protected readonly choice = signal<boolean | null>(null);
   protected readonly goal = computed(() => this.form() === 'promote' || (this.choice() ?? SEVERAL.test(this.brief().trim())));
   // A background progress report must not erase a limit being edited.
-  protected readonly limits = linkedSignal({ source: this.key,
-    computation: () => untracked(() => this.form() === 'limits' ? this.leads.goal()?.limits ?? initialLimits : initialLimits) });
+  protected readonly limits = linkedSignal<{ key: string; defaults: LeadLimits }, LeadLimits>({
+    source: () => ({ key: this.key(), defaults: this.leads.limitRules().defaults }),
+    computation: ({ key, defaults }, previous) => {
+      if (previous?.source.key === key) {
+        const draft = previous.value;
+        return { ...draft, parallel: draft.parallel ?? defaults.parallel, assignments: draft.assignments ?? defaults.assignments };
+      }
+      return untracked(() => this.form() === 'limits' ? this.leads.goal()?.limits ?? defaults : defaults);
+    },
+  });
+  protected readonly validLimits = computed(() => this.leads.validLimits(this.limits()));
   protected readonly limitSummary = computed(() => {
+    if (!this.validLimits()) return 'Check limits';
     const { parallel, assignments } = this.limits();
     return [parallel && parallel + ' at a time', assignments && assignments + ' in total'].filter(Boolean).join(' · ') || 'Off';
   });
   protected readonly valid = computed(() => {
-    const { parallel, assignments } = this.limits();
     return !this.leads.disabled() && !this.leads.phase() && (this.form() !== 'new' || !!this.repo()) && (this.form() === 'limits' || !!this.brief().trim()) &&
-      (parallel === null || Number.isInteger(parallel) && parallel >= 1 && parallel <= 64) &&
-      (assignments === null || Number.isInteger(assignments) && assignments >= 1 && assignments <= 10000);
+      (this.form() === 'new' && !this.goal() || this.validLimits());
   });
   private readonly field = viewChild<ElementRef<HTMLTextAreaElement>>('field');
   private readonly slots = viewChild<ElementRef<HTMLInputElement>>('slots');

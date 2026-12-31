@@ -129,7 +129,7 @@ impl Leads {
                 requests.truncate(64);
                 let recent = if before.is_none() { super::lifecycle::recent(db)? } else { Vec::new() };
                 Ok(json!({"items":items,"pinned":pinned,"more":more,"requests":requests,"moreRequests":more_requests,"running":running,"closed":recent,
-                    "started":super::replies::started(db, &running)?}))
+                    "optionalLeadLimits":true,"started":super::replies::started(db, &running)?}))
             })
             .await
     }

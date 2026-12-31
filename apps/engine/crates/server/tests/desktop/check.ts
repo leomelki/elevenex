@@ -419,6 +419,7 @@ await ok('start a goal', api.workspaceChangeLead(scope, { task: goalId, revision
 } }));
 await eventually('a window on the plan hears what its lead does', async () => news.some(change => change.doing?.some(row => row.session === leadId && row.detail)));
 const desk = await ok('desk', api.workspaceLeads(scope, undefined, goalId, { project: projectId, keep: [goalId] }));
+assert.equal(desk.optionalLeadLimits, true);
 assert.deepEqual(desk.items.map(card => [card.task, card.session]), [[goalId, leadId]]);
 assert(desk.running?.includes(leadId));
 const plan = await ok('plan', api.workspaceLead(scope, goalId));

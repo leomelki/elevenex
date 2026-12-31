@@ -11,6 +11,15 @@ import { LeadTravel } from './lead-travel';
 import { aboutQuestion, aboutResult, workerRow } from './lead-view';
 
 export const initialLimits: LeadLimits = { parallel: null, assignments: null, integrate: true, builder: null, investigator: null, verifier: null };
+const currentLimits = {
+  optional: true, parallel: 64, assignments: 10000, defaults: initialLimits,
+  guidance: 'Use whole numbers from 1 to 64 agents and 1 to 10,000 assignments, or leave blank.',
+} as const;
+// Connect can share an older desktop. Show the defaults its own form used.
+const legacyLimits = {
+  optional: false, parallel: 12, assignments: 200, defaults: { ...initialLimits, parallel: 3, assignments: 24 },
+  guidance: 'This machine requires 1–12 agents and 1–200 assignments.',
+} as const;
 
 export function rankQuestions(cards: readonly LeadCard[]): LeadCard[] {
   return cards.filter(card => card.question && !card.paused && !card.question.deferred).sort((a, b) => {
@@ -211,6 +220,8 @@ export class LeadStore {
   private readonly plans = new Map<number, LeadDetail>();
   private readonly reading = new Map<number, Promise<BackendResult<LeadDetail>>>();
   private listing?: Promise<void>;
+  private readonly optionalLeadLimits = signal<boolean | undefined>(undefined);
+  readonly limitRules = computed(() => this.optionalLeadLimits() === false ? legacyLimits : currentLimits);
   private listRequest = 0;
   private planRequest = 0;
   private before?: number;
@@ -224,6 +235,7 @@ export class LeadStore {
       const scope = this.workspace.scopeId();
       untracked(() => {
         this.listRequest++; this.planRequest++; this.listing = undefined; this.reading.clear();
+        this.optionalLeadLimits.set(undefined);
         clearTimeout(this.refreshTimer); this.refreshTimer = undefined;
         this.refreshCards = this.refreshPlan = this.refreshAfterPage = false; this.tabs.clear(); this.loading.set(false);
         this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
@@ -353,6 +365,7 @@ export class LeadStore {
       if (older && this.refreshAfterPage) { this.refreshAfterPage = false; void this.refresh(); }
       return;
     }
+    this.optionalLeadLimits.set(reply.value.optionalLeadLimits ?? true);
     const items = reply.value.items;
     const cards = new Map<number, LeadCard>();
     if (older) {
@@ -508,6 +521,21 @@ export class LeadStore {
     return this.change(target.task, target.revision, command);
   }
 
+  validLimits({ parallel, assignments }: LeadLimits): boolean {
+    const rules = this.limitRules();
+    return (parallel === null ? rules.optional : Number.isInteger(parallel) && parallel >= 1 && parallel <= rules.parallel) &&
+      (assignments === null ? rules.optional : Number.isInteger(assignments) && assignments >= 1 && assignments <= rules.assignments);
+  }
+
+  // The form can open before the first Desk page arrives. Check before creating a branch.
+  private async acceptsLimits(scope: string, limits: LeadLimits): Promise<boolean> {
+    if (this.optionalLeadLimits() === undefined) await (this.listing ?? this.refresh());
+    if (!this.valid(scope) || this.optionalLeadLimits() === undefined) return false;
+    if (this.validLimits(limits)) return true;
+    this.error.set(this.limitRules().guidance);
+    return false;
+  }
+
   private async change(task: number, revision: number, command: LeadCommand): Promise<LeadReceipt | null> {
     const scope = this.workspace.scopeId();
     if (this.pending(task) || !scope || !this.valid(scope)) return null;
@@ -517,6 +545,8 @@ export class LeadStore {
     if (command.action !== 'tell' && command.action !== 'read') this.answered.set(null);
     const destination = this.workspace.deskQuestion();
     try {
+      if ((command.action === 'start' || command.action === 'limits') && !await this.acceptsLimits(scope, command.limits)) return null;
+      if (!this.valid(scope)) return null;
       const reply = await this.api.workspaceChangeLead(scope, { task, revision, requestId: crypto.randomUUID(), command });
       if (!this.valid(scope)) return null;
       if (!reply.ok) {
@@ -643,6 +673,8 @@ export class LeadStore {
     this.phase.set('branch'); this.error.set('');
     const original = this.workspace.selected();
     try {
+      if (goal && !await this.acceptsLimits(scope, limits)) return false;
+      if (!this.valid(scope)) return false;
       const name = Array.from(brief.trim().split(/\r?\n/)[0] ?? '').slice(0, 76).join('');
       const created = await this.api.workspaceCreateTask(scope, { repoId: repo, name, requestId: crypto.randomUUID(), mode: 'new' });
       if (!this.valid(scope)) return false;
