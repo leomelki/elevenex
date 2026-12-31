@@ -28,6 +28,7 @@ async function run(command, args, cwd, env = process.env, output) {
 }
 
 compilePackages();
+await run(process.execPath, [compiler, '-p', join(root, 'packages/artefact-preview/tsconfig.json')], root);
 await run(process.execPath, [compiler, '-p', join(desktop, 'tsconfig.json')], root);
 await bundle(join(browser, 'src/main.ts'), join(browser, 'dist/main.cjs'));
 await run(process.execPath, ['--test', join(desktop, 'test/phone-host.test.cjs')], root);

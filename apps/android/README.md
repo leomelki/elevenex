@@ -24,6 +24,8 @@ ANDROID_USER_HOME="$PWD/.android" sh ./gradlew --no-daemon \
 
 The commands isolate the automatic development key under the ignored `.android/` directory. They do not connect to a device. Choose individual tasks as needed.
 
+Git checks out `gradlew` with LF and `gradlew.bat` with CRLF. If an older Windows checkout gives a shell syntax error in WSL, save only `gradlew` with LF and check it with `sh -n ./gradlew`.
+
 | Task | Result |
 | --- | --- |
 | `:app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` for local development |

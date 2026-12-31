@@ -49,6 +49,8 @@ A machine’s menu can rename it, clear its local web data, or remove both the d
 
 ## Offline checks on Windows or macOS
 
+Run `sh -n scripts/ios.sh` in WSL or on macOS to check the launcher without Xcode. Git checks it out with LF even on Windows. If an older checkout still has CRLF, save the script with LF before running it.
+
 With Python 3.10+ and its standard library, run `python scripts/check.py` (or `python3 scripts/check.py`). It traces the OpenStep project graph from its root through the build phases, target dependency, shared scheme and files. It also checks the plists, icon and font registration.
 
 With Swift 6.1+ on macOS or Linux (including WSL on Windows), run `swift test --scratch-path artifacts/core-tests`. The package manifest builds only the platform-independent sources used by the app. In a POSIX shell you can also check Swift syntax and formatting without linking UIKit.
