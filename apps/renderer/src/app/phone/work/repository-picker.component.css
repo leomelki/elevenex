@@ -1,0 +1,5 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.folder { gap: 0; }
+.folder + .folder { border-block-start: 1px solid var(--line); }
+.pick, .picked { padding-inline: var(--space-3); max-width: 40%; }
+.pick:focus-visible { outline-offset: -3px; }

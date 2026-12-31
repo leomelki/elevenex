@@ -1,0 +1,82 @@
+@let view = work();
+@let action = selected();
+<div class="ph-group">
+  @if (row(); as item) {
+    <h2 data-focus="panel-head" tabindex="-1">{{ item.name }}</h2>
+    @if (intent() && !action) { <p class="ph-warning" role="alert">This session changed. Review it again.</p> }
+    @switch (action) {
+      @case ('move') {
+        <label class="ph-group">
+          <strong>Move session to</strong>
+          <select #destination class="ph-field" [disabled]="view.disabled()" data-focus="destination"
+            (change)="parent.set(+destination.value || null)">
+            <option value="0" [selected]="!parent()">Top level</option>
+            @for (root of roots(); track root.id) {
+              <option [value]="root.id" [selected]="parent() === root.id">Under {{ root.name }}</option>
+            }
+          </select>
+        </label>
+        @if (view.group()?.older?.next) {
+          <button class="ph-link" [disabled]="view.group()?.older?.loading || view.disabled()" (click)="view.outline.loadOlder(view.id(), 20)">
+            More destinations
+          </button>
+        }
+        @if (view.group()?.older?.error) { <small class="ph-error" role="alert">{{ view.group()?.older?.error }}</small> }
+        <small>Only the grouping changes. Files and history stay in this task.</small>
+        <button class="ph-button" exButton variant="primary" data-focus="confirm-move" [disabled]="view.disabled() || !canMove()"
+          (click)="confirm()">Move session</button>
+      }
+      @case ('restore') {
+        <p>Restore this conversation? Queued messages will stay paused.</p>
+        <button class="ph-button" exButton variant="primary" data-focus="confirm-restore" [disabled]="view.disabled()"
+          (click)="confirm()">Restore session</button>
+      }
+      @case ('archive') {
+        @if (item.childCount) {
+          <p>Archive this conversation and {{ item.childCount }} nested {{ item.childCount === 1 ? 'conversation' : 'conversations' }}?</p>
+        } @else { <p>Archive this conversation?</p> }
+        @if (stops()) {
+          <p class="ph-warning">This stops work in the conversation.
+            @if (item.commandCount) { {{ item.commandCount }} running {{ item.commandCount === 1 ? 'command' : 'commands' }} will stop. }
+            @if (item.activeChildAgents?.length) {
+              {{ item.activeChildAgents.length }} nested {{ item.activeChildAgents.length === 1 ? 'agent' : 'agents' }} will also stop.
+            }
+          </p>
+        }
+        <small>History and files stay on the machine. Restore sessions individually from Archive.</small>
+        <button class="ph-button" exButton [variant]="stops() ? 'danger' : 'primary'" data-focus="confirm-archive"
+          [disabled]="view.disabled()" (click)="confirm()">{{ stops() ? 'Stop and archive' : 'Archive session' }}</button>
+      }
+      @case ('delete') {
+        <p>Permanently delete this unused conversation? This can’t be undone.</p>
+        <button class="ph-button" exButton variant="danger" data-focus="confirm-delete" [disabled]="view.disabled() || !canDelete()"
+          (click)="confirm()">Delete session</button>
+      }
+      @default {
+        <div class="ph-stack">
+          <button class="ph-line" (click)="view.open(item)"><ex-icon name="chat" /> Open conversation</button>
+          @if (item.status === 'archived') {
+            <button class="ph-line" [disabled]="view.disabled()" data-focus="restore-session" (click)="review('restore')">
+              <ex-icon name="reset" /> Restore session
+            </button>
+          } @else {
+            @if (!item.childCount && (item.parentSessionId || roots().length || view.group()?.older?.next)) {
+              <button class="ph-line" [disabled]="view.disabled()" data-focus="move-session" (click)="review('move')">
+                <ex-icon name="subtask" /> Move session
+              </button>
+            }
+            <button class="ph-line" [disabled]="view.disabled()" data-focus="archive-session" (click)="review('archive')">
+              <ex-icon name="archive" /> Archive session
+            </button>
+            @if (canDelete()) {
+              <button class="ph-line danger" [disabled]="view.disabled()" data-focus="delete-session" (click)="review('delete')">
+                <ex-icon name="trash" /> Delete empty session
+              </button>
+            }
+          }
+        </div>
+      }
+    }
+  } @else { <p role="status">This session is no longer available.</p> }
+  <button class="ph-link" data-focus="cancel-session" [disabled]="!!view.writing().busy()" (click)="dismissed.emit()">Cancel</button>
+</div>

@@ -1,0 +1,37 @@
+<section class="ph-group">
+  <h2 data-focus="panel-head" tabindex="-1">Close {{ task().name }}?</h2>
+  @if (error()) { <p class="ph-error" role="alert">{{ error() }}</p> }
+  @if (preview(); as info) {
+    <div class="ph-stack">
+      <div class="effect"><span class="ph-grow">Conversations to archive</span><strong>{{ info.sessions }}</strong></div>
+      <div class="effect"><span class="ph-grow">Running agents to stop</span><strong>{{ info.running }}</strong></div>
+      <div class="effect"><span class="ph-grow">Terminals to stop</span><strong>{{ info.terminals }}</strong></div>
+      <div class="effect"><span class="ph-grow">Apps to stop</span><strong>{{ info.apps }}</strong></div>
+      @if (info.actions) { <div class="effect"><span class="ph-grow">Actions to stop</span><strong>{{ info.actions }}</strong></div> }
+    </div>
+    @if (info.unpushed) { <p class="ph-warning">{{ info.unpushed }} unpushed {{ info.unpushed === 1 ? 'commit stays' : 'commits stay' }} local.</p> }
+    @if (info.uncommitted) {
+      <p class="ph-warning">
+        {{ info.uncommitted }} changed {{ info.uncommitted === 1 ? 'file' : 'files' }}.
+        @if (info.staged) { {{ info.staged }} staged for commit. }
+        The machine will keep this workspace, including staged and uncommitted changes.
+      </p>
+      <button class="ph-link" data-focus="review-changes" (click)="work().hub.nav.open({screen:'changes',taskId:task().id})">
+        <ex-icon name="changes" /> Review changes
+      </button>
+      <button class="ph-line keep" data-focus="keep-changes" [attr.aria-pressed]="keep()" [disabled]="checking() || work().disabled()"
+        (click)="keep.set(!keep())">
+        <ex-icon [name]="keep() ? 'check' : 'workspace'" [size]="20" /> Keep my local changes here
+      </button>
+    } @else {
+      <p class="ph-note">A clean workspace can be reused. Your history and branch stay available.</p>
+    }
+    <p class="ph-note">Reopening won’t restart stopped agents, apps or terminals.</p>
+    <button class="ph-button" exButton variant="danger" [disabled]="disabled()" data-focus="confirm-close" (click)="finish()">
+      {{ checking() ? 'Checking task…' : stops() ? 'Stop work and close' : 'Close task' }}
+    </button>
+  } @else if (error()) {
+    <button class="ph-link" data-focus="retry-preview" [disabled]="work().disabled()" (click)="retry()">Retry preview</button>
+  } @else { <p role="status">Checking conversations, apps and local changes…</p> }
+  <button class="ph-link" data-focus="cancel-close" [disabled]="checking() || !!work().writing().busy()" (click)="cancelled.emit()">Cancel</button>
+</section>

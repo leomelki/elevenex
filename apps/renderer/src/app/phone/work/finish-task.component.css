@@ -1,0 +1,6 @@
+:host { display: block; }
+section.ph-group { gap: var(--space-3); }
+.effect { display: flex; padding: var(--space-3) var(--space-4); gap: var(--space-3); font-variant-numeric: tabular-nums; }
+.effect + .effect { border-block-start: 1px solid var(--line); }
+.ph-line.keep { min-height: 48px; border: 1px solid var(--line-strong); border-radius: var(--radius-md); }
+.ph-line.keep[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
