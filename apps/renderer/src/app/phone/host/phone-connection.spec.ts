@@ -84,15 +84,37 @@ describe('phone document lease ownership', () => {
     expect(request).toHaveBeenCalledTimes(5);
   });
 
-  it('does not repeat a lost revocation or a pairing attempt', async () => {
+  it('lets logout retire the document without racing a second close against it', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(lease('one')).mockResolvedValueOnce(done());
+    const connection = connect(request);
+    await ready(connection, 'one');
+    const result = connection.logout();
+    expect(connection.state().scope).toBeNull();
+    expect(await result).toBe(true);
+    expect(connection.machine()).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/logout']);
+  });
+
+  it('does not repeat a lost revocation and releases the old document on failure', async () => {
     const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(lease('one')).mockResolvedValueOnce(done())
-      .mockRejectedValueOnce(new TypeError('network'));
+      .mockResolvedValueOnce(lease('one')).mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(done());
     const connection = connect(request);
     await ready(connection, 'one');
     expect(await connection.logout()).toBe(false);
     expect(connection.message()).toContain('Couldn’t confirm');
-    expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/one/close', '/phone/logout']);
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/logout', '/phone/one/close']);
+  });
+
+  it('offers the same recovery when an invitation is declined or its code is wrong', async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => refusal(401, 'unpaired'));
+    const connection = connect(request);
+    await vi.waitFor(() => expect(connection.phase()).toBe('pair'));
+    await connection.pair('01234567', 'Pocket');
+    expect(connection.phase()).toBe('pair');
+    expect(connection.message()).toContain('start pairing again');
+    expect(connection.message()).not.toContain('01234567');
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('shows a useful rate limit message without putting the supplied code into errors', async () => {
@@ -170,7 +192,7 @@ describe('phone document lease ownership', () => {
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       '/phone/open',
       '/phone/tab/api/desktop-workspace/tasks/7/terminals/3/commands?generation=' + generation + '&after=12',
-      '/phone/tab/api/desktop-workspace/tasks/7/apps/' + generation + '/output?limit=600&after=8',
+      '/phone/tab/api/desktop-workspace/tasks/7/apps/' + generation + '/output?after=8',
       '/phone/tab/api/code-workspaces/7/write', '/phone/tab/api/code-workspaces/7/write',
     ]);
   });

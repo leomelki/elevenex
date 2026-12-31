@@ -17,6 +17,7 @@ Run these commands from the workspace root after the regular [desktop setup](../
 | `pnpm phone:build` | Build the release web assets into `apps/desktop/phone`. |
 | `pnpm desktop:build` | Build the desktop and phone entries side by side. Desktop packaging includes both directories. |
 | `pnpm desktop:test` | Run the desktop and Angular suites, including `test/phone-host.test.cjs` when present. |
+| `node scripts/phone-client-test.mjs` | [Pair and code with a disposable engine](phone-trial.md) over loopback HTTPS and WSS. |
 
 Use any eight **invented** digits in the pairing preview. The preview has its
 own in-memory HTTP and event-stream fixture in
@@ -56,11 +57,16 @@ Instrument Sans, Geist Mono, the web manifest, branded PNG icons and the
 Apple touch icon ship locally. The manifest launches `/` in standalone mode.
 There is no service worker caching authenticated documents or API responses.
 
-1. Choose the computer in the iOS or Android app, or open its trusted HTTPS
-   address in a browser. Check the origin shown on the phone.
-2. Start pairing on that computer. Enter the phone name and the single-use
-   eight-digit code. Confirm the request on the computer. The phone waits
-   up to 100 seconds for the person, then opens a new document lease.
+1. On the computer, open the workspace to share and choose **File → Pair Phone…**.
+   The [host guide](phone-host.md) covers the private address, trusted HTTPS
+   certificate, key and network settings. Saving the settings and starting
+   pairing are separate actions. Keep the computer awake.
+2. In [Elevenex for iOS](../apps/ios/README.md) or
+   [Elevenex for Android](../apps/android/README.md), open **Machines** and
+   enter the HTTPS address exactly as shown. A browser can open the same
+   address. Check the computer name and origin. Enter the phone name and
+   single-use eight-digit code, then confirm the request on the computer.
+   The phone waits up to 100 seconds for confirmation.
 3. On Desk, tap the machine name to inspect trust and device storage.
    **Disconnect this phone** asks for confirmation before revoking access and
    clearing this machine's drafts and recent places. If the result is
@@ -143,15 +149,31 @@ providers keep their original defaults.
   byte offset. File writes require a workspace identity and revision. Use
   `revision: null` only for a new file. Only named paths cross this boundary.
 
-| Entry and input | Current responsibility | Further feature work |
-| --- | --- | --- |
-| `threads/threads.component.ts` | Stable cross-task directory, live status, filters, bounded paging, search, archive and draft resume | Extend engine search if full historical transcript search is needed. |
-| `desk/desk.component.ts` · `DeskRoute` | Live requests, replies, decisions, receipt and Undo | Lead plans, progress details and remaining lead actions. |
-| `work/work.component.ts` · `WorkRoute` | Project and task lists, sessions, closed and archived work, start form | Project setup, settings edits, branch choice and lifecycle controls. |
-| `chat/chat.component.ts` · `ThreadRoute` | Scoped transcript, Markdown, drafting, send or queue, permission decisions and links | Agent controls, richer tools, attachments and question forms. |
-| `code/code.component.ts` · `CodeRoute` | Read-only files, paged changes, revision-bound diffs and Git summary | Editor and safe save, search, expanded review and Git operations. |
-| `terminal/terminal.component.ts` · `TerminalRoute` | Terminal inventory, scripts and exact run selection | Interactive terminal, input helpers, process controls and history. |
-| `viewers/viewers.component.ts` · `ViewerRoute` | App and browser metadata, artefact list and inert text | Streaming surfaces, control, confined media and document viewers. |
+| Screen | What you can do |
+| --- | --- |
+| Threads | Find conversations across projects, filter activity, visit the archive and resume drafts. |
+| [Desk](../apps/renderer/src/app/phone/desk/README.md) | Answer requests, follow leads and workers, inspect evidence and decide what to accept. |
+| [Work](../apps/renderer/src/app/phone/work/README.md) | Choose a project and branch, plan work, start a task or lead, manage sessions and recover interrupted setup. |
+| [Chat](../apps/renderer/src/app/phone/chat/README.md) | Choose a provider and preset, follow streams, steer or queue messages, attach files and answer questions. |
+| [Files, Changes and Git](../apps/renderer/src/app/phone/code/README.md) | Search and edit files, compare a concurrent change, inspect a revision and review a Git operation. |
+| [Terminal](../apps/renderer/src/app/phone/terminal/README.md) | Run scripts, switch shells, send special keys, review pasted text and read output history. |
+| [Browser, Apps and Artefacts](../apps/renderer/src/app/phone/viewers/README.md) | Take control of a task browser, follow a running app and inspect exact saved documents. |
+
+### Device and workspace limits
+
+The host runs the tools. Without a connection you cannot run commands or
+save changes. Save files and send or copy important briefs before reloading
+or changing machines. Unsaved file edits, attachments and open forms can be
+lost if the system discards the document. Android keeps one signed-in origin
+at a time and clears site data when switching origins.
+
+The browser can fall back to JPEG. Live app pictures require H.264 support
+through WebCodecs. Output and app controls remain available without video.
+Use the desktop for browser file transfers, authentication devices, sharing a
+picked element and interactive HTML artefacts. On the phone, inspect saved
+HTML as text or source. It cannot run inside your authenticated workspace.
+
+### Extending a screen
 
 Each owner can extend the existing component, child views, services and tests
 inside their own folder. Keep the route input and the host boundary intact.

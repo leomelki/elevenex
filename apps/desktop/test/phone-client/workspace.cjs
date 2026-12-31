@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { probe, blankTab } = require('./lease.cjs');
+const { checkEditor, checkShell, planForLater } = require('./coding.cjs');
 
 const screen = name => '[data-screen="' + name + '"]:not([inert]) ';
 const tab = name => 'button[data-tab="' + name + '"]';
@@ -119,7 +120,7 @@ async function taskTools(browser, { first, branch, app }, terminal) {
   await wait(screen('changes') + '[data-kind=add]', 'edited');
   const diff = resource('changes', { comparison: 'uncommitted', path: 'edited.txt' });
   assert.match(diff.get('revision'), /^[0-9a-f]{64}$/);
-  await click(screen('changes') + 'section:has([data-kind=add]) button');
+  await click(screen('changes') + '[data-focus=open-file]');
   await wait(screen('files') + 'pre', 'edited');
   resource('files', { path: 'edited.txt' });
   await tool('files');
@@ -127,6 +128,7 @@ async function taskTools(browser, { first, branch, app }, terminal) {
   await click(screen('files') + '[data-focus="entry-src/main.rs"]');
   await wait(screen('files') + 'pre', 'fn main() {}');
   resource('files', { path: 'src/main.rs' });
+  await checkEditor(browser, first.task);
   await tool('git');
   await wait(screen('git') + 'main', branch);
   resource('git', {});
@@ -137,15 +139,22 @@ async function taskTools(browser, { first, branch, app }, terminal) {
   await click(shell);
   await wait(shell + '[aria-current=true]');
   resource('terminal', { runId: terminal.generation });
-  const viewer = async (name, query, content = '') => {
+  await checkShell(browser, first.task, terminal);
+  const viewer = async (name, query, destination) => {
     await tool(name);
     await click(screen(name) + '[data-focus^=viewer-]');
-    await wait(screen(name) + 'pre', content);
+    await wait(screen(name) + destination);
     resource(name, query);
   };
-  await viewer('apps', { runId: app });
-  await viewer('browser', { tabId: await blankTab(browser, first.task) });
-  await viewer('artefacts', { id: 'plan', revision: '1' }, 'On the phone');
+  await viewer('apps', { runId: app }, 'ex-phone-apps .title h2');
+  await wait(screen('apps') + '.title [role=status]', 'Running');
+  await click(screen('apps') + '[data-focus=toggle-output]');
+  await wait(screen('apps') + '[data-focus=app-output]', 'run ' + app);
+  assert.ok(traffic.statuses('/api/desktop-workspace/tasks/' + first.task + '/apps/' + app + '/output').includes(200));
+  await viewer('browser', { tabId: await blankTab(browser, first.task) }, '[data-focus=browser-address]');
+  await wait(screen('browser') + 'strong', 'New tab');
+  await viewer('artefacts', { id: 'plan', revision: '1' }, 'ex-phone-artefacts article');
+  await wait(screen('artefacts') + 'article pre', 'On the phone');
   assert.ok(traffic.statuses('/api/desktop-browser/runtime/tasks/' + first.task + '/initial').includes(200));
   console.log('Selected the exact task shell, app, blank browser tab and saved artefact revision.');
 }
@@ -162,7 +171,13 @@ async function disconnect({ click, wait, evaluate, traffic }) {
 
 async function workspace(browser, work) {
   const terminal = await conversations(browser, work);
+  // Exercise the same touch controls with full motion after the reduced-motion
+  // pairing and reload. A moving control must settle before a real tap.
+  await browser.page.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+  });
   await taskTools(browser, work, terminal);
+  await planForLater(browser);
   await disconnect(browser);
 }
 

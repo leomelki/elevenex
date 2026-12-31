@@ -95,6 +95,11 @@
             </button>
           }
         </div>
+        @if (brief(); as destination) {
+          <button class="ph-link" data-focus="resume-brief" [disabled]="!work.places.canResume(destination)" (click)="work.places.resume(destination)">
+            <ex-icon name="pencil" /> Return to brief
+          </button>
+        }
         @if (work.ownerError()) {
           <div class="ph-row"><p class="ph-error ph-grow" role="alert">{{ work.ownerError() }}</p>
             <button class="ph-link" [disabled]="!hub.scope()" (click)="work.retry()">Retry</button>
@@ -122,11 +127,6 @@
         }
         @if (task.state !== 'ready' && task.state !== 'finished') {
           <ex-phone-setup [task]="task" [work]="work" />
-        }
-        @if (brief(); as destination) {
-          <button class="ph-link" data-focus="resume-brief" [disabled]="!work.places.canResume(destination)" (click)="work.places.resume(destination)">
-            <ex-icon name="pencil" /> Return to brief
-          </button>
         }
         @if (work.notice()) { <small class="ph-accent" role="status">{{ work.notice() }}</small> }
         <ex-phone-session-list [work]="work" (edit)="show('manage', $event)" (create)="show('session')" />

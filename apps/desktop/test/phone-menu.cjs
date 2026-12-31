@@ -213,7 +213,7 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
 
 // Trust just this trial's leaf in one ephemeral Chromium session. The default
 // desktop session, app:// and the machine's trust store are untouched.
-async function browserRequests(setup, code, taskId) {
+async function browserRequests(setup, code, taskId, bundled) {
   const { origin, cert } = setup.settings;
   const leaf = new X509Certificate(cert);
   const browser = new BrowserWindow({ show: false, webPreferences: {
@@ -228,6 +228,11 @@ async function browserRequests(setup, code, taskId) {
   session.webRequest.onBeforeRequest((request, done) => done({ cancel: !allowed.has(new URL(request.url).origin) }));
   try {
     await browser.loadURL(origin);
+    // Let Angular complete its unauthenticated open before the test pairs.
+    // Otherwise its delayed bootstrap can replace this probe's document lease.
+    if (bundled) await until(() => page.executeJavaScript(
+      '!!document.querySelector("ex-phone-pairing input[autocomplete=one-time-code]")'
+    ), 'the bundled phone pairing form');
     // Keep the synthetic code out of source, exceptions and diagnostics.
     await page.executeJavaScript(`{
       const field = document.createElement('input');
@@ -342,7 +347,7 @@ module.exports = async function checkPhoneMenu(root, window, review, taskId) {
     assert.ok(typeof code === 'string' && code.length === 8);
     assert.equal((await phone.ask('/')).status, 200);
     assert.equal((await phone.ask('/phone/open', { json: {} })).status, 401);
-    await Promise.all([browserRequests(setup, code, taskId), (async () => {
+    await Promise.all([browserRequests(setup, code, taskId, bundled), (async () => {
       const allow = await prompt('Allow “Disposable” to control My Mac (This computer');
       assert.ok(allow.options.detail.includes('run commands') && allow.options.detail.includes(setup.address.origin));
       allow.answer(1);

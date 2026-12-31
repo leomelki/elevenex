@@ -82,7 +82,8 @@ async function install(capture, image) {
       if (resource.kind !== 'artefacts' || resource.id !== 'retry-summary') return original(target, resource, decode, options);
       if (target.taskId !== 18 || resource.revision !== 7) throw new Error('Incorrect evidence address');
       const artefact = { taskId: 18, id: resource.id, sessionId: 108, revision: 7, format: 'image',
-        title: 'Retry summary', bytes: window.atob(trial.image).length };
+        title: 'Retry summary', bytes: window.atob(trial.image).length, folder: [], parts: [], entry: true,
+        publishedAt: '2026-12-29T02:03:04.000Z' };
       return ok(decode({ artefact, content: 'data:image/png;base64,' + trial.image }));
     };
     await hub.leads.retry();
@@ -357,10 +358,11 @@ export default async function* phoneDesk(capture) {
   await wait(page + ' ex-phone-evidence-image img');
   await scroll(page + ' ex-phone-evidence-image');
   yield await frame('image-proof', [at('shot-18-retry-summary-7')]);
-  await navigate('shot-18-retry-summary-7', 'artefacts', page + ' pre');
+  await navigate('shot-18-retry-summary-7', 'artefacts', page + ' ex-phone-artefact-image img');
+  await capture.waitFor(css => document.querySelector(css)?.naturalWidth > 0, page + ' ex-phone-artefact-image img');
   assert.equal(await capture.evaluate(() => location.pathname + location.search), '/phone/tools/18/artefacts?id=retry-summary&revision=7');
   await back('lead', at('result'));
-  await navigate('result', 'artefacts', page + ' pre');
+  await navigate('result', 'artefacts', page + ' article ex-markdown');
   assert.equal(await capture.evaluate(() => location.pathname + location.search), '/phone/tools/11/artefacts?id=retry-strategy&revision=2');
   await back('lead', at('review-changes'));
   await navigate('review-changes', 'changes');

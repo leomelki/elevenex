@@ -229,8 +229,12 @@ export class PhoneFixture {
     if (sub === 'terminals') return json({ terminals: [], limit: 8, scripts: [{ name: 'test', command: 'pnpm test' }] });
     if (sub === 'apps') return json({ apps: [] });
     if (sub === 'artefacts') {
-      const artefact = { id: 'retry-strategy', taskId, title: 'Retry strategy', revision: 2, format: 'markdown' };
-      return item ? json({ artefact, content: 'Keep one payment key across retries.' }) : json({ items: [artefact], next: null, taskId });
+      const content = 'Keep one payment key across retries.';
+      const artefact = { id: 'retry-strategy', taskId, title: 'Retry strategy', revision: 2, format: 'markdown',
+        bytes: new TextEncoder().encode(content).length, parts: [], folder: [], entry: true, sessionId: row.sessions.items[0]?.id ?? null,
+        publishedAt: '2026-12-29T02:03:04.000Z' };
+      return item && chat !== 'versions' ? json({ artefact, content }) :
+        json({ items: [artefact], next: null, taskId });
     }
     return failure(404, 'This preview resource is unavailable.');
   };

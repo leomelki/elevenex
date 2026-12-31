@@ -166,6 +166,9 @@ async fn paired_phone_client() {
         while let Some(line) = output.next_line().await? {
             if line == "ECHO_CONTINUE" && !released {
                 released = true;
+                // A second project arrives while both conversations are active.
+                // Planning a task there must not add another agent prompt.
+                world.project("Tablet").await;
                 world.agent.go_on();
                 world.agent.go_on();
                 continue;

@@ -105,7 +105,12 @@ export class TaskWork {
   open(session: WorkspaceSession): void {
     if (session.taskId !== this.id() || this.outline.session(this.id(), session.id) !== session) return;
     this.draft().anchor.set(session.id);
-    this.hub.nav.thread({ taskId: session.taskId, sessionId: session.id }, this.owner() ? 'desk' : 'threads');
+    // A task can contain ordinary or archived conversations alongside its lead.
+    // Only the actual lead and worker sessions belong to Desk's return stack.
+    const owner = this.owner();
+    const managed = owner && (owner.task === session.taskId && owner.session === session.id ||
+      'children' in owner && owner.children.some(child => child.task === session.taskId && child.session === session.id));
+    this.hub.nav.thread({ taskId: session.taskId, sessionId: session.id }, managed ? 'desk' : 'threads');
   }
 
   expand(parent: number): void {

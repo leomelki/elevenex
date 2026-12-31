@@ -30,6 +30,18 @@ describe('phone task and session lifecycle', () => {
     expect(phone.host.writes('/sessions')).toEqual([]);
   });
 
+  it('keeps an archived conversation in Threads even when another session owns a lead', async () => {
+    const phone = launch('/tasks/11');
+    await phone.wait('lead-owner');
+    await phone.click('archive-sessions');
+    await phone.click('session-301');
+    await phone.wait('ex-phone-chat footer');
+    expect(location.pathname).toBe('/threads/11/301');
+    await phone.tab('desk');
+    await phone.tab('threads');
+    expect(location.pathname).toBe('/threads/11/301');
+  });
+
   it('creates a named session on the requested task after an interruption and opens its real chat', async () => {
     const host = new WorkFixture();
     host.task([root]);

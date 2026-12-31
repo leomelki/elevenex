@@ -121,7 +121,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
       if (!this.finish(signal)) return;
       const status = issue instanceof PhoneRefusal ? issue.status : 0;
       this.unpair(status === 429 ? 'Too many attempts. Wait a little before trying a new code.' :
-        status === 401 || status === 400 ? 'That code is invalid or expired. Get a new code on the computer.' :
+        status === 401 || status === 400 ? 'Pairing wasn’t confirmed. Check the code or start pairing again on the computer.' :
         status === 403 ? 'The computer declined the request. Start pairing again there.' :
         'Pairing wasn’t confirmed. Check the computer before requesting a new code.');
     }
@@ -130,7 +130,10 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
   async logout(): Promise<boolean> {
     if (!this.machine() || this.operation) return false;
     this.phase.set('logout');
-    this.release();
+    // Logout retires every document on this phone. Cancel our work immediately,
+    // but do not race a separate close against removal of the session cookie.
+    const scope = this.state().scope;
+    this.select(null);
     const signal = this.begin(20_000);
     try {
       await this.gateway.logout(signal);
@@ -138,6 +141,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
     } catch (issue) {
       if (!this.finish(signal)) return false;
       if (!(issue instanceof PhoneRefusal && issue.status === 401)) {
+        if (scope) void this.gateway.close(scope.id).catch(() => undefined);
         this.phase.set('offline');
         this.message.set('Couldn’t confirm disconnection. Revoke this phone on the computer or reconnect to check.');
         return false;

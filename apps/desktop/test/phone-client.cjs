@@ -51,7 +51,7 @@ async function attempt(allow) {
     assert.ok(await evaluate(doc => !doc.querySelector('ex-phone-pairing input, ex-phone-shell')));
     decision.resolve(allow);
     if (!allow) {
-      await wait(pairing + 'form [role=status]');
+      await wait(pairing + 'form [role=status]', 'start pairing again');
       assert.deepEqual(traffic.statuses('/phone/pair'), [401]);
       assert.equal((await cookies()).length, 0);
       assert.ok(phone.ended.aborted);

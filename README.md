@@ -80,7 +80,9 @@ pnpm desktop:preview
 The [phone client](docs/phone.md) has its own Angular entry. Open
 `http://127.0.0.1:4310/phone` on the same preview server for an isolated
 workspace. Run `pnpm phone:test` for focused checks or `pnpm phone:build` for
-the release assets served by a paired computer.
+the release assets served by a paired computer. See [Pair a phone](docs/phone-host.md)
+for [iOS](apps/ios/README.md) and [Android](apps/android/README.md) setup, or
+[try the production client locally](docs/phone-trial.md) with a disposable workspace.
 
 ### Build And Package
 

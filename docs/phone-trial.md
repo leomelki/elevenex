@@ -47,12 +47,21 @@ Electron. No certificate is installed on the computer.
   should return `409 stale-scope`.
 - Two more explicit sends reach Echo in different task checkouts. The fixture holds
   both replies mid-stream until the UI observes them. Follow-up drafts stay
-  local. The UI follows Echo's change to the revision-bound diff and file,
-  browses a tracked source file, and checks the Git branch.
-- The Tools screen selects the live task's shell, scripted app, blank browser
-  tab and saved document. The test creates the shell and blank tab through the
-  authenticated gateway. Confirmed disconnection clears drafts and the cookie,
-  closes event streams, stops the listener and releases the phone's shell.
+  local. The UI follows Echo's change to the revision-bound diff and file.
+- In the tracked source file the trial saves an edit, switches screens and
+  restores a second, unsaved draft. A separate write through the gateway
+  simulates another editor. The phone compares both versions. Keeping the
+  draft leaves the other writer's bytes on disk until the next explicit Save.
+  The trial also checks the Git branch.
+- The terminal receives a typed command through touch controls. The trial
+  checks the input receipt and the command's actual result in output history.
+  Tools also opens the exact scripted app output, blank browser tab and
+  saved document. The test creates the shell and blank tab through the
+  authenticated gateway.
+- Plan for later in a second project restores the unfinished brief. Returning
+  to the original thread recovers its draft without another agent send.
+  Confirmed disconnection clears drafts and the cookie, closes event streams,
+  stops the listener and releases the phone's shell.
 
 A successful command ends with one passing Rust test. For a failing check,
 use its screen, operation or HTTP status to locate the boundary. Keep

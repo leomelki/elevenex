@@ -14,7 +14,7 @@ async function openBrowser({ origin, cert, listen }) {
   const window = new BrowserWindow({
     show: false, width: 390, height: 844, useContentSize: true,
     webPreferences: {
-      partition: 'phone-client-' + randomUUID(), backgroundThrottling: false,
+      partition: 'phone-client-' + randomUUID(), backgroundThrottling: false, offscreen: true,
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
     },
   });
@@ -62,20 +62,27 @@ async function openBrowser({ origin, cert, listen }) {
     [...doc.querySelectorAll(css)].some(item => item.checkVisibility() && item.textContent.includes(expected)), selector, text));
 
   async function click(selector) {
-    const hit = await until('an enabled ' + selector, () => evaluate((doc, css) => {
+    const hit = await until('an enabled ' + selector, () => evaluate(async (doc, css) => {
       const matches = doc.querySelectorAll(css);
       if (matches.length > 1) throw new Error('Ambiguous phone control: ' + css);
       const item = matches[0];
       if (!item || item.matches(':disabled') || item.closest('[inert]') || !item.checkVisibility()) return;
       if (doc.querySelector('[data-screen][inert]')) return;
+      if (item.closest('[data-screen]')?.getAnimations().some(animation => animation.playState === 'running')) return;
       item.scrollIntoView({ block: 'center', behavior: 'instant' });
       const { left, top, width, height } = item.getBoundingClientRect();
       const x = left + width / 2, y = top + height / 2;
-      if (item.contains(doc.elementFromPoint(x, y))) return { x, y };
+      // Fonts and arriving workspace events may move an enabled target. Wait
+      // for the original hit to remain valid. Never repeat a tap after sending.
+      if (!item.contains(doc.elementFromPoint(x, y))) return;
+      const win = doc.defaultView;
+      await new Promise(resolve => win.requestAnimationFrame(() => win.requestAnimationFrame(resolve)));
+      const current = item.getBoundingClientRect();
+      if (Math.abs(current.left + current.width / 2 - x) > 1 || Math.abs(current.top + current.height / 2 - y) > 1) return;
+      if (item.isConnected && !item.matches(':disabled') && item.contains(doc.elementFromPoint(x, y))) return { x, y };
     }, selector));
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await page.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...hit, button: 'left', clickCount: 1 });
-    }
+    await page.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [hit] });
+    await page.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
 
   async function fill(selector, value) {
@@ -89,12 +96,12 @@ async function openBrowser({ origin, cert, listen }) {
   try {
     await window.loadURL(origin);
     page.debugger.attach();
-    // Hidden test windows can paint at 1 Hz. Exercise the real reduced-motion
-    // setting so transitions don't add a frame of delay at every navigation.
+    await page.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await page.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
     await wait('ex-phone-root[ng-version] ex-phone-pairing form');
+    await evaluate(doc => doc.fonts.ready.then(() => true));
     assert.ok(traffic.documents.has(await evaluate(doc => doc.querySelector('style[nonce]')?.nonce)),
       'Angular did not use the document CSP nonce.');
     assert.ok(await evaluate(doc => {
