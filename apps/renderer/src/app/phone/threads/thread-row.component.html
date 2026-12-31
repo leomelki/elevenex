@@ -1,0 +1,18 @@
+@let item = row();
+<button class="ph-line" [attr.data-thread]="item.session.id" [attr.data-focus]="'thread-' + item.session.id" (click)="opened.emit()">
+  <ex-phone-mark [face]="item.project" />
+  <span class="ph-info">
+    <span class="ph-row">
+      <strong class="name ph-grow">{{ item.session.name || item.task.name }}</strong>
+      <time [attr.datetime]="item.session.updatedAt">{{ time() }}</time>
+    </span>
+    <small class="ph-clip">{{ item.project.name }} · {{ item.task.name }}</small>
+    <small class="state" [attr.data-state]="status()">
+      <ex-status-glyph aria-hidden="true" [status]="status()" [size]="13" />
+      {{ item.session.status === 'archived' ? 'Archived' : labels[status()] }}
+      @if (item.draft) {
+        <strong class="draft">Draft</strong><span class="ph-clip">{{ item.draft }}</span>
+      } @else { <span class="ph-clip provider">{{ item.session.provider }}</span> }
+    </small>
+  </span>
+</button>

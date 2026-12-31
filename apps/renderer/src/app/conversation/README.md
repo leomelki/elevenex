@@ -284,6 +284,13 @@ content and viewport also reconciles the control after layout changes.
 
 ## Markdown and security
 
+For touch surfaces set `--markdown-action-size` on `ex-markdown` to give inline links
+and code copy buttons a minimum target size. Set `--markdown-action-position: static`
+and `--markdown-action-opacity: 1` to put the copy action above the code, always visible.
+Set `--markdown-action-width: 100%` to bound long links. Inline file buttons
+accept `--markdown-file-fill` and `--markdown-file-ink` for their tile and text.
+Desktop defaults keep the compact hover and keyboard controls.
+
 Markdown becomes a typed AST rendered as text nodes and semantic Angular templates. Raw HTML is always inert text. Active link schemes and credential-bearing URLs are rejected. File and web links emit separate intents; copying code emits `copyCode`. Mermaid fences remain code until a future trusted diagram adapter is supplied.
 
 Use angle brackets around a link destination that contains spaces or parentheses, for example `[Read the audit](<docs/Release audit (final).md>)`. The file opener receives the path inside the brackets.

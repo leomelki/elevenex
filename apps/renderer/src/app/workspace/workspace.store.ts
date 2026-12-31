@@ -46,7 +46,6 @@ const quiet: WorkspaceActivity = { running: 0, attention: 0, projects: {} };
 @Injectable()
 export class WorkspaceStore {
   private readonly backend = inject(BackendClientService);
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly api = inject(BACKEND_API);
   private readonly document = inject(DOCUMENT);
   private readonly visibility = inject(WindowVisibilityService);
@@ -91,7 +90,7 @@ export class WorkspaceStore {
   private readonly projectSessions = signal<readonly WorkspaceProjectSession[]>([]);
   private readonly collapsedTaskIds = signal<ReadonlySet<string>>(new Set());
   readonly collapsedTasks = this.collapsedTaskIds.asReadonly();
-  private readonly resume = new WorkspaceResume(this.bridge);
+  private readonly resume = inject(WorkspaceResume, { optional: true }) ?? new WorkspaceResume(inject(ELEVENEX_BRIDGE));
   readonly resumeError = this.resume.error.asReadonly();
   readonly restoring = signal(false);
   private readonly workspacePanelOpen = signal(false);
@@ -110,6 +109,9 @@ export class WorkspaceStore {
   });
   /** Reuse metadata from the current navigation window before reading a panel-only target. */
   taskRecord(taskId: number): WorkspaceTask | null { return this.outline.task(taskId); }
+  /** Rows in the current bounded window, including loaded nested and archived sessions. */
+  readonly taskRows = this.outline.tasks;
+  readonly conversations = this.outline.conversations;
   taskProvider(taskId: number): string | undefined { return this.sessionsOf(taskId)[0]?.provider; }
   private sessionsOf(taskId: number): readonly WorkspaceSession[] { return this.outline.conversations().get(taskId)?.rows ?? []; }
   readonly wideReview = linkedSignal({ source: () => this.taskSelection()?.taskId, computation: () => false });

@@ -1,0 +1,31 @@
+@let result = list.value();
+@let run = route().runId;
+<ex-phone-tool-page title="Terminal" [loading]="list.isLoading()" [error]="result && !result.ok ? result.error.message : ''" (retry)="list.reload()">
+  @if (result?.ok) {
+    <section class="ph-group">
+      <h2>{{ run ? 'Selected shell' : 'Shells' }} <span class="ph-count">{{ shown().length }}</span></h2>
+      <div class="ph-stack">
+        @for (terminal of shown(); track terminal.id) {
+          <button class="ph-line" [attr.data-focus]="'terminal-' + terminal.id"
+            [attr.aria-current]="run && (run === terminal.agent?.handle || run === terminal.generation) ? 'true' : null"
+            (click)="hub.nav.open({screen:'terminal',taskId:terminal.taskId,runId:terminal.agent?.handle || terminal.generation})">
+            <ex-icon name="terminal" [size]="22" />
+            <span class="ph-info"><strong>{{ terminal.title }}</strong><small>{{ terminal.activity || terminal.status }}</small>
+              @if (run && (run === terminal.agent?.handle || run === terminal.generation)) { <small>{{ terminal.currentCwd || terminal.cwd }}</small> }
+            </span>
+          </button>
+        } @empty { <p class="ph-empty">{{ run ? 'This shell is no longer open.' : 'No shells open for this task.' }}</p> }
+      </div>
+    </section>
+    @if (run) {
+      <button class="ph-link" (click)="hub.nav.open({screen:'terminal',taskId:route().taskId})">All shells</button>
+    } @else if (result.value.scripts.length) {
+      <section class="ph-group">
+        <h2>Project scripts</h2>
+        @for (script of result.value.scripts.slice(0, 20); track script.name) {
+          <small>{{ script.name }} · <code>{{ script.command }}</code></small>
+        }
+      </section>
+    }
+  }
+</ex-phone-tool-page>

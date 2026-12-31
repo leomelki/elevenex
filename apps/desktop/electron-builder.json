@@ -17,6 +17,7 @@
     "dist/browser/tokens.css",
     "dist/code/LICENSE.txt",
     "renderer/**/*",
+    "phone/**/*",
     "assets/icons/icon.png",
     "assets/icons/tray*.png",
     "package.json"

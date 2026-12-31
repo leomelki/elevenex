@@ -1,0 +1,475 @@
+import assert from 'node:assert/strict';
+
+/** pnpm desktop:capture scripts/desktop-capture/scenarios/phone-shell.mjs --url http://127.0.0.1:4310 */
+export default async function* phoneShell(capture) {
+  const page = '.page:not([inert])';
+  const surface = selector => page + ' ' + selector;
+  const wait = selector => capture.waitFor(css => document.querySelector(css), selector);
+  const preview = (fn, input) => capture.component('ex-phone-demo', (component, operation) => {
+    const fixture = component.fixture;
+    if (operation.name === 'update') fixture.update(...operation.value);
+    else if (operation.name === 'expire') fixture.expire();
+    else if (operation.name === 'connection') fixture.setOffline(operation.value);
+    else if (operation.name === 'confirm') fixture.approvePreview();
+    else if (operation.name === 'hold') fixture.holdConfirmation = operation.value;
+    else if (operation.name === 'conflict') fixture.failReview = operation.value;
+    return { sends: [...fixture.sent], opens: fixture.opens };
+  }, { name: fn, value: input });
+  const click = async selector => {
+    await wait(selector);
+    await capture.evaluate(css => document.querySelector(css).scrollIntoView({ block: 'nearest', inline: 'nearest' }), selector);
+    await capture.settle();
+    await capture.click(selector);
+  };
+  const tab = id => capture.click('[data-tab="' + id + '"]');
+  const resize = async (width, height) => {
+    await capture.viewport(width, height);
+    await capture.waitFor((w, h) => {
+      const bounds = document.querySelector('ex-phone')?.getBoundingClientRect();
+      return bounds && Math.abs(bounds.width - w) < 1 && Math.abs(bounds.height - h) < 1;
+    }, width, height);
+    await capture.settle();
+  };
+  const keyboard = async height => {
+    await capture.evaluate(value => {
+      if (value) Object.defineProperty(window.visualViewport, 'height', { configurable: true, value });
+      else delete window.visualViewport.height;
+      window.visualViewport.dispatchEvent(new window.Event('resize'));
+    }, height);
+    await capture.waitFor(value => document.querySelector('ex-phone')?.classList.contains('keyboard') === !!value, height);
+  };
+  const settled = async (screen, selector) => {
+    await wait(page + '[data-screen="' + screen + '"]' + (selector ? ' ' + selector : ''));
+    await capture.motion.finish();
+    await capture.settle();
+    await capture.waitFor(() => document.querySelectorAll('ex-phone-shell .page').length === 1);
+  };
+  const frame = async (name, inspect = []) => {
+    const layout = await capture.evaluate(() => {
+      const current = document.querySelector('.page:not([inert])');
+      const main = current?.querySelector('main') ?? document.querySelector('ex-phone-pairing main');
+      const nav = document.querySelector('ex-phone-shell nav');
+      const tabs = Array.from(nav?.querySelectorAll('button') ?? []);
+      const rect = element => element.getBoundingClientRect();
+      const clipped = [main, current?.querySelector('header'), document.body].filter(Boolean)
+        .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.tagName + ':' + el.scrollWidth + '/' + el.clientWidth);
+      const tiny = [...document.querySelectorAll('ex-phone button, ex-phone a.ph-link, ex-phone input, ex-phone select, ex-phone textarea')]
+        .filter(el => !el.closest('[inert]') && rect(el).width > 0 && (rect(el).width < 43.9 || rect(el).height < 43.9))
+        .map(el => [el.getAttribute('aria-label') || el.textContent.trim().slice(0, 40), rect(el).width, rect(el).height]);
+      return {
+        theme: document.documentElement.dataset.theme, viewport: [innerWidth, innerHeight], clipped, tiny,
+        tabs: tabs.map(el => el.dataset.tab), selected: tabs.filter(el => el.getAttribute('aria-current') === 'page').length,
+        screen: current?.dataset.screen, scroll: main?.scrollTop, active: document.activeElement?.dataset.focus,
+        navigation: !!nav && !nav.hidden, composer: !!current?.querySelector('textarea'),
+      };
+    });
+    assert.deepEqual(layout.clipped, [], 'horizontal overflow at ' + name);
+    assert.deepEqual(layout.tiny, [], 'undersized controls at ' + name);
+    if (layout.screen) {
+      assert.deepEqual(layout.tabs, ['desk', 'threads', 'projects', 'tools']);
+      assert.equal(layout.selected, 1);
+    }
+    return { name, inspect: ['ex-phone', 'ex-phone-shell nav', page, surface('header'), surface('main'), ...inspect], metadata: layout };
+  };
+  const textarea = surface('ex-phone-chat textarea');
+  const draft = 'Check the retry delay before we merge.';
+  const opened = async (id, value) => {
+    await settled('thread', 'textarea');
+    await capture.waitFor((selector, text, suffix) => document.querySelector(selector)?.value === text &&
+      location.pathname.endsWith(suffix), textarea, value, '/' + id);
+  };
+
+  await capture.viewport(390, 844);
+  await capture.theme('light');
+  await capture.reducedMotion(false);
+  // Only for the preview. Exercise native discovery and a browser navigation link without leaving this capture.
+  const agent = await capture.evaluate(() => window.navigator.userAgent);
+  await capture.cdp('Network.setUserAgentOverride', { userAgent: agent + ' ElevenexPhone/1' });
+  await capture.waitFor(() => document.readyState === 'complete' && document.querySelector('ex-root .preview > nav'));
+  await capture.settle();
+  // Mount the preview through the gallery router. Replacing the document
+  // here can abort Electron's still-finishing initial loadURL on Windows.
+  const routePreview = path => capture.evaluate(url => {
+    window.history.pushState(null, '', url);
+    window.dispatchEvent(new window.PopStateEvent('popstate'));
+  }, path);
+  if (await capture.evaluate(() => location.pathname.startsWith('/phone'))) {
+    await routePreview('/');
+    await capture.waitFor(() => !document.querySelector('ex-phone-demo'));
+  }
+  await routePreview('/phone?pair=1');
+  const picker = 'a[href="/phone/machines"][target="_top"]';
+  await wait('ex-phone-pairing ' + picker);
+  await capture.waitFor(() => !document.activeViewTransition);
+  await capture.settle();
+  await preview('hold', true);
+  assert.equal(await capture.evaluate(() => document.querySelector('ex-phone-pairing button[type=submit]')?.disabled), true);
+  yield await frame('pair', ['ex-phone-pairing input']);
+  await capture.click('ex-phone-pairing input[inputmode=numeric]');
+  await keyboard(302);
+  await capture.waitFor(() => {
+    const field = document.activeElement.getBoundingClientRect();
+    const submit = document.querySelector('ex-phone-pairing button[type=submit]').getBoundingClientRect();
+    return field.top >= 0 && field.bottom <= 302 && submit.bottom <= 302;
+  });
+  yield await frame('pair-keyboard');
+  await keyboard(0);
+  await capture.fill('ex-phone-pairing input[inputmode=numeric]', '01234567');
+  await capture.press('Enter');
+  await capture.waitFor(() => document.querySelector('h1')?.textContent.includes('Check your computer'));
+  assert.equal(await capture.evaluate(() => document.querySelector('ex-phone-pairing input') === null), true);
+  yield await frame('confirm');
+  await preview('confirm');
+  await settled('desk', '[data-focus=lead-12]');
+  yield await frame('desk-light');
+  await click(surface('[aria-label="Machine settings"]'));
+  await settled('machine', picker);
+  yield await frame('machine');
+  await capture.evaluate(() => window.history.back());
+  await settled('desk', '.hero');
+
+  await tab('threads');
+  await settled('threads', '[data-thread="101"]');
+  yield await frame('threads-light');
+  const before = await capture.evaluate(() => [...document.querySelectorAll('[data-thread]')].map(el => el.dataset.thread));
+  await preview('update', [108, 'running']);
+  await wait(surface('[data-thread="108"] [data-status=running]'));
+  assert.deepEqual(await capture.evaluate(() => [...document.querySelectorAll('[data-thread]')].map(el => el.dataset.thread)), before);
+  await click(surface('[data-focus=Running]'));
+  assert.equal(await capture.evaluate(() => document.querySelectorAll('[data-thread]').length), 4);
+  await capture.fill(surface('[data-focus=search]'), 'nonexistent');
+  await capture.waitFor(() => document.querySelector('.ph-empty')?.textContent.includes('No matching'));
+  await capture.motion.finish();
+  yield await frame('no-results');
+  await capture.fill(surface('[data-focus=search]'), 'Orbit');
+  await capture.press('Tab');
+  await capture.waitFor(() => document.activeElement?.dataset.focus === 'All');
+  yield await frame('keyboard-focus');
+  await capture.press('Enter');
+  await capture.fill(surface('[data-focus=search]'), 'Retry');
+  await click(surface('[data-thread="101"]'));
+  await opened(101, '');
+  await capture.fill(textarea, draft);
+  await capture.waitFor(() => !document.querySelector('[aria-label="Send message"]')?.disabled);
+  yield await frame('thread-draft', [textarea]);
+  await capture.evaluate(css => document.querySelector(css).setSelectionRange(10, 15), textarea);
+  await tab('desk');
+  await settled('desk', '.hero');
+  await click(surface('[data-focus=lead-12]'));
+  await settled('lead', '[data-focus=option-1]');
+  yield await frame('lead-choice');
+  await click(surface('[data-focus=option-1]'));
+  await click(surface('footer button[exButton]'));
+  await settled('desk');
+  await capture.waitFor(() => document.querySelector('ex-phone-desk [role=status]')?.textContent.includes('Entire cities'));
+  yield await frame('answer-receipt');
+  await tab('threads');
+  await opened(101, draft);
+  assert.equal(await capture.evaluate(() => document.activeElement?.dataset.focus), 'composer');
+  assert.deepEqual(await capture.evaluate(() => [document.activeElement.selectionStart, document.activeElement.selectionEnd]), [10, 15]);
+  yield await frame('one-tap-return', [textarea]);
+  await click(surface('ex-markdown button.file'));
+  await settled('files', 'pre mark');
+  assert.match(await capture.evaluate(() => location.pathname + location.search), /tools\/11\/files\?line=3&path=src%2Fbilling%2Fretry.ts/);
+  assert.match(await capture.evaluate(() => document.querySelector('pre mark').textContent), /retryNetwork/);
+  yield await frame('linked-line');
+  await capture.evaluate(() => window.history.back());
+  await opened(101, draft);
+  await click(surface('button[aria-label="Review task changes"]'));
+  await settled('changes', '.ph-line');
+  await click(surface('.ph-line:first-child'));
+  await settled('changes', 'pre');
+  assert.match(await capture.evaluate(() => location.pathname + location.search), /tools\/11\/changes.*retry.ts.*revision=/);
+  yield await frame('exact-diff');
+  await tab('threads');
+  await opened(101, draft);
+  await tab('threads');
+  await settled('threads');
+  assert.equal(await capture.evaluate(() => document.querySelector('[data-focus=search]').value), 'Retry');
+  assert.equal(await capture.evaluate(() => document.activeElement?.dataset.focus), 'thread-101');
+  await capture.fill(surface('[data-focus=search]'), '');
+  await click(surface('[data-focus=Drafts]'));
+  await capture.waitFor(() => document.querySelectorAll('[data-thread]').length === 1);
+  yield await frame('drafts');
+  await click(surface('[data-focus=All]'));
+  const other = surface('[data-thread="113"]');
+  await capture.evaluate(css => document.querySelector(css).scrollIntoView({ block: 'center' }), other);
+  await capture.settle();
+  const top = await capture.evaluate(() => document.querySelector('.page main').scrollTop);
+  assert(top > 100);
+  await capture.click(other);
+  await opened(113, '');
+  await capture.fill(textarea, 'A separate task draft');
+  await capture.evaluate(() => window.history.back());
+  await settled('threads');
+  await capture.waitFor(y => Math.abs(document.querySelector('.page main').scrollTop - y) < 2, top);
+  assert.equal(await capture.evaluate(() => document.activeElement?.dataset.focus), 'thread-113');
+  yield await frame('browser-back-scroll');
+  await capture.evaluate(() => window.history.forward());
+  await opened(113, 'A separate task draft');
+  await tab('threads');
+  await settled('threads');
+  await click(surface('[data-thread="101"]'));
+  await opened(101, draft);
+
+  await resize(320, 568);
+  await capture.theme('dark');
+  await capture.waitFor(() => document.documentElement.dataset.theme === 'dark');
+  await capture.reducedMotion(true);
+  await capture.settle();
+  await capture.motion.finish();
+  yield await frame('narrow-thread-dark');
+  // Simulate the visual viewport a software keyboard leaves. Text entry and focus are trusted Chromium input.
+  await capture.click(textarea);
+  await keyboard(316);
+  await capture.waitFor(() => document.querySelector('ex-phone-shell nav').hidden);
+  assert.equal(await capture.evaluate(() => {
+    const bounds = document.querySelector('[aria-label="Send message"]').getBoundingClientRect();
+    return bounds.bottom <= 316 && bounds.top >= 0 && document.activeElement?.dataset.focus === 'composer';
+  }), true);
+  yield await frame('keyboard-viewport', [textarea]);
+  await keyboard(0);
+  await capture.press('Escape');
+  await capture.waitFor(() => !document.querySelector('ex-phone-shell nav').hidden);
+  await tab('tools');
+  await settled('tools', '[data-tool=changes]');
+  assert.equal(await capture.evaluate(() => document.querySelector('.page').getAnimations().length), 0);
+  yield await frame('tools-dark-reduced');
+  await preview('conflict', true);
+  const lease = (await preview('state')).opens;
+  await click(surface('[data-tool=changes]'));
+  await settled('changes', '[role=alert]');
+  assert.equal((await preview('state')).opens, lease);
+  yield await frame('diff-conflict');
+  await preview('conflict', false);
+  await click(surface('[role=alert] button'));
+  await settled('changes', '.ph-line');
+  await tab('tools');
+  await settled('tools');
+  await click(surface('[data-focus=switch]'));
+  await settled('switch', '[data-task="13"]');
+  await click(surface('[data-task="13"]'));
+  await settled('tools', '[data-tool=terminal]');
+  assert.equal(await capture.evaluate(() => location.pathname.endsWith('/tools/13')), true);
+  await click(surface('[data-tool=terminal]'));
+  await settled('terminal', '.ph-empty');
+  yield await frame('terminal-empty');
+  await tab('threads');
+  await opened(101, draft);
+  await tab('projects');
+  await settled('projects');
+  yield await frame('projects-dark');
+  await click(surface('button[aria-label="New work"]'));
+  await settled('new', '[data-focus=brief]');
+  const brief = 'Improve the handoff between notes.';
+  await capture.evaluate(() => document.querySelector('[data-focus=project]').focus());
+  await capture.press('End');
+  await capture.waitFor(() => document.querySelector('[data-focus=project]')?.value === '3' &&
+    document.querySelector('ex-phone-new-work')?.innerText.includes('Slate'));
+  await capture.fill(surface('[data-focus=brief]'), brief);
+  await capture.waitFor(() => document.querySelector('ex-phone-new-work footer button')?.disabled === false);
+  await tab('desk');
+  await settled('desk');
+  await tab('projects');
+  await settled('new', '[data-focus=brief]');
+  await capture.waitFor(text => document.querySelector('[data-focus=brief]')?.value === text &&
+    document.querySelector('[data-focus=project]')?.value === '3' &&
+    document.querySelector('ex-phone-new-work footer button')?.disabled === false, brief);
+  assert.deepEqual((await preview('state')).sends, []);
+  yield await frame('resumed-brief');
+  await tab('projects');
+  await settled('projects');
+  await click(surface('[data-focus=project-1]'));
+  await settled('project', '[data-focus=task-11]');
+  await click(surface('[data-focus=closed]'));
+  await settled('project', '.ph-empty');
+  await tab('threads');
+  await opened(101, draft);
+  await tab('projects');
+  await settled('project', '.ph-empty');
+  assert.match(await capture.evaluate(() => document.querySelector('ex-phone-work h2').textContent), /Closed tasks/);
+  await click(surface('[data-focus=closed]'));
+  await settled('project', '[data-focus=task-11]');
+  await click(surface('[data-focus=task-11]'));
+  await settled('task', '[data-focus=session-101]');
+  yield await frame('project-task-dark');
+  await tab('tools');
+  await settled('terminal');
+  await tab('projects');
+  await settled('task');
+  await tab('projects');
+  await settled('projects');
+  await tab('desk');
+  await settled('desk');
+  yield await frame('desk-320');
+  await tab('threads');
+  await opened(101, draft);
+  await preview('connection', true);
+  await capture.waitFor(() => document.querySelector('.notice button')?.textContent.includes('Retry'));
+  await capture.fill(textarea, draft + ' Offline edit.');
+  assert.equal(await capture.evaluate(() => document.querySelector('[aria-label="Send message"]').disabled), true);
+  yield await frame('offline-draft');
+  await preview('connection', false);
+  if (await capture.evaluate(() => !!document.querySelector('.notice button'))) await capture.click('.notice button');
+  await capture.waitFor(() => !document.querySelector('.notice'));
+  await opened(101, draft + ' Offline edit.');
+  const beforeExpiry = await preview('state');
+  await preview('expire');
+  await capture.waitFor(() => !document.querySelector('.notice') && !document.querySelector('[aria-label="Send message"]')?.disabled);
+  await opened(101, draft + ' Offline edit.');
+  const afterExpiry = await preview('state');
+  assert(afterExpiry.opens > beforeExpiry.opens);
+  assert.deepEqual(afterExpiry.sends, []);
+  yield await frame('reconnected-draft');
+
+  await resize(430, 932);
+  await capture.reducedMotion(false);
+  await capture.theme('light');
+  await capture.motion.freeze();
+  await tab('projects');
+  await wait('[data-screen=projects]');
+  await capture.motion.seek(80);
+  assert.equal(await capture.evaluate(() => {
+    const thumb = document.querySelector('.thumb').getBoundingClientRect();
+    const from = document.querySelector('[data-tab=threads]').getBoundingClientRect();
+    const to = document.querySelector('[data-tab=projects]').getBoundingClientRect();
+    return thumb.x > from.x && thumb.x < to.x && document.querySelectorAll('.page:not([inert])').length === 1;
+  }), true, 'spring selection travels between the two labels');
+  yield { name: 'travel-80', inspect: ['.page', '.thumb'] };
+  await tab('tools');
+  await tab('desk');
+  await tab('threads');
+  await capture.motion.finish();
+  await capture.motion.play();
+  await opened(101, draft + ' Offline edit.');
+  assert.equal(await capture.evaluate(() => document.querySelectorAll('.page:not([inert])').length), 1);
+  yield await frame('interrupted-return');
+  await click(surface('[aria-label="Task tools"]'));
+  await settled('tools');
+  await capture.motion.freeze();
+  await click(surface('[data-tool=files]'));
+  await wait('[data-screen=files]');
+  await capture.motion.seek(70);
+  assert.equal(await capture.evaluate(() => {
+    const incoming = document.querySelector('.page:not([inert])');
+    return incoming.getBoundingClientRect().x > 0 && getComputedStyle(incoming).opacity === '1';
+  }), true, 'opaque detail slides from the right');
+  yield { name: 'push-70', inspect: ['.page', '.thumb'] };
+  await capture.motion.finish();
+  await capture.motion.play();
+  await settled('files', '.entry');
+  await click(surface('.entry:first-child'));
+  await settled('files', 'pre');
+  yield await frame('file-430');
+  await capture.motion.freeze();
+  await capture.evaluate(() => window.history.back());
+  await wait(surface('.entry'));
+  await capture.motion.seek(60);
+  assert.equal(await capture.evaluate(() => {
+    const returning = document.querySelector('.page:not([inert])');
+    const leaving = document.querySelector('.page[inert]');
+    return returning.getBoundingClientRect().x < 0 && leaving.getBoundingClientRect().x > 0;
+  }), true, 'Back uncovers the previous screen');
+  yield { name: 'back-60', inspect: ['.page', '.thumb'] };
+  await capture.motion.finish();
+  await capture.motion.play();
+  await settled('files');
+  await tab('tools');
+  await settled('tools');
+  yield await frame('tools-430');
+  await resize(700, 320);
+  await tab('threads');
+  await opened(101, draft + ' Offline edit.');
+  yield await frame('landscape');
+  await resize(375, 640);
+  await tab('threads');
+  await settled('threads');
+  await click(surface('[aria-label="Browse archived threads"]'));
+  await wait(surface('[data-focus=archive-11]'));
+  await click(surface('[data-focus=archive-11]'));
+  await settled('task');
+  await click(surface('section:last-of-type .ph-link'));
+  await click(surface('[data-focus=session-301]'));
+  await settled('thread');
+  await capture.waitFor(() => document.querySelector('ex-phone-chat footer')?.textContent.includes('Archived'));
+  yield await frame('archive');
+  await tab('desk');
+  await settled('desk');
+  await capture.evaluate(() => window.location.reload());
+  await settled('desk', '.hero');
+  await tab('threads');
+  await settled('thread');
+  assert.equal(await capture.evaluate(() => location.pathname.endsWith('/threads/11/301')), true);
+  await tab('threads');
+  await settled('threads');
+  await click(surface('[data-focus=Drafts]'));
+  await click(surface('[data-thread="101"]'));
+  await opened(101, draft + ' Offline edit.');
+  yield await frame('restored-after-reload');
+  await capture.click(textarea);
+  await capture.waitFor(() => document.querySelector('[aria-label="Send message"]')?.disabled === false);
+  await capture.press('Enter', 2);
+  await capture.waitFor(() => document.querySelector('ex-phone-chat')?.textContent.includes('I’ll follow up on that.'));
+  assert.deepEqual((await preview('state')).sends, [101]);
+  await opened(101, '');
+  yield await frame('sent-once');
+  await tab('desk');
+  await settled('desk');
+  await click(surface('button[aria-label="New work"]'));
+  await settled('new', '[data-focus=brief]');
+  await capture.evaluate(() => document.querySelector('[data-focus=project]').focus());
+  await capture.press('End');
+  await capture.waitFor(() => document.querySelector('ex-phone-new-work footer')?.textContent.includes('Slate'));
+  await capture.fill(surface('[data-focus=brief]'), brief);
+  await click(surface('ex-phone-new-work footer button:enabled'));
+  await settled('thread', 'textarea');
+  const sends = (await preview('state')).sends;
+  assert.equal(sends.length, 2);
+  assert.notEqual(sends[1], 101);
+  await opened(sends[1], '');
+  await capture.waitFor(text => document.querySelector('ex-phone-chat .mine')?.textContent === text, brief);
+  assert.match(await capture.evaluate(() => document.querySelector('ex-phone-chat header').textContent), /Slate/);
+  yield await frame('new-task-thread');
+  await resize(320, 480);
+  await capture.cdp('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const point = await capture.evaluate(() => {
+    const rect = document.querySelector('[data-tab=threads]').getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  const touch = (type, where) => capture.cdp('Input.dispatchTouchEvent', { type, touchPoints: where ? [where] : [] });
+  await touch('touchStart', point);
+  await capture.waitFor(() => Number(getComputedStyle(document.querySelector('[data-tab=threads]')).scale) < 1);
+  await touch('touchCancel');
+  await capture.settle();
+  await opened(sends[1], '');
+  await touch('touchStart', point);
+  await touch('touchEnd');
+  await settled('threads');
+  await capture.cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  yield await frame('touch-320-short');
+  await capture.evaluate(() => document.documentElement.style.fontSize = '20px');
+  await capture.settle();
+  await capture.motion.finish();
+  yield await frame('threads-large-text');
+  await click(surface('[data-thread="113"]'));
+  await opened(113, 'A separate task draft');
+  yield await frame('thread-large-text');
+  await capture.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  await resize(375, 812);
+  await tab('desk');
+  await settled('desk');
+  await capture.cdp('Network.setUserAgentOverride', { userAgent: agent });
+  await capture.evaluate(() => window.location.reload());
+  await settled('desk', '.hero');
+  await click(surface('[aria-label="Machine settings"]'));
+  await settled('machine');
+  assert.equal(await capture.evaluate(css => document.querySelector(css) === null, picker), true);
+  yield await frame('web-install');
+  await click(surface('ex-phone-machine button[variant=secondary]'));
+  await click(surface('ex-phone-machine button[variant=danger]'));
+  await wait('ex-phone-pairing input');
+  await resize(320, 480);
+  assert.equal(await capture.evaluate(css => !document.querySelector(css) && !window.history.state?.phone &&
+    !Object.keys(window.localStorage).some(key => key.includes('phone-preview')), picker), true);
+  yield await frame('web-unpaired');
+}

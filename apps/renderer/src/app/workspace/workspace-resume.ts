@@ -9,10 +9,12 @@ export class WorkspaceResume {
   private previous = '';
   private context: EnvironmentContext | null = null;
 
-  constructor(private readonly bridge: Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext'>) {}
+  constructor(private readonly bridge: Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext'> | null) {}
 
   async load(environment: EnvironmentSelection, current: () => boolean): Promise<EnvironmentContext | null> {
     this.context = null; this.previous = ''; this.pending = undefined; this.error.set(null);
+    // A host with its own navigation history has no desktop layout to restore.
+    if (!this.bridge) return null;
     try {
       const snapshot = await this.bridge.environmentStatus();
       if (!current()) return null;
@@ -36,7 +38,7 @@ export class WorkspaceResume {
   }
 
   private async flush(): Promise<void> {
-    if (this.writing) return;
+    if (this.writing || !this.bridge) return;
     this.writing = true;
     try {
       while (this.pending) {
@@ -55,7 +57,7 @@ export class WorkspaceResume {
   /** Dispatch before the owner disappears; main already serializes atomic writes. */
   flushBeforeExit(): void {
     const job = this.pending; this.pending = undefined;
-    if (job?.current()) void this.bridge.saveEnvironmentContext(job.context, job.environment).catch(() => undefined);
+    if (job?.current()) void this.bridge?.saveEnvironmentContext(job.context, job.environment).catch(() => undefined);
   }
 
   reset(): void { this.pending = undefined; this.context = null; this.previous = ''; this.error.set(null); }

@@ -2,12 +2,16 @@ import { bootstrapApplication } from "@angular/platform-browser";
 import { provideRouter, withViewTransitions } from "@angular/router";
 import { provideZonelessChangeDetection } from "@angular/core";
 import { PreviewComponent } from "./preview.component";
+import { phoneTransitions } from '../src/app/phone/navigation/phone-transitions';
 
 void bootstrapApplication(PreviewComponent, {
   providers: [
     provideZonelessChangeDetection(),
     provideRouter(
       [
+        { path: 'phone', data: { phone: true }, children: [
+          { path: '**', loadComponent: () => import('./phone/phone-demo.component').then(module => module.PhoneDemoComponent) },
+        ] },
         { path: 'browser-agent', loadComponent: () => import('./browser-demo.component').then(module => module.BrowserDemoComponent) },
         { path: 'element-mentions', loadComponent: () => import('./element-mentions-demo.component').then(module => module.ElementMentionsDemoComponent) },
         { path: 'review-window', loadComponent: () => import('./review-window-demo.component').then(module => module.ReviewWindowDemoComponent) },
@@ -70,7 +74,7 @@ void bootstrapApplication(PreviewComponent, {
       ],
       withViewTransitions({
         skipInitialTransition: true,
-        // Match production: reduced motion is handled by the global CSS.
+        onViewTransitionCreated: phoneTransitions,
       }),
     ),
   ],

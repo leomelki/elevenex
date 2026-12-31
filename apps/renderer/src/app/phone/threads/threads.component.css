@@ -1,0 +1,7 @@
+.filters { position: relative; display: flex; padding: 3px; border-radius: var(--radius-full); background: var(--surface-sunken); --highlight-radius: var(--radius-full); }
+.filters button { flex: 1; min-height: 44px; font-size: .9rem; font-weight: 560; border-radius: var(--radius-full); }
+.filters button[aria-pressed=true] { color: var(--accent); }
+.search { position: relative; }
+.search ex-icon { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--ink-muted); pointer-events: none; }
+.search input { padding-left: 40px; }
+@media (max-width: 350px) { .search input { padding-right: var(--space-2); } }

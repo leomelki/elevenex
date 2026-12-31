@@ -1,0 +1,89 @@
+@let result = data.value();
+@let place = route();
+<ex-phone-tool-page [title]="names[place.screen]" [loading]="data.isLoading()" [error]="result && !result.ok ? result.error.message : ''" (retry)="data.reload()">
+  @if (result?.ok) {
+    @let item = result.value;
+    @switch (item.kind) {
+      @case ('changes') {
+        @let page = item.page;
+        <section class="ph-group">
+          <div class="ph-row">
+            <h2 class="ph-grow">{{ page.comparison === 'uncommitted' ? 'Working tree' : page.comparison === 'branch' ? 'Branch changes' : 'Last commit' }}</h2>
+            @if (!page.settling && !page.uncounted && !page.tooMany) {
+              <code class="add">+{{ page.lineTotals.add }}</code><code class="del">−{{ page.lineTotals.del }}</code>
+            }
+          </div>
+          <small class="ph-row"><ex-icon name="branch" /> {{ page.branch }} · {{ page.total }} {{ page.total === 1 ? 'file' : 'files' }}</small>
+          @if (page.tooMany) { <small>There are too many changes to list. Narrow the comparison on your computer.</small> }
+          @else if (page.settling || page.uncounted) {
+            <div class="ph-row">
+              <small class="ph-grow">Line counts are incomplete.</small>
+              <button class="ph-link" (click)="review.set({offset:0,exact:true})">Count lines</button>
+            </div>
+          }
+        </section>
+        <div class="ph-stack">
+          @for (file of page.files; track file.path) {
+            <button class="ph-line" [attr.data-focus]="'diff-' + file.path"
+              (click)="hub.nav.open({screen:'changes', taskId:place.taskId, comparison:page.comparison, revision:page.revision, path:file.path})">
+              <ex-icon name="file" [size]="22" />
+              <span class="ph-info"><strong>{{ file.path }}</strong>
+                @if (file.uncounted || file.binary || file.large) {
+                  <small>{{ file.binary ? 'Binary file' : file.large ? 'Large file' : 'Awaiting count' }}</small>
+                } @else {
+                  <small class="ph-row"><code class="add">+{{ file.add }}</code><code class="del">−{{ file.del }}</code></small>
+                }
+              </span><ex-icon name="chevron-right" />
+            </button>
+          } @empty { @if (!page.tooMany) { <p class="ph-empty">No changes in this comparison.</p> } }
+        </div>
+        @if (page.offset) { <button class="ph-link" (click)="review.set({offset:0})">First files</button> }
+        @if (page.nextOffset !== null) { <button class="ph-link" (click)="review.set({offset:page.nextOffset,revision:page.revision})">Next files</button> }
+      }
+      @case ('diff') {
+        <section class="ph-group">
+          <h2 class="filename">{{ item.page.path }}</h2>
+          @if (item.page.notice) { <p class="ph-note">{{ item.page.notice }}</p> }
+          <pre class="diff">@for (line of item.page.lines; track line.id) {<span [attr.data-kind]="line.kind">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }} {{ line.text }}</span>}</pre>
+          @if (item.page.offset) { <button class="ph-link" (click)="review.set({offset:0})">First lines</button> }
+          @if (item.page.nextOffset !== null) {
+            <button class="ph-link" (click)="review.set({offset:item.page.nextOffset,revision:item.page.revision,fileRevision:item.page.fileRevision})">Next lines</button>
+          }
+          <button class="ph-link" (click)="hub.nav.open({screen:'files', taskId:place.taskId, path:item.page.path})">Open file</button>
+        </section>
+      }
+      @case ('folder') {
+        <section class="ph-group">
+          <h2 class="filename">{{ item.path }}</h2>
+          <div class="ph-stack">
+            @for (entry of item.entries; track entry.path) {
+              <button class="ph-line entry" [attr.data-focus]="'entry-' + entry.path" (click)="hub.nav.open({screen:'files', taskId:place.taskId, path:entry.path})">
+                <ex-icon [name]="entry.folder ? 'folder' : 'file'" [size]="20" /><span class="ph-grow">{{ entry.name }}</span><ex-icon name="chevron-right" />
+              </button>
+            } @empty { <p class="ph-empty">This folder is empty.</p> }
+          </div>
+          @if (item.next) { <button class="ph-link" (click)="after.set(item.next)">More entries</button> }
+          @if (after()) { <button class="ph-link" (click)="after.set(undefined)">First entries</button> }
+        </section>
+      }
+      @case ('file') {
+        <h2 class="filename">{{ item.path }}</h2>
+        @if (location(); as here) {
+          <pre class="source" tabindex="0">{{ here.before }}<mark #mark>{{ here.target }}</mark>{{ here.after }}</pre>
+        } @else {
+          @if (place.screen === 'files' && place.line) { <small role="status">That location is no longer in this file.</small> }
+          <pre class="source" tabindex="0">{{ item.content }}</pre>
+        }
+      }
+      @case ('git') {
+        <section class="ph-group">
+          <h2 class="ph-row"><ex-icon name="branch" [size]="22" /> {{ item.status.branch || 'Detached checkout' }}</h2>
+          <p>{{ item.status.upstream || 'No upstream branch' }}</p>
+          <small>{{ item.status.ahead }} ahead · {{ item.status.behind }} behind</small>
+          @if (item.status.conflicted) { <p class="ph-warning">Conflicts need attention.</p> }
+          <button class="ph-link" (click)="hub.nav.open({screen:'changes',taskId:place.taskId})">Review {{ item.status.files }} changed {{ item.status.files === 1 ? 'file' : 'files' }}</button>
+        </section>
+      }
+    }
+  }
+</ex-phone-tool-page>

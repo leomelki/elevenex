@@ -1,0 +1,112 @@
+@let place = route();
+@switch (place.screen) {
+  @case ('projects') {
+    <ex-phone-page title="Projects">
+      <button phoneAction class="ph-action ph-main" aria-label="New work" (click)="nav.open({screen:'new'})"><ex-icon name="plus" [size]="23" /></button>
+      <section class="ph-group">
+        <h2>On {{ hub.connection.machine()?.name }}</h2>
+        <div class="ph-stack">
+          @for (item of store.projects(); track item.id) {
+            <button class="ph-line" [attr.data-focus]="'project-' + item.id" (click)="nav.open({screen:'project', projectId:+item.id})">
+              <ex-phone-mark [face]="item" />
+              <span class="ph-info"><strong>{{ item.name }}</strong>
+                <small class="ph-row">
+                  @if (item.attention) { <ex-status-glyph status="attention" /> {{ item.attention }} waiting }
+                  @if (item.running) { <ex-status-glyph status="running" /> {{ item.running }} running }
+                  @if (!item.attention && !item.running) { View tasks }
+                </small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          } @empty { <p class="ph-empty">{{ store.loading() ? 'Reading projects…' : 'No projects on this machine yet.' }}</p> }
+        </div>
+        @if (store.projectPage()) { <button class="ph-link" [disabled]="store.loading()" (click)="store.refresh()">First projects</button> }
+        @if (store.projectsCursor()) { <button class="ph-link" [disabled]="store.loading()" (click)="store.nextProjects()">Next projects</button> }
+      </section>
+    </ex-phone-page>
+  }
+  @case ('project') {
+    <ex-phone-page [title]="project()?.name || detail()?.project?.name || 'Project'" [subtitle]="hub.connection.machine()?.name ?? ''">
+      <button phoneAction class="ph-action" aria-label="Project settings" (click)="nav.open({screen:'settings', projectId:place.projectId})"><ex-icon name="sliders" [size]="22" /></button>
+      <section class="ph-group">
+        <div class="ph-row">
+          <h2 class="ph-grow">{{ closed() ? 'Closed tasks' : 'Active tasks' }}</h2>
+          <button class="ph-link" data-focus="closed" (click)="showClosed()">{{ closed() ? 'Show active' : 'Show closed' }}</button>
+        </div>
+        @if (error()) { <p role="alert">{{ error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
+        @else if (loading()) { <p role="status">Reading tasks…</p> }
+        @else {
+          <div class="ph-stack">
+            @for (task of outline.tasks(); track task.id) {
+              <button class="ph-line" [attr.data-focus]="'task-' + task.id" (click)="nav.open({screen:'task', taskId: task.id})">
+                <ex-icon name="task" [size]="23" />
+                <span class="ph-info"><strong>{{ task.name }}</strong><small class="ph-clip">{{ task.branchName || task.state }}</small></span>
+                <ex-icon name="chevron-right" />
+              </button>
+            } @empty { <p class="ph-empty">No {{ closed() ? 'closed' : 'active' }} tasks here.</p> }
+          </div>
+          @if (outline.earlier()) { <button class="ph-link" (click)="pageOfTasks()">First tasks</button> }
+          @if (outline.next(); as next) { <button class="ph-link" (click)="pageOfTasks(next)">Next tasks</button> }
+        }
+        <button class="ph-link" (click)="nav.open({screen:'new', projectId:place.projectId})"><ex-icon name="plus" /> New work</button>
+      </section>
+    </ex-phone-page>
+  }
+  @case ('task') {
+    @let task = hub.task();
+    <ex-phone-page [title]="task?.name ?? 'Task'" [subtitle]="task?.projectName ?? ''">
+      <button phoneAction class="ph-action" aria-label="Task tools" (click)="nav.tools(place.taskId)"><ex-icon name="grid" [size]="22" /></button>
+      @if (task) {
+        <div class="ph-group"><h2>{{ task.name }}</h2><small class="ph-row"><ex-icon name="branch" /> {{ task.branchName || task.state }}</small></div>
+      }
+      @if (error() || hub.error()) { <p role="alert">{{ error() || hub.error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
+      @if (page(); as group) {
+        <section class="ph-group">
+          <h2>Conversations</h2>
+          <div class="ph-stack">
+            @for (session of group.rows; track session.id) {
+              <button class="ph-line" [attr.data-focus]="'session-' + session.id" (click)="nav.thread({taskId:place.taskId,sessionId:session.id})">
+                <ex-status-glyph [status]="session.status === 'archived' ? 'done' : session.status" [size]="18" />
+                <span class="ph-info"><strong>{{ session.name }}</strong><small>{{ session.provider }} · {{ session.status === 'archived' ? 'Archived' : labels[session.status] }}</small></span>
+                <ex-icon name="chevron-right" />
+              </button>
+              @let child = group.children.get(session.id);
+              @if (session.childCount && (!child?.loaded || child?.next)) {
+                <button class="ph-link" [disabled]="child?.loading" (click)="outline.loadChildren(place.taskId, session.id)">Show nested conversations · {{ session.name }}</button>
+              }
+              @if (child?.error) { <small role="alert">{{ child?.error }}</small> }
+            } @empty { <p class="ph-empty">No active conversations</p> }
+          </div>
+          @if (group.older.error) { <small role="alert">{{ group.older.error }}</small> }
+          @if (group.older.next) { <button class="ph-link" [disabled]="group.older.loading" (click)="outline.loadOlder(place.taskId, 20)">Earlier conversations</button> }
+        </section>
+        @if (group.archive.exists || group.archive.rows.length) {
+          <section class="ph-group">
+            <h2>Archive</h2>
+            <div class="ph-stack">
+              @for (session of group.archive.rows; track session.id) {
+                <button class="ph-line" [attr.data-focus]="'session-' + session.id" (click)="nav.thread({taskId:place.taskId, sessionId:session.id})">
+                  <ex-icon name="archive" /><span class="ph-grow">{{ session.name }}</span><ex-icon name="chevron-right" />
+                </button>
+              }
+            </div>
+            @if (group.archive.error) { <small role="alert">{{ group.archive.error }}</small> }
+            @if (!group.archive.loaded || group.archive.next) { <button class="ph-link" [disabled]="group.archive.loading" (click)="archive(place.taskId)">Show archived conversations</button> }
+          </section>
+        }
+      } @else if (loading()) { <p role="status">Reading conversations…</p> }
+    </ex-phone-page>
+  }
+  @case ('settings') {
+    <ex-phone-page title="Project settings" [subtitle]="project()?.name ?? ''">
+      <h2>Repositories</h2>
+      @if (error()) { <p role="alert">{{ error() }}</p><button class="ph-link" (click)="retry()">Retry</button> }
+      @if (detail(); as data) {
+        @for (repository of data.repositories.items; track repository.id) {
+          <div class="ph-group"><strong>{{ repository.name }}</strong><small>{{ repository.path }}</small></div>
+        }
+      } @else if (loading()) { <p role="status">Reading repositories…</p> }
+    </ex-phone-page>
+  }
+  @case ('new') { <ex-phone-new-work [route]="place" /> }
+}

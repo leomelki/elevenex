@@ -115,7 +115,7 @@ async function rejection(response: Response): Promise<BackendRequestError> {
   return new BackendRequestError({ code: 'http', status, message, ...(reason ? { reason } : {}) });
 }
 
-async function readJson(response: Response, limit: number, measured?: (size: number) => void, progress?: () => void): Promise<unknown> {
+export async function readJson(response: Response, limit: number, measured?: (size: number) => void, progress?: () => void): Promise<unknown> {
   const declared = response.headers.get('content-length');
   if (!response.body || !response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase().endsWith('/json')
       || (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit))) throw invalidResponse();
