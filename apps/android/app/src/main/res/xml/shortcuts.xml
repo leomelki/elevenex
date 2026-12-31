@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="machines"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/machines">
+        <intent
+            android:action="app.elevenex.phone.MACHINES"
+            android:targetPackage="app.elevenex.phone"
+            android:targetClass="app.elevenex.phone.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout style="@style/Card">
+        <Switch
+            android:id="@+id/app_lock" style="@style/Text.Title"
+            android:text="@string/lock_title" android:saveEnabled="false"
+            android:background="@drawable/quiet_action" android:minHeight="48dp" />
+        <TextView
+            android:id="@+id/lock_help" style="@style/Text.Body.Caption"
+            android:layout_marginTop="4dp" android:text="@string/lock_body" />
+    </LinearLayout>
+    <TextView style="@style/Text.Title" android:layout_marginTop="24dp"
+        android:text="@string/private_data" android:accessibilityHeading="true" />
+    <TextView style="@style/Text.Body" android:layout_marginTop="8dp"
+        android:text="@string/private_data_detail" />
+    <Button android:id="@+id/clear_data" style="@style/Action"
+        android:textColor="@color/danger" android:layout_marginTop="12dp"
+        android:text="@string/clear_data" />
+</merge>

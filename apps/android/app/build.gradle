@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'app.elevenex.phone'
+    compileSdk = 37
+    buildToolsVersion = '36.0.0'
+    sourceSets.androidTest.java.srcDir 'src/checks/java'
+
+    defaultConfig {
+        applicationId = 'app.elevenex.phone'
+        minSdk = 30
+        targetSdk = 37
+        versionCode = 1
+        versionName = '1.0'
+        testInstrumentationRunner = 'app.elevenex.phone.PhoneChecks'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// Use the very same origin checks on a bare JDK and in the Android instrumentation APK.
+def policyClasses = tasks.register('compilePolicyChecks', JavaCompile) {
+    source 'src/main/java/app/elevenex/phone/MachineOrigin.java'
+    source 'src/checks/java'
+    classpath = files()
+    options.release = 17
+    options.encoding = 'UTF-8'
+    destinationDirectory = layout.buildDirectory.dir('policy-checks')
+}
+
+def checkPolicies = tasks.register('checkPolicies', JavaExec) {
+    group = 'verification'
+    description = 'Run the phone trust and navigation checks on the host JDK.'
+    classpath = files(policyClasses)
+    mainClass = 'app.elevenex.phone.PolicyChecks'
+}
+
+tasks.named('check') { dependsOn checkPolicies }
+tasks.withType(Test).configureEach { dependsOn checkPolicies }
