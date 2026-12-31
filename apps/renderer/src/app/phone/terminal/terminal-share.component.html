@@ -1,0 +1,43 @@
+@let result = sessions.value();
+@if (conversation(); as session) {
+  <section class="ph-group">
+    <strong>{{ session.name }}</strong>
+    <small>Conversation #{{ session.id }} · {{ session.provider }}</small>
+    <p>The agent will see the current screen and new output. Check for private information first.</p>
+    <div class="ph-stack">
+      <button class="ph-line" (click)="request.emit(share(row(), session, false))">
+        <ex-icon name="eye" [size]="20" />
+        <span class="ph-info"><strong>Watch</strong><small>You keep the keyboard.</small></span>
+      </button>
+      <button class="ph-line" (click)="request.emit(share(row(), session, true))">
+        <ex-icon name="keyboard" [size]="20" />
+        <span class="ph-info"><strong>Watch and type</strong><small>The agent can run commands.</small></span>
+      </button>
+    </div>
+    <button class="ph-link" (click)="selected.set(null)">Choose another conversation</button>
+  </section>
+} @else {
+  <section class="ph-group">
+    <h2>Choose a conversation</h2>
+    @if (sessions.isLoading()) { <small role="status">Reading conversations…</small> }
+    @if (result && !result.ok) {
+      <p role="alert">{{ result.error.message }}</p>
+      <button class="ph-link" (click)="sessions.reload()">Retry</button>
+    }
+    <div class="ph-stack">
+      @for (choice of choices(); track choice.id) {
+        <button class="ph-line" [attr.data-focus]="'session-' + choice.id" (click)="selected.set(choice.id)">
+          <ex-icon name="chat" [size]="20" />
+          <span class="ph-info"><strong>{{ choice.name }}</strong><small>{{ choice.provider }} · #{{ choice.id }}</small></span>
+          <ex-icon name="chevron-right" />
+        </button>
+      } @empty {
+        @if (result?.ok) { <p class="ph-empty">No active conversations for this task.</p> }
+      }
+    </div>
+    @if (result?.ok && result.value.nextCursor; as next) {
+      <button class="ph-link" (click)="cursor.set(next)">Earlier conversations</button>
+    }
+    @if (cursor()) { <button class="ph-link" (click)="cursor.set(undefined)">Back to latest</button> }
+  </section>
+}

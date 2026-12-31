@@ -1,0 +1,106 @@
+:host { display: block; min-height: 0; container: terminal / size; }
+.layout {
+  display: grid;
+  height: 100%;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+}
+.compact { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+header, .toolbar, .banner, .state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+header {
+  min-height: 64px;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+.heading, .heading .switcher {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 1px;
+  text-align: center;
+  font-size: 1.05rem;
+  line-height: 1.32;
+  letter-spacing: var(--text-title-tracking);
+}
+.heading .switcher { width: 100%; border-radius: var(--radius-md); font-weight: 620; }
+.selected { display: flex; align-items: center; justify-content: center; }
+.selected ex-icon { margin-inline-start: var(--space-1); color: var(--ink-muted); }
+.heading .ph-count { white-space: nowrap; letter-spacing: 0; }
+.heading small { font-size: .8125rem; font-weight: 400; letter-spacing: 0; }
+.toolbar {
+  padding-inline: var(--space-4) var(--space-1);
+  margin-inline: var(--space-2);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.state { gap: var(--space-2); flex: 1; }
+.state small { font-weight: 570; color: var(--ink); }
+.surface {
+  position: relative;
+  min-height: 0;
+  background: var(--surface-sunken);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  margin-inline: var(--space-2);
+  overflow: clip;
+  isolation: isolate;
+}
+.screen {
+  position: absolute;
+  /* FitAddon measures this element's full box. Keep the gutter outside that grid. */
+  inset: var(--space-1) var(--space-2) var(--space-2);
+  --text-terminal-size: var(--text-body-size);
+  --text-terminal-line: var(--text-code-line);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  overflow-wrap: normal;
+}
+.feedback { max-height: max(52px, 28cqh); overflow-y: auto; }
+.banner {
+  margin-inline: var(--space-2);
+  padding-inline: var(--space-2);
+  min-height: var(--phone-hit);
+  font-size: .875rem;
+  color: var(--ink-muted);
+}
+.warning { background: var(--attention-soft); color: var(--attention); border-radius: var(--radius-md); }
+.scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  padding: var(--space-3) var(--phone-gutter) var(--space-6);
+}
+.scroll .ph-line { min-height: 52px; }
+.scroll .ph-stack { --phone-divider: 40px; }
+.scroll .close { color: var(--danger); }
+pre, code { font: .9375rem/1.5 var(--font-mono); white-space: pre-wrap; unicode-bidi: isolate; }
+pre { background: var(--surface-sunken); padding: var(--space-3); border-radius: var(--radius-md); }
+code { color: var(--ink-muted); font-size: .875rem; }
+.decision { display: flex; gap: var(--space-2); margin-block: var(--space-4); }
+.decision button { flex: 1; }
+@container terminal (width < 354px) {
+  header { padding-inline: var(--space-1); }
+  .toolbar, .surface { margin-inline: var(--space-1); }
+  .toolbar { padding-inline: var(--space-2) 0; gap: 0; }
+}
+@container terminal (height < 470px) {
+  header { padding-block: 0; min-height: var(--phone-hit); }
+  .screen { inset-block: 0; }
+}
+@container terminal (width >= 520px) and (height < 425px) {
+  .compact { grid-template-columns: minmax(0, 1fr) minmax(264px, 45%); grid-template-rows: auto minmax(0, 1fr) auto auto; }
+  .compact > :is(.surface, .feedback, ex-phone-terminal-keyboard) { grid-column: 1 / -1; }
+  .toolbar { background: none; margin-inline: 0; padding-inline: var(--space-1); }
+  .surface { border-radius: var(--radius-md); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scroll, ex-phone-terminal-text { animation: enter var(--dur-base) var(--ease-out); }
+}
+@keyframes enter { from { opacity: 0; transform: translateX(var(--space-3)); } }

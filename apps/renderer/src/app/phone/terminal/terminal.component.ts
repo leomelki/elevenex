@@ -1,40 +1,25 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, resource } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { taskTerminalList } from '@elevenex/shared';
-import { invalidResponse } from '../../backend/http/transport';
-import { IconComponent } from '../../ui';
-import type { TerminalRoute } from '../navigation/phone-route';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { routePath, type TerminalRoute } from '../navigation/phone-route';
 import { PhoneWorkspace } from '../phone-workspace';
 import { ToolPageComponent } from '../tools/tool-page.component';
+import { TerminalWorkspaceComponent } from './terminal-workspace.component';
 
 @Component({
   selector: 'ex-phone-terminal',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ToolPageComponent, IconComponent],
+  imports: [ToolPageComponent, TerminalWorkspaceComponent],
   templateUrl: './terminal.component.html',
 })
 export class TerminalComponent {
   readonly route = input.required<TerminalRoute>();
   protected readonly hub = inject(PhoneWorkspace);
-  protected readonly list = resource({
-    params: () => {
-      const scopeId = this.hub.scope(), taskId = this.route().taskId;
-      return scopeId && this.hub.task()?.id === taskId ? { scopeId, taskId } : undefined;
-    },
-    loader: ({ params, abortSignal }) => this.hub.connection.engine.request(params, { kind: 'terminals' }, data => {
-      const result = taskTerminalList(data);
-      if (result.terminals.some(item => item.taskId !== params.taskId)) throw invalidResponse();
-      return result;
-    }, { signal: abortSignal, limit: 4 * 1024 * 1024 }),
+  // A leaving page may still be animating. Destroy the viewer immediately on
+  // navigation, even between two runs of the same task.
+  protected readonly target = computed(() => {
+    const route = this.route(), scopeId = this.hub.scope(), task = this.hub.task();
+    const path = routePath(route);
+    if (!scopeId || task?.id !== route.taskId || task.state !== 'ready' ||
+        this.hub.error() || this.hub.nav.key() !== path) return [];
+    return [{ key: scopeId + path, path, scopeId, taskId: route.taskId, runId: route.runId }];
   });
-  protected readonly shown = computed(() => {
-    const run = this.route().runId, result = this.list.value();
-    return result?.ok ? result.value.terminals.filter(item => !run || run === item.agent?.handle || run === item.generation) : [];
-  });
-
-  constructor() {
-    this.hub.store.terminalChanges.pipe(takeUntilDestroyed()).subscribe(taskId => {
-      if (taskId === this.route().taskId) this.list.reload();
-    });
-  }
 }
