@@ -1,0 +1,20 @@
+# Android Studio and local SDK paths
+.idea/
+*.iml
+local.properties
+.gradle/
+.kotlin/
+.android/
+
+# Gradle and Android outputs
+build/
+artifacts/
+captures/
+release/
+*.apk
+*.aab
+*.apks
+*.keystore
+*.jks
+*.pem
+*.p12

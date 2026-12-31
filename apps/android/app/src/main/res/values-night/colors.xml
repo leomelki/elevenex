@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="surface">#10151B</color>
+    <color name="raised">#171D25</color>
+    <color name="sunken">#0C1116</color>
+    <color name="line">#222A34</color>
+    <color name="line_strong">#5D6A79</color>
+    <color name="ink">#E6EBF1</color>
+    <color name="muted">#93A0AE</color>
+    <color name="accent">#3FD2C3</color>
+    <color name="accent_soft">#0E3532</color>
+    <color name="on_accent">#04201D</color>
+    <color name="danger">#FF8088</color>
+</resources>

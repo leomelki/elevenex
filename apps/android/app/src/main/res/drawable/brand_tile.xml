@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <solid android:color="@color/logo_background" />
+            <corners android:radius="11dp" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/logo_mark"
+        android:left="-5dp" android:right="-5dp" android:top="-5dp" android:bottom="-5dp" />
+</layer-list>
