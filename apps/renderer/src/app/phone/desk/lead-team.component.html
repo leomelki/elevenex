@@ -1,0 +1,130 @@
+@let g = goal();
+@let p = plan();
+@let lead = p.live().get(g.session);
+<section class="ph-group">
+  <div class="ph-row">
+    <h2 class="ph-grow">Lead</h2>
+    @if (canGroup()) {
+      <button class="ph-link" data-focus="group-workers" (click)="p.place().byGroup.set(!p.place().byGroup())">
+        {{ p.place().byGroup() ? 'Show by status' : 'Show by group' }}
+      </button>
+    }
+  </div>
+  <button class="ph-line ph-stack" (click)="p.desk.chat(g)" data-focus="team-lead">
+    <ex-status-glyph [status]="lead?.status === 'waiting' ? 'attention' : lead?.status === 'running' ? 'running' : lead?.status === 'failed' ? 'failed' : 'done'" />
+    <span class="ph-info"><strong>{{ lead?.agent || g.title }}</strong>
+      <small>{{ lead?.doing || (lead?.status === 'waiting' ? 'Needs you in chat' : g.paused ? 'Paused' : g.next || 'Open conversation') }}</small>
+    </span>
+    <ex-icon name="chat" [size]="20" />
+  </button>
+</section>
+@for (group of groups(); track group.id) {
+  <section class="ph-group">
+    <h2>{{ group.title }} <span class="ph-count">{{ group.rows.length }}</span></h2>
+    <div class="ph-stack">
+      @for (row of group.rows; track row.worker.task) {
+        @let w = row.worker;
+        @let open = expanded() === w.task;
+        <article class="worker">
+          <div class="ph-row">
+            <button class="ph-line ph-grow" [attr.data-focus]="'worker-' + w.task" (click)="p.desk.chat(w)">
+              <ex-worker-glyph [mark]="row.mark" [size]="18" />
+              <span class="ph-info">
+                <strong>{{ w.name }}</strong>
+                <small class="byline">
+                  <span [class.ph-accent]="row.mark === 'running'" [class.ph-warning]="row.mark === 'you'">{{ labels[row.mark] }}</span>
+                  @if (row.mark === 'running' && since(w.session)) { <ex-live-clock [since]="since(w.session)" /> }
+                  · {{ roles[w.role] }}
+                </small>
+                @if (row.line) { <small class="line">{{ row.line }}</small> }
+              </span>
+              <ex-icon name="chat" [size]="18" />
+            </button>
+            <button class="ph-action" [attr.aria-expanded]="open" [attr.aria-label]="'Details for ' + w.name"
+              [attr.data-focus]="'details-' + w.task" (click)="toggle(w)"><ex-icon [name]="open ? 'chevron-up' : 'chevron-down'" /></button>
+          </div>
+          <ex-fold [open]="open">
+            @if (open || collapsing() === w.task) {
+              <div class="ph-group pad">
+                <small>#{{ w.task }} · {{ w.group }} · {{ w.agent }}</small>
+                <p class="pre">{{ w.brief }}</p>
+                @if (w.note && w.note !== w.brief) { <small class="pre">{{ w.note }}</small> }
+                <small class="ph-row"><ex-icon name="branch" /><code>{{ w.branch }}</code></small>
+                @if (w.tip) { <code>{{ w.tip }}</code> }
+                @if (w.scope.length) {
+                  <small>Assigned paths</small>
+                  @for (path of w.scope; track $index) { <code>{{ path === '.' ? 'Whole checkout' : path }}</code> }
+                }
+                @for (dependency of w.after; track dependency) {
+                  @if (workerFor(dependency); as before) {
+                    <button class="ph-link" (click)="p.desk.chat(before)">After {{ before.name }} <ex-icon name="chat" /></button>
+                  }
+                }
+                @if (w.replaces && workerFor(w.replaces); as replaced) {
+                  <button class="ph-link" (click)="p.desk.chat(replaced)">Earlier attempt · {{ replaced.name }}</button>
+                }
+                @if (!g.closed && !p.finished()) {
+                  <div class="actions">
+                    <button class="ph-link ph-grow" (click)="p.changes(w.task)">Changes</button>
+                    <button class="ph-link ph-grow" (click)="p.hub.nav.tools(w.task)">Task tools</button>
+                  </div>
+                  @if (canTake(w)) {
+                    @if (takeover(); as target) {
+                      @if (target.worker.task === w.task) {
+                        <p>Stop this builder and take over <strong>{{ w.name }}</strong>? The checkout stays with you until you hand it back. The result will need checking again.</p>
+                        @let changed = g.revision !== target.revision || p.hub.scope() !== target.scope || target.worker.session !== w.session;
+                        @if (changed) { <small class="ph-warning">This task changed. Check its current state.</small> }
+                        <div class="actions">
+                          <button class="ph-link" [attr.data-focus]="'cancel-take-' + w.task" (click)="takeover.set(null)">Cancel</button>
+                          <button exButton class="ph-button ph-grow" [attr.data-focus]="'take-confirm-' + w.task"
+                            [disabled]="changed || p.disabled()" (click)="take(w)">Stop and take over</button>
+                        </div>
+                      }
+                    } @else {
+                      <button exButton class="ph-button" [attr.data-focus]="'take-' + w.task" [disabled]="p.disabled()" (click)="prepare(w)">
+                        <ex-icon name="hand" /> Take over…
+                      </button>
+                    }
+                  } @else if (w.state === 'held' && w.role === 'builder' && open) {
+                    <label class="ph-group">Note for {{ w.name }}
+                      <textarea #message class="ph-field" [attr.data-focus]="'handoff-' + w.task" rows="3" maxlength="4000"
+                        [value]="note()" [readOnly]="p.pending()" [attr.aria-invalid]="invalid()" (input)="write(message.value)"
+                        (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
+                        placeholder="What changed? What should the builder do next?"></textarea>
+                    </label>
+                    @if (invalid()) { <small class="ph-error" role="alert">Use up to 4,000 bytes of plain text.</small> }
+                    @if (block()) { <small class="ph-warning">{{ block() }}</small> }
+                    @else { <small>This resumes the same builder in this checkout.</small> }
+                    <button exButton variant="primary" class="ph-button" [attr.data-focus]="'handback-' + w.task"
+                      [disabled]="p.disabled() || invalid() || composing() || !!block()" (click)="handback(w)">Hand back</button>
+                  }
+                }
+              </div>
+            }
+          </ex-fold>
+        </article>
+      }
+    </div>
+  </section>
+} @empty {
+  <p class="ph-note">No other agents assigned yet.</p>
+}
+<section class="ph-group">
+  <h2>Activity</h2>
+  <ol>
+    @for (moment of moments(); track $index) {
+      <li>
+        <ex-icon [name]="icons[moment.kind]" />
+        @if (workerFor(moment.task); as worker) {
+          <button class="ph-press ph-grow" (click)="p.desk.chat(worker)" [attr.data-focus]="'moment-' + moment.revision">
+            <span class="ph-info">{{ moment.text }}<small>{{ worker.name }}</small></span><ex-icon name="chat" />
+          </button>
+        } @else { <span class="ph-grow">{{ moment.detail || moment.text }}</span> }
+        @if (moment.at) { <time>{{ ago(moment.at, p.now()) }}</time> }
+      </li>
+    } @empty { <li>No plan changes yet.</li> }
+  </ol>
+  @if (p.view().moments.length > 5) {
+    <button class="ph-link" [attr.aria-expanded]="more()" (click)="more.set(!more())">{{ more() ? 'Show less' : 'Earlier activity' }}</button>
+  }
+</section>

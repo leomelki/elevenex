@@ -1,0 +1,23 @@
+<section class="ph-stack ph-group pad">
+  <h2 class="ph-row ph-warning"><ex-icon name="clock" /> Queue paused</h2>
+  @if (review(); as list) {
+    @if (list.reason !== 'waiting') { <small>The last turn {{ list.reason === 'stopped' ? 'was stopped' : 'failed' }}.</small> }
+    <p>Resume {{ list.rows.length === 1 ? 'this queued message' : 'all ' + list.rows.length + ' queued messages' }} in {{ goal().title }}?</p>
+    @for (row of list.rows; track row.id) {
+      <small class="pre">@if (row.sender; as sender) { <strong>{{ sender.session.title || 'Session #' + sender.session.sessionId }} · </strong> }{{ row.text || 'Attachment' }}</small>
+    }
+    @let changed = list.revision !== goal().revision || list.scope !== plan().hub.scope() || list.id !== talk().id;
+    @if (changed) { <small role="alert">The lead changed. Review the queue again.</small> }
+    <div class="actions">
+      <button class="ph-link" (click)="review.set(null)">Cancel</button>
+      <button class="ph-button ph-grow" exButton [disabled]="!!disabled() || changed" data-focus="resume-queue" (click)="resume()">Resume queue</button>
+    </div>
+  } @else {
+    <small>Queued messages wait until you resume the conversation.</small>
+    <button class="ph-link" data-focus="inspect-queue" [disabled]="!!disabled()" (click)="inspect()">
+      {{ loading() ? 'Reading queue…' : 'Review queue' }}
+    </button>
+  }
+  @if (issue()) { <small class="ph-error" role="alert">{{ issue() }}</small> }
+  <button class="ph-link" data-focus="queue-chat" (click)="plan().desk.chat(goal())">Open queue in chat</button>
+</section>

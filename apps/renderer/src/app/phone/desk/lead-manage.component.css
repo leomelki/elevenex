@@ -1,0 +1,4 @@
+label.ph-row { justify-content: space-between; }
+label.ph-row input { width: min(45%, 142px); text-align: right; font-variant-numeric: tabular-nums; }
+select { text-overflow: ellipsis; }
+.pad { gap: var(--space-3); font-size: .9375rem; }

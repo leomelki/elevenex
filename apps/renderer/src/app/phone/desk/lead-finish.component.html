@@ -1,0 +1,85 @@
+@let g = goal();
+@let p = plan();
+@if (decision(); as choice) {
+  @let cmd = choice.command;
+  @let snapshot = choice.detail.goal;
+  <section class="ph-stack ph-group confirm">
+    <h2 tabindex="-1" #heading>
+      {{ cmd.action === 'accept' ? 'Accept this result locally?' : cmd.action === 'reopen' ? 'Reopen this work?' :
+        cmd.remote ? 'Push and finish?' : 'Finish locally?' }}
+    </h2>
+    <strong>{{ snapshot.title }} · Task #{{ snapshot.task }}</strong>
+    <code>{{ snapshot.branch }}</code>
+    <code>{{ snapshot.candidate }}</code>
+    @if (cmd.action === 'accept') {
+      <p>You’re accepting {{ snapshot.criteria.length }} verified {{ snapshot.criteria.length === 1 ? 'check' : 'checks' }} on this branch. Tasks stay open. Nothing will be pushed.</p>
+      @if (p.view().ends.length) { <p class="ph-warning">Review the open points above before accepting.</p> }
+    } @else if (cmd.action === 'reopen') {
+      <p>This reopens the goal and tasks finished with it. It leaves all remote branches unchanged.</p>
+      @if (snapshot.closed?.remote || snapshot.published) { <p class="ph-warning">Reopening cannot undo a push.</p> }
+    } @else {
+      @if (cmd.remote) {
+        <p class="ph-warning">Push this commit to <code>{{ cmd.remote }}/{{ snapshot.branch }}</code> before closing. Reopening won’t undo the push.</p>
+      } @else {
+        <p>Finish on this machine without pushing. Remote branches stay unchanged.</p>
+        @if (snapshot.closed?.remote || snapshot.published) { <p class="ph-warning">The earlier push stays in place.</p> }
+      }
+      <p>Close the linked tasks first, then the goal. Stop running agents, terminals and apps before finishing. You can reopen this work from Desk.</p>
+      @if (snapshot.workers.length) {
+        <strong>Linked tasks · {{ snapshot.workers.length }}</strong>
+        <ul>@for (worker of snapshot.workers; track worker.task) { <li>#{{ worker.task }} · {{ worker.name }}</li> }</ul>
+      }
+      @if (cmd.remote) {
+        <button class="ph-line consent" role="checkbox" [attr.aria-checked]="acknowledged()" data-focus="publish-consent"
+          [disabled]="changed() || p.disabled()" (click)="acknowledged.set(!acknowledged())">
+          <span class="box">@if (acknowledged()) { <ex-icon name="check" /> }</span>
+          <span>I want to publish to <code>{{ cmd.remote }}/{{ snapshot.branch }}</code></span>
+        </button>
+      }
+    }
+    @if (changed()) { <p class="ph-warning" role="alert">This work changed. Cancel and review the current plan.</p> }
+    <div class="actions">
+      <button class="ph-link" (click)="cancel()" data-focus="cancel-finish">Cancel</button>
+      <button exButton variant="primary" class="ph-button ph-grow" data-focus="confirm-finish"
+        [disabled]="p.disabled() || changed() || (cmd.action === 'close' && !!cmd.remote && !acknowledged())" (click)="confirm()">
+        {{ cmd.action === 'accept' ? 'Accept locally' : cmd.action === 'reopen' ? 'Reopen locally' : cmd.remote ? 'Push and finish' : 'Finish locally' }}
+      </button>
+    </div>
+  </section>
+} @else if (p.finished() || g.closed) {
+  <section class="ph-group">
+    @if (!p.finished()) {
+      <p class="ph-warning">The close was interrupted. {{ g.closed?.remote ? 'Already pushed to ' + g.closed.remote + '/' + g.branch + '. ' : '' }}Continue locally or reopen the tasks.</p>
+      @if (occupied()) { <small>Wait for the team to stop before continuing.</small> }
+      <button exButton variant="primary" class="ph-button" data-focus="continue-close" [disabled]="p.disabled() || !checked() || !!occupied()"
+        (click)="review('close', $event)">Continue closing locally</button>
+    }
+    @if (g.closed) {
+      <button exButton class="ph-button" data-focus="reopen" [disabled]="p.disabled()" (click)="review('reopen', $event)">Reopen work…</button>
+    } @else {
+      <small>This task was finished separately. Open the task to manage it.</small>
+      <button class="ph-link" (click)="p.hub.nav.open({screen:'task',taskId:g.task})">Open task</button>
+    }
+    @if (g.closed?.remote || g.published) { <small>Reopening leaves the earlier push in place.</small> }
+  </section>
+} @else if (checked() && !g.paused && !g.question) {
+  <section class="ph-group">
+    @if (g.proof?.accepted) {
+      <strong>Accepted locally</strong>
+      @if (occupied()) { <p class="ph-note">Wait for the team to stop before finishing.</p> }
+      <button exButton class="ph-button" data-focus="finish-local" [disabled]="p.disabled() || !!occupied()" (click)="review('close', $event)">
+        Finish without pushing…
+      </button>
+      @if (remote(); as destination) {
+        <button class="ph-link" data-focus="finish-remote" [disabled]="p.disabled() || !!occupied()" (click)="review('close', $event, destination)">
+          <ex-icon name="push" /> Review push and finish…
+        </button>
+      }
+    } @else {
+      <p class="ph-note">Only you can accept a result. Publishing and closing are separate.</p>
+      <button exButton class="ph-button" variant="primary" data-focus="accept" [disabled]="p.disabled()" (click)="review('accept', $event)">
+        Review acceptance…
+      </button>
+    }
+  </section>
+}

@@ -1,0 +1,20 @@
+@let file = image.value();
+@if (image.isLoading()) { <small role="status">Reading {{ shot().label }}…</small> }
+@else if (file && (!file.ok || failed())) {
+  <div class="ph-row">
+    <small class="ph-grow ph-error" role="alert">Couldn’t load this saved image.</small>
+    <button class="ph-link" (click)="failed.set(false); image.reload()">Retry</button>
+  </div>
+}
+<button class="ph-press" [attr.data-focus]="'shot-' + owner().task + '-' + shot().id + '-' + shot().version"
+  (click)="hub.nav.open({screen:'artefacts', taskId:owner().task, id:shot().id, revision:shot().version})">
+  @if (file?.ok && !failed()) {
+    <img [src]="file.value" [alt]="shot().label" decoding="async" (error)="failed.set(true)" />
+  }
+  <span class="ph-row">
+    <ex-icon name="layers" /><span class="ph-info">{{ shot().label }}
+      <small>Task #{{ owner().task }} · Revision {{ shot().version }}</small>
+    </span>
+    <ex-icon name="chevron-right" />
+  </span>
+</button>
