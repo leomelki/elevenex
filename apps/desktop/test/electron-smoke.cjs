@@ -10,7 +10,7 @@ const { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeImage, nativeT
  * The built app with a real engine: the security settings of its windows, the
  * bridge, what survives a restart of the engine, and an orderly end. What a
  * person does with a task is in scripts/desktop-capture/scenarios/real-engine.mjs.
- *   ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> electron test/electron-smoke.cjs [--browser]
+ *   ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> electron test/electron-smoke.cjs [--browser] [--phone]
  */
 process.env.ELEVENEX_DESKTOP_DEV_ENGINE ??= join(dirname(require.resolve('../package.json')), '../engine/target/debug', process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine');
 const root = require('./disposable-folder.cjs')('electron-smoke');
@@ -239,6 +239,7 @@ void (async () => {
   })()`);
   assert.equal(reviewed.taskId, taskId);
   assert.notEqual(reviewed.scope, scope, 'every window has a scope of its own');
+  if (process.argv.includes('--phone')) await require('./phone-menu.cjs')(root, window, review, taskId);
   review.destroy();
   console.log('Scopes, arguments and the window for changes passed.');
 
@@ -327,7 +328,10 @@ void (async () => {
   }
 
   const secondWindow = nextWindow();
-  const newWindow = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items.find(item => item.label === 'New Window');
+  const fileActions = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items;
+  assert.ok(fileActions.some(item => item.label === 'Pair Phone…' && item.accelerator));
+  assert.ok(fileActions.some(item => item.label === 'Stop Phone Access and Revoke…' && item.accelerator));
+  const newWindow = fileActions.find(item => item.label === 'New Window');
   assert.equal(newWindow.accelerator, 'CmdOrCtrl+Shift+N');
   newWindow.click();
   const second = await secondWindow;

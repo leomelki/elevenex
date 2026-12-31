@@ -1,27 +1,14 @@
-import { taskTerminal, taskTerminalList, type TaskTerminalOperation, type TaskTerminalProgram } from '@elevenex/shared';
+import { taskTerminal, taskTerminalList, type TaskTerminalProgram } from '@elevenex/shared';
 import { handleForWindow, handlePort, type TrustedSender } from '../ipc';
 import type { BackendClient } from './client';
 import { terminalProfile } from './terminal-launch-validation';
 import type { TerminalLifetime } from './terminal-lifetime';
-import { generation, integer, keys, object, size, terminalsPath, text } from './terminal-validation';
+import { flag, generation, integer, keys, object, operation, size, terminalsPath, text } from './terminal-validation';
 import { connectTerminalView } from './terminal-view';
 import { invalidResponse, requestBackendJson } from './transport';
 
 function program(value: Record<string, unknown>): TaskTerminalProgram {
   return { taskId: integer(value['taskId'], 1), terminalId: integer(value['terminalId'], 1), generation: generation(value['generation']) };
-}
-function flag(value: unknown): boolean {
-  if (typeof value !== 'boolean') throw new Error('Invalid terminal option');
-  return value;
-}
-function operation(value: Record<string, unknown>): TaskTerminalOperation {
-  const type = value['type'];
-  switch (type) {
-    case 'interrupt': case 'rerun': case 'take-keyboard': case 'hand-back': case 'unshare': return { type };
-    case 'share': return { type, sessionId: integer(value['sessionId'], 1), typing: flag(value['typing']) };
-    case 'decide': return { type, allow: flag(value['allow']) };
-    default: throw new Error('Invalid terminal action');
-  }
 }
 
 /** Requests about terminals, and the channel for what one of them shows. */

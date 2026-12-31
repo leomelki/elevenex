@@ -42,6 +42,7 @@ import { registerMachineIpc } from './machines/ipc';
 import { applicationIcon, installApplicationIdentity } from './application-identity';
 import { desktopUpdates } from './updates/application';
 import { registerClipboardIpc } from './clipboard';
+import { PhoneMenu } from './phone/menu';
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -116,6 +117,8 @@ let artefacts: ReturnType<typeof registerTaskArtefacts> | undefined;
 const code = new CodeSurfaces(backendClient.client, join(userData, 'code-runtimes'), join(rendererRoot, 'fonts'), (windowId, target, snapshot) => sendToWindow(windowId, 'code:changed', { target, state: snapshot }), (windowId, target) => sendToWindow(windowId, 'code:exit-requested', target), (context, configurationIdentity) => createWindow(context.selection, context, configurationIdentity), shellOrigin, artefactFrames);
 const machinePreferences = new MachinePreferences(join(userData, 'machine-preferences.json'));
 let taskBrowser: ReturnType<typeof registerTaskBrowser> | undefined;
+const phone = new PhoneMenu(userData, backendClient.client, remote, machinePreferences, trusted,
+  (window, scope, task) => taskBrowser?.taskFinished(window, scope, task));
 const terminalPreferences = new TerminalPreferences(join(userData, 'terminal-preferences.json'));
 let terminals = new TerminalLifetime();
 const machines = new MachineApplication(backend, remote, machinePreferences,
@@ -186,6 +189,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     }
   });
   if (!companion) state.attach(window);
+  if (!companion && !editorContext) phone.attach(window);
   const stopCodeFrames = code.attachWindow(window.webContents, devUrl, backendGateway);
   window.once('closed', stopCodeFrames);
   // Home is passive on launch. Restore domain context when a machine is chosen,
@@ -221,11 +225,14 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     }).catch(() => undefined).finally(() => { editorClosePending = false; });
   });
   window.once('closed', () => {
+    // Let phone-owned shells close on the original connection before its
+    // last desktop window gives up the SSH or Connect transport.
+    const phoneStopped = phone.stop(window);
     artefacts?.close(windowId);
     code.releaseWindow(windowId, () => {
       machines.detach(windowId);
       backendClient.client.detach(windowId);
-      void remote.detach(windowId).catch(() => console.error('Remote window cleanup failed'));
+      void phoneStopped.then(() => remote.detach(windowId)).catch(() => console.error('Remote window cleanup failed'));
     });
   });
   window.once('ready-to-show', () => window.show());
@@ -368,6 +375,7 @@ void app.whenReady().then(async () => {
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
     { label: 'File', submenu: [
       { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => { if (windowsReady) createWindow(); } },
+      ...phone.items(),
       { role: 'close' },
     ] },
     { role: 'editMenu' },
@@ -385,7 +393,7 @@ void app.whenReady().then(async () => {
     if (window.isMinimized()) window.restore();
     window.show();
     window.focus();
-  }, () => { createWindow(); });
+  }, () => { createWindow(); }, phone.items());
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -397,7 +405,7 @@ void app.whenReady().then(async () => {
   backendClient.dispose();
   const accountClosed = account.dispose();
   machines.dispose();
-  void terminals.close().then(() => Promise.allSettled([accountClosed, code.dispose(), backend.dispose(), remote.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
+  void Promise.allSettled([phone.stop(), terminals.close()]).then(() => Promise.allSettled([accountClosed, code.dispose(), backend.dispose(), remote.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
 });
 
 app.on('window-all-closed', () => {
@@ -411,7 +419,9 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  const phoneStopped = phone.stop();
   void code.dispose().then(async () => {
+    await phoneStopped;
     disposeIdentity?.();
     disposeIdentity = undefined;
     backendClient.dispose();

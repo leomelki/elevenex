@@ -93,7 +93,7 @@ impl World {
         })
         .await
     }
-    async fn start(change: impl FnOnce(&mut Config)) -> Self {
+    pub(super) async fn start(change: impl FnOnce(&mut Config)) -> Self {
         let folder = testkit::folder().unwrap();
         let agent = Echo::new();
         let mut config = config(&folder.path().join("data"), &agent);

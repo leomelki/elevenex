@@ -31,6 +31,16 @@ The app talks to an engine written in Rust: see [its architecture](../engine/ARC
 For the local machine it is part of the app, and the app brings the same engine to
 servers, see [servers](REMOTE_DEVELOPMENT.md).
 
+## Phone access
+
+Open a machine, then choose **File → Pair Phone…** or use the tray.
+**Stop Phone Access and Revoke…** is available in both places. These commands
+also work on systems without a visible menu bar via Ctrl+Alt+P and
+Ctrl+Alt+Shift+P (Command+Option on macOS). Access is off at every launch.
+The [phone host guide](../../docs/phone-host.md) covers the dedicated HTTPS
+origin, certificate, optional loopback proxy, native approvals, access to the
+selected machine, expiry and disposable trial. Pairing grants shell access.
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)
@@ -230,6 +240,7 @@ are generated locally.
 | `packages/shared/src/index.ts` | Serializable IPC contracts and bridge types |
 | `scripts/desktop-shell.mjs` | Build, development and validation orchestration |
 | `apps/desktop/src/backend` | Finding, starting and restarting the local engine; verified downloads for updates and servers |
+| `apps/desktop/src/phone` | Native pairing, HTTPS policy, document scopes, task operations and WSS viewers |
 
 Production uses `app://elevenex/`, with history fallback for routes, confined
 asset paths and a nonce-based CSP. Development permits inline CSS for Vite's
@@ -430,6 +441,9 @@ ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> node_modules/electron/dist/electro
 ```
 
 `--browser` adds the suites of the task browser that need no engine.
+`--phone` checks the native phone menu with simulated consent and a disposable,
+certificate-pinned loopback client. It reports whether the bundled phone app or
+a fixture supplied the shell.
 [`real-engine.mjs`](../../scripts/desktop-capture/scenarios/real-engine.mjs) goes further:
 project, task, terminal, reload, editor and a killed engine.
 
