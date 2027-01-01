@@ -1,0 +1,63 @@
+/* Keep a partially mounted router out of the tab order until its first render. */
+#phone-launch + ex-phone-root { display: none; }
+#phone-launch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100%;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--surface);
+  font: 400 1rem/1.45 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+#phone-launch > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  width: min(100%, 440px);
+  margin: auto;
+  padding: var(--space-6);
+}
+.launch-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.launch-brand img { margin-left: -3px; }
+#phone-launch h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  line-height: 1.18;
+  letter-spacing: var(--text-display-tracking);
+  font-weight: 620;
+}
+#phone-launch p { margin: var(--space-2) 0 0; color: var(--ink-muted); }
+#phone-launch a {
+  border-radius: var(--radius-full);
+  min-height: 48px;
+  padding: var(--space-3) var(--space-4);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  background: var(--accent-soft);
+}
+#phone-launch a:hover, #phone-launch a:active { background: var(--accent); color: var(--on-accent); }
+
+/* The shared document has no script at all when the entry fails to download.
+   Only select by marker presence, never by its value. Keep both links hidden
+   if the stylesheet is unavailable or the host cannot be distinguished. */
+head:has(meta[name="elevenex-connect"]) + body #phone-launch a[href="/phone/machines"],
+head:not(:has(meta[name="elevenex-connect"])) + body #phone-launch:not([data-entry]) a[href="/"] {
+  display: block !important;
+}
+
+/* No timer depends on the bundle. This is a discrete visibility change,
+   including for reduced motion. Fast launches never flash a retry action. */
+#phone-launch:not([data-failed]) :is(p, a) { animation: launch-help 0s 2.5s backwards; }
+@keyframes launch-help { from { visibility: hidden; } to { visibility: visible; } }
+@media (max-width: 350px), (max-height: 590px) {
+  #phone-launch > div { gap: var(--space-4); padding: var(--space-4); }
+  .launch-brand img { width: 38px; height: 38px; }
+}
