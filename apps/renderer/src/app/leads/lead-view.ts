@@ -1,4 +1,5 @@
-import type { LeadCard, LeadGoal, LeadLive, LeadOption, LeadWorker } from '@elevenex/shared';
+import type { LeadCard, LeadGoal, LeadLive, LeadOption, LeadRepo, LeadWorker } from '@elevenex/shared';
+import { agentIdentity } from '../conversation';
 
 /** The current responsibility of one task in the goal. */
 export type WorkerMark = 'done' | 'running' | 'yours' | 'returned' | 'you' | 'failed' | 'waiting' | 'planned';
@@ -14,8 +15,37 @@ export interface WorkerRow {
   readonly mark: WorkerMark;
   readonly line: string;
   readonly harness?: string;
+  /** Model and effort. Empty for a goal of an older engine, which names only its agent. */
+  readonly agent: string;
+  /** The agent in full, and why it does this task. */
+  readonly who: string;
+  /** Only for a goal over several repositories. */
+  readonly repo?: string;
   /** The brief this task would get from the option being looked at. */
   readonly preview: boolean;
+}
+
+/** The repositories to tell apart. One repository needs no name, so it gives none. */
+export function repositories(goal: LeadGoal | null | undefined): readonly LeadRepo[] {
+  return goal?.repos && goal.repos.length > 1 ? goal.repos : [];
+}
+export function repoOf(worker: LeadWorker, goal: LeadGoal): LeadRepo | undefined {
+  return goal.repos?.find(row => row.repo === worker.repo) ?? goal.repos?.[0];
+}
+export function isPushed(row: Pick<LeadRepo, 'candidate' | 'published'>): boolean { return row.published?.candidate === row.candidate; }
+
+/** Names in a sentence. A long list ends with how many more there are. */
+export function listed(names: readonly string[], most = 3): string {
+  if (names.length < 2) return names[0] ?? '';
+  const shown = names.length > most ? names.slice(0, most - 1) : names.slice(0, -1);
+  return shown.join(', ') + ' and ' + (names.length > most ? names.length - shown.length + ' more' : names.at(-1));
+}
+
+/** `short` has the model and effort alone, to stand beside the logo of the harness. */
+export function agentOf(worker: LeadWorker, harness = worker.harness, short = false): string {
+  const model = worker.model?.split('/').at(-1);
+  if (!harness || !model && !worker.effort && !worker.harness) return short ? '' : worker.agent;
+  return agentIdentity({ provider: harness, model, effort: worker.effort ?? undefined }, !short);
 }
 
 export function finished(worker: LeadWorker): boolean {
@@ -57,7 +87,9 @@ export function workerRow(worker: LeadWorker, goal: LeadGoal, live?: LeadLive, o
       : goal.paused && mark === 'waiting' ? 'Paused with the goal'
       : mark === 'returned' && worker.state === 'returned' ? 'Back with the lead'
       : worker.note || worker.brief);
-  return { worker, mark, line, harness: live?.harness, preview: !!impact };
+  const harness = worker.harness ?? live?.harness, who = agentOf(worker, harness);
+  return { worker, mark, line, harness, agent: agentOf(worker, harness, true), who: worker.why ? who + '\n' + worker.why : who,
+    repo: repositories(goal).length ? repoOf(worker, goal)?.name : undefined, preview: !!impact };
 }
 
 export function count(number: number, one: string, many = one + 's'): string {

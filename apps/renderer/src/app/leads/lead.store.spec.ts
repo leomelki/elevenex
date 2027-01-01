@@ -28,7 +28,7 @@ function setup() {
   const selected = signal<{taskId:number; sessionId:number}|null>(null);
   const openSession = vi.fn(async (_scope:string, target:{taskId:number; sessionId:number}) => {selected.set(target);return target;});
   const workspace = { scopeId, deskQuestion, selected, openSession, activeProject:signal('all'), shownGit:signal(null), leadChanges:new Subject<WorkspaceChange>(),
-    taskChanges:new Subject<WorkspaceTask>(), projects:signal([]), offline:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
+    taskChanges:new Subject<WorkspaceTask>(), tasks:signal<{id:string;sessions:{id:string}[]}[]>([]), projects:signal([]), offline:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
     showDesk:(id:string|null)=>{deskQuestion.set(id);selected.set(null);} };
   const task = workspaceTask(17), session = workspaceSession(24,17);
   const api = {
@@ -172,6 +172,77 @@ describe('Desk and lead ownership',()=>{
     await store.refresh(); TestBed.tick();
     await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
     expect(store.tab()).toBe('Question');
+  });
+
+  it('opens on the conversation, and has a result only once there is a plan',async()=>{
+    const { store,api } = setup();
+    const plain={question:null};
+    api.workspaceLeads.mockResolvedValue(ok({items:[{...card(1,1),question:null}],more:false}));
+    api.workspaceLead.mockResolvedValue(ok({goal:goal(1,plain),problem:null,live:[]}));
+    await store.refresh();
+    await store.open(card(1,1)); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.task).toBe(1));
+    expect(store.tab()).toBe('Conversation');
+    store.showTab('Result');
+    expect([store.planned(),store.tab(),store.composerOnly()]).toEqual([false,'Conversation',false]);
+    api.workspaceLead.mockResolvedValue(ok({goal:goal(1,{...plain,revision:2,criteria:['Works']}),problem:null,live:[]}));
+    await store.retry(); TestBed.tick();
+    expect([store.planned(),store.tab(),store.composerOnly()]).toEqual([true,'Conversation',false]);
+    store.showTab('Result');
+    expect(store.composerOnly()).toBe(true);
+    expect(store.up()).toBe(true);
+    expect([store.tab(),store.lead()]).toEqual(['Conversation',true]);
+  });
+
+  it('unfolds a question that arrives, folds one that is put off and never covers a result with it',async()=>{
+    const { store,api } = setup();
+    const asked=goal(1).question!, show=async(question:LeadGoal['question'],revision:number)=>{
+      api.workspaceLead.mockResolvedValue(ok({goal:goal(1,{question,revision,criteria:['Works']}),problem:null,live:[]}));
+      await store.retry(); TestBed.tick();
+      expect(store.goal()?.revision).toBe(revision);
+    };
+    await store.refresh();
+    await store.open(card(1,1)); TestBed.tick();
+    await show(null,2);
+    expect(store.tab()).toBe('Conversation');
+    await show(asked,3);
+    expect(store.tab()).toBe('Question');
+    expect(store.context()).toContain('still open');
+    store.showTab('Conversation');
+    await show({...asked},4);
+    expect(store.tab()).toBe('Conversation');
+    store.showTab('Question');
+    await show({...asked,deferred:true},5);
+    expect(store.tab()).toBe('Conversation');
+    store.showTab('Result');
+    await show({...asked,id:'another'},6);
+    expect(store.tab()).toBe('Result');
+  });
+
+  it('keeps the branches of other repositories out of the list of tasks',async()=>{
+    const { store,workspace,api } = setup();
+    const repo=(id:number,task:number)=>({repo:id,name:'r'+id,path:'/r'+id,task,branch:'work',candidate:'abc'});
+    workspace.tasks.set([{id:'9',sessions:[{id:'90'}]},{id:'50',sessions:[]}]);
+    api.workspaceLead.mockResolvedValue(ok({goal:goal(1,{repos:[repo(1,1),repo(2,50)]}),remote:'origin',remotes:[{repo:2,remote:'upstream'}],problem:null,live:[]}));
+    await store.refresh();
+    await store.open(card(1,1)); TestBed.tick();
+    await vi.waitFor(()=>expect(store.goal()?.repos).toHaveLength(2));
+    expect(store.personal().map(task=>task.id)).toEqual(['9']);
+    expect([...store.remotes()]).toEqual([[1,'origin'],[2,'upstream']]);
+  });
+
+  it('offers to start once on an empty machine, so that Escape leads to the Desk',async()=>{
+    const { store,workspace,api } = setup();
+    api.workspaceLeads.mockResolvedValue(ok({items:[],more:false}));
+    await store.refresh();
+    expect(store.blank()).toBe(true);
+    store.offerStart();
+    expect(store.creating()).toBe(true);
+    store.up(); store.offerStart();
+    expect(store.creating()).toBe(false);
+    workspace.scopeId.set('another'); TestBed.tick();
+    store.offerStart();
+    expect(store.creating()).toBe(true);
   });
 
   it('checks legacy limits before creating a task, promoting one or changing its limits', async () => {

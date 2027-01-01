@@ -1,0 +1,19 @@
+@let v = view();
+<button #toggle type="button" class="over" [attr.aria-expanded]="open()" aria-controls="lead-result" [attr.aria-label]="(busy() ? labels[v.phase] : proven()) + '. Result'" [exTooltip]="open() ? '' : 'Show the result (R)'" tooltipSide="bottom" (click)="toggled.emit()"></button>
+<ex-goal-ring [checks]="v.checks" [phase]="v.phase" [size]="18" />
+<span class="says">
+  <b><ex-ease-swap [value]="busy() ? labels[v.phase] : proven()" /></b>
+  @if (busy()) { <ex-live-clock [since]="v.since" />@if (doing(); as text) { <ex-doing-line [text]="text" /> } }
+</span>
+@if (busy()) { <span class="faces" aria-hidden="true">@for (face of faces(); track face) { <ex-agent-mark [harness]="face" mark="A" animate.enter="soft" /> }</span> }
+@if (tasksHidden() && finished()) { <button exButton size="sm" variant="ghost" class="tasks" exTooltip="Show progress" tooltipSide="bottom" (click)="tasks.emit()">{{ finished() }}</button> }
+@if (repos().length) {
+  <button exButton size="sm" variant="ghost" [cdkMenuTriggerFor]="places"><ex-icon name="changes" [size]="14" /><span class="word">Changes</span></button>
+  <ng-template #places><ex-dropdown-menu label="Changes in">
+    @for (row of repos(); track row.repo) { <button exDropdownItem (triggered)="changes.emit(row.task)"><ex-icon name="repo" [size]="14" />{{ row.name }}</button> }
+  </ex-dropdown-menu></ng-template>
+} @else {
+  <button exButton size="sm" variant="ghost" class="diff" exTooltip="Review the changes" tooltipSide="bottom" (click)="changes.emit(v.task)"><ex-icon name="changes" [size]="14" />
+    @if (v.diff; as diff) { <span class="plus">+{{ diff.added }}</span><span class="minus">−{{ diff.removed }}</span> } @else { <span class="word">Changes</span> }</button>
+}
+<ex-icon class="turns" name="chevron-down" [size]="14" />

@@ -87,6 +87,13 @@ export class LeadStore {
   readonly error = signal('');
   readonly notice = signal('');
   readonly creating = signal(false);
+  private startOffered = false;
+  /** Somebody who has nothing here yet starts with writing. Once, so that Escape still leads to the Desk. */
+  offerStart(): void {
+    if (this.startOffered) return;
+    this.startOffered = true;
+    this.creating.set(true);
+  }
   readonly project = computed(() => this.workspace.activeProject());
   readonly visible = computed(() => this.cards().filter(c => this.project() === 'all' || String(c.project) === this.project()));
   readonly questions = computed(() => rankQuestions(this.cards()));
@@ -108,6 +115,19 @@ export class LeadStore {
     return goalView(this.goal(), !!card && !!this.working(card), card ? this.since(card) : 0, this.workspace.shownGit()?.summary, stopped);
   });
   readonly remote = computed(() => this.goal() ? this.detail()?.remote ?? null : null);
+  /** Where each repository of this goal can be pushed. Empty for a goal of an older engine, which has only `remote`. */
+  readonly remotes = computed<ReadonlyMap<number, string | null>>(() => {
+    const goal = this.goal(), known = this.detail()?.remotes;
+    return new Map(goal?.repos?.map((row, index) =>
+      [row.repo, known?.find(other => other.repo === row.repo)?.remote ?? (index ? null : this.remote())]));
+  });
+  readonly canPush = computed(() => !!this.remote() || [...this.remotes().values()].some(Boolean));
+  /** The lead has said what should come out of it. Before that its page is a conversation and nothing else. */
+  readonly planned = computed(() => !!this.goal()?.criteria.length);
+  /** Newer engines let the lead choose an agent for each task. They name the repositories of every goal as well, which is how to tell. */
+  readonly choosesAgents = computed(() => !!this.goal()?.repos || !this.cards().length || this.cards().some(card => card.repoNames));
+  /** Nothing on this machine was given to a lead, so the Desk has nothing to show. */
+  readonly blank = computed(() => this.known() && !this.error() && !this.cards().length && !this.requests().length && !this.closed().length && !this.more());
   // Only an identity change should reset an unfinished interaction. Each
   // roster refresh supplies new objects, including for the same goal.
   private readonly currentTask = computed(() => this.current()?.task);
@@ -117,13 +137,14 @@ export class LeadStore {
     const goal = this.goal();
     return goal ? this.sending().get(goal.task) ?? this.detail()?.talks?.[0] ?? null : null;
   });
-  readonly composerOnly = computed(() => this.lead() && this.tab() !== 'Conversation');
+  /** The full result lies over the conversation. Its composer stays. */
+  readonly composerOnly = computed(() => this.lead() && this.planned() && this.tab() === 'Result');
   readonly context = computed(() => {
     const goal = this.goal();
     if (!goal || !this.lead()) return '';
     if (this.about()) return 'About the check “' + this.about() + '”';
     if (this.tab() === 'Question' && goal.question) return aboutQuestion(goal.question.choice.title);
-    if (this.tab() === 'Result' && goal.proof && !goal.proof.stale) return aboutResult(goal.proof?.candidate ?? goal.candidate);
+    if (this.composerOnly() && goal.proof && !goal.proof.stale) return aboutResult(goal.proof?.candidate ?? goal.candidate);
     return '';
   });
   readonly worker = computed(() => this.goal()?.workers.find(w => w.task === this.workspace.selected()?.taskId));
@@ -162,9 +183,12 @@ export class LeadStore {
   });
   readonly problem = computed(() => this.goal() && this.detail()?.problem);
   private readonly tabs = new Map<number, { tab: LeadTab; question?: string }>();
+  /** What the page of a goal shows: its conversation, that with the open question unfolded, or the full result over it. */
   showTab(tab: LeadTab): void {
     const card = this.current();
     if (!card) return;
+    // Kept for later, a result that does not exist yet would open by itself once it does.
+    if (tab === 'Result' && !this.planned() && !card.checks?.length) tab = 'Conversation';
     this.tabs.delete(card.task);
     this.tabs.set(card.task, { tab, question: card.question?.id });
     if (this.tabs.size > 64) this.tabs.delete(this.tabs.keys().next().value!);
@@ -175,12 +199,17 @@ export class LeadStore {
   readonly tab = linkedSignal<{ scope: string | null; goal: LeadGoal | null }, LeadTab>({
     source: () => ({ scope: this.workspace.scopeId(), goal: this.goal() }),
     computation: ({ scope, goal }, previous) => {
-      if (!goal) return 'Result';
-      if (scope === previous?.source.scope && goal.task === previous.source.goal?.task &&
-          (previous.value !== 'Question' || goal.question)) return previous.value;
+      if (!goal) return 'Conversation';
+      const asks = goal.question && !goal.question.deferred ? 'Question' : 'Conversation', before = previous?.source.goal;
+      if (scope === previous?.source.scope && goal.task === before?.task) {
+        // A question that arrives unfolds and one that is put off folds, unless somebody is reading the result.
+        const was = before.question, now = goal.question;
+        if (previous!.value === 'Result' || now && was?.id === now.id && was.deferred === now.deferred) return previous!.value;
+        return asks;
+      }
       const saved = this.tabs.get(goal.task);
       if (saved && saved.question === goal.question?.id && (saved.tab !== 'Question' || goal.question)) return saved.tab;
-      return goal.question && !goal.question.deferred ? 'Question' : 'Result';
+      return asks;
     },
   });
   /** The option that would be taken. The recommended one until somebody picks. */
@@ -198,15 +227,17 @@ export class LeadStore {
   readonly answered = signal<Answered | null>(null);
   readonly lastChild = signal<number | null>(null);
   readonly extra = signal<LeadExtra | null>(null);
+  /** The tasks that hold the branches of a goal in its other repositories. A card does not name them, its plan does. */
+  private readonly branchTasks = signal<ReadonlySet<number>>(new Set());
   readonly personal = computed(() => {
-    const team = new Map<number, number>();
+    const team = new Map<number, number>(), branches = this.branchTasks();
     for (const card of this.cards()) {
       team.set(card.task, card.session);
       for (const child of card.children) team.set(child.task, child.session);
     }
     // A promoted task can have older conversations. Keep their history reachable
     // without listing the assigned session a second time.
-    return this.workspace.tasks().flatMap(task => {
+    return this.workspace.tasks().filter(task => !branches.has(Number(task.id))).flatMap(task => {
       const owner = team.get(Number(task.id));
       if (!owner) return [task];
       const sessions = task.sessions.filter(s => Number(s.id) !== owner);
@@ -241,6 +272,7 @@ export class LeadStore {
         this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
         this.known.set(typeof this.api.workspaceLeads !== 'function');
         this.running.set(null); this.starts.set({}); this.doing.set(null); this.sending.set(new Map()); this.answered.set(null); this.closed.set([]);
+        this.branchTasks.set(new Set()); this.startOffered = false;
         this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
         this.requests.set([]); this.moreRequests.set(false);
         this.error.set(''); this.notice.set(''); this.changing.set(new Set()); this.phase.set(null); this.creating.set(false);
@@ -441,6 +473,8 @@ export class LeadStore {
     let reply: BackendResult<LeadDetail>;
     try { reply = await read; }
     finally { if (this.reading.get(task) === read) this.reading.delete(task); }
+    const others = reply.ok && this.valid(scope) ? reply.value.goal.repos?.slice(1).filter(row => !this.branchTasks().has(row.task)) : undefined;
+    if (others?.length) this.branchTasks.update(tasks => new Set([...tasks, ...others.map(row => row.task)].slice(-400)));
     if (reply.ok && this.valid(scope) && (this.plans.get(task)?.goal.revision ?? 0) <= reply.value.goal.revision) {
       this.plans.delete(task);
       this.plans.set(task, reply.value);
@@ -510,6 +544,7 @@ export class LeadStore {
     if (this.extra()) this.extra.set(null);
     else if (this.creating()) this.creating.set(false);
     else if (this.desk() && this.workspace.deskQuestion()) this.showDesk(null);
+    else if (this.composerOnly()) this.showTab('Conversation');
     else if (this.worker() && this.current()) void this.open(this.current()!);
     else if (this.workspace.selected()) this.showDesk();
     else return false;

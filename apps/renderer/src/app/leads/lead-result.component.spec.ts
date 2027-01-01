@@ -31,7 +31,7 @@ function response(taskId = 7, revision = 3, url = imageUrl): OpenReply {
 function setup() {
   const scopeId = signal('machine-one');
   const leads = { workspace: { scopeId, offline: signal(false) }, goal: signal(goal), live: signal(new Map()),
-    disabled: signal(false), view: signal(goalView(goal, false, 0)) };
+    disabled: signal(false), busy: signal(false), canPush: signal(false), view: signal(goalView(goal, false, 0)) };
   const client = {
     taskArtefactOpen: vi.fn<(_scope: string, _address: TaskArtefactAddress, _id: string) => Promise<OpenReply>>().mockResolvedValue(response()),
     taskArtefactRelease: vi.fn(async () => undefined),

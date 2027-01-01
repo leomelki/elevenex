@@ -1,3 +1,4 @@
+import { isPushed, listed, repositories } from './lead-view';
 import type { LeadCard, LeadEvidence, LeadGoal, LeadMoment, LeadOpenPoint, LeadTalk, LeadVerdict, WorkspaceGitSummary } from '@elevenex/shared';
 
 export type CheckState = 'open' | 'running' | LeadVerdict;
@@ -25,6 +26,21 @@ export const PHASE_LABELS = {
 export type Phase = keyof typeof PHASE_LABELS;
 export function working(phase: Phase): boolean {
   return phase === 'planning' || phase === 'building' || phase === 'checking' || phase === 'fixing';
+}
+
+/** What moves a goal on, when that is up to a person. */
+export const STEP_LABELS = { accept: 'Accept', recheck: 'Recheck', fix: 'Ask for a fix', push: 'Push and close', close: 'Close goal', finish: 'Finish closing', resume: 'Resume' };
+export type Step = keyof typeof STEP_LABELS;
+export function stepOf(phase: Phase, canPush: boolean): Step | null {
+  switch (phase) {
+    case 'ready': return 'accept';
+    case 'failed': return 'fix';
+    case 'stale': return 'recheck';
+    case 'done': return canPush ? 'push' : 'close';
+    case 'closing': return 'finish';
+    case 'paused': return 'resume';
+    default: return null;
+  }
 }
 export function unread(talk: LeadTalk): boolean {
   return talk.state === 'answered' || talk.state === 'stopped';
@@ -74,6 +90,26 @@ export function cardView(card: LeadCard, active: boolean, since: number): GoalSu
   return { phase, checks, since, headline: briefLine(card.headline || (phase === 'done' ? 'Saved on its branch' : phase === 'ready' ? 'All checks passed' : card.next)) };
 }
 
+/** The outcomes that did not hold, by name. */
+function missing(checks: readonly Check[]): string {
+  const named = (state: CheckState) => listed(checks.filter(check => check.state === state).map(check => check.text));
+  const failed = named('failed'), untested = named('untested');
+  return [failed && 'Failed: ' + failed, untested && 'Not tested: ' + untested].filter(Boolean).join('. ');
+}
+/** Where the work of a goal is, once somebody accepted it. */
+function savedAt(goal: LeadGoal): string {
+  const repos = repositories(goal);
+  if (repos.length) return pushedPart(goal) || 'Saved in ' + listed(repos.map(row => row.name));
+  return goal.published?.candidate === goal.candidate ? 'Pushed to ' + goal.published.remote + '/' + goal.branch : 'Saved on ' + goal.branch;
+}
+/** What reached a remote and what did not. A push that stopped half way must never read as one that did not happen. */
+function pushedPart(goal: LeadGoal): string {
+  const repos = repositories(goal), pushed = repos.filter(isPushed), left = repos.filter(row => !isPushed(row));
+  if (!pushed.length) return '';
+  const names = (rows: typeof repos) => listed(rows.map(row => row.name), 4);
+  return 'Pushed ' + names(pushed) + (left.length ? '. Not pushed: ' + names(left) : '');
+}
+
 function openPoints(goal: LeadGoal): LooseEnd[] {
   const proof = goal.proof;
   if (!proof || proof.stale) return [];
@@ -103,10 +139,11 @@ export function goalView(goal: LeadGoal | null, active: boolean, since: number, 
   const phase = goal.closed ? 'closing' : goal.paused ? 'paused' : goal.question && !goal.question.deferred ? 'asking' :
     failed && !active ? 'stopped' : phaseOf(checks, active, checking, !!proof?.accepted, proof?.stale);
   const headline = phase === 'stopped' ? 'Open the conversation to see what happened.' : phase === 'stale' ? 'The work changed since verification.' :
-    phase === 'closing' ? (goal.closed?.remote ? 'Already pushed. Finish closing the tasks.' : 'Some tasks may still be open.') :
-    phase === 'done' ? goal.published?.candidate === goal.candidate ? 'Pushed to ' + goal.published.remote + '/' + goal.branch : 'Saved on ' + goal.branch :
+    phase === 'closing' ? pushedPart(goal) || (goal.closed?.remote ? 'Already pushed. Finish closing the tasks.' : 'Some tasks may still be open.') :
+    phase === 'paused' ? 'Nothing runs until you resume.' :
+    phase === 'done' ? savedAt(goal) :
     phase === 'ready' ? proof?.headline || 'All checks passed' :
-    phase === 'failed' ? proof?.headline || 'Review the checks below.' : briefLine(goal.next || goal.summary);
+    phase === 'failed' ? missing(checks) : briefLine(goal.next || goal.summary);
   const moments = goal.moments?.length ? goal.moments : goal.changes.map((detail, index): LeadMoment & { detail?: string } => {
     const text = briefLine(detail, 32);
     return { revision: -index, kind: 'plan', text, at: goal.dated?.[index] ?? 0, task: null, detail: text === detail ? undefined : detail };
@@ -122,7 +159,7 @@ export function goalView(goal: LeadGoal | null, active: boolean, since: number, 
 }
 
 export function stagesOf(phase: Phase, checks: readonly Check[]) {
-  const at = phase === 'ready' || phase === 'done' ? 4 : phase === 'checking' || phase === 'failed' || phase === 'stale' ? 2 : checks.length ? 1 : 0;
+  const at = phase === 'ready' || phase === 'done' || phase === 'closing' ? 4 : phase === 'checking' || phase === 'failed' || phase === 'stale' ? 2 : checks.length ? 1 : 0;
   return ['Plan', 'Build', 'Check', 'Ready'].map((label, index) => ({ id: label, label,
     state: index < at ? 'done' : index > at ? 'open' : working(phase) ? 'running' : 'waiting' }));
 }

@@ -1,0 +1,26 @@
+:host { position: relative; display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: 36px; padding: 0 var(--space-3) 0 10px; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--ink) 3%, transparent); transition: background-color var(--dur-fast) var(--ease-out); }
+:host(:has(.over:hover)) { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.over { position: absolute; inset: 0; padding: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }
+.over:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+/* The whole strip is one target. Only its own buttons stand above it. */
+ex-goal-ring, .says, .faces, .turns { position: relative; pointer-events: none; }
+.says { display: flex; flex: 1; align-items: baseline; gap: var(--space-2); min-width: 0; overflow: hidden; }
+b { flex: none; font-weight: var(--text-ui-weight); white-space: nowrap; }
+ex-live-clock { color: var(--ink-muted); }
+.faces { display: flex; flex: none; gap: var(--space-1); color: var(--ink-muted); }
+.faces ex-agent-mark { --agent-mark-size: 15px; }
+button[data-variant] { position: relative; flex: none; padding: 0 var(--space-2); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+button[data-variant]:hover { background: color-mix(in oklab, var(--ink) 8%, transparent); color: var(--ink); }
+.diff { gap: 5px; }
+.plus { color: var(--diff-add); }
+.minus { color: var(--diff-del); }
+.turns { flex: none; color: var(--ink-muted); transition: transform var(--dur-base) var(--ease-out); }
+:host(.open) .turns { transform: rotate(180deg); }
+@container lead (max-width: 560px) { .faces { display: none; } .word { display: none; } }
+@container lead (max-width: 430px) { .tasks { display: none; } }
+@container lead (max-width: 360px) { ex-doing-line { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .soft { animation: soft var(--dur-slow) var(--ease-out); }
+  @keyframes soft { from { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .turns { transition: none; } }
