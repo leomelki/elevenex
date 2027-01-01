@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { browserAddress, browserPicture, browserState } from './browser-wire';
+import { browserAddress, browserPicture, browserState, downloadReview } from './browser-wire';
 
 const target = { scopeId: 'desk', taskId: 7 };
 const tab = {
@@ -18,6 +18,21 @@ function packet(description: object, size = 5): ArrayBuffer {
 }
 
 describe('phone browser wire validation', () => {
+  it('requires an explicit capability and exact isolated metadata, including a known byte count', () => {
+    expect(browserState(state, target).phoneDownload).toBe(false);
+    expect(browserState({ ...state, phoneDownload: true }, target).phoneDownload).toBe(false);
+    expect(browserState({ ...state, phoneDownload: 1 }, target).phoneDownload).toBe(true);
+    const detail = { reviewId: crypto.randomUUID(), name: 'Report.exe', origin: null, size: 0 };
+    expect(downloadReview(detail, detail.name)).toEqual(detail);
+    for (const bad of [{ token: 'private' }, { data: 'bytes' }, { size: null }, { size: 33554433 }, { size: -1 },
+      { reviewId: 'not-an-id' }, { name: 'Other.exe' }, { origin: 'https://u@host' }, { origin: 'https://host/path' },
+      { origin: 'file:///local' }, { origin: undefined }]) {
+      expect(() => downloadReview({ ...detail, ...bad }, detail.name)).toThrow();
+    }
+    for (const name of ['../test', 'bad:name', 'safe\u202eexe', 'a\n']) {
+      expect(() => downloadReview({ ...detail, name }, name)).toThrow();
+    }
+  });
   it('accepts only scoped, unique, current tabs and safe addresses', () => {
     expect(browserState(state, target).tabs[0]?.url).toBe(tab.url);
     for (const bad of [{ scopeId: 'other' }, { taskId: 1 }, { revision: -1 }, { privacy: 'other' },

@@ -22,6 +22,33 @@ const ready = (connection: PhoneConnection, id: string) => vi.waitFor(() => expe
 describe('phone document lease ownership', () => {
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
+  it('only keeps the selected native scope for one deliberate Files round trip and never retries on renewal', async () => {
+    const requestId = crypto.randomUUID();
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(Response.json({
+      machineId: 'desk', name: 'Computer', phoneExports: 1, scope: { id: 'one', environment: { kind: 'remote', hostId: 'studio' } },
+    })).mockResolvedValueOnce(refusal(409, 'stale-scope')).mockResolvedValueOnce(remote('two'));
+    const connection = connect(request, native);
+    await ready(connection, 'one');
+    expect(connection.canSave()).toBe(true);
+    const release = connection.filesPicker('one');
+    const hidden = vi.spyOn(document, 'hidden', 'get'), now = Date.now(), clock = vi.spyOn(Date, 'now');
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    clock.mockReturnValue(now + 75_000);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    clock.mockRestore();
+    expect(connection.state().scope?.id).toBe('one');
+    release();
+    await expect(connection.files('one', { requestId, action: 'report', taskId: 7, revision: 3, artefactId: 'notes' })).rejects.toThrow();
+    await ready(connection, 'two');
+    expect(connection.canSave()).toBe(false);
+    await expect(connection.files('one', { requestId, action: 'cancel' })).rejects.toThrow();
+    expect(request.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      '/phone/device', '/phone/open', '/phone/one/exports', '/phone/open',
+    ]);
+  });
+
   it('uses the authenticated loopback stream with an offline hint until the scope expires', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     const closed = vi.fn();

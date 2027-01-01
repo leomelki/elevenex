@@ -1,0 +1,17 @@
+@if (!pending() && (!phase() || !download())) {
+  @if (download()) {
+    <button exButton variant="primary" class="ph-button ph-grow" data-focus="save-files" (click)="start($event)">Save to Files</button>
+  } @else {
+    <button class="ph-link" data-focus="save-files" (click)="start($event)">
+      <ex-icon name="download" [size]="18" />Save to Files
+    </button>
+  }
+  @if (!phase() && !download()) { <small class="format">UTF-8 · .txt</small> }
+}
+<small role="status" [class.ph-warning]="phase() === 'lost' || phase() === 'unknown'">{{ message() }}</small>
+@if (phase() === 'lost') {
+  <button class="ph-link" data-focus="check-save" (click)="update('status')">Check status</button>
+}
+@if (pending() && !cancelSent()) {
+  <button class="ph-link" data-focus="cancel-save" (click)="update('cancel')">Cancel save</button>
+}

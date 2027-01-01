@@ -109,8 +109,13 @@ submits a draft or repeats a command.
 
 File, artefact, terminal, browser and app adapters validate their own inputs
 and project native replies. HTML stays JSON data. Browser state exposes only
-fields used by the phone viewer. No terminal service forwarding, browser
-jobs, authenticator, transfer or link grants are exposed. A random terminal
+fields used by the phone viewer. With native exports enabled, the lease
+advertises `phoneExports: 1`. [Save to Files](../../../../docs/phone-connect.md#save-a-pinned-result-to-files)
+uses pinned report reads or a live viewer’s reviewed download. The Rust
+adapter keeps the upstream read token and all download bytes private, revokes
+the selection on viewer loss and requires the same native confirmation for
+both sources. No terminal service forwarding, browser jobs, authenticator,
+generic transfer or link grants are exposed. A random terminal
 owner lives across scope changes and is retired when the workspace closes.
 There is no local desktop browser process to retire. The engine owns its app
 and browser processes.

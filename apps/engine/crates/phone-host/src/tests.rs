@@ -31,8 +31,10 @@ struct Call {
     headers: HeaderMap,
     body: Value,
 }
+type BrowserPeer = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 #[derive(Default)]
 struct Fixture {
+    browser_peer: Mutex<Option<tokio::sync::oneshot::Sender<BrowserPeer>>>,
     calls: Mutex<Vec<Call>>,
     report: Mutex<Option<Value>>,
     report_waiting: tokio::sync::Notify,
@@ -77,6 +79,12 @@ impl Fixture {
             self.jobs.spawn(async move {
                 let stream = TokioIo::new(upgrade.await.unwrap());
                 let mut ws = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
+                if path.contains("desktop-browser")
+                    && let Some(peer) = seen.browser_peer.lock().take()
+                {
+                    let _ = peer.send(ws);
+                    return;
+                }
                 while let Some(Ok(Message::Text(data))) = ws.next().await {
                     let input: Value = serde_json::from_str(&data).unwrap();
                     seen.inputs.lock().push(input.clone());

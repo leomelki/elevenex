@@ -8,6 +8,48 @@ const lease = { machineId: 'desk-8', name: 'Studio', scope: { id: 'tab_2', envir
 describe('phone document transport', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('pins Files to the opt-in Connect lease and projects only the selected revision and operation', async () => {
+    const origin = 'http://127.0.0.1:53129', secret = 'a'.repeat(64), requestId = crypto.randomUUID();
+    const native = { kind: 'connect', origin, secret } as const;
+    vi.stubGlobal('location', new URL(origin + '/phone/'));
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ requestId, status: 'pending' }, { status: 202 }))
+      .mockResolvedValueOnce(Response.json({ requestId, status: 'claimed' }))
+      .mockResolvedValueOnce(Response.json({ requestId, status: 'unknown' }));
+    vi.stubGlobal('fetch', request);
+    const gateway = new PhoneGateway(TestBed.inject(PHONE_FETCH), native);
+    const selection = { action: 'report', taskId: 11, artefactId: 'notes', revision: 3, requestId, content: 'never sent' } as const;
+    expect(await gateway.files('tab_2', selection)).toBe('pending');
+    expect(await gateway.files('tab_2', { action: 'status', requestId })).toBe('claimed');
+    expect(await gateway.files('tab_2', { action: 'cancel', requestId })).toBe('unknown');
+    const path = origin + '/phone/tab_2/exports';
+    expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + '/status', path + '/cancel']);
+    for (const [url, init] of request.mock.calls) {
+      expect(init).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error', mode: 'cors', referrer: '' });
+      expect(new Headers(init?.headers).get('X-Elevenex-Document')).toBe(secret);
+      expect(JSON.parse(String(init?.body))).toEqual(url === path ? { requestId, taskId: 11, artefactId: 'notes', revision: 3 } : { requestId });
+    }
+    await expect(new PhoneGateway(request).files('tab_2', selection)).rejects.toThrow();
+    for (const bad of [{ revision: 0 }, { taskId: -1 }, { requestId: 'x' }, { artefactId: '../notes' }]) {
+      await expect(gateway.files('tab_2', { ...selection, ...bad })).rejects.toThrow();
+    }
+    await expect(gateway.files('../tab', selection)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('never promotes an unbound, oversized or noncanonical Files receipt to success', async () => {
+    const origin = 'http://127.0.0.1:53129', secret = 'a'.repeat(64), requestId = crypto.randomUUID();
+    const request = vi.fn<typeof fetch>();
+    const gateway = new PhoneGateway(request, { kind: 'connect', origin, secret });
+    for (const bad of [{ requestId: crypto.randomUUID(), status: 'saved' }, { requestId, status: 'saved', extra: true },
+      { requestId, status: 'ok' }, { requestId, status: 'x'.repeat(1100) }]) {
+      request.mockResolvedValueOnce(Response.json(bad));
+      await expect(gateway.files('tag', { action: 'status', requestId })).rejects.toThrow();
+    }
+    request.mockResolvedValueOnce(Response.json({ requestId, status: 'saved' }, { status: 202 }));
+    await expect(gateway.files('tag', { action: 'report', taskId: 11, artefactId: 'notes', revision: 7, requestId })).rejects.toThrow();
+  });
+
   it('only discovers the native picker for the complete app token', () => {
     expect(hasMachinePicker('Mozilla/5.0 ElevenexPhone/1 Mobile')).toBe(true);
     expect(hasMachinePicker('ElevenexPhone/1')).toBe(true);

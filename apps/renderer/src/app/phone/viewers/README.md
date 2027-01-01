@@ -1,6 +1,6 @@
 # Phone viewers
 
-Tools opens Browser, Apps and Artefacts for one task. Each destination is a full phone page. The shell owns global tabs, Back, focus restoration, safe insets and the keyboard viewport. The viewer components load on demand. They take the existing `ViewerRoute` from the shell and use `PhoneEngine` for every read, action and WSS connection.
+Tools opens Browser, Apps and Artefacts for one task. Each destination is a full phone page. The shell owns global tabs, Back, focus restoration, safe insets and the keyboard viewport. The viewer components load on demand. They take the existing `ViewerRoute` from the shell and use `PhoneEngine` for task resources and viewer connections. Native Files operations use the scoped `PhoneConnection` and `PhoneGateway`.
 
 ## Ownership and interruptions
 
@@ -13,7 +13,15 @@ Tools opens Browser, Apps and Artefacts for one task. Each destination is a full
 
 The list and restored links read the passive initial state. Opening a live viewer can replace another viewer of this task. A tap carries a single opening intent across the route change. When switching or creating tabs, `BrowserVisits` transfers the existing live connection to the exact new route and requests fresh state. Only the same workspace, lease and task can accept that transfer. An interrupted transfer expires and closes the socket. Restoring a URL, regaining the network or leaving another viewer in control never claims the WSS channel automatically.
 
-The task browser runs on the computer. Its address field accepts HTTP and HTTPS and offers the task's local servers on blank tabs. A tab owned by an agent stays passive. Even selecting or resizing it could change its driver on the host. **Take control** and **Allow agent access** require confirmation. Pending agent requests have their own completion or cancellation actions. Use **Select part of page for chat** to [review a local crop](../context/README.md#share-part-of-the-task-browser) and choose a conversation in this task. Only **Add to draft** uploads the reviewed image. File transfer, authenticators, live element pins and agent-requested element sharing still require desktop support.
+The task browser runs on the computer. Its address field accepts HTTP and HTTPS and offers the task's local servers on blank tabs. A tab owned by an agent stays passive. Even selecting or resizing it could change its driver on the host. **Take control** and **Allow agent access** require confirmation. Pending agent requests have their own completion or cancellation actions. Use **Select part of page for chat** to [review a local crop](../context/README.md#share-part-of-the-task-browser) and choose a conversation in this task. Only **Add to draft** uploads the reviewed image. Supported hosts allow [user-selected uploads](browser/README.md). Connect also offers **Review download** on the active tab you control. Authenticators, live element pins and agent-requested element sharing still require desktop support.
+
+## Save to Files in Connect
+
+The [native Files protocol](../../../../../../docs/phone-connect.md#save-a-pinned-result-to-files) requires the Connect lease’s `phoneExports: 1`. The report reader sends only the verified task, artefact ID, positive revision and a new operation UUID. Text, Markdown and chart JSON retain their original UTF-8 bytes with a `.txt` extension. Reading HTML, bundles and images is unchanged.
+
+The browser also requires live `phoneDownload: 1`. **Review download** fetches just the name, original site or unknown origin, and byte count. Only **Save to Files** chooses the reviewed copy. Rust reads the bytes on this same viewer. The proposed `.bin` is untrusted. Empty downloads cannot be saved. Use **Show other download** if a second copy is waiting. Returning to the download, cancelling or saving leaves the browser copy available. **Discard download…** asks before removing that copy for the whole task.
+
+`SaveToFilesComponent` owns the operation until completion or route departure. A pending or claimed operation still requires a provider receipt. Check status after interruption, then check Files if unconfirmed. Every new attempt requires a new gesture. Only a deliberate picker round trip can keep the live download viewer while hidden.
 
 `browser-link.ts` correlates increasing request IDs, bounds pending calls and cancels outstanding JPEG waits. Panel layouts deliberately omit a detached tab ID. `browser-display.ts` checks logical dimensions and display epochs, acknowledges H.264 frames after painting, and falls back to one JPEG at a time. Input goes through the shared browser input lane with the painted generation. A text draft clears only on a matching receipt if it has remained unchanged. Replacing the page or changing control retires old decoders, frames and gestures.
 
@@ -72,5 +80,7 @@ try {
 ```
 
 Inspect the PNGs and require `verified: true` in the output directory's `report.json`. Stop the preview when finished. The scenario installs disposable replies in the isolated preview, generates local sample frames with the browser host's existing encoder, exercises the actual Angular viewers and replays traffic through the compiled desktop gateway validators. It uses no paired host or external service. Device keyboards, OS capture permissions and live network behavior require separate host and device trials.
+
+For Files, use private port `4469` in both commands, the same mutex, `scripts/desktop-capture/scenarios/phone-save.mjs` and an empty output directory under `artifacts/`. The gallery supplies synthetic inspection and native status replies. The trial uses trusted clicks and keyboard input, rejects scripted saves, checks route and generation changes, and simulates a picker return. It does not open an OS picker. The separate locked `phone-host` tests exercise the real loopback gateway, private reads and native event protocol.
 
 For the saved report trial use port `4458` in both commands, substitute `scripts/desktop-capture/scenarios/phone-report.mjs` and choose a fresh output directory under `artifacts/`. The scenario loads the local `preview/phone/viewers/reading` fixture, checks the keyboard and step transitions, follows a section and saved page, returns with Back and compares the copied source to the original.

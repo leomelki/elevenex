@@ -73,6 +73,23 @@ forms and frames stay inactive. Use **Contents** or **View source** for missing
 details. Run scripts in **Terminal**. In **Apps**, review the requested program
 and arguments before choosing **Launch**.
 
+## Save a copy on your phone
+
+In the Connect app, open **Tools → Artefacts** and check the version. **Save to Files**
+copies the whole text, Markdown or chart source as UTF-8 `.txt` (up to 512 KiB).
+HTML, bundles and pictures stay in the reader.
+
+In **Tools → Browser**, take control of the tab and choose **Review download**.
+Check the name, original site and byte count. The type is unverified. Only save
+files you trust. **Save to Files** proposes a `.bin` copy (1 byte to 32 MiB).
+The browser keeps its copy until it expires or you confirm **Discard download…**.
+Discard removes the browser copy for everyone in this task.
+
+Review the phone’s confirmation and choose a destination. **Cancel save** stops
+the handoff where possible. If the result is unclear, use **Check status** and
+look in Files before starting again. Older hosts and the HTTPS interface
+require the desktop for saving downloads.
+
 ## Recover or sign out
 
 - **Offline or missing** — Check your connection, host sharing and account.

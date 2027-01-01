@@ -14,6 +14,22 @@ pub(super) struct Scope {
     pub id: String,
     pub end: CancellationToken,
     current: Mutex<Option<Grant>>,
+    panels: Mutex<std::collections::HashMap<u64, std::sync::Weak<CancellationToken>>>,
+}
+impl Scope {
+    // At most the live task viewers. Revoke a previous selection locally,
+    // even if its engine close frame is delayed behind a download reply.
+    pub fn panel(&self, task: u64) -> Arc<CancellationToken> {
+        let current = Arc::new(self.end.child_token());
+        let mut panels = self.panels.lock();
+        panels.retain(|_, token| token.strong_count() > 0);
+        if let Some(previous) =
+            panels.insert(task, Arc::downgrade(&current)).and_then(|token| token.upgrade())
+        {
+            previous.cancel();
+        }
+        current
+    }
 }
 impl State {
     pub fn require(&self, id: &str) -> Result<Arc<Scope>> {
@@ -30,6 +46,7 @@ impl State {
             id: uuid().map_err(|_| Unavailable)?,
             end: self.stop.child_token(),
             current: Mutex::default(),
+            panels: Mutex::default(),
         });
         {
             let mut recent = self.openings.lock();
@@ -61,8 +78,12 @@ impl State {
         }
         self.require(&scope.id)?;
         guard.disarm();
-        Ok(json!({"machineId":self.machine,"name":self.name,
-            "scope":{"id":scope.id,"backendSha":self.sha,"environment":{"kind":"remote","hostId":self.machine}}}))
+        let mut lease = json!({"machineId":self.machine,"name":self.name,
+            "scope":{"id":scope.id,"backendSha":self.sha,"environment":{"kind":"remote","hostId":self.machine}}});
+        if self.exports.enabled() {
+            lease["phoneExports"] = json!(1);
+        }
+        Ok(lease)
     }
 }
 impl Scope {

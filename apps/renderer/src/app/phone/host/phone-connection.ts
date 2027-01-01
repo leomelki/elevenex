@@ -5,6 +5,7 @@ import type { BackendClientService } from '../../backend/backend-client.service'
 import { createBackendApi } from '../../backend/http/api';
 import { HttpClient } from '../../backend/http/client';
 import { PHONE_DOCUMENT } from './connect-document';
+import type { FilesRequest, FilesStatus } from './phone-gateway';
 import { ConnectDevice } from './connect-device';
 import { PhoneEngine } from './phone-engine';
 import { PHONE_FETCH, PhoneGateway, PhoneRefusal, hasMachinePicker, type PhoneLease } from './phone-gateway';
@@ -27,6 +28,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
   readonly state = this.current.asReadonly();
   private readonly selected = signal<PhoneLease | null>(null);
   readonly machine = this.selected.asReadonly();
+  readonly canSave = computed(() => this.launch.kind === 'connect' && this.online() && this.machine()?.phoneExports === 1);
   readonly phase = signal<ConnectionPhase>('opening');
   readonly message = signal('');
   readonly online = computed(() => this.phase() === 'online' && !!this.state().scope);
@@ -40,6 +42,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
   private openedAt = 0;
   private hiddenAt = 0;
   private paused = false;
+  private picker?: { scope: string; until: number; returned: boolean };
   private disposed = false;
 
   constructor() {
@@ -53,7 +56,10 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
       if (this.document.hidden) { this.hiddenAt = Date.now(); clearTimeout(this.retry); return; }
       // Short app switches resume the streams at their cursors. After a sleep,
       // renew before allowing writes, even on a network that still says online.
-      if (this.phase() === 'offline' || (this.online() && this.hiddenAt && Date.now() - this.hiddenAt > 60_000)) {
+      const picker = this.picker;
+      const returning = picker && !picker.returned && picker.scope === this.state().scope?.id && Date.now() < picker.until;
+      if (picker) picker.returned = true;
+      if (this.phase() === 'offline' || (!returning && this.online() && this.hiddenAt && Date.now() - this.hiddenAt > 60_000)) {
         this.release();
         void this.open();
       }
@@ -110,6 +116,25 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
     const scope = this.state().scope;
     return scope ? this.api.backendInfo(scope.id) :
       { ok: false, error: { code: 'unavailable', message: 'Reconnect to the machine first.' } };
+  }
+
+  // Keep the original scope for one Files round trip. Native still owns
+  // dismissal and revocation. Never reacquire a lost workspace for a save.
+  filesPicker(scope: string): () => void {
+    const picker = this.picker = { scope, until: Date.now() + 180_000, returned: false };
+    return () => { if (this.picker === picker) this.picker = undefined; };
+  }
+
+  async files(scope: string, operation: FilesRequest): Promise<FilesStatus> {
+    if (!this.canSave() || this.state().scope?.id !== scope) throw new Error('Workspace changed.');
+    try {
+      const status = await this.gateway.files(scope, operation);
+      if (this.state().scope?.id !== scope) throw new Error('Workspace changed.');
+      return status;
+    } catch (issue) {
+      if (issue instanceof PhoneRefusal && issue.status === 409) this.lost(scope, 'stale');
+      throw issue;
+    }
   }
 
   async open(): Promise<void> {

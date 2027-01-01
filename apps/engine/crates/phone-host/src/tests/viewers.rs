@@ -1,4 +1,5 @@
 use super::*;
+mod downloads;
 
 #[test]
 fn chooser_restricts_parts_and_receipts() {

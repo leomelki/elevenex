@@ -1,0 +1,7 @@
+:host { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+small:empty { display: none; }
+small { flex: 1 1 8em; }
+.format { text-align: end; }
+.ph-warning { flex-basis: 100%; }
+:host:has(.ph-warning) { justify-content: space-between; }
+.ph-link { font-size: .875rem; gap: var(--space-1); }

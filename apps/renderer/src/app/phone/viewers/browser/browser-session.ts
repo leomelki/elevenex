@@ -36,6 +36,23 @@ export class BrowserSession {
     return { tab, request };
   });
   readonly uploadEpoch = signal(0);
+  private readonly chosenDownload = signal<string | null>(null);
+  readonly download = computed(() => {
+    const state = this.state(), tab = this.tab(), first = tab?.workflows?.[0];
+    if (!tab || state?.active !== tab.id || tab.driver !== 'you' || first?.kind !== 'download' || !this.link()) return null;
+    const selected = tab.workflows?.find(w => w.id === this.chosenDownload());
+    const request = selected?.kind === 'download' ? selected : first;
+    return { tab, request, supported: state.phoneDownload && this.session.hub.connection.canSave(), picking: state.picking };
+  });
+  readonly downloadEpoch = signal(0);
+  readonly otherDownload = computed(() => this.tab()?.workflows?.find(w => w.kind === 'download' && w.id !== this.download()?.request.id));
+
+  switchDownload(): void {
+    const next = this.otherDownload();
+    if (!next || !this.session.current() || !this.session.visible()) return;
+    this.chosenDownload.set(next.id);
+    this.downloadEpoch.update(n => n + 1);
+  }
   submitting?: { readonly tab: BrowserTab; readonly requestId: string };
   private opening?: AbortController;
   private readonly visits = inject(BrowserVisits);
@@ -122,10 +139,17 @@ export class BrowserSession {
     const intent = this.intent;
     // Revisions belong to the connected host. A freshly restarted host may start below /initial.
     if (!intent && state.revision < (this.state()?.revision ?? 0)) return;
-    const before = this.upload(), picking = this.state()?.picking;
+    const before = this.upload(), picking = this.state()?.picking, download = this.download();
     this.state.set(state);
     // Retire even transient changes that occur between two Angular renders.
     const after = this.upload();
+    const next = this.download();
+    if (download && (!next || next.request.id !== download.request.id || next.request.name !== download.request.name ||
+        next.request.status !== download.request.status || next.supported !== download.supported || next.picking !== download.picking ||
+        next.tab.id !== download.tab.id || next.tab.url !== download.tab.url || next.tab.generation !== download.tab.generation ||
+        next.tab.ready !== download.tab.ready || next.tab.loading !== download.tab.loading || next.tab.error !== download.tab.error ||
+        next.tab.agentSessionId !== download.tab.agentSessionId || next.tab.waiting !== download.tab.waiting ||
+        next.tab.displayEpoch !== download.tab.displayEpoch)) this.downloadEpoch.update(n => n + 1);
     const pending = this.submitting;
     if (pending && (!this.matches(pending.tab) || state.active !== pending.tab.id || state.picking || !state.phoneChooser ||
         !this.tab()?.ready || this.tab()?.loading || this.tab()?.workflows?.some(item => item.id !== pending.requestId))) {

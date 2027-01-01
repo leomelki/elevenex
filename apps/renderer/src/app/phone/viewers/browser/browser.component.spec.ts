@@ -35,6 +35,29 @@ async function present() {
 describe('phone browser interaction', () => {
   afterEach(cleanup);
 
+  it.each([undefined, 1])('keeps downloads passive outside Connect even with capability %s', async phoneDownload => {
+    const file = { id: crypto.randomUUID(), kind: 'download', name: 'test.bin', status: 'ready' };
+    const second = { ...file, id: crypto.randomUUID(), name: 'another.bin' };
+    const snapshot = { ...state, phoneDownload, tabs: [{ ...tab, workflows: [file, second] }] };
+    const trial = launch('browser?tabId=' + tabId, () => Response.json(snapshot));
+    (await trial.wait(tabButton)).click();
+    const socket = trial.sockets[0]!;
+    socket.show({ event: 'state', state: snapshot });
+    expect((await trial.wait('ex-phone-download')).textContent).toContain('Use Connect or the desktop');
+    expect(trial.root.querySelector('[data-focus=review-download], ex-phone-save')).toBeNull();
+    const switcher = Array.from(trial.root.querySelectorAll('ex-phone-download button'))
+      .find(button => button.textContent.includes('Show other download'));
+    expect(switcher).toBeInstanceOf(HTMLButtonElement);
+    if (switcher instanceof HTMLButtonElement) switcher.click();
+    await trial.settle();
+    expect(trial.root.querySelector('ex-phone-download')?.textContent).toContain('another.bin');
+    (await trial.wait('[data-focus=discard-download]')).click();
+    await trial.wait('[data-focus=confirm-discard]');
+    (await trial.wait('[data-focus=tabs]')).click();
+    await trial.settle();
+    expect(socket.sent).toEqual([]);
+  });
+
   async function selectArea() {
     const trial = await present();
     const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(() => undefined);

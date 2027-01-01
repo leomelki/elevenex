@@ -21,6 +21,10 @@
   @for (epoch of [browser.uploadEpoch()]; track epoch) {
     <ex-phone-upload />
   }
+} @else if (browser.download()) {
+  @for (epoch of [browser.downloadEpoch()]; track 'download-' + epoch) {
+    <ex-phone-download (tabs)="showTabs()" />
+  }
 } @else if (browser.tab(); as tab) {
   @let mine = tab.driver === 'you' && state?.active === tab.id;
   <div class="location ph-row">
@@ -125,7 +129,7 @@
               <button class="ph-link" [disabled]="busy()" (click)="respond(tab,item,true,response.value)">Accept</button>
             </div>
           } @else {
-            <p>Use the desktop to {{ item.kind === 'download' ? 'save this download' : 'choose files' }}.</p>
+            <p>Use the desktop to choose files.</p>
             <button class="ph-link" [disabled]="busy()" (click)="respond(tab,item,false)">Cancel request</button>
           }
         </section>
