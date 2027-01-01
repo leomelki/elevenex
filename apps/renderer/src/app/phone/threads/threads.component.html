@@ -19,12 +19,18 @@
     @if (!directory.archive()) {
       <div class="filters" role="group" aria-label="Show threads" exFittedHighlight="[aria-pressed=true]" [highlightKey]="directory.filter()">
         @for (filterName of filters; track filterName) {
-          <button class="ph-press" [attr.aria-pressed]="filterName === directory.filter()" [attr.data-focus]="filterName"
+          <button #filterButton class="ph-press" [attr.aria-pressed]="filterName === directory.filter()" [attr.data-focus]="filterName"
             (click)="filter(filterName)">{{ filterName }}</button>
         }
       </div>
     }
   </section>
+  @if (directory.pinned().length) {
+    <ex-phone-pinned-group (lastPinRemoved)="firstFilter()?.nativeElement.focus()" />
+  }
+  @if (directory.showPins() && directory.pins.saved.error()) {
+    <p role="alert" class="ph-error">{{ directory.pins.saved.error() }}</p>
+  }
   @if (directory.limited() && directory.filter() !== 'Drafts') {
     <p class="ph-note">This machine shows conversations from the current task page only. Update Elevenex for machine-wide search.</p>
   }
@@ -44,6 +50,7 @@
     </section>
   } @else {
     <section class="ph-group" aria-label="Conversations">
+      @if (directory.pinned().length && visible().length) { <h2>Recent</h2> }
       <div class="ph-stack">
         @for (row of visible(); track row.session.id) {
           <div class="entry">
@@ -73,9 +80,9 @@
         <button class="ph-link" data-focus="more-threads" [disabled]="!hub.scope()" (click)="load('more')">
           {{ list.full() ? 'Next conversations' : visible().length ? 'Show more conversations' : 'Keep searching' }}
         </button>
-      } @else if (!global() && directory.count() < directory.matches().length) {
+      } @else if (!global() && directory.count() < recent().length) {
         <button class="ph-link" (click)="directory.count.set(directory.count() + 40)">Show more conversations</button>
-      } @else if (!directory.matches().length && !directory.elsewhere().length && !search.loading()) {
+      } @else if (!directory.matches().length && !directory.elsewhere().length && !search.loading() && !directory.pinned().length) {
         <div class="ph-empty" role="status">
           <ex-icon name="chat" [size]="28" />
           @if (!hub.scope() && global()) { <strong>Reconnect to check conversations</strong> }

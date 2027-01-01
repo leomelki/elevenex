@@ -3,7 +3,7 @@
     @if (confirm()) {
       <section class="ph-group">
         <h2 #action tabindex="-1">Disconnect from {{ connection.machine()?.name }}?</h2>
-        <p>You’ll stay signed in. Your drafts and recent places will be here when you return.</p>
+        <p>You’ll stay signed in. Your drafts, pins and recent places will be here when you return.</p>
         <p class="ph-note">Copy private file edits before leaving. Unsent attachments won’t be kept.</p>
       </section>
       <section class="ph-group">
@@ -46,7 +46,7 @@
   <section class="ph-group">
     <h2>Trust and storage</h2>
     <p>This phone can read conversations and work with files and commands on this computer.</p>
-    <p class="ph-note">{{ device.drafts().length }} saved {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} on this phone. Disconnecting removes drafts and recent places for this machine.</p>
+    <p class="ph-note">{{ device.drafts().length }} saved {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} on this phone. Disconnecting removes drafts, pins and recent places for this machine.</p>
     @if (device.storageError()) { <p class="ph-warning">{{ device.storageError() }}</p> }
   </section>
   @if (!connection.nativePicker) {

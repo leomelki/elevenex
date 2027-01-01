@@ -1,4 +1,7 @@
 :host { display: block; }
+.ph-line.compact { padding-block: var(--space-2); }
+.compact .name, .compact .identity { display: block; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; }
+.compact .ph-info { gap: 0; }
 :host:not(:first-child) button::before { content: ''; position: absolute; inset: 0 0 auto 56px; height: 1px; background: var(--line); }
 .name, .identity { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; }
 .name ex-icon { color: var(--ink-muted); margin-right: var(--space-1); }

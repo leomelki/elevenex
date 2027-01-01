@@ -8,6 +8,8 @@ import { SessionChatMedia } from '../../session-chat/session-chat-media';
 import { SessionChatStore } from '../../session-chat/session-chat.store';
 import { ButtonComponent, IconComponent, StatusGlyphComponent } from '../../ui';
 import { PhonePageComponent } from '../navigation/phone-page.component';
+import { PhoneDevice } from '../host/phone-device';
+import { pinLimit } from '../host/phone-pins';
 import type { ThreadRoute } from '../navigation/phone-route';
 import { ChatAgentsComponent } from './chat-agents.component';
 import { ChatChangesComponent } from './chat-changes.component';
@@ -54,6 +56,19 @@ export class ChatComponent {
   protected readonly chat = this.session.chat;
   protected readonly titles = titles;
   protected readonly panel = this.session.panel;
+  protected readonly pins = inject(PhoneDevice).pins;
+  protected readonly pin = computed(() => this.pins.items().find(item =>
+    item.sessionId === this.route().sessionId && item.taskId === this.route().taskId));
+  protected readonly wrongProject = computed(() => {
+    const task = this.hub.task(), project = this.pin()?.projectId;
+    return !!task && project !== undefined && task.projectId !== project;
+  });
+  protected readonly pinnable = computed(() => {
+    const row = this.row(), task = this.hub.task();
+    return !!row && !!task && this.current() && !this.wrongProject() && !this.hub.error() &&
+      (!!this.pin() || row.status !== 'archived' && !row.archivedAt && task.state !== 'finished');
+  });
+  protected readonly pinNotice = linkedSignal({ source: this.route, computation: () => '' });
   protected readonly returningToSource = computed(() => {
     const panel = this.panel();
     return panel?.kind === 'incoming' && panel.context.kind !== 'browser-image';
@@ -72,7 +87,7 @@ export class ChatComponent {
     return panel && 'id' in panel ? this.session.turns().find(turn => turn.id === panel.id) : null;
   });
   protected readonly row = computed(() => this.hub.selection() ? this.hub.store.selectedSession() : null);
-  protected readonly current = computed(() => !!this.session.target() && this.hub.nav.route() === this.route());
+  protected readonly current = computed(() => !this.wrongProject() && !!this.session.target() && this.hub.nav.route() === this.route());
   protected readonly hasWork = computed(() => {
     const state = this.chat.state();
     return !!(state?.work.totalRunning || state?.work.recent.length || state?.work.sessions?.length || state?.delegation?.parent);
@@ -100,7 +115,7 @@ export class ChatComponent {
     });
     effect(() => {
       const selection = this.hub.selection(), task = this.hub.task(), row = this.row(), place = this.route();
-      if (!selection || !row || !task || selection.taskId !== place.taskId || selection.sessionId !== place.sessionId ||
+      if (!selection || !row || !task || this.wrongProject() || selection.taskId !== place.taskId || selection.sessionId !== place.sessionId ||
           this.hub.nav.route() !== place) return;
       const readOnly = task.state !== 'ready' || row.status === 'archived' || !!row.archivedAt;
       untracked(() => this.chat.open(selection, readOnly));
@@ -137,6 +152,17 @@ export class ChatComponent {
         wasOpen = !!panel;
       });
     });
+  }
+
+  protected togglePin(): void {
+    const pin = this.pin(), task = this.hub.task(), row = this.row();
+    if (!this.pinnable() || !task || !row || !this.session.connected()) return;
+    this.pinNotice.set('');
+    if (pin) this.pins.remove(pin);
+    else if (this.pins.items().length >= pinLimit) this.pinNotice.set('8 pins on this phone. Unpin one in Threads → All first.');
+    else if (this.pins.items().some(item => item.sessionId === row.id)) {
+      this.pinNotice.set('This chat number has an older pin. Remove it in Threads → All first.');
+    } else this.pins.add({ projectId: task.projectId, taskId: task.id, sessionId: row.id });
   }
 
   protected key(event: KeyboardEvent): void {
