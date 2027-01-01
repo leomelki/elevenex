@@ -1,5 +1,4 @@
 use super::{Brief, Children, NamedBy, Pulse, Row, Status, completion, selection};
-use crate::CompletionKind;
 use base::{Error, Millis, Result, SessionId, TaskId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{collections::BTreeMap, str::FromStr};
@@ -267,23 +266,16 @@ fn select(
 /// Add live status and children to a page of rows.
 fn complete(db: &Connection, found: Vec<Found>, live: &Live) -> Outcome<Vec<Row>> {
     let mut children = children(db, &found, live)?;
-    let status = |found: &Found| {
-        let row = &found.row;
-        let pulse = live.get(&row.id);
-        let missed = row.completion.filter(|completion| !completion.seen);
-        match (pulse.and_then(|pulse| pulse.status), missed.map(|completion| completion.kind)) {
-            _ if row.archived_at.is_some() => Status::Archived,
-            (Some(status), _) => status,
-            (None, Some(CompletionKind::Failed | CompletionKind::Interrupted)) => Status::Failed,
-            _ if found.queued => Status::Queued,
-            (None, Some(CompletionKind::Done)) => Status::Unseen,
-            (None, None) => row.status,
-        }
-    };
     let complete = |found: Found| {
         let pulse = live.get(&found.row.id);
+        let row = &found.row;
         Row {
-            status: status(&found),
+            status: row.status.current(
+                row.archived_at.is_some(),
+                pulse,
+                row.completion,
+                found.queued,
+            ),
             commands: pulse.map_or(0, |pulse| pulse.commands),
             activity: pulse.map(|pulse| pulse.activity.clone()),
             can_delete: found.row.can_delete && pulse.is_none(),

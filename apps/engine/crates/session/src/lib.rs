@@ -37,6 +37,7 @@ pub use prefs::Preferences;
 pub use prompt::{
     Draft, Mode, Origin, PROMPT_BYTES, PromptState, Queued, QueuedImage, Receipt, Undelivered,
 };
+pub use row::threads::{Thread, ThreadPage, ThreadQuery, ThreadTask, ThreadView};
 pub use row::{Brief, Children, ListQuery, NamedBy, Outline, Page, Row, Status, View};
 pub use sessions::{By, New, Sessions};
 pub use tail::{Anchor, Change, Cursor, Entry, Read, Spot, overlay};

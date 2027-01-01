@@ -150,6 +150,22 @@ export interface WorkspaceTaskSearch {
   readonly state: 'active' | 'finished';
 }
 export type WorkspaceTaskMatch = Pick<WorkspaceTask, 'id' | 'projectId' | 'name' | 'branchName'>;
+/** A conversation at any depth, with enough context to open it directly. */
+export interface WorkspaceThread {
+  readonly session: WorkspaceSession;
+  readonly task: WorkspaceTaskMatch & Pick<WorkspaceTask, 'projectName'>;
+}
+/** Newest update first, then highest session ID. Follow nextCursor even on a
+ * short or empty page, since each search examines a bounded window. */
+export type WorkspaceThreadPage = WorkspacePage<WorkspaceThread>;
+/** Reuse cursors only within the same view and search. Limit defaults to 50 (1–100). */
+export interface WorkspaceThreadQuery extends WorkspacePageQuery {
+  /** All active sessions, a status subset, or archived sessions and finished tasks.
+   * Running includes queued. Attention includes failures. Unread adds review to attention. */
+  readonly view: 'all' | 'running' | 'attention' | 'unread' | 'archived';
+  /** Case-insensitive words in conversation, project, task, branch or provider. Max 640 UTF-8 bytes. */
+  readonly query?: string;
+}
 export function isWorkspacePriorityStatus(status: string): boolean {
   return status === 'running' || status === 'attention' || status === 'review' || status === 'failed';
 }
