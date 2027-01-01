@@ -794,7 +794,9 @@ window with preview-controlled SSH/backend replies. It checks retained views and
 drafts, message edit/removal, waiting task/session creates, git blocking, elapsed
 outage escalation, explicit credential opening, Escape/focus/secret clearing,
 once-only recovery, narrow panel takeover and host-trust safety in both themes
-and reduced motion. The scenario also checks that git labels fit after the
+and reduced motion. It checks cached sidebar rows, disabled offline reads, changes
+made during the outage and live updates after switching projects mid-reconnect.
+The scenario also checks that git labels fit after the
 workspace's scaled launch. Disk persistence and real SSH recovery are verified
 separately by desktop regressions and the sandboxed preload smoke.
 

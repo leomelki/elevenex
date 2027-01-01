@@ -25,8 +25,13 @@ export class BackendClientService {
   private readonly api = inject(BACKEND_API);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly current = signal<BackendClientState>({ revision: -1, scope: null });
+  private interrupted?: string;
   private disposed = false;
   readonly state = this.current.asReadonly();
+
+  /** Effects may see only the ready snapshot after a brief outage. Distinguish
+   * that transition from a direct replacement of the selected backend. */
+  get interruptedScope(): string | undefined { return this.interrupted; }
 
   constructor() {
     // Subscribe first. An event may overtake the initial invoke reply.
@@ -53,7 +58,9 @@ export class BackendClientService {
   }
 
   private accept(state: BackendClientState): void {
-    if (this.disposed || state.revision <= this.current().revision) return;
+    const previous = this.current();
+    if (this.disposed || state.revision <= previous.revision) return;
+    if (previous.scope) this.interrupted = state.scope ? undefined : previous.scope.id;
     this.http.select(state.scope);
     this.current.set(state);
   }

@@ -84,6 +84,7 @@ export class WorkspaceOutline {
   private scope = '';
   private list: { readonly projectId: number | null; readonly state: 'active' | 'finished' } = { projectId: null, state: 'active' };
   private readonly reads = new Set<WorkspaceChange[]>();
+  private pageRequest = 0;
   /** Counts replacements of the page. What was asked for an earlier one is dropped. */
   private generation = 0;
 
@@ -97,43 +98,59 @@ export class WorkspaceOutline {
   }
 
   clear(scope: string): void {
-    this.generation++;
-    this.scope = scope;
-    this.reads.clear();
     this.page.set([]); this.known.set(new Map()); this.next.set(null); this.earlier.set(false);
+    this.rebind(scope);
   }
-  /** The same workspace, reached again. What is shown stays until it is read again. */
-  rebind(scope: string): void { this.generation++; this.scope = scope; }
+  /** Keep the snapshot, but never let the old connection apply a reply or replay
+   * changes into the new one. An empty scope leaves only cached rows available. */
+  rebind(scope: string): void {
+    this.generation++; this.scope = scope; this.reads.clear();
+    for (const [id, known] of this.known()) {
+      if (!known.older.loading && !known.archive.loading && ![...known.children.values()].some(pages => pages.loading)) continue;
+      this.set(id, {
+        ...known, older: { ...known.older, loading: false }, archive: { ...known.archive, loading: false },
+        children: new Map([...known.children].map(([parent, pages]) => [parent, { ...pages, loading: false }])),
+      });
+    }
+  }
   /** Show some of the tasks while the page they belong to is read. */
-  narrow(tasks: readonly WorkspaceTask[]): void {
-    const kept = new Set(tasks.map(task => task.id));
+  narrow(tasks: readonly WorkspaceTask[], { projectId, state }: OutlineQuery): void {
+    this.list = { projectId, state: state ?? 'active' };
     this.page.set(tasks);
-    this.known.update(known => new Map([...known].filter(([id]) => kept.has(id))));
+    // Offline navigation can only filter the last page. Keep all its conversations
+    // so going back to All projects restores them without a request.
+    if (this.scope) {
+      const kept = new Set(tasks.map(task => task.id));
+      this.known.update(known => new Map([...known].filter(([id]) => kept.has(id))));
+    }
     this.next.set(null); this.earlier.set(false);
   }
 
   /** Read a page and show it. Resolves with null if it is not wanted any more. */
   async show(query: OutlineQuery, wanted: (page: WorkspaceTaskPage) => boolean): Promise<BackendResult<WorkspaceTaskPage> | null> {
-    const generation = ++this.generation;
+    const request = ++this.pageRequest;
     let applied = false;
     const reply = await this.during(() => this.api.workspaceTasks(this.scope, { ...query, limit: pageSize }), page => {
-      if (generation !== this.generation || !wanted(page)) return;
+      // Session reads still belong to the displayed page if its replacement fails.
+      this.generation++;
       const { items, nextCursor, earlier, state } = page;
       applied = true;
       const before = this.known();
       this.list = { projectId: query.projectId, state };
       this.page.update(page => {
         const old = new Map(page.map(task => [task.id, task]));
-        return items.map(row => {
+        const tasks = items.map(row => {
           const { sessions, ...task } = row, before = old.get(task.id);
           void sessions;
           return before && sameBackendData(before, task) ? before : task;
         });
+        return tasks.length === page.length && tasks.every((task, index) => task === page[index]) ? page : tasks;
       });
-      this.known.set(new Map(items.map(task => [task.id, this.begin(task.sessions, before.get(task.id))])));
+      const conversations = new Map(items.map(task => [task.id, this.begin(task.sessions, before.get(task.id))]));
+      if (before.size !== conversations.size || items.some(task => before.get(task.id) !== conversations.get(task.id))) this.known.set(conversations);
       this.next.set(nextCursor); this.earlier.set(earlier);
       for (const { id, sessions } of items) if (before.has(id)) this.renew(id, sessions);
-    });
+    }, page => request === this.pageRequest && wanted(page));
     return !reply.ok || applied ? reply : null;
   }
 
@@ -144,18 +161,19 @@ export class WorkspaceOutline {
   }
 
   apply(change: WorkspaceChange): void {
+    if (!change.tasks.length && !change.sessions.length && !change.gone.length) return;
     for (const missed of this.reads) missed.push(change);
     this.patch(change);
   }
 
   /** Make a change and show the row that it answers. */
-  async during<T>(operation: () => Outcome<T>, apply: (value: T) => void): Outcome<T> {
+  async during<T>(operation: () => Outcome<T>, apply: (value: T) => void, accept?: (value: T) => boolean): Outcome<T> {
     const missed: WorkspaceChange[] = [];
     this.reads.add(missed);
     try {
       const reply = await operation();
-      // `clear` forgets the reads of the workspace before.
-      if (reply.ok && this.reads.has(missed)) {
+      // Replaying on a discarded reply would overwrite a newer page.
+      if (reply.ok && this.reads.has(missed) && (!accept || accept(reply.value))) {
         apply(reply.value);
         for (const change of missed) this.patch(change);
       }
@@ -245,13 +263,12 @@ export class WorkspaceOutline {
     const generation = this.generation, { taskId } = query;
     const put = (pages: Pages) => this.update(taskId, known => ({ ...known, ...change(pages, known) }));
     const reply = await this.during(() => this.api.workspaceSessions(this.scope, query), ({ items, nextCursor }) => {
-      if (generation !== this.generation) return;
       const now = new Set(items.map(row => row.id)), gone = new Set(old.map(row => row.id).filter(id => !now.has(id)));
       this.update(taskId, known => query.view === 'archived'
         ? { ...known, archive: { ...known.archive, rows: without(known.archive.rows, gone) } } : { ...known, rows: without(known.rows, gone) });
       for (const row of items) this.placeSession(row);
       put({ ...unread, loaded: true, next: nextCursor });
-    }).catch(unreadable);
+    }, () => generation === this.generation).catch(unreadable);
     if (generation === this.generation && !reply.ok) put({ ...unread, error: reply.error.message });
   }
 
@@ -262,15 +279,14 @@ export class WorkspaceOutline {
     read: (cursor: string | null) => Outcome<WorkspacePage<WorkspaceSession>>,
   ): Promise<WorkspacePage<WorkspaceSession> | null> {
     const known = this.known().get(taskId), pages = known && pagesOf(known);
-    if (!pages || pages.loading || pages.loaded && !pages.next) return null;
+    if (!this.scope || !pages || pages.loading || pages.loaded && !pages.next) return null;
     const generation = this.generation;
     const change = (next: Partial<Pages>) => this.update(taskId, known => ({ ...known, ...patch({ ...pagesOf(known), ...next }, known) }));
     change({ loading: true, error: null });
     const reply = await this.during(() => read(pages.next), ({ items, nextCursor }) => {
-      if (generation !== this.generation) return;
       for (const row of items) this.placeSession(row);
       change({ loading: false, loaded: true, next: nextCursor });
-    }).catch(unreadable);
+    }, () => generation === this.generation).catch(unreadable);
     if (generation !== this.generation) return null;
     if (!reply.ok) { change({ loading: false, error: reply.error.message }); return null; }
     return reply.value;
@@ -303,7 +319,7 @@ export class WorkspaceOutline {
     const query = { ...this.list, task: taskId, limit: 1, ...(session === undefined ? {} : { session }) };
     await this.during(() => this.api.workspaceTasks(this.scope, query), page => {
       const found = page.items.find(task => task.id === taskId);
-      if (!found || generation !== this.generation) return;
+      if (!found) return;
       const now = this.begin(found.sessions);
       this.update(taskId, known => ({
         ...known, rows: merge(known.rows, now.rows, byAge),
@@ -311,7 +327,7 @@ export class WorkspaceOutline {
         older: known.rows.length ? known.older : now.older,
         archive: { ...known.archive, exists: now.archive.exists, rows: merge(known.archive.rows, now.archive.rows, byArchiving) },
       }));
-    }).catch(() => undefined);
+    }, () => generation === this.generation).catch(() => undefined);
   }
 
   private placeSession(row: WorkspaceSession): void {

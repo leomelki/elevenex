@@ -1,4 +1,5 @@
 <div class="sidebar" [attr.aria-busy]="store.loading()">
+  @let readDisabled = store.loading() || !store.canRead();
   <header>
     @if (store.selectedProject(); as project) {
       <button class="project-title" type="button" [attr.aria-label]="'Project menu for ' + label()" [exTooltip]="label()" [cdkMenuTriggerFor]="projectMenu" [disabled]="store.busy()"><h1>{{ label() }}</h1><ex-icon name="chevron-down" [size]="12" /></button>
@@ -49,7 +50,7 @@
   }
   @if (store.offline()) { <p class="last-seen">As of {{ store.asOfLabel() }}</p> }
   @if (visibleError(); as error) {
-    <div class="notice" role="alert"><span>{{ error }}</span><button exButton size="sm" [disabled]="store.loading()" (click)="store.refresh()">Refresh</button></div>
+    <div class="notice" role="alert"><span>{{ error }}</span><button exButton size="sm" [disabled]="readDisabled" (click)="store.refresh()">Refresh</button></div>
   }
   <!-- One scroll region for every section. Section headings stick while their rows pass beneath. -->
   <div class="sections">
@@ -98,11 +99,11 @@
     }
   }
   <footer>
-    @if (store.taskPage()) { <button exButton size="sm" [disabled]="store.loading()" (click)="store.loadTasks()">Newest tasks</button> }
-    @if (store.tasksCursor(); as cursor) { <button exButton size="sm" [disabled]="store.loading()" (click)="store.loadTasks(cursor)">Next tasks<ex-icon name="chevron-right" [size]="12" /></button> }
-    <button exButton variant="ghost" size="sm" [disabled]="store.loading() || !store.scopeId()" (click)="store.showClosed()"><ex-icon [name]="store.closed() ? 'back' : 'archive'" [size]="13" />{{ store.closed() ? 'Active tasks' : 'Closed tasks' }}</button>
-    @if (store.projectsCursor()) { <button exButton size="sm" [disabled]="store.loading()" (click)="store.nextProjects()">Next projects</button> }
-    @if (store.projectPage()) { <button exButton size="sm" [disabled]="store.loading()" (click)="store.refresh()">First projects</button> }
-    <ex-icon-button class="refresh" icon="refresh" label="Refresh workspace" [disabled]="store.loading() || store.busy() || !store.scopeId()" (pressed)="store.refresh()" />
+    @if (store.taskPage()) { <button exButton size="sm" [disabled]="readDisabled" (click)="store.loadTasks()">Newest tasks</button> }
+    @if (store.tasksCursor(); as cursor) { <button exButton size="sm" [disabled]="readDisabled" (click)="store.loadTasks(cursor)">Next tasks<ex-icon name="chevron-right" [size]="12" /></button> }
+    <button exButton variant="ghost" size="sm" [disabled]="readDisabled" (click)="store.showClosed()"><ex-icon [name]="store.closed() ? 'back' : 'archive'" [size]="13" />{{ store.closed() ? 'Active tasks' : 'Closed tasks' }}</button>
+    @if (store.projectsCursor()) { <button exButton size="sm" [disabled]="readDisabled" (click)="store.nextProjects()">Next projects</button> }
+    @if (store.projectPage()) { <button exButton size="sm" [disabled]="readDisabled" (click)="store.refresh()">First projects</button> }
+    <ex-icon-button class="refresh" icon="refresh" label="Refresh workspace" [disabled]="readDisabled || store.busy()" (pressed)="store.refresh()" />
   </footer>
 </div>

@@ -10,8 +10,8 @@ export default async function* (capture) {
     await capture.waitFor(() => document.getAnimations().every(animation => !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
   };
   for (const theme of ['light', 'dark']) {
-    await capture.evaluate(() => { location.href = '/reconnect'; });
-    await capture.waitFor(() => document.querySelector('ex-reconnect-demo [data-machine="local"]'));
+    await capture.evaluate(theme => { location.href = '/reconnect?captureTheme=' + theme; }, theme);
+    await capture.waitFor(theme => location.search === '?captureTheme=' + theme && document.querySelector('ex-reconnect-demo [data-machine="local"]'), theme);
     await capture.theme(theme); await capture.viewport(1280, 860); await capture.reducedMotion(false);
     await capture.component('ex-machine-app', async component => {
       const host = await component.connection.addHost({ name: 'dev-box', host: 'dev-box.internal', user: 'leo' });
@@ -36,6 +36,8 @@ export default async function* (capture) {
     await capture.fill('ex-composer textarea', 'Keep this unfinished draft.');
     await capture.component('ex-reconnect-demo', component => component.platform.recover());
     await capture.waitFor(() => document.querySelector('.workspace-frame.ex-offline'));
+    assert.equal(await capture.evaluate(() => !!document.querySelector('ex-workspace-navigation [data-task-id="11"]') &&
+      !document.querySelector('ex-workspace-navigation footer button:enabled')), true, 'Keep cached tasks and disable reads while disconnected');
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), 'Keep this unfinished draft.');
     assert.equal(await capture.evaluate(() => getComputedStyle(document.querySelector('.workspace-frame ex-status-glyph.spin')).animationPlayState), 'paused', 'Only live motion freezes during the outage');
     assert.equal(await capture.evaluate(() => !!document.querySelector('ex-modal-layer .credential input')), false, 'Outages never steal typing focus');
@@ -88,8 +90,13 @@ export default async function* (capture) {
     await capture.waitFor(() => document.querySelector('ex-title-island .credential input'));
     assert.equal(await capture.evaluate(() => document.querySelector('ex-title-island .credential input').value), '', 'Closing the panel clears transient credentials');
     await capture.press('Escape');
-    await capture.component('ex-reconnect-demo', component => component.platform.ready());
+    await capture.component('ex-reconnect-demo', ({ platform }) => {
+      platform.rows.patchTask(12, { name: 'Updated while away' });
+      platform.ready();
+    });
     await capture.waitFor(() => !document.querySelector('.workspace-frame.ex-offline'));
+    await capture.waitFor(() => document.querySelector('ex-workspace-navigation .sidebar[aria-busy="false"] [data-task-id="12"]')?.textContent.includes('Updated while away') &&
+      document.querySelector('ex-workspace-navigation button[aria-label="Refresh workspace"]:enabled'));
     await capture.waitFor(() => !document.querySelector('.waiting-task'));
     await capture.waitFor(() => !document.querySelector('ex-composer .offline-chip, ex-composer .local-outbox'));
     const accepted = await capture.component('ex-reconnect-demo', component => ({ chat: component.platform.sentChatActions, tasks: component.platform.sentTaskCreates, git: component.platform.sentGitActions, sessions: component.platform.sentSessionCreates }));
@@ -108,10 +115,29 @@ export default async function* (capture) {
     await settleMotion();
     await capture.waitFor(() => !document.querySelector('.cdk-overlay-container .ex-modal-layer'));
 
+    // Interrupt a reconnect with a project switch. Only the new project should
+    // remain, and subsequent events should still arrive without a manual refresh.
+    await capture.component('ex-reconnect-demo', ({ platform }) => platform.recover());
+    await capture.waitFor(() => document.querySelector('.workspace-frame.ex-offline'));
+    await capture.component('ex-reconnect-demo', ({ platform }) => { platform.setTaskDelay(1200); platform.ready(); });
+    await capture.waitFor(() => document.querySelector('ex-workspace-navigation .sidebar[aria-busy="true"] [data-task-id="11"]'));
+    await capture.click('ex-workspace-project-rail [data-project-id="2"]');
+    await capture.waitFor(() => document.querySelector('ex-workspace-navigation .sidebar[aria-busy="false"] [data-task-id="13"]'));
+    await settleMotion();
+    await capture.component('ex-reconnect-demo', ({ platform }) => {
+      platform.setTaskDelay(0);
+      platform.rows.patchTask(13, { name: 'Live after reconnect' });
+    });
+    await capture.waitFor(() => document.querySelector('ex-workspace-navigation [data-task-id="13"]')?.textContent.includes('Live after reconnect'));
+    assert.equal(await capture.evaluate(() => !!document.querySelector('ex-workspace-navigation [data-task-id="11"]')), false);
+    yield { name: `${theme}-sidebar-reconnected`, inspect: ['ex-workspace-navigation .sidebar', 'ex-workspace-navigation footer'] };
+    await capture.component('ex-machine-workspace', component => component.store.selectSession({ taskId: '13', sessionId: '104' }));
+
     await capture.reducedMotion(true); await capture.viewport(480, 780);
     await capture.component('ex-reconnect-demo', component => component.platform.recover());
     await capture.waitFor(() => document.querySelector('.workspace-frame.ex-offline'));
-    await capture.component('ex-machine-workspace', component => { component.store.selectPanel('browser'); component.store.setPanelOpen(true); });
+    // Artefacts uses the shared offline placeholder. Browser owns its own surface.
+    await capture.component('ex-machine-workspace', component => { component.store.selectPanel('artefacts'); component.store.setPanelOpen(true); });
     await capture.waitFor(() => document.querySelector('ex-opens-when-back'));
     await settleMotion();
     yield { name: `${theme}-narrow-reduced-never-loaded`, inspect: ['ex-opens-when-back', 'ex-workspace-panels', 'ex-composer'] };
