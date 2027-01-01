@@ -1,27 +1,19 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="horizontal" android:gravity="center_vertical">
-    <LinearLayout
-        android:id="@+id/open_machine" android:layout_width="0dp"
+    android:orientation="horizontal" android:gravity="center_vertical"
+    android:background="@drawable/quiet_action" android:padding="16dp" android:minHeight="72dp">
+    <ImageView android:id="@+id/machine_icon"
+        android:layout_width="40dp" android:layout_height="40dp"
+        android:background="@drawable/accent_badge" android:padding="8dp"
+        android:src="@drawable/ic_machine" android:contentDescription="@null" />
+    <LinearLayout android:id="@+id/machine_text" android:layout_width="0dp"
         android:layout_weight="1" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical"
-        android:background="@drawable/quiet_action" android:padding="12dp"
-        android:minHeight="68dp" android:clickable="true" android:focusable="true">
-        <ImageView android:id="@+id/machine_icon"
-            android:layout_width="40dp" android:layout_height="40dp"
-            android:background="@drawable/accent_badge" android:padding="8dp"
-            android:src="@drawable/ic_machine" android:contentDescription="@null" />
-        <LinearLayout android:id="@+id/machine_text" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:layout_marginStart="12dp"
-            android:orientation="vertical">
-            <TextView android:id="@+id/host" style="@style/Text.Address" />
-            <TextView android:id="@+id/status" style="@style/Text.Body.Caption"
-                android:layout_marginTop="4dp" />
-        </LinearLayout>
+        android:layout_marginStart="12dp" android:orientation="vertical">
+        <TextView android:id="@+id/host" style="@style/Text.Title" />
+        <TextView android:id="@+id/status" style="@style/Text.Body.Caption"
+            android:layout_marginTop="4dp" />
     </LinearLayout>
-    <ImageButton
-        android:id="@+id/remove" style="@style/IconAction"
-        android:src="@drawable/ic_remove" android:tint="@color/muted"
-        android:contentDescription="@string/remove" />
+    <ImageView android:id="@+id/chevron" android:layout_width="20dp"
+        android:layout_height="20dp" android:layout_marginStart="8dp"
+        android:rotation="180" android:src="@drawable/ic_back" android:contentDescription="@null" />
 </LinearLayout>

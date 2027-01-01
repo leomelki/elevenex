@@ -2,24 +2,17 @@ package app.elevenex.phone;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Rect;
-import android.text.Editable;
-import android.text.TextWatcher;
-import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
-import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
-import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import java.util.function.Consumer;
-
-/** Native pages share the study's header, scroll area and short forward/back transitions. */
+/** Native pages share a header, scroll area and short forward/back transitions. */
 final class PhonePage {
     private final Context context;
     private final LayoutInflater inflater;
@@ -61,89 +54,79 @@ final class PhonePage {
         });
     }
 
-    void form(MachineOrigin suggested, Consumer<MachineOrigin> open) {
+    void welcome() {
         inflater.inflate(R.layout.connect, body);
-        EditText address = body.findViewById(R.id.address);
-        View connect = body.findViewById(R.id.connect);
-        View validation = body.findViewById(R.id.validation);
-        if (largeText) address.setHint(R.string.short_address_hint);
-        // After the keyboard resizes the window, keep the field and its action together.
-        page.addOnLayoutChangeListener((v, left, top, right, bottom, l, t, r, b) -> {
-            if (address.hasFocus() && bottom - top < b - t) {
-                body.requestRectangleOnScreen(new Rect(0, address.getTop(), body.getWidth(),
-                        connect.getBottom()), true);
-            }
-        });
-        connect.setEnabled(false);
-        address.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                validation.setVisibility(View.GONE);
-                connect.setEnabled(s.length() > 0);
-            }
-        });
-        connect.setOnClickListener(v -> {
-            MachineOrigin machine = MachineOrigin.fromAddress(address.getText().toString());
-            if (machine == null) {
-                validation.setVisibility(View.VISIBLE);
-                address.requestFocus();
-                return;
-            }
-            open.accept(machine);
-        });
-        address.setOnEditorActionListener((v, action, event) -> {
-            boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                    && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
-            return (action == EditorInfo.IME_ACTION_GO || enter) && connect.isEnabled()
-                    && connect.performClick();
-        });
-        if (suggested != null) {
-            address.setText(suggested.origin);
-            address.setSelection(address.length());
-        }
     }
 
-    void machine(MachineOrigin machine, int label, Runnable open, Runnable remove) {
+    void detail(CharSequence name, int description, String code) {
+        View card = inflater.inflate(R.layout.detail, body, false);
+        ((TextView) card.findViewById(R.id.label)).setText(name);
+        ((TextView) card.findViewById(R.id.detail)).setText(description);
+        TextView value = card.findViewById(R.id.code);
+        if (code == null) value.setVisibility(View.GONE);
+        else {
+            value.setText(code);
+            value.setContentDescription(code.replace("", " ").trim());
+            // Never strand a character on its own when a narrow display or
+            // large font needs multiple lines for the comparison.
+            value.addOnLayoutChangeListener((v, left, top, right, bottom, l, t, r, b) -> {
+                if (right - left == r - l) return;
+                int width = right - left;
+                String lines = code;
+                if (value.getPaint().measureText(code) > width) {
+                    lines = value.getPaint().measureText(code, 0, 10) > width
+                            ? code.replace("-", "-\n") : code.substring(0, 10) + "\n" + code.substring(10);
+                }
+                if (!lines.contentEquals(value.getText())) value.setText(lines);
+            });
+        }
+        body.addView(card);
+    }
+
+    void machine(ConnectState.Device device, boolean connected, Runnable click) {
         if (machines == null) {
             machines = (LinearLayout) inflater.inflate(R.layout.machines, body, false);
             body.addView(machines);
         }
         View row = inflater.inflate(R.layout.machine, machines, false);
+        ImageView icon = row.findViewById(R.id.machine_icon);
         if (largeText) {
-            row.findViewById(R.id.machine_icon).setVisibility(View.GONE);
+            icon.setVisibility(View.GONE);
             View text = row.findViewById(R.id.machine_text);
             ((ViewGroup.MarginLayoutParams) text.getLayoutParams()).setMarginStart(0);
         }
-        TextView host = row.findViewById(R.id.host);
-        host.setText(machine.authority);
+        if (device.host() == ConnectState.Host.SERVER) icon.setImageResource(R.drawable.ic_server);
+        if (device.host() == null) icon.setImageResource(device.local() ? R.drawable.ic_phone : R.drawable.ic_shield);
+        ((TextView) row.findViewById(R.id.host)).setText(device.name());
         TextView status = row.findViewById(R.id.status);
-        status.setText(label);
-        if (label == R.string.continue_session) status.setTextColor(context.getColor(R.color.accent));
-        View select = row.findViewById(R.id.open_machine);
-        select.setScreenReaderFocusable(true);
-        select.setOnClickListener(v -> open.run());
-        View forget = row.findViewById(R.id.remove);
-        forget.setContentDescription(context.getString(R.string.remove_label, machine.authority));
-        forget.setOnClickListener(v -> remove.run());
+        if (device.local()) status.setText(R.string.local_device);
+        else if (device.pending()) status.setText(R.string.request);
+        else if (!device.shared()) status.setText(R.string.access_only);
+        else {
+            boolean online = connected && device.online();
+            int type = device.host() == ConnectState.Host.SERVER ? R.string.server : R.string.desktop;
+            status.setText(context.getString(online ? R.string.online : R.string.offline, context.getString(type)));
+            if (online) status.setTextColor(context.getColor(R.color.accent));
+        }
+        row.setScreenReaderFocusable(true);
+        row.setTag(device.id());
+        if (click == null) {
+            row.findViewById(R.id.chevron).setVisibility(View.GONE);
+            row.setEnabled(false);
+        } else {
+            row.setFocusable(true);
+            row.setOnClickListener(v -> click.run());
+        }
         machines.addView(row);
     }
 
-    void connection(MachineOrigin machine, boolean loading) {
+    void connection(String name, boolean loading) {
         inflater.inflate(R.layout.connection, body);
-        TextView host = body.findViewById(R.id.host);
-        host.setText(machine.origin);
+        ((TextView) body.findViewById(R.id.host)).setText(name);
         if (largeText) body.findViewById(R.id.machine_icon).setVisibility(View.GONE);
         if (!loading || !ValueAnimator.areAnimatorsEnabled()) {
             body.findViewById(R.id.progress).setVisibility(View.GONE);
         }
-    }
-
-    void localNetworkHelp(boolean denied, Runnable request) {
-        TextView help = (TextView) inflater.inflate(R.layout.network_help, body, false);
-        if (denied) help.setText(R.string.local_denied);
-        body.addView(help);
-        if (!denied) action(R.string.local_network, false, request);
     }
 
     void privacy(boolean enabled, boolean supported, Runnable change, Runnable erase) {
@@ -164,19 +147,51 @@ final class PhonePage {
         body.findViewById(R.id.clear_data).setOnClickListener(v -> erase.run());
     }
 
-    void action(int label, boolean primary, Runnable click) {
+    Button action(int label, boolean primary, Runnable click) {
         Button button = (Button) inflater.inflate(primary ? R.layout.primary : R.layout.action, body, false);
         button.setText(label);
-        button.setOnClickListener(v -> click.run());
+        button.setTag(label);
+        if (click == null) button.setEnabled(false);
+        else button.setOnClickListener(v -> click.run());
         body.addView(button);
+        return button;
+    }
+
+    void waiting() {
+        for (int i = 0; i < body.getChildCount(); i++) {
+            if (body.getChildAt(i) instanceof Button button) {
+                button.setEnabled(false);
+                button.setTextColor(context.getColor(R.color.muted));
+            }
+        }
+        page.findViewById(R.id.back).setEnabled(false);
+        page.findViewById(R.id.privacy).setEnabled(false);
+        TextView message = page.findViewById(R.id.explanation);
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.setText(R.string.busy);
+        message.setVisibility(View.VISIBLE);
     }
 
     void show(ViewGroup parent, int direction) {
-        if (parent.getChildCount() != 0) parent.getChildAt(0).animate().cancel();
+        View previous = parent.getChildAt(0);
+        if (previous != null) previous.animate().cancel();
+        boolean updating = direction == 0 && previous != null
+                && page.getAccessibilityPaneTitle().equals(previous.getAccessibilityPaneTitle());
+        View focused = updating ? previous.findFocus() : null;
         parent.removeAllViews();
         page.setAlpha(1f);
         page.setTranslationX(0);
         parent.addView(page);
+        if (updating) {
+            int scroll = previous.getScrollY();
+            page.post(() -> {
+                if (page.getParent() == parent) page.scrollTo(0, scroll);
+            });
+            if (focused != null && focused.getTag() != null) {
+                View replacement = page.findViewWithTag(focused.getTag());
+                if (replacement != null) replacement.requestFocus();
+            }
+        }
         if (direction == 0 || !ValueAnimator.areAnimatorsEnabled()) return;
         float width = Math.min(parent.getWidth(), 520 * context.getResources().getDisplayMetrics().density);
         float offset = direction > 0 ? 0.15f : -0.10f;

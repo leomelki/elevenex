@@ -1,38 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
-<merge xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <TextView style="@style/Text.Title" android:labelFor="@+id/address" android:text="@string/address" />
-    <!-- The accessible name comes from the label. The hint is only an example URL. -->
-    <EditText tools:ignore="LabelFor"
-        android:id="@id/address" style="@style/Text.Address"
-        android:layout_marginTop="8dp" android:background="@drawable/field"
-        android:paddingHorizontal="12dp" android:paddingVertical="12dp"
-        android:minHeight="52dp" android:textSize="16sp" android:hint="@string/address_hint"
-        android:textColorHint="@color/muted" android:singleLine="true"
-        android:inputType="textUri|textNoSuggestions"
-        android:imeOptions="actionGo|flagNoPersonalizedLearning|flagNoExtractUi"
-        android:importantForAutofill="no" android:saveEnabled="false" />
-    <TextView
-        android:id="@+id/validation" style="@style/Text.Body.Caption"
-        android:layout_marginTop="8dp" android:text="@string/invalid_address"
-        android:textColor="@color/danger" android:accessibilityLiveRegion="polite"
-        android:visibility="gone" />
-    <Button
-        android:id="@+id/connect" style="@style/Action.Primary"
-        android:layout_marginTop="16dp" android:text="@string/connect" />
-    <LinearLayout style="@style/Card" android:layout_marginTop="24dp"
-        android:gravity="top" android:orientation="horizontal">
-        <ImageView
-            android:layout_width="40dp" android:layout_height="40dp"
-            android:background="@drawable/accent_badge" android:padding="8dp"
-            android:contentDescription="@null" android:src="@drawable/ic_phone" />
-        <LinearLayout android:orientation="vertical" android:layout_width="0dp"
-            android:layout_weight="1" android:layout_height="wrap_content"
-            android:layout_marginStart="12dp">
-            <TextView style="@style/Text.Title" android:text="@string/pair_title"
-                android:accessibilityHeading="true" />
-            <TextView style="@style/Text.Body.Caption"
-                android:layout_marginTop="4dp" android:text="@string/pair_body" />
-        </LinearLayout>
-    </LinearLayout>
-</merge>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card" android:layout_marginBottom="16dp">
+    <ImageView
+        android:layout_width="96dp" android:layout_height="56dp"
+        android:contentDescription="@null" android:src="@drawable/ic_connect" />
+    <TextView style="@style/Text.Title" android:text="@string/connect"
+        android:layout_marginTop="16dp" android:accessibilityHeading="true" />
+    <TextView style="@style/Text.Body" android:text="@string/provider_hint"
+        android:layout_marginTop="4dp" />
+</LinearLayout>

@@ -1,13 +1,14 @@
 package app.elevenex.phone;
 
-import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,20 +18,22 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-import java.util.List;
+import static app.elevenex.phone.ConnectState.*;
 
-public final class MainActivity extends Activity implements Workspace.Events {
+public final class MainActivity extends Activity implements Workspace.Events, ConnectPages.HostActions {
     private static final String MACHINES = "app.elevenex.phone.MACHINES";
-    private static final int REQUEST_NETWORK = 1;
-    private enum Screen { MACHINES, ADD, PRIVACY, CONNECTING, WORKSPACE, ERROR, CLEARING }
+    private enum Screen { CONNECT, PRIVACY, CONNECTING, WORKSPACE, ERROR, UNAVAILABLE }
 
     private PhoneWindow window;
     private DeviceLock deviceLock;
-    private MachineStore store;
+    private SharedPreferences preferences;
     private AttachmentPicker attachments;
     private NetworkWatch network;
     private Workspace workspace;
-    private MachineOrigin attempted;
+    private ConnectPages pages;
+    private ConnectClient client;
+    private Device selected;
+    private boolean opening;
     private AlertDialog dialog;
     private Screen screen;
     private Runnable back;
@@ -39,27 +42,27 @@ public final class MainActivity extends Activity implements Workspace.Events {
     private boolean locked;
     private boolean requestMachines;
     private boolean online = true;
-    private boolean retryWhenOnline;
-    private boolean networkDenied;
-    private MachineOrigin pendingOpen;
-    private Runnable clearTimeout;
+    private final Runnable serviceTimeout = this::unavailable;
+    private final Runnable openTimeout = () -> failed(Workspace.Failure.TIMEOUT, 0);
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         window = new PhoneWindow(this, this::chooseMachine);
         deviceLock = new DeviceLock(this);
-        store = new MachineStore(getSharedPreferences("phone", MODE_PRIVATE));
+        preferences = getSharedPreferences("phone", MODE_PRIVATE);
+        // Retire old hosts without ever navigating to them. Web storage is
+        // scrubbed before every new session, including the first after upgrade.
+        preferences.edit().remove("machines").remove("webOwner").remove("resume").remove("clearPending").apply();
         attachments = new AttachmentPicker(this);
         network = new NetworkWatch(this, this::networkChanged);
-        locked = store.lockEnabled();
-        requestMachines = saved == null && MACHINES.equals(getIntent().getAction());
+        locked = preferences.getBoolean("lock", false);
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (!MACHINES.equals(intent.getAction())) return;
         requestMachines = true;
-        if (unlocked() && screen != Screen.CLEARING) reveal();
+        if (unlocked()) reveal();
     }
 
     @Override protected void onStart() {
@@ -72,6 +75,7 @@ public final class MainActivity extends Activity implements Workspace.Events {
         resumed = true;
         if (locked) lockScreen(R.string.unlock_hint);
         else reveal();
+        refresh();
     }
 
     @Override protected void onPause() {
@@ -79,7 +83,7 @@ public final class MainActivity extends Activity implements Workspace.Events {
         window.conceal();
         if (dialog != null) dialog.dismiss();
         if (workspace != null) workspace.setForeground(false);
-        locked = store.lockEnabled();
+        locked = preferences.getBoolean("lock", false);
         updateBack();
         super.onPause();
     }
@@ -92,8 +96,7 @@ public final class MainActivity extends Activity implements Workspace.Events {
     @Override protected void onDestroy() {
         deviceLock.cancel();
         if (dialog != null) dialog.dismiss();
-        closeWorkspace();
-        if (clearTimeout != null) window.nativePage.removeCallbacks(clearTimeout);
+        stopClient();
         super.onDestroy();
     }
 
@@ -107,20 +110,10 @@ public final class MainActivity extends Activity implements Workspace.Events {
 
     private void reveal() {
         if (!unlocked()) return;
-        if (screen == null && store.needsClear()) {
-            eraseSite(null);
-        } else if (requestMachines && (screen != Screen.CLEARING || !store.needsClear())) {
+        if (screen == null) startClient();
+        if (requestMachines) {
             requestMachines = false;
-            pendingOpen = null;
-            machines(false);
-        } else if (pendingOpen != null) {
-            MachineOrigin selected = pendingOpen;
-            pendingOpen = null;
-            connect(selected);
-        } else if (screen == null) {
-            MachineOrigin last = store.returningMachine();
-            if (last == null) machines(false);
-            else connect(last);
+            chooseMachine();
         }
         window.reveal();
         updateBack();
@@ -137,28 +130,24 @@ public final class MainActivity extends Activity implements Workspace.Events {
         page.action(R.string.unlock, true, () -> deviceLock.verify(R.string.auth_title, () -> {
             locked = false;
             reveal();
+            refresh();
         }, () -> lockScreen(R.string.auth_failed)));
         if (!deviceLock.available()) page.action(R.string.clear_data, false, this::confirmErase);
         page.show(window.shield, 0);
         updateBack();
     }
 
-    /** Keep an unfinished address or scroll position in memory only while its child page is open. */
-    private Runnable backToCurrentPage() {
-        PhonePage previous = window.currentPage();
-        Screen previousScreen = screen;
-        Runnable previousBack = back;
-        return () -> show(previousScreen, previous, previousBack, -1);
-    }
-
-    private void privacy() {
-        Runnable leave = screen == Screen.PRIVACY ? back : backToCurrentPage();
+    @Override public void privacy() {
+        Runnable leave = () -> {
+            if (client == null) unavailable();
+            else pages.show(-1);
+        };
         PhonePage page = new PhonePage(window.nativePage, R.string.privacy,
                 getText(R.string.privacy_hint), leave, null);
-        boolean enabled = store.lockEnabled();
+        boolean enabled = preferences.getBoolean("lock", false);
         page.privacy(enabled, deviceLock.available(), () ->
                 deviceLock.verify(R.string.auth_change, () -> {
-                    store.setLock(!enabled);
+                    preferences.edit().putBoolean("lock", !enabled).apply();
                     locked = false;
                     if (screen == Screen.PRIVACY) privacy();
                     reveal();
@@ -174,214 +163,203 @@ public final class MainActivity extends Activity implements Workspace.Events {
         });
     }
 
+    private void startClient() {
+        if (!unlocked()) return;
+        stopClient();
+        pages = new ConnectPages(window.nativePage, this);
+        pages.show(0);
+        client = ((PhoneApplication) getApplication()).connect(this::event, this::unavailable);
+        window.nativePage.postDelayed(serviceTimeout, 20000);
+    }
+
+    private void stopClient() {
+        window.nativePage.removeCallbacks(serviceTimeout);
+        if (client != null) client.close();
+        client = null;
+        selected = null;
+        discardWorkspace();
+    }
+
+    private void unavailable() {
+        stopClient();
+        pages = null;
+        PhonePage page = new PhonePage(window.nativePage, R.string.unavailable,
+                getText(R.string.unavailable_hint), null, this::privacy);
+        page.action(R.string.retry, true, this::startClient);
+        show(Screen.UNAVAILABLE, page, null, 0);
+    }
+
+    @Override public void present(PhonePage page, Runnable leave, int direction) {
+        show(Screen.CONNECT, page, leave, direction);
+    }
+
+    @Override public boolean send(String command) {
+        if (!unlocked() || client == null) return false;
+        if (!client.send(command)) {
+            unavailable();
+            return false;
+        }
+        if (!ConnectProtocol.REFRESH.equals(command)) {
+            window.nativePage.removeCallbacks(serviceTimeout);
+            window.nativePage.postDelayed(serviceTimeout, 20000);
+        }
+        return true;
+    }
+
+    private void event(ConnectProtocol.Event event) {
+        if (event instanceof ConnectProtocol.State update) {
+            window.nativePage.removeCallbacks(serviceTimeout);
+            ConnectState next = update.snapshot();
+            ConnectState before = pages.state();
+            pages.update(next, screen == Screen.CONNECT);
+            window.offline(!online || next.phase() == Phase.OFFLINE);
+            if (selected == null) return;
+            Device current = next.find(selected.id());
+            if (next.phase() != Phase.ONLINE && next.phase() != Phase.OFFLINE
+                    || !java.util.Objects.equals(before.account(), next.account())
+                    || next.phase() == Phase.ONLINE && (current == null || !current.shared()
+                    || !current.code().equals(selected.code()))) {
+                chooseMachine();
+            } else if (screen == Screen.CONNECTING && next.error()) {
+                failed(Workspace.Failure.NETWORK, 0);
+            }
+        } else if (event instanceof ConnectProtocol.Browser handoff) {
+            pages.browser(handoff.url(), screen == Screen.CONNECT);
+        } else if (event instanceof ConnectProtocol.Launch launch) {
+            if (opening && selected != null && selected.id().equals(launch.id())) launch(launch);
+        } else if (event instanceof ConnectProtocol.Closed end) {
+            if (selected == null || !selected.id().equals(end.id()) || !opening && workspace == null) return;
+            opening = false;
+            discardWorkspace();
+            if (end.error()) failed(Workspace.Failure.NETWORK, 0);
+            else chooseMachine();
+        }
+    }
+
     @Override public void chooseMachine() {
-        if (screen == Screen.WORKSPACE) machines(true);
+        if (client == null) return;
+        if (!disconnect()) return;
+        selected = null;
+        pages.machines();
     }
 
-    private void machines(boolean returnToPage) {
-        store.setReturnToWorkspace(false);
-        attachments.cancel();
-        if (workspace != null && !workspace.isReady()) closeWorkspace();
-        List<MachineOrigin> saved = store.machines();
-        if (saved.isEmpty()) {
-            addMachine(null);
+    @Override public void open(Device device) {
+        if (!unlocked() || client == null || !pages.state().canOpen(device)) {
+            chooseMachine();
             return;
         }
-        Runnable leave = returnToPage && workspace != null ? this::showWorkspace : null;
-        boolean full = saved.size() == MachineStore.LIMIT;
-        PhonePage page = new PhonePage(window.nativePage, R.string.machines,
-                getText(full ? R.string.machines_full : R.string.machines_hint), leave, this::privacy);
-        MachineOrigin last = store.owner();
-        for (MachineOrigin machine : saved) {
-            int label = workspace != null && machine.equals(workspace.machine)
-                    ? R.string.continue_session : machine.equals(last)
-                    ? R.string.last_machine : R.string.open_machine;
-            page.machine(machine, label, () -> open(machine), () -> remove(machine));
-        }
-        if (!full) page.action(R.string.add_machine, true, () -> addMachine(null));
-        show(Screen.MACHINES, page, leave, -1);
-    }
-
-    private void addMachine(MachineOrigin suggested) {
-        Runnable leave = store.machines().isEmpty() ? null : backToCurrentPage();
-        PhonePage page = new PhonePage(window.nativePage, R.string.connect_title,
-                getText(R.string.connect_hint), leave, leave == null ? this::privacy : null);
-        page.form(suggested, machine -> open(machine, suggested != null));
-        show(Screen.ADD, page, leave, 1);
-    }
-
-    private void open(MachineOrigin machine) {
-        open(machine, false);
-    }
-
-    private void open(MachineOrigin machine, boolean replaceAddress) {
-        if (!unlocked() || screen == Screen.CLEARING || screen == Screen.CONNECTING) return;
-        if (workspace != null && workspace.isReady() && workspace.machine.equals(machine)) {
-            showWorkspace();
-            return;
-        }
-        MachineOrigin previous = store.owner();
-        if (previous != null && !previous.equals(machine)) {
-            confirm(replaceAddress ? R.string.replace_title : R.string.switch_title,
-                    getString(replaceAddress ? R.string.replace_detail : R.string.switch_detail,
-                            machine.authority, previous.authority), R.string.switch_machine, () -> {
-                        store.disconnect(previous, replaceAddress);
-                        eraseSite(machine);
-                    });
-        } else if (store.needsClear()) {
-            eraseSite(machine);
-        } else {
-            connect(machine);
-        }
-    }
-
-    private void remove(MachineOrigin machine) {
-        boolean active = machine.equals(store.owner());
-        String detail = getString(active ? R.string.remove_active : R.string.remove_detail,
-                machine.authority);
-        confirm(R.string.remove_title, detail, R.string.remove, () -> {
-            store.disconnect(machine, true);
-            if (active) eraseSite(null);
-            else machines(back != null);
-        });
-    }
-
-    private void eraseSite(MachineOrigin next) {
-        closeWorkspace();
-        attempted = null;
-        pendingOpen = null;
-        PhonePage page = new PhonePage(window.nativePage, R.string.clearing, null, null, null);
-        show(Screen.CLEARING, page, null, 0);
-        clearTimeout = () -> failed(Workspace.Failure.CLEAR, 0);
-        window.nativePage.postDelayed(clearTimeout, 10_000);
+        if (!disconnect()) return;
+        selected = device;
+        PhonePage page = new PhonePage(window.nativePage, R.string.connecting, null, null, null);
+        page.connection(device.name(), true);
+        page.action(R.string.choose_machine, false, this::chooseMachine);
+        show(Screen.CONNECTING, page, this::chooseMachine, 1);
+        window.nativePage.postDelayed(openTimeout, 30000);
         try {
+            // Loopback cookies are shared across ports. No handle opens until
+            // deletion completes, including after process death or a failed switch.
             Workspace.clearSite(this, done -> {
                 if (isDestroyed() || isFinishing() || window.currentPage() != page) return;
-                window.nativePage.removeCallbacks(clearTimeout);
-                clearTimeout = null;
-                if (!done) {
-                    failed(Workspace.Failure.CLEAR, 0);
-                    return;
-                }
-                store.cleared();
-                pendingOpen = next;
-                if (next == null) requestMachines = true;
-                reveal();
+                if (!done) failed(Workspace.Failure.CLEAR, 0);
+                else if (!unlocked() || !pages.state().canOpen(device)) chooseMachine();
+                else if (client.send(ConnectProtocol.open(device))) opening = true;
+                else unavailable();
             });
         } catch (RuntimeException unavailable) {
-            window.nativePage.removeCallbacks(clearTimeout);
-            clearTimeout = null;
-            failed(Workspace.Failure.CLEAR, 0);
+            failed(Workspace.Failure.PROVIDER, 0);
         }
     }
 
-    private void connect(MachineOrigin machine) {
-        closeWorkspace();
-        attempted = machine;
-        store.select(machine);
-        Runnable leave = () -> machines(false);
-        PhonePage page = new PhonePage(window.nativePage, R.string.connecting, null, null, null);
-        page.connection(machine, true);
-        page.action(R.string.choose_machine, false, leave);
-        show(Screen.CONNECTING, page, leave, 1);
+    private void launch(ConnectProtocol.Launch launch) {
+        window.nativePage.removeCallbacks(openTimeout);
+        if (!unlocked() || !pages.state().canOpen(selected)) {
+            chooseMachine();
+            return;
+        }
         try {
-            workspace = new Workspace(window.browser, machine, attachments, this);
-            workspace.open();
+            workspace = new Workspace(window.browser, launch.origin(), attachments, this);
+            opening = false;
+            workspace.open(launch.launch());
         } catch (RuntimeException unavailable) {
-            // A disabled or missing WebView must never prevent access to native controls.
             failed(Workspace.Failure.PROVIDER, 0);
         }
     }
 
     @Override public void ready() {
-        if (screen == Screen.CONNECTING) showWorkspace();
-    }
-
-    private void showWorkspace() {
-        if (workspace == null || !workspace.isReady()) {
-            machines(false);
-            return;
-        }
-        store.setReturnToWorkspace(true);
+        if (screen != Screen.CONNECTING || workspace == null) return;
         screen = Screen.WORKSPACE;
         back = () -> {
-            if (workspace == null || !workspace.back()) machines(false);
+            if (workspace == null || !workspace.back()) chooseMachine();
         };
         window.showWorkspace();
         workspace.setForeground(unlocked());
         updateBack();
     }
 
-    private void closeWorkspace() {
-        if (workspace != null) workspace.close();
-        workspace = null;
+    @Override public void reload() {
+        if (interactive()) open(selected);
+        else chooseMachine();
+    }
+
+    private void discardWorkspace() {
+        window.nativePage.removeCallbacks(openTimeout);
+        opening = false;
+        if (workspace != null) {
+            workspace.close();
+            workspace = null;
+            try {
+                Workspace.clearSite(this, ignored -> {});
+            } catch (RuntimeException ignored) {
+                // A failed cleanup still cannot bypass the next open's deletion barrier.
+            }
+        }
         attachments.cancel();
     }
 
-    @Override public void failed(Workspace.Failure failure, int status) {
-        closeWorkspace();
-        store.setReturnToWorkspace(false);
-        if (screen != Screen.CONNECTING && screen != Screen.WORKSPACE && screen != Screen.CLEARING
-                && screen != Screen.ERROR) {
-            if (screen == Screen.MACHINES) machines(false);
-            return;
+    private boolean disconnect() {
+        boolean active = opening || workspace != null;
+        discardWorkspace();
+        if (active && !client.send(ConnectProtocol.DISCONNECT)) {
+            unavailable();
+            return false;
         }
-        int title = switch (failure) {
-            case CERTIFICATE -> R.string.certificate_title;
-            case BLOCKED -> R.string.navigation_title;
+        return true;
+    }
+
+    @Override public void failed(Workspace.Failure failure, int status) {
+        if (screen != Screen.CONNECTING && screen != Screen.WORKSPACE || !disconnect()) return;
+        int detail = switch (failure) {
+            case BLOCKED, CERTIFICATE -> R.string.navigation_help;
+            case CLEAR -> R.string.clear_failed;
+            case PROVIDER -> R.string.webview_help;
+            case RENDERER -> R.string.renderer_help;
+            case TIMEOUT -> R.string.timeout_help;
+            default -> R.string.offline_help;
+        };
+        int heading = switch (failure) {
+            case BLOCKED, CERTIFICATE -> R.string.navigation_title;
             case PROVIDER, RENDERER, CLEAR -> R.string.webview_title;
             default -> R.string.connection_failed;
         };
-        CharSequence detail = switch (failure) {
-            case CERTIFICATE -> getText(R.string.certificate_help);
-            case BLOCKED -> getText(R.string.navigation_help);
-            case PROVIDER -> getText(R.string.webview_help);
-            case RENDERER -> getText(R.string.renderer_help);
-            case TIMEOUT -> getText(R.string.timeout_help);
-            case CLEAR -> getText(R.string.clear_failed);
-            case HTTP -> getString(R.string.server_error, status);
-            case NETWORK -> getText(R.string.offline_help);
-        };
-        boolean networkFailure = failure == Workspace.Failure.NETWORK || failure == Workspace.Failure.TIMEOUT;
-        retryWhenOnline = networkFailure && !online;
-        Runnable leave = () -> machines(false);
-        PhonePage page = new PhonePage(window.nativePage, title, detail, null, null);
-        if (failure != Workspace.Failure.CLEAR) {
-            page.connection(attempted, false);
-            page.action(R.string.retry, true, () -> open(attempted));
-            page.action(R.string.change_address, false, () -> addMachine(attempted));
-        } else {
-            page.action(R.string.clear_data, false, this::confirmErase);
-        }
-        page.action(R.string.choose_machine, failure == Workspace.Failure.CLEAR, leave);
-        if (networkFailure && Build.VERSION.SDK_INT >= 37 &&
-                checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
-            page.localNetworkHelp(networkDenied, () -> requestPermissions(
-                    new String[]{Manifest.permission.ACCESS_LOCAL_NETWORK}, REQUEST_NETWORK));
-        }
-        show(Screen.ERROR, page, leave, 0);
+        PhonePage page = new PhonePage(window.nativePage, heading, getText(detail), null, null);
+        page.connection(selected.name(), false);
+        page.action(R.string.retry, true, () -> open(selected));
+        page.action(R.string.choose_machine, false, this::chooseMachine);
+        show(Screen.ERROR, page, this::chooseMachine, 0);
     }
 
     private void networkChanged(boolean connected) {
+        boolean recovered = !online && connected;
         online = connected;
-        window.offline(!online);
-        if (online && retryWhenOnline && screen == Screen.ERROR) {
-            retryWhenOnline = false;
-            retryOnReturn();
+        window.offline(!online || pages != null && pages.state() != null && pages.state().phase() == Phase.OFFLINE);
+        if (recovered) refresh();
+    }
+
+    private void refresh() {
+        if (client != null && pages.state() != null && unlocked() && online
+                && pages.state().phase() != Phase.SIGNED_OUT && pages.state().phase() != Phase.SIGNING_IN) {
+            send(ConnectProtocol.REFRESH);
         }
-    }
-
-    private void retryOnReturn() {
-        if (unlocked()) open(attempted);
-        else pendingOpen = attempted;
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code != REQUEST_NETWORK || screen != Screen.ERROR || attempted == null) return;
-        networkDenied = results.length != 1 || results[0] != PackageManager.PERMISSION_GRANTED;
-        if (networkDenied) failed(Workspace.Failure.NETWORK, 0);
-        else retryOnReturn();
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -390,19 +368,26 @@ public final class MainActivity extends Activity implements Workspace.Events {
         if (interactive()) attachments.deliver();
     }
 
-    @Override public void external(Uri uri) {
-        if (!interactive()) return;
-        Workspace source = workspace;
-        confirm(R.string.open_browser, getString(R.string.browser_detail, uri.getAuthority()),
-                R.string.open, () -> {
-                    if (!interactive() || workspace != source) return;
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, uri.normalizeScheme())
-                                .addCategory(Intent.CATEGORY_BROWSABLE));
-                    } catch (ActivityNotFoundException | SecurityException unavailable) {
-                        notice(R.string.no_browser);
-                    }
-                });
+    @Override public boolean browse(String url) {
+        if (!unlocked() || screen != Screen.CONNECT || !browserUrl(url)) return false;
+        // Resolve an unrelated HTTPS origin first. A deep-link handler registered
+        // just for Connect must never receive the browser capability.
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        ResolveInfo browser = getPackageManager().resolveActivity(intent,
+                PackageManager.MATCH_DEFAULT_ONLY | PackageManager.GET_RESOLVED_FILTER);
+        if (browser != null && browser.activityInfo != null && browser.activityInfo.exported
+                && browser.filter != null && browser.filter.countDataAuthorities() == 0) {
+            try {
+                startActivity(intent.setData(Uri.parse(url)).setClassName(
+                        browser.activityInfo.packageName, browser.activityInfo.name));
+                return true;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // Do not fall back to an arbitrary handler.
+            }
+        }
+        notice(R.string.no_browser);
+        return false;
     }
 
     private void confirm(int title, String detail, int positive, Runnable action) {

@@ -1,92 +1,113 @@
 package app.elevenex.phone;
 
-import java.util.Collections;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.util.Arrays;
+import java.util.List;
 
-import static app.elevenex.phone.MachineOrigin.Navigation.BLOCK;
-import static app.elevenex.phone.MachineOrigin.Navigation.BROWSER;
-import static app.elevenex.phone.MachineOrigin.Navigation.MACHINES;
-import static app.elevenex.phone.MachineOrigin.Navigation.WORKSPACE;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
 
-/** The same assertions run on the host JDK and Android's own URI implementation. */
+import static app.elevenex.phone.ConnectState.*;
+import static app.elevenex.phone.MachineOrigin.Navigation.*;
+
 public final class PolicyChecks {
     private int count;
 
-    public static void main(String[] args) {
-        System.out.println("Passed " + new PolicyChecks().run() + " phone policy checks");
+    public static void main(String[] args) throws Exception {
+        PolicyChecks checks = new PolicyChecks();
+        checks.run();
+        checks.persistence();
+        System.out.println("Passed " + checks.count + " Connect, navigation and vault checks");
     }
 
     int run() {
-        accepts(" HTTPS://Studio.Example.com:443/ ", "https://studio.example.com/");
-        accepts("https://work:8443", "https://work:8443/");
-        accepts("https://192.168.10.3:65535", "https://192.168.10.3:65535/");
-        accepts("https://studio.local", "https://studio.local/");
-        accepts("https://xn--bcher-kva.example:1", "https://xn--bcher-kva.example:1/");
-        MachineOrigin ipv6 = MachineOrigin.fromAddress("https://[2001:0db8:0:0:0:0:0:1]:8443/");
-        require(ipv6 != null && ipv6.owns("https://[2001:db8::1]:8443/desk"), "IPv6 normalization");
-        require(!ipv6.owns("https://[2001:db8::1]:443/desk"), "IPv6 port separation");
+        MachineOrigin origin = new MachineOrigin(51234);
+        String root = "http://127.0.0.1:51234/phone/";
+        require(root.equals(origin.root()), "Exact native root");
+        for (String invalid : new String[]{null, "", "https://127.0.0.1:51234/", "http://localhost:51234/",
+                "http://127.0.0.1:51235/", "http://127.1:51234/", "http://127.0.0.2:51234/",
+                "http://127.0.0.1:51234@untrusted.invalid/", "http://127.0.0.1:51234.evil.invalid/",
+                "http://user@127.0.0.1:51234/", "http://127.0.0.1:51234\\@evil.invalid/",
+                "file:///android_asset/a", "content://docs/a", "data:text/html,test", "intent://studio",
+                "https://connect.elevenex.app/", root + "\n", "javascript:void(0)"}) {
+            require(!origin.owns(invalid), "Reject foreign origin");
+            require(origin.navigation(invalid, true, "GET", false) == BLOCK, "No top-level escape");
+            require(origin.navigation(invalid, false, "POST", false) == BLOCK, "No subresource escape");
+        }
+        String picker = root + "machines";
+        require(origin.navigation(picker, true, "GET", false) == MACHINES, "Machines");
+        require(origin.navigation(picker, false, "GET", false) != MACHINES, "No subframe action");
+        require(origin.navigation(picker, true, "POST", false) == BLOCK, "No picker POST");
+        require(origin.navigation(picker, true, "GET", true) == BLOCK, "No picker redirect");
+        for (String suffix : List.of("?s", "#s")) {
+            require(origin.navigation(picker + suffix, true, "GET", false) == BLOCK, "Exact route only");
+        }
+        require(origin.navigation(root + "a.js", false, "GET", false) == WORKSPACE, "Workspace asset");
+        require(origin.navigation(root + "api", false, "POST", false) == WORKSPACE, "Workspace action");
 
-        String[] unsafe = {
-                null, "", " ", "studio.example", "//studio.example", "https:studio",
-                "http://studio", "https:/studio", "https:////studio", "ws://studio", "ftp://studio",
-                "javascript:alert(1)", "file:///android_asset/a", "content://docs/a",
-                "data:text/html,test", "intent://studio", "blob:https://studio/id",
-                "https://", "https://@studio", "https://a:b@studio/", "https://host@studio",
-                "https://studio%40evil.test", "https://studio%2fevil.test", "https://studio\\@evil.test",
-                "https://studio\n@evil", "\thttps://studio", "https://studio\u0000",
-                "https://studio:", "https://studio:-1", "https://studio:0", "https://studio:0443",
-                "https://studio:+80", "https://studio:65536", "https://studio:99999999999",
-                "https://studio.", "https://.studio", "https://a..studio", "https://-studio",
-                "https://studio-", "https://_studio", "https://stud io", "https://studiо",
-                "https://a\u202eb.example", "https://x\u3002example", "https://127.1",
-                "https://127.000.0.1", "https://0x7f000001", "https://2130706433",
-                "https://127.0.0.256", "https://127.0.0.0x1", "https://[::1%25lo]",
-                "https://[::ffff:127.0.0.1]", "https://[1::2::3]", "https://host.123",
-                "https://" + String.join("", Collections.nCopies(64, "a")) + ".test",
-                "https://" + String.join("", Collections.nCopies(130, "a.")) + "test"
-        };
-        MachineOrigin machine = MachineOrigin.fromAddress("https://studio");
-        for (String value : unsafe) {
-            require(MachineOrigin.fromAddress(value) == null, "Rejected machine " + value);
-            require(!machine.owns(value), "Rejected resource " + value);
-            require(machine.navigation(value, true, "GET", true, false) == BLOCK,
-                    "Rejected external escape " + value);
+        String start = "https://connect.elevenex.app/auth/start/abcdefghij1234567890abcdefghij1234567890-_a";
+        require(browserUrl(start), "Connect browser");
+        for (String invalid : new String[]{null, "", start + "x", start.substring(0, start.length() - 1),
+                start + "?", start + "#", start.replace("https", "http"), start.replace(".app", ".app.evil"),
+                start.replace(".app", ".app:443"), start.replace("connect.", "user@connect.")}) {
+            require(!browserUrl(invalid), "No noncanonical browser URL");
         }
-        for (String tail : new String[]{"/desk", "/phone/machines", "/.", "/%2F", "//", "?", "#",
-                "/?token=private", "?pair=12345678", "/#task", "/path?user=someone"}) {
-            require(MachineOrigin.fromAddress("https://studio" + tail) == null, "Root only " + tail);
-        }
-
-        String route = "https://STUDIO:443/phone/machines";
-        require(machine.navigation(route, true, "GET", false, false) == MACHINES, "Picker");
-        require(machine.navigation(route, false, "GET", true, false) == WORKSPACE, "Subframe");
-        require(machine.navigation(route, true, "POST", true, false) == BLOCK, "Picker POST");
-        require(machine.navigation(route, true, "GET", true, true) == BLOCK, "Redirect to picker");
-        require(machine.navigation(route + "?x", true, "GET", true, false) == BLOCK, "Picker query");
-        require(machine.navigation(route + "#x", true, "GET", true, false) == BLOCK, "Picker fragment");
-        for (String path : new String[]{"/", "/desk", "/phone/machines/", "/phone/%6dachines",
-                "/PHONE/MACHINES", "/api/client/v1/tasks?from=2", "/#thread/1", "/a:b@host"}) {
-            String address = machine.origin + path;
-            require(machine.owns(address), "Trusted resource " + path);
-            require(machine.navigation(address, true, "GET", false, false) == WORKSPACE, path);
-        }
-        for (String other : new String[]{"https://studio:8443", "https://studio.example",
-                "https://sub.studio", "https://studio-evil", "https://other.example/phone/machines"}) {
-            require(!machine.owns(other), "Different origin " + other);
-            require(machine.navigation(other, true, "GET", true, false) == BROWSER,
-                    "Explicit HTTPS gesture requires browser confirmation");
-            require(machine.navigation(other, true, "GET", false, false) == BLOCK, "No gesture");
-            require(machine.navigation(other, true, "GET", true, true) == BLOCK, "Redirect");
-            require(machine.navigation(other, false, "GET", true, false) == BLOCK, "Foreign frame");
-            require(machine.navigation(other, true, "POST", true, false) == BLOCK, "Form");
-        }
+        String code = "1234-5678-90AB-CDEF";
+        Device local = new Device("phone", "Phone", code, null, true, false, false);
+        Device waiting = new Device("new", "New", code, null, false, true, false);
+        Device shared = new Device("server", "Linux", code, Host.SERVER, false, false, true);
+        Device offline = new Device("pc", "PC", code, Host.DESKTOP, false, false, false);
+        List<Device> devices = List.of(local, waiting, shared, offline);
+        ConnectState state = new ConnectState(Phase.ONLINE, "account", true, null, false, devices);
+        require(state.canOpen(shared), "Online host");
+        require(!state.canOpen(local) && !state.canOpen(waiting) && !state.canOpen(offline), "Open gate");
+        Review review = new Review(state.account(), waiting);
+        require(review.permits(state, true) && review.permits(state, false), "Exact request");
+        require(!new Review(state.account(), local).permits(state, false), "Cannot revoke self");
+        require(!new Review(state.account(), shared).permits(state, true), "Cannot approve a member");
+        require(!new Review("other", waiting).valid(state), "Account changed");
+        Device replaced = new Device("new", "New", "FFFF-FFFF-FFFF-FFFF", null, false, true, false);
+        require(!review.valid(new ConnectState(Phase.ONLINE, "account", true, null, false, List.of(replaced))),
+                "Changed comparison code");
+        ConnectState lost = new ConnectState(Phase.OFFLINE, "account", true, null, true, devices);
+        require(!review.valid(lost) && !lost.canOpen(shared), "Offline directory");
+        ConnectState pending = new ConnectState(Phase.PENDING, "account", false, code, false, List.of(local));
+        require(pending.canConfirm(code) && !pending.canConfirm(replaced.code()), "Confirm current code only");
+        require(!state.canConfirm(code), "Wrong phase");
         return count;
     }
 
-    private void accepts(String address, String root) {
-        MachineOrigin machine = MachineOrigin.fromAddress(address);
-        require(machine != null && machine.root().equals(root), address);
-        require(machine.equals(MachineOrigin.fromAddress(root)), "Round trip " + address);
-        require(machine.owns(root), "Owns " + root);
+    private void persistence() throws Exception {
+        Path directory = Files.createTempDirectory("connect-check");
+        Path file = directory.resolve("vault");
+        SecretKey key = KeyGenerator.getInstance("AES").generateKey();
+        EncryptedVault vault = new EncryptedVault(file, create -> key);
+        try {
+            require(vault.read() == null, "First launch");
+            String data = "{\"opaque\":\"téléphone 🔐\"}";
+            vault.write(data);
+            byte[] first = Files.readAllBytes(file);
+            require(!new String(first, StandardCharsets.UTF_8).contains("opaque"), "Ciphertext only");
+            vault.write(data);
+            require(!Arrays.equals(first, Files.readAllBytes(file)), "Fresh IV");
+            require(data.equals(vault.read()), "Round trip");
+            first[first.length - 1] ^= 1;
+            Files.write(file, first);
+            try {
+                vault.read();
+                throw new AssertionError("Corruption accepted");
+            } catch (GeneralSecurityException expected) {
+                require(Files.exists(file), "Corruption is not sign-out");
+            }
+            vault.write(null);
+            require(vault.read() == null, "Delete");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(directory);
+        }
     }
 
     private void require(boolean valid, String message) {

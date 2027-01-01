@@ -34,7 +34,9 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static app.elevenex.phone.MachineOrigin.Navigation;
@@ -48,7 +50,7 @@ final class Workspace extends WebViewClient {
         void ready();
         void failed(Failure failure, int status);
         void chooseMachine();
-        void external(Uri uri);
+        void reload();
     }
 
     private static final long TIMEOUT_MS = 25_000;
@@ -58,6 +60,8 @@ final class Workspace extends WebViewClient {
     private final AttachmentPicker attachments;
     private final WebView view;
     final MachineOrigin machine;
+    private final LaunchRequest request = new LaunchRequest();
+    private final AtomicReference<WebResourceResponse> document = new AtomicReference<>();
     private volatile boolean closed;
     private boolean crashed;
     private boolean ready;
@@ -100,7 +104,7 @@ final class Workspace extends WebViewClient {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " ElevenexPhone/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " ElevenexPhone/1 ElevenexConnect/1");
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
@@ -110,13 +114,31 @@ final class Workspace extends WebViewClient {
         workers.setBlockNetworkLoads(true);
     }
 
-    void open() {
+    void open(String launch) {
         startTimeout();
-        view.loadUrl(machine.root());
+        String agent = view.getSettings().getUserAgentString();
+        new Thread(() -> {
+            try {
+                LaunchRequest.Document html = request.fetch(machine, launch, agent);
+                main.post(() -> install(html, 0));
+            } catch (IOException | RuntimeException unavailable) {
+                main.post(() -> fail(Failure.NETWORK, 0));
+            }
+        }, "Elevenex launch").start();
     }
 
-    boolean isReady() {
-        return ready && !closed;
+    private void install(LaunchRequest.Document html, int index) {
+        if (closed) return;
+        if (index < html.cookies().size()) {
+            CookieManager.getInstance().setCookie(machine.root(), html.cookies().get(index), accepted -> {
+                if (accepted) install(html, index + 1);
+                else fail(Failure.BLOCKED, 0);
+            });
+            return;
+        }
+        document.set(new WebResourceResponse("text/html", "utf-8", 200, "OK",
+                html.headers(), new ByteArrayInputStream(html.body())));
+        view.loadUrl(machine.root());
     }
 
     void setForeground(boolean visible) {
@@ -133,7 +155,7 @@ final class Workspace extends WebViewClient {
     }
 
     boolean back() {
-        if (!isReady()) return false;
+        if (closed || !ready) return false;
         WebBackForwardList history = view.copyBackForwardList();
         int current = history.getCurrentIndex();
         for (int i = current - 1; i >= 0; i--) {
@@ -148,15 +170,12 @@ final class Workspace extends WebViewClient {
 
     @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
         if (closed) return true;
-        Uri uri = request.getUrl();
-        Navigation action = machine.navigation(uri.toString(), request.isForMainFrame(),
-                request.getMethod(), request.hasGesture(), request.isRedirect());
+        Navigation action = machine.navigation(request.getUrl().toString(), request.isForMainFrame(),
+                request.getMethod(), request.isRedirect());
         if (action == Navigation.WORKSPACE) return false;
         if (!request.isForMainFrame()) return true;
         if (action == Navigation.MACHINES && ready) {
             events.chooseMachine();
-        } else if (action == Navigation.BROWSER && ready && events.interactive()) {
-            events.external(uri);
         } else if (request.isRedirect() || !ready) {
             fail(Failure.BLOCKED, 0);
         } else {
@@ -168,11 +187,21 @@ final class Workspace extends WebViewClient {
     @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
         // This runs off the UI thread, including for POSTs skipped by shouldOverrideUrlLoading.
         String address = request.getUrl().toString();
-        if (!closed && machine.navigation(address, request.isForMainFrame(), request.getMethod(),
-                false, request.isRedirect()) == Navigation.WORKSPACE) {
-            return null;
+        boolean top = request.isForMainFrame();
+        Navigation route = machine.navigation(address, top, request.getMethod(), request.isRedirect());
+        if (!closed && route == Navigation.WORKSPACE) {
+            if (!top) return null;
+            if (address.equals(machine.root())) {
+                WebResourceResponse shell = document.getAndSet(null);
+                if (shell != null) return shell;
+            }
         }
-        if (request.isForMainFrame() && !closed) main.post(() -> fail(Failure.BLOCKED, 0));
+        if (top && !closed) main.post(() -> {
+            if (closed) return;
+            if (ready && route == Navigation.MACHINES) events.chooseMachine();
+            else if (ready && route == Navigation.WORKSPACE) events.reload();
+            else fail(Failure.BLOCKED, 0);
+        });
         return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked",
                 Map.of("Cache-Control", "no-store"), new ByteArrayInputStream(new byte[0]));
     }
@@ -183,6 +212,9 @@ final class Workspace extends WebViewClient {
         if (destination(url) != Navigation.WORKSPACE) {
             web.stopLoading();
             fail(Failure.BLOCKED, 0);
+        } else if (ready) {
+            web.stopLoading();
+            events.reload();
         } else {
             startTimeout();
         }
@@ -194,7 +226,6 @@ final class Workspace extends WebViewClient {
         attachments.cancel();
         Navigation route = destination(url);
         if (route == Navigation.MACHINES && ready) {
-            if (!back()) ready = false;
             events.chooseMachine();
         } else if (route != Navigation.WORKSPACE) {
             fail(Failure.BLOCKED, 0);
@@ -203,7 +234,7 @@ final class Workspace extends WebViewClient {
 
     @Override public void onPageCommitVisible(WebView web, String url) {
         if (closed) return;
-        if (destination(url) != Navigation.WORKSPACE) {
+        if (document.get() != null || destination(url) != Navigation.WORKSPACE) {
             fail(Failure.BLOCKED, 0);
             return;
         }
@@ -249,7 +280,7 @@ final class Workspace extends WebViewClient {
     }
 
     private Navigation destination(String address) {
-        return machine.navigation(address, true, "GET", false, false);
+        return machine.navigation(address, true, "GET", false);
     }
 
     private void startTimeout() {
@@ -271,6 +302,8 @@ final class Workspace extends WebViewClient {
     void close() {
         if (closed) return;
         closed = true;
+        request.cancel();
+        document.set(null);
         main.removeCallbacksAndMessages(null);
         attachments.cancel();
         if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);

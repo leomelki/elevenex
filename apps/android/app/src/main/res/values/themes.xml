@@ -43,9 +43,11 @@
     <style name="Text.Body.Caption">
         <item name="android:textSize">14sp</item>
     </style>
-    <style name="Text.Address">
+    <style name="Text.Code">
         <item name="android:fontFamily">@font/geist_mono</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:textColor">@color/accent</item>
+        <item name="android:fontVariationSettings">"'wght' 600"</item>
         <item name="android:textDirection">ltr</item>
         <item name="android:breakStrategy">simple</item>
         <item name="android:hyphenationFrequency">none</item>
