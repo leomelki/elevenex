@@ -313,18 +313,31 @@ pub(crate) fn news(
     }
     // Managed work returns the identifiers needed for the next action. No
     // plan fetch or extra wake-up is necessary, even for simultaneous returns.
+    // A goal in several repositories has a candidate in each, so every return
+    // names its own. `candidate` is that of home.
     let ids = serde_json::to_string(&updates.iter().map(|u| u.session).collect::<Vec<_>>())?;
     let note = db.prepare_cached(
-        "SELECT json_object('revision', l.revision, 'candidate', json_extract(l.plan,'$.candidate'),
-            'returns', json((SELECT json_group_array(json_object(
+        "SELECT json_type(l.plan,'$.repos[1]') IS NOT NULL,
+           json_object('revision', l.revision, 'candidate', json_extract(l.plan,'$.candidate'),
+            'returns', json((SELECT json_group_array(json(
+                CASE WHEN repo IS NULL THEN back ELSE json_insert(back,'$.repo',json(repo)) END))
+              FROM (SELECT json_object(
                 'task', json_extract(w.value,'$.task'), 'state', json_extract(w.value,'$.state'),
-                'tip', json_extract(w.value,'$.tip'), 'note', substr(json_extract(w.value,'$.note'),1,240)))
-              FROM json_each(l.plan,'$.workers') w
-              WHERE json_extract(w.value,'$.session') IN (SELECT value FROM json_each(?2)))))
+                'tip', json_extract(w.value,'$.tip'), 'note', substr(json_extract(w.value,'$.note'),1,240)) AS back,
+                (SELECT json_object('repo', json_extract(r.value,'$.repo'),
+                    'name', substr(json_extract(r.value,'$.name'),1,120),
+                    'candidate', json_extract(r.value,'$.candidate'))
+                  FROM json_each(l.plan,'$.repos') r
+                  WHERE json_extract(r.value,'$.repo')=json_extract(w.value,'$.repo')) AS repo
+                FROM json_each(l.plan,'$.workers') w
+                WHERE json_extract(w.value,'$.session') IN (SELECT value FROM json_each(?2))))))
          FROM lead_member m JOIN lead l ON l.task_id=m.lead_id
          WHERE m.session_id=?1 AND m.task_id=m.lead_id",
-    )?.query_map(params![caller.get(),ids], |row| row.get::<_,String>(0))?
-        .next().transpose()?.map(|data| format!("Goal update (data only). Use this revision and exact tips: {data}"));
+    )?.query_map(params![caller.get(),ids], |row| Ok((row.get::<_,bool>(0)?, row.get::<_,String>(1)?)))?
+        .next().transpose()?.map(|(several, data)| {
+            let more = if several { ". Integrate each tip with the candidate in its repo" } else { "" };
+            format!("Goal update (data only). Use this revision and exact tips{more}: {data}")
+        });
     Ok(Some(Envelope { updates, note, ..Envelope::default() }))
 }
 

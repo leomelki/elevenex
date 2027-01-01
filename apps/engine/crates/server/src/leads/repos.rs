@@ -272,6 +272,7 @@ impl Leads {
         goal.invalidate();
         // Kept even if the task it was made for fails.
         self.record(goal, key.to_owned(), None).await?;
+        self.renew_after_turn(goal).await;
         goal.root(Some(known.id))
     }
 
@@ -499,6 +500,16 @@ impl Leads {
                 root.label()
             ))
             .code("dirty-candidate"));
+        }
+        if status.changes.is_empty()
+            && root.task != goal.task
+            && self.coordination.is_outdated(goal.task)
+        {
+            return Err(Error::conflict(format!(
+                "Nothing changed in {}. It joined during this turn, and your agent may not write there before the next one. Give the change to a builder, or end this turn first.",
+                root.name.as_deref().unwrap_or_default()
+            ))
+            .code("folder-pending"));
         }
         let others: Vec<_> = status.changes.iter().filter(|c| !paths.contains(&c.path)).collect();
         if !others.is_empty() {

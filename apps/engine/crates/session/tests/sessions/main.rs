@@ -4,6 +4,7 @@
 
 mod delegation;
 mod fake;
+mod goals;
 mod lifetime;
 mod prompts;
 mod recovery;

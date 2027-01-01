@@ -814,6 +814,40 @@ mod tests {
         assert_eq!(goal.root(goal.workers[0].repo).unwrap().candidate, "bb");
         let (card, ..) = goal.card();
         assert!(card.get("repos").is_none() && card["published"] == true);
+        assert!(card.get("support").is_none());
+    }
+
+    #[test]
+    fn a_card_names_the_tasks_nobody_converses_in() {
+        let mut goal: Goal = serde_json::from_value(old()).unwrap();
+        let repo = |id: i64| json!({"repo":id,"name":"r","path":"","task":id,"branch":"b","candidate":"c"});
+        goal.repos = serde_json::from_value(json!([repo(1), repo(5), repo(6)])).unwrap();
+        let verifier = |goal: &mut Goal, task: i64, state: State, pins: std::ops::Range<i64>| {
+            let mut worker = goal.workers[0].clone();
+            (worker.task, worker.role, worker.state) =
+                (TaskId::from_row(task), Role::Verifier, state);
+            worker.pins = pins
+                .map(|pin| Pin {
+                    repo: RepoId::from_row(5),
+                    name: "r".into(),
+                    candidate: "c".into(),
+                    task: (pin % 10 != 0).then(|| TaskId::from_row(pin)),
+                })
+                .collect();
+            goal.workers.push(worker);
+        };
+        verifier(&mut goal, 10, State::Assigned, 100..103);
+        verifier(&mut goal, 11, State::Failed, 200..203);
+        verifier(&mut goal, 12, State::Checked, 300..303);
+        let support = |goal: &Goal| goal.card().0["support"].clone();
+        // Without home, without a repository that needed no copy, and what is due first.
+        assert_eq!(support(&goal), json!([5, 6, 101, 102, 301, 302, 201, 202]));
+        for more in 0..5 {
+            verifier(&mut goal, 20 + more, State::Checked, 1000 + more * 100..1019 + more * 100);
+        }
+        let many = support(&goal);
+        assert_eq!(many.as_array().unwrap().len(), 64);
+        assert_eq!(many.as_array().unwrap()[..4], [json!(5), json!(6), json!(101), json!(102)]);
     }
 
     #[test]
