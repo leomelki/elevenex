@@ -14,39 +14,19 @@ The shield opens **Privacy**. Enable **App lock** to require a strong biometric 
 
 ## Build the native app
 
-Use the repository’s pnpm workspace, JDK 21 (Java 17 sources), the pinned Gradle 9.9.4 wrapper and Android Gradle Plugin 9.5.3. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` to an existing licensed installation with Platform 37.0, Build Tools 36.0.0 and NDK r30. Use the engine workspace’s Rust toolchain with the Android standard libraries for the chosen targets. Cache wrapper, Gradle and Cargo dependencies before offline builds. With the Android CLI use `--no-metrics` from its first invocation.
+From the repository root, use the [local phone build guide](../../docs/phone-build.md) to check the offline caches and Rust targets. Set `JAVA_HOME` to JDK 21, `ANDROID_HOME` to the SDK with Platform 37.0 and Build Tools 36.0.0, and `ANDROID_NDK_HOME` to NDK r30. Use `--no-metrics` from the first invocation of the Android CLI if using it separately.
 
-Build the phone assets first, then the **mobile** crate as a release cdylib for each ABI. This PowerShell example starts in the repository root on Windows x64.
-
-```powershell
-pnpm phone:build
-if ($LASTEXITCODE) { throw 'Phone build failed' }
-$bin = Join-Path $env:ANDROID_NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin'
-$env:CARGO_TARGET_DIR = Join-Path $PWD 'apps/android/artifacts/rust'
-Push-Location apps/engine
-try {
-    foreach ($target in 'aarch64-linux-android', 'x86_64-linux-android') {
-        $suffix = $target.Replace('-', '_')
-        $prefix = 'CARGO_TARGET_' + $suffix.ToUpperInvariant()
-        Set-Item "Env:${prefix}_LINKER" "$bin/clang.exe"
-        Set-Item "Env:${prefix}_RUSTFLAGS" "-Clink-arg=--target=${target}30 -Clink-arg=-Wl,-z,max-page-size=16384"
-        Set-Item "Env:CC_$suffix" "$bin/${target}30-clang.cmd"
-        Set-Item "Env:AR_$suffix" "$bin/llvm-ar.exe"
-        cargo build --locked --offline --release -p mobile --target $target
-        if ($LASTEXITCODE) { throw "Mobile build failed for $target" }
-    }
-} finally { Pop-Location }
-
-Set-Location apps/android
-$env:ANDROID_USER_HOME = Join-Path $PWD '.android'
-.\gradlew.bat --offline --no-daemon "-PmobileTargetDir=$env:CARGO_TARGET_DIR" :app:bundleRelease
+```sh
+pnpm phone:android
 ```
 
-On Linux and macOS use the matching `linux-x86_64` or `darwin-x86_64` NDK prebuilt directory, the `<target>30-clang` wrapper for linker and CC, `llvm-ar` and `-Clink-arg=-Wl,-z,max-page-size=16384` for the target Rust flags. Invoke the wrapper with `sh ./gradlew`.
+This rebuilds the production phone assets, compiles the release engine for both `arm64-v8a` and `x86_64`, then runs the pinned Gradle wrapper offline. It verifies both native libraries in each output, including 16 KB alignment. The unsigned files are under `apps/android/app/build/outputs/` in `bundle/release/app-release.aab` and `apk/release/app-release-unsigned.apk`.
 
-Gradle expects `<mobileTargetDir>/<target>/release/libelevenex_mobile.so`. The default root is `apps/engine/target`. Both `arm64-v8a` and `x86_64` build by default. Supply `-PphoneAbis=arm64-v8a` for an arm64-only build. The variant’s generated JNI directory contains that library and `libelevenex_jni.so`, compiled with the NDK for API 30. The adapter links all five ABI symbols. Missing libraries fail the build.
+### Low-level Gradle and release signing
 
-`:app:bundleRelease` produces an unsigned `app/build/outputs/bundle/release/app-release.aab`. Keep release signing and distribution separate. Inspect each library with the NDK’s `llvm-readelf -lWd`. Each LOAD must have alignment of at least `0x4000`, and the JNI adapter must depend on `libelevenex_mobile.so` by basename. For an APK also check `zipalign -c -P 16 -v 4 <apk>` using Build Tools. Keep native outputs, keys, SDK settings and per-run evidence out of Git.
+Gradle alone expects `<mobileTargetDir>/<target>/release/libelevenex_mobile.so`. The pnpm command supplies `apps/android/artifacts/rust` or the explicit `CARGO_TARGET_DIR` as `-PmobileTargetDir`. Direct Gradle builds default to `apps/engine/target`. The JNI adapter uses NDK API 30. Both ABIs are included by default. For a separate single-ABI trial, use `-PphoneAbis=x86_64` or `-PphoneAbis=arm64-v8a`.
+
+Signing and distribution require separate authorization. Keep signing keys and SDK settings outside source control. The local build has no signing or installation option.
 
 ## Native boundaries
 
@@ -84,7 +64,7 @@ Set-Location apps/android
 
 Use only a fresh, disposable x86_64 AOSP emulator with a current Android System WebView, an unlocked screen and no accounts. Block all external traffic outside the guest while keeping a virtual network link active. Angular checks `navigator.onLine` before making even the loopback requests. Airplane mode can prevent startup. The runner refuses an existing profile. Install both APKs before first launch and discard the guest after the trial.
 
-With the real `x86_64-linux-android/release/libelevenex_mobile.so` built as above, run from `apps/android`. Set `TEST_SERIAL` to the isolated emulator serial. APK assembly, including `:app:assembleDebugAndroidTest`, needs the real native pair.
+With the real `x86_64-linux-android/release/libelevenex_mobile.so` built by `pnpm phone:android`, run from `apps/android`. If you set `CARGO_TARGET_DIR` for that build, use its absolute path for `$rust` below. Set `TEST_SERIAL` to the isolated emulator serial. APK assembly, including `:app:assembleDebugAndroidTest`, needs the real native pair.
 
 ```powershell
 if ($env:TEST_SERIAL -notmatch '^emulator-[0-9]+$') { throw 'Select the disposable emulator' }

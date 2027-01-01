@@ -7,6 +7,8 @@
   "packageManager": "pnpm@8.15.4",
   "scripts": {
     "phone:build": "node scripts/desktop-shell.mjs phone-build",
+    "phone:android": "node scripts/phone-native.mjs android",
+    "phone:ios": "node scripts/phone-native.mjs ios",
     "phone:preview": "node scripts/desktop-shell.mjs preview",
     "phone:test": "node scripts/desktop-shell.mjs phone-test",
     "desktop:dev": "pnpm --dir apps/desktop dev",

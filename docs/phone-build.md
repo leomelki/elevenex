@@ -1,0 +1,46 @@
+# Local native phone builds
+
+Run one command from the repository root with the workspace dependencies already present.
+
+| Command | Host | Local outputs |
+| --- | --- | --- |
+| `pnpm phone:android` | Windows x64, Linux x64 or macOS (Intel or Apple silicon) | Unsigned release APK and Android App Bundle, each containing both ABIs |
+| `pnpm phone:ios` | macOS with Xcode | Unsigned Debug simulator app and release archives of the Rust library for the simulator and arm64 devices |
+
+Both commands run `pnpm phone:build` before compiling Rust. The engine embeds the resulting Angular assets and icons. Each target uses `cargo build --locked --offline --release -p mobile --target <triple> --target-dir <directory>` from `apps/engine`. Rerun the same pnpm command after source changes.
+
+Use the repository's pnpm 8.15.4 workspace, a Node version supported by the desktop and renderer, and the existing Rust toolchain with Cargo, its host linker and cached locked dependencies. Put the tools on PATH in the current shell. On Windows with Rust gnullvm this includes the llvm-mingw `bin` directory. The standard libraries for the targets below must match the compiler. A missing target or cache entry stops the build. The scripts do not install tools, change the parent shell, start devices, provision accounts, sign releases or publish artifacts.
+
+## Android
+
+Point these variables at existing, licensed installations. Quote paths containing spaces in your shell.
+
+| Variable | Required contents |
+| --- | --- |
+| `JAVA_HOME` | JDK 21, including `java` and `jar` |
+| `ANDROID_HOME` | Android Platform 37.0 and Build Tools 36.0.0 |
+| `ANDROID_NDK_HOME` | NDK r30 with the host LLVM tools |
+| `GRADLE_USER_HOME` | Existing Gradle home with the extracted 9.9.4 wrapper distribution, completion marker, Android Gradle Plugin 9.5.3 and dependencies. Defaults to `~/.gradle`. |
+
+Use `--no-metrics` from the first invocation of the Android CLI if using it separately. The build calls the wrapper JAR directly with `--offline --no-daemon --no-scan` and SDK downloads disabled. It checks the wrapper cache before launch because Gradle processes `--offline` after wrapper startup. The Android tools use `ANDROID_USER_HOME` or `apps/android/.android`.
+
+Rust targets are `aarch64-linux-android` (arm64-v8a) and `x86_64-linux-android` (emulator). The script supplies API 30 NDK tools and 16 KB linker alignment in each Cargo child. The default Cargo output is `apps/android/artifacts/rust`. An explicit `CARGO_TARGET_DIR` is resolved from the repository root and passed to Gradle as `mobileTargetDir`.
+
+The wrapper runs `:app:bundleRelease` and `:app:assembleRelease`. Look under `apps/android/app/build/outputs/` for
+
+- `bundle/release/app-release.aab`
+- `apk/release/app-release-unsigned.apk`
+
+The command runs `zipalign -c -P 16 4` on the APK and inspects all four libraries in each archive with NDK `llvm-readelf`. It checks architecture, ELF LOAD alignment, the five Rust exports, the JNI entry points and the JNI dependency on `libelevenex_mobile.so` by basename. See the [Android guide](../apps/android/README.md) for separate low-level Gradle and device trials.
+
+## iOS
+
+Use a native Mac shell, a configured Xcode 16.3 or later and both iOS SDKs at 18.4 or later. The build sets the deployment target to 18.4. It uses `uname -m` just like the existing simulator script. Apple silicon needs `aarch64-apple-ios-sim`, Intel needs `x86_64-apple-ios`, and both need `aarch64-apple-ios` for the device library.
+
+Xcode and `apps/ios/scripts/ios.sh` require `apps/engine/target/<triple>/release/libelevenex_mobile.a`, so iOS uses that directory even when `CARGO_TARGET_DIR` is set. Both archives must define all five C exports. The script's `build` action produces `apps/ios/artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`.
+
+For hosted tests only, use `pnpm phone:ios --test <UDID>` with the UUID of an already booted, disposable offline iOS simulator. Keep it running throughout the test. The default command selects no device. See the [iOS guide](../apps/ios/README.md) for the test setup and separately authorized signing procedure.
+
+## Local regression checks
+
+Run `node --test scripts/phone-native.test.mjs` without SDKs or devices. These tests use temporary directories and simulated tool output to check invocation order, paths, flags, package validation and failure handling. A real platform build is still needed to verify the installed tools and binaries.
