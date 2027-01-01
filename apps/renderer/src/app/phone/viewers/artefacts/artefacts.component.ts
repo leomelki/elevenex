@@ -9,14 +9,15 @@ import {
 import { readChartPart } from '../../../artefacts';
 import { MarkdownComponent } from '../../../conversation';
 import { IconComponent } from '../../../ui';
-import type { ViewerRoute } from '../../navigation/phone-route';
-import { ViewerMemory } from '../viewer-memory';
+import { routePath, type ViewerRoute } from '../../navigation/phone-route';
+import { ViewerMemory, type ViewerPlace } from '../viewer-memory';
 import { ViewerSession } from '../viewer-session';
 import { ArtefactImageComponent } from './artefact-image.component';
 import { ArtefactListComponent } from './artefact-list.component';
 import { artefactDocument } from './artefact-values';
-import { highlight, inspectHtml } from './html-reading';
+import { highlight, inspectHtml, type ReportLink } from './html-reading';
 import { PhoneChartComponent } from './phone-chart.component';
+import { ReportReaderComponent, type ReportPosition } from './report-reader.component';
 
 type Menu = 'versions' | 'contents' | null;
 type Route = Extract<ViewerRoute, { screen: 'artefacts' }>;
@@ -24,7 +25,7 @@ type Route = Extract<ViewerRoute, { screen: 'artefacts' }>;
 @Component({
   selector: 'ex-phone-artefacts',
   providers: [ViewerSession],
-  imports: [ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent],
+  imports: [ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent, ReportReaderComponent],
   templateUrl: './artefacts.component.html',
   styleUrl: './artefacts.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,18 +34,31 @@ export class ArtefactsComponent {
   readonly route = input.required<Route>();
   private readonly session = inject(ViewerSession);
   protected readonly hub = this.session.hub;
-  private readonly place = inject(ViewerMemory).visit(this.hub);
+  private readonly memory = inject(ViewerMemory);
+  private readonly place: ViewerPlace & { report?: ReportPosition } = this.memory.visit(this.hub);
+  private readonly returning = this.hub.nav.motion() === 'back' || this.hub.nav.motion() === 'tab';
   private readonly article = viewChild<ElementRef<HTMLElement>>('article');
   private readonly mark = viewChild<ElementRef<HTMLElement>>('mark');
   private readonly manualField = viewChild<ElementRef<HTMLTextAreaElement>>('fallback');
   protected readonly data = resource({
     params: () => {
       const { id, taskId, revision, part, page } = this.route();
-      return id ? { id, taskId, revision, part, page } : undefined;
+      return id ? { id, taskId, revision: revision ?? (this.returning ? this.place.report?.revision : undefined), part, page } : undefined;
     },
-    loader: ({ params, abortSignal }) => this.session.read({
-      kind: 'artefacts', id: params.id, revision: params.revision,
-    }, value => artefactDocument(value, params), abortSignal, 8 * 1024 * 1024),
+    loader: async ({ params, abortSignal }) => {
+      const reply = await this.session.read({
+        kind: 'artefacts', id: params.id, revision: params.revision,
+      }, value => artefactDocument(value, params), abortSignal, 8 * 1024 * 1024);
+      if (reply.ok && this.session.current() && !abortSignal.aborted) {
+        const { format, revision } = reply.value.artefact;
+        if (this.place.report && this.place.report.revision !== revision) {
+          this.place.report = undefined;
+          this.chosen.set(this.place.part = undefined);
+        }
+        if (format === 'html') this.place.report ??= { revision, steps: new Map(), disclosures: new Map() };
+      }
+      return reply;
+    },
   });
   protected readonly body = computed(() => {
     const reply = this.data.value();
@@ -68,12 +82,14 @@ export class ArtefactsComponent {
   });
   protected readonly html = computed(() => {
     const body = this.body();
-    return body?.artefact.format === 'html' ? inspectHtml(body.content, this.part() ?? undefined) : null;
+    return body?.artefact.format === 'html' ? inspectHtml(body.content, undefined, body, this.route().page) : null;
   });
+  protected readonly active = computed(() => this.html()?.anchors.get(this.part() ?? ''));
+  protected readonly position = computed(() => this.html() && this.place.report);
   protected readonly reading = computed(() => {
     const html = this.html();
-    if (!html || !html.text || this.source()) return highlight(this.body()?.content ?? '', html?.anchor?.source, html?.anchor?.tagEnd);
-    return highlight(html.text, html.anchor?.reading);
+    if (html?.readable && !this.source()) return highlight(html.text);
+    return highlight(this.body()?.content ?? '', this.active()?.source, this.active()?.tagEnd);
   });
   protected readonly missingPart = computed(() => {
     const body = this.body(), part = this.part();
@@ -82,7 +98,7 @@ export class ArtefactsComponent {
       const point = readChartPart(part);
       return !point || point.series >= body.chart.series.length || point.label !== null && point.label >= body.chart.labels.length;
     }
-    if (body.artefact.format === 'html') return !this.html()?.anchor;
+    if (body.artefact.format === 'html') return !this.active();
     return !this.sections().some(section => section.part?.id === part);
   });
   protected readonly image = signal<string | null>(null);
@@ -94,6 +110,7 @@ export class ArtefactsComponent {
   private readonly reveal = signal(0);
   private copiedTimer?: ReturnType<typeof setTimeout>;
   private copyAttempt = 0;
+  private stepping = false;
 
   constructor() {
     const document = inject(DOCUMENT);
@@ -125,17 +142,40 @@ export class ArtefactsComponent {
     afterRenderEffect(() => {
       const part = this.part(), article = this.article()?.nativeElement, mark = this.mark()?.nativeElement;
       this.source();
+      const reveal = this.reveal();
+      if (this.stepping) { this.stepping = false; return; }
       if (!article || !part || this.missingPart() || !this.session.current()) return;
-      if (!this.reveal() && this.hub.nav.position(this.hub.nav.key())) return;
+      if (!reveal && this.hub.nav.position(this.hub.nav.key())) return;
       const section = mark ?? article.querySelector<HTMLElement>('[data-current]');
+      if (reveal && this.html() && !this.source()) section?.focus({ preventScroll: true });
       section?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
     });
   }
 
-  protected open(item: TaskArtefact, page?: string): void {
+  protected open(item: TaskArtefact, page?: string, part?: string): void {
+    if (!this.session.current()) return;
     this.menu.set(null);
     const { taskId, id, revision } = item;
-    this.hub.nav.open({ screen: 'artefacts', taskId, id, revision, page });
+    const route: Route = { screen: 'artefacts', taskId, id, revision, page, part };
+    if (routePath(route) === this.hub.nav.key()) {
+      this.choose(part ?? null);
+      return;
+    }
+    if (page || part) this.memory.visit(this.hub, routePath(route)).source = this.source();
+    this.hub.nav.open(route);
+  }
+
+  protected follow(link: ReportLink): void {
+    const body = this.body();
+    if (!body || !this.session.current()) return;
+    if (link.page && !body.pages.includes(link.page)) return;
+    this.open(body.artefact, link.page ?? this.route().page, link.part);
+  }
+
+  protected step(part: string | null): void {
+    if (!this.session.current() || part === this.part()) return;
+    this.stepping = true;
+    this.chosen.set(this.place.part = part);
   }
 
   protected toggle(menu: Menu): void {
@@ -146,8 +186,7 @@ export class ArtefactsComponent {
     const body = this.body(), page = this.route().page;
     if (body && page && page !== body.pages[0]) {
       // Published bundle sections name elements on the entry page only.
-      const { taskId, id, revision } = body.artefact;
-      this.hub.nav.open({ screen: 'artefacts', taskId, id, revision, part });
+      this.open(body.artefact, undefined, part);
     } else this.choose(part);
   }
 

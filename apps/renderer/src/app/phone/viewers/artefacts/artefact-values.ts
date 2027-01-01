@@ -75,7 +75,8 @@ function raster(url: string): string {
 
 function readPage(base64: string): string {
   const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-  const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  // Keep a saved byte order mark in the exact source and its copied text.
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   if (source.includes('\0')) throw invalidResponse();
   return source;
 }
