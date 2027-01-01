@@ -35,7 +35,7 @@ export function installTerminalCapture(phone) {
   ];
   const state = window.terminalPreview = {
     views: [], inputs: [], messages: [], writes: [], copied: '', closed: 0, dropReceipt: false, after: 0,
-    row: rows[0], context: '34 tests passed\n6.2 seconds', failList: false,
+    row: rows[0], context: '34 tests passed\n6.2 seconds', failList: false, closeFailure: null,
   };
   Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: {
     readText: async () => 'printf "ready"\npnpm test',
@@ -52,7 +52,7 @@ export function installTerminalCapture(phone) {
       if (!rows.some(row => row.id === terminalId && row.generation === resource.generation)) throw new Error('Stale context.');
       return { ok: true, value: decode({ text: state.context }) };
     }
-    if (!body && !resource.close) {
+    if (!body) {
       if (state.failList) return { ok: false, error: { code: 'unavailable', message: 'Couldn’t read these terminals.' } };
       return { ok: true, value: decode({ terminals: rows, scripts, limit: 8, windowsBuild: null }) };
     }
@@ -63,10 +63,20 @@ export function installTerminalCapture(phone) {
       return { ok: true, value: decode(row) };
     }
     const row = rows.find(row => row.id === terminalId);
-    if (!row || body && row.generation !== body.generation) throw new Error('Wrong generation.');
+    if (!row || row.generation !== body.generation) throw new Error('Wrong generation.');
     let answer = { accepted: true };
-    if (resource.close) rows.splice(rows.indexOf(row), 1);
-    else switch (body.type) {
+    switch (body.type) {
+      case 'close':
+        if (state.closeFailure === 'unsupported') {
+          return { ok: false, error: { code: 'http', status: 400, message: 'Invalid request.' } };
+        }
+        if (state.closeFailure === 'restart') {
+          // A second failed run can look identical except for its generation.
+          rows[rows.indexOf(row)] = { ...row, generation: id(++next) };
+          return { ok: false, error: { code: 'http', status: 409, reason: 'stale-terminal', message: 'Restarted.' } };
+        }
+        rows.splice(rows.indexOf(row), 1);
+        return { ok: true, value: decode(answer) };
       case 'share':
         row.agent = { ...conversation, handle: id(++next), shared: true, sessionId: body.sessionId,
           keyboard: body.typing ? 'agent' : 'person', proposal: null, state: 'running' };
@@ -87,7 +97,7 @@ export function installTerminalCapture(phone) {
         answer = row;
         break;
     }
-    if (state.row === row && !resource.close) state.update?.();
+    if (state.row === row) state.update?.();
     return { ok: true, value: decode(answer) };
   };
 

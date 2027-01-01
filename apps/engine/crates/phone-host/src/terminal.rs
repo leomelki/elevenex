@@ -18,7 +18,8 @@ pub fn create(v: &mut Value, owner: &str) -> Result<()> {
 }
 pub fn action(v: &Value) -> Result<&str> {
     id(&v["generation"])?;
-    let kind = one(&v["type"], "interrupt rerun take-keyboard hand-back unshare share decide")?;
+    let kind =
+        one(&v["type"], "close interrupt rerun take-keyboard hand-back unshare share decide")?;
     match kind {
         "share" => {
             keys(v, "type generation sessionId typing")?;

@@ -157,6 +157,10 @@ impl Fixture {
             "/api/code-workspaces/4/write" => json!({"revision":"c".repeat(64)}),
             "/api/code-workspaces/4" => json!({"taskId":8}),
             "/api/desktop-workspace/tasks/4/terminals" => terminal(),
+            "/api/desktop-workspace/tasks/4/terminals/3" => {
+                status = 409;
+                json!({"code":"stale-terminal","message":"This terminal was started anew."})
+            }
             "/api/desktop-workspace/tasks/4/apps" => json!({"apps":[]}),
             "/api/desktop-workspace/tasks/4/artefacts/notes?revision=2" => json!({"artefact":{
                 "taskId":4,"id":"notes","revision":2,"entry":true,"format":"html","title":"Notes","folder":[],"parts":[],"bytes":8,
@@ -299,6 +303,37 @@ impl Phone {
         timeout(Duration::from_secs(3), self.host.close()).await.unwrap();
         self.engine.jobs.close();
         timeout(Duration::from_secs(3), self.engine.jobs.wait()).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn terminal_close_forwards_only_the_reviewed_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = Phone::start(&dir, "a").await;
+    p.launch().await;
+    let scope = p.open().await;
+    let path = format!("/phone/{scope}/{TASK}/terminals");
+    let one = format!("{path}/2");
+    for bad in [
+        json!({"type":"close"}),
+        json!({"type":"close","generation":"bad"}),
+        json!({"type":"close","generation":ID,"owner":ID}),
+        json!({"type":"close","generation":ID,"taskId":8}),
+    ] {
+        p.call("POST", &one, Some(bad), 400).await;
+    }
+    let close = json!({"type":"close","generation":ID});
+    let stale = p.call("POST", &format!("{path}/3"), Some(close.clone()), 409).await;
+    assert_eq!(stale["code"], "stale-terminal");
+    assert_eq!(p.call("POST", &one, Some(close.clone()), 200).await, json!({"accepted":true}));
+    p.close().await;
+    let calls = p.engine.calls.lock();
+    let actions: Vec<_> = calls.iter().filter(|c| c.path.contains("/terminal")).collect();
+    assert_eq!(actions.len(), 2);
+    for (call, id) in actions.iter().zip([3, 2]) {
+        assert_eq!(call.path, format!("/{TASK}/terminals/{id}"));
+        assert_eq!(call.method, "POST");
+        assert_eq!(call.body, close);
     }
 }
 

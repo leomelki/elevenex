@@ -77,7 +77,7 @@ export function sharing(row: TaskTerminal, session: WorkspaceSession, typing: bo
   return { type: 'act', row, operation: { type: 'share', sessionId: session.id, typing }, conversation: session.name };
 }
 
-/** Re-evaluate the exact reviewed intent against a fresh list. A close has no generation on the wire. */
+/** Re-evaluate the exact reviewed intent against a fresh list. */
 export function stillApplies(request: TerminalRequest, list: TaskTerminalList): boolean {
   if (request.type === 'create') {
     const script = request.script;
@@ -106,8 +106,8 @@ export function operationResource(request: TerminalRequest): EngineResource {
     return { kind: 'terminals', body: request.script ? { script: request.script.name } : {} };
   }
   const { id: terminalId, generation } = request.row;
-  return request.type === 'close' ? { kind: 'terminals', terminalId, close: true }
-    : { kind: 'terminals', terminalId, body: { ...request.operation, generation } };
+  const operation = request.type === 'close' ? { type: 'close' } as const : request.operation;
+  return { kind: 'terminals', terminalId, body: { ...operation, generation } };
 }
 
 export function operationResult(data: unknown, request: TerminalRequest, taskId: number): TaskTerminal | null {
