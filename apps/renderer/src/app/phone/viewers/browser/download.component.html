@@ -1,0 +1,55 @@
+<section class="ph-group" aria-label="Browser download">
+  <div class="ph-row">
+    <ex-icon name="download" [size]="22" />
+    <h2 class="ph-grow">Download</h2>
+    <button class="ph-link" data-focus="tabs" (click)="tabs.emit()">Show tabs</button>
+  </div>
+  <div class="ph-info">
+    <strong><bdi>{{ item.request.name }}</bdi></strong>
+    <small>Task #{{ browser.session.target.taskId }} · {{ browser.session.hub.task()?.name }}</small>
+  </div>
+  @if (review(); as file) {
+    <div tabindex="-1" #heading class="ph-group" data-focus="download-details">
+      <small>Downloaded from</small>
+      <strong><bdi dir="ltr">{{ file.origin ?? 'Unknown origin' }}</bdi></strong>
+      <span>{{ file.size }} {{ file.size === 1 ? 'byte' : 'bytes' }}</span>
+    </div>
+    @if (file.size) {
+      <p class="ph-note">Unverified file type. Save as .bin only if you trust the source.</p>
+      <ex-phone-save [source]="source()" />
+    } @else {
+      <p class="ph-warning" role="status">This file is empty. Files accepts 1 byte to 32 MiB.</p>
+    }
+    @if (!saving()?.pending()) {
+      <button class="ph-link" data-focus="leave-review" (click)="dismiss()">Back to download</button>
+    }
+  } @else if (discard()) {
+    <h2 tabindex="-1" #heading>Discard this download?</h2>
+    <p>This removes the task browser’s copy for everyone. Files on your phone stay untouched.</p>
+    <div class="ph-row">
+      <button class="ph-link ph-grow" (click)="dismiss()">Keep</button>
+      <button exButton variant="danger" class="ph-button" data-focus="confirm-discard" [disabled]="browser.busy()" (click)="remove($event)">Discard</button>
+    </div>
+  } @else {
+    @if (item.request.status === 'receiving') {
+      <p role="status">Receiving download…</p>
+    } @else if (!item.supported) {
+      <p class="ph-note">{{ browser.session.hub.connection.connect ? 'Update Connect and the browser host or save on the desktop.' : 'Use Connect or the desktop to save downloads.' }}</p>
+    } @else if (item.picking || item.tab.error) {
+      <p class="ph-note">Finish page selection or recover this tab on the desktop before reviewing the download.</p>
+    } @else if (!presented() && !error()) {
+      <p class="ph-note" role="status">Waiting for the page…</p>
+    } @else {
+      <p class="ph-note">Review the source and size before saving. The browser keeps its copy until you discard it or it expires.</p>
+      <button exButton class="ph-button" variant="primary" data-focus="review-download" #trigger
+        [disabled]="!presented() || browser.busy() || checking()" (click)="inspect($event)">
+        {{ checking() ? 'Checking…' : 'Review download' }}
+      </button>
+    }
+    @if (error()) { <small class="ph-error" role="alert">{{ error() }}</small> }
+    @if (browser.otherDownload()) {
+      <button class="ph-link" [disabled]="browser.busy() || checking()" (click)="browser.switchDownload()">Show other download</button>
+    }
+    <button class="ph-link" data-focus="discard-download" #discardTrigger [disabled]="browser.busy() || checking()" (click)="discard.set(true)">Discard download…</button>
+  }
+</section>

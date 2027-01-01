@@ -7,6 +7,7 @@ import { ViewerSession } from '../viewer-session';
 import { BrowserSession } from './browser-session';
 import { BrowserSurfaceComponent } from './browser-surface.component';
 import { UploadComponent } from './upload.component';
+import { DownloadComponent } from './download.component';
 import { browserAddress, type BrowserTab } from './browser-wire';
 
 interface Confirmation {
@@ -21,7 +22,7 @@ interface Confirmation {
   selector: 'ex-phone-browser',
   host: { '[class.selecting]': '!!browser.selecting()' },
   providers: [ViewerSession, BrowserSession],
-  imports: [BrowserSurfaceComponent, IconComponent, ButtonComponent, StatusGlyphComponent, UploadComponent],
+  imports: [BrowserSurfaceComponent, IconComponent, ButtonComponent, StatusGlyphComponent, UploadComponent, DownloadComponent],
   templateUrl: './browser.component.html',
   styleUrl: './browser.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

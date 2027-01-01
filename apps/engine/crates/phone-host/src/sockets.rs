@@ -18,7 +18,7 @@ use tokio_tungstenite::{
 enum Viewer {
     Terminal(u64, u64),
     App,
-    Browser(u64, browser::Browser),
+    Browser(u64, Box<browser::Browser>),
 }
 impl Viewer {
     fn parse(path: &str, q: Option<&str>) -> Result<Self> {
@@ -40,7 +40,7 @@ impl Viewer {
                 Ok(Self::App)
             }
             ["api", "desktop-browser", "runtime", "tasks", t, "stream"] if q.is_none() => {
-                Ok(Self::Browser(decimal(t, 1)?, browser::Browser::default()))
+                Ok(Self::Browser(decimal(t, 1)?, Box::default()))
             }
             _ => Err(Forbidden),
         }
@@ -52,16 +52,26 @@ impl Viewer {
             Self::Browser(..) => (MIB / 2, 3_100_000),
         }
     }
-    fn input(&mut self, s: &str) -> Result<Message> {
+    fn input(&mut self, s: &str, state: &State, scope: &str) -> Result<(bool, Message)> {
         let v: Value = serde_json::from_str(s).map_err(|_| Invalid)?;
+        let mut forward = true;
+        let mut data = v;
         match self {
-            Self::Terminal(..) => terminal::input(&v)?,
-            Self::App => apps::input(&v)?,
-            Self::Browser(_, browser) => browser.request(&v)?,
+            Self::Terminal(..) => terminal::input(&data)?,
+            Self::App => apps::input(&data)?,
+            Self::Browser(task, browser) => {
+                (forward, data) = browser.phone_message(data, state, scope, *task)?
+            }
         }
-        let data = v.to_string();
+        let data = data.to_string();
         check(data.len() <= self.limits().0)?;
-        Ok(Message::text(data))
+        Ok((forward, Message::text(data)))
+    }
+    async fn interrupted(&self) -> bool {
+        match self {
+            Self::Browser(_, browser) => browser.interrupted().await,
+            _ => std::future::pending().await,
+        }
     }
     fn output(&mut self, m: Message, scope: &str) -> Result<Option<Message>> {
         let msg = match (self, m) {
@@ -82,9 +92,7 @@ impl Viewer {
                 Message::binary(bytes)
             }
             (Self::Browser(t, browser), Message::Text(s)) if s.len() <= MIB / 2 => {
-                let Some(v) =
-                    browser.response(serde_json::from_str(&s).map_err(|_| Invalid)?, *t, scope)?
-                else {
+                let Some(v) = browser.engine_message(&s, *t, scope)? else {
                     return Ok(None);
                 };
                 let data = v.to_string();
@@ -96,7 +104,7 @@ impl Viewer {
         Ok(Some(msg))
     }
 }
-pub fn upgrade(state: &State, mut req: Request<Incoming>) -> Result<Reply> {
+pub fn upgrade(state: &Arc<State>, mut req: Request<Incoming>) -> Result<Reply> {
     let h = req.headers();
     let get = |key: &str| h.get(key).and_then(|v| v.to_str().ok()).ok_or(Forbidden);
     check(
@@ -114,7 +122,7 @@ pub fn upgrade(state: &State, mut req: Request<Incoming>) -> Result<Reply> {
         .and_then(|s| s.split_once('/'))
         .ok_or(Forbidden)?;
     let scope = state.require(id)?;
-    let viewer = Viewer::parse(path, req.uri().query())?;
+    let mut viewer = Viewer::parse(path, req.uri().query())?;
     let permit = state.streams.clone().try_acquire_owned().map_err(|_| Busy)?;
     let url = format!(
         "ws://engine/{path}{}",
@@ -130,6 +138,7 @@ pub fn upgrade(state: &State, mut req: Request<Incoming>) -> Result<Reply> {
         .map_err(|_| Invalid)?;
     let upgraded = hyper::upgrade::on(&mut req);
     let open = state.engine.opener.clone();
+    let workspace = state.clone();
     state.engine.jobs.spawn(async move {
         let _held = permit;
         let work = async {
@@ -153,7 +162,10 @@ pub fn upgrade(state: &State, mut req: Request<Incoming>) -> Result<Reply> {
             else {
                 return;
             };
-            let _ = relay(viewer, &scope.id, &mut phone, &mut upstream).await;
+            if let Viewer::Browser(task, browser) = &mut viewer {
+                browser.panel = scope.panel(*task);
+            }
+            let _ = relay(viewer, &workspace, &scope.id, &mut phone, &mut upstream).await;
         };
         tokio::select! {
             biased;
@@ -165,6 +177,7 @@ pub fn upgrade(state: &State, mut req: Request<Incoming>) -> Result<Reply> {
 }
 async fn relay<S: Duplex>(
     mut viewer: Viewer,
+    state: &State,
     scope: &str,
     phone: &mut WebSocketStream<S>,
     engine: &mut WebSocketStream<Stream>,
@@ -174,7 +187,31 @@ async fn relay<S: Duplex>(
     let mut heard_phone = Instant::now();
     let mut heard_engine = heard_phone;
     loop {
-        let (to_engine, msg) = tokio::select! {
+        if let Viewer::Browser(_, browser) = &mut viewer
+            && let Some(n) = browser.abandoned_inspection()
+        {
+            let failed = json!({"id":n,"failed":true});
+            timeout(Duration::from_secs(10), phone.send(Message::text(failed.to_string())))
+                .await
+                .map_err(|_| Unavailable)?
+                .map_err(|_| Unavailable)?;
+        }
+        if let Viewer::Browser(_, browser) = &mut viewer
+            && let Some(part) = browser.next_read()
+        {
+            timeout(Duration::from_secs(10), engine.send(Message::text(part.to_string())))
+                .await
+                .map_err(|_| Unavailable)?
+                .map_err(|_| Unavailable)?;
+        }
+        let (mut to_engine, msg) = tokio::select! {
+            timed_out = viewer.interrupted() => {
+                if timed_out { return Err(Unavailable); }
+                if let Viewer::Browser(_, browser) = &mut viewer {
+                    browser.finish_download();
+                }
+                continue;
+            }
             next = phone.next() => { heard_phone = Instant::now(); (true, next) }
             next = engine.next() => { heard_engine = Instant::now(); (false, next) }
             _ = ping.tick() => {
@@ -195,7 +232,11 @@ async fn relay<S: Duplex>(
             })),
             Message::Pong(_) => continue,
             Message::Ping(_) => continue,
-            Message::Text(s) if to_engine => viewer.input(&s)?,
+            Message::Text(s) if to_engine => {
+                let (forward, message) = viewer.input(&s, state, scope)?;
+                to_engine = forward;
+                message
+            }
             _ if to_engine => return Err(Invalid),
             _ => {
                 let Some(reply) = viewer.output(msg, scope)? else { continue };

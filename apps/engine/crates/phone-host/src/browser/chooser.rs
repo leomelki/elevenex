@@ -18,7 +18,7 @@ impl Receipt {
     }
 }
 
-fn origin(value: &Value) -> Result<()> {
+pub(super) fn origin(value: &Value) -> Result<()> {
     input::url(value)?;
     let (scheme, address) = text(value, 2048)?.split_once("://").ok_or(Invalid)?;
     check(!address.contains(['/', '?', '#']))?;

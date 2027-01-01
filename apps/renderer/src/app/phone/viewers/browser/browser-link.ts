@@ -4,7 +4,7 @@ import { count, id, object, uuid } from '../../../backend/http/workspace-values'
 import type { ScreenSize } from '../screen/screen-input';
 import type { ViewerSession } from '../viewer-session';
 import type { Interruption } from '../viewer-socket';
-import { browserPicture, browserState, type BrowserState, type Jpeg, type Video } from './browser-wire';
+import { browserPicture, browserState, downloadReview, type BrowserState, type DownloadReview, type Jpeg, type Video } from './browser-wire';
 
 export interface Layout extends ScreenSize {
   readonly visible: boolean;
@@ -20,7 +20,8 @@ export interface BrowserEvents {
   interrupted(reason: Interruption): void;
 }
 
-type Method = 'command' | 'layout' | 'input' | 'state' | 'frame' | 'cancel' | 'video' | 'chooser';
+type Method = 'command' | 'layout' | 'input' | 'state' | 'frame' | 'cancel' | 'video' | 'chooser' |
+  'inspectDownload' | 'saveDownload' | 'dismissDownload';
 export interface ChooserTarget {
   readonly tabId: string;
   readonly generation: number;
@@ -44,10 +45,13 @@ function empty(value: unknown): void { if (value !== null) throw invalidResponse
 export class BrowserLink {
   private serial = 0;
   private sequence = 0;
+  private presented = false;
+  private presenting?: Promise<BrowserState>;
   private readonly socket: WebSocket;
   private readonly life = new AbortController();
   private readonly deadline: ReturnType<typeof setTimeout>;
   private picker?: ReturnType<typeof setTimeout>;
+  private saving = false;
   private readonly pending = new Map<number, Pending>();
 
   constructor(private session: ViewerSession, private events: BrowserEvents) {
@@ -66,16 +70,18 @@ export class BrowserLink {
     }, { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && !this.picker) this.interrupt('paused');
+      if (!document.hidden && this.saving) this.choosing(false);
     }, { signal });
     window.addEventListener('pagehide', () => this.interrupt('paused'), { signal });
   }
 
   // Native Files can hide the WebView. Keep this one viewer for a short
   // selection only. No writes while hidden, and never reacquire a lost viewer.
-  choosing(open: boolean): void {
+  choosing(open: boolean, saving = false): void {
     clearTimeout(this.picker);
     this.picker = undefined;
-    if (open && this.live()) this.picker = setTimeout(() => this.interrupt('paused'), 60_000);
+    this.saving = open && saving;
+    if (open && this.live()) this.picker = setTimeout(() => this.interrupt('paused'), saving ? 180_000 : 60_000);
   }
 
   private live(): boolean {
@@ -151,6 +157,9 @@ export class BrowserLink {
         return;
       }
       const request = ++this.serial;
+      // Rust uses this ID and up to 682 successors on the same socket for
+      // serial 48 KiB reads. Only the admission receipt returns to this link.
+      if (method === 'saveDownload') this.serial += Math.ceil(32 * 1024 / 48) - 1;
       const timer = setTimeout(() => this.interrupt('timeout'), method === 'frame' ? 40_000 : method === 'input' ? 6000 : 30_000);
       const cancel = () => {
         if (!this.pending.has(request)) return;
@@ -185,6 +194,23 @@ export class BrowserLink {
 
   read(): Promise<BrowserState> { return this.call('state', undefined, this.update); }
 
+  inspectDownload(target: Omit<ChooserTarget, 'origin'>, name: string): Promise<DownloadReview> {
+    return this.call('inspectDownload', target, value => downloadReview(value, name));
+  }
+
+  saveDownload(reviewId: string, operation: string): Promise<'preparing' | 'failed' | 'expired'> {
+    return this.call('saveDownload', { reviewId, operation }, value => {
+      const raw = object(value), status = raw['status'];
+      if (Object.keys(raw).length !== 2 || raw['requestId'] !== operation ||
+          status !== 'preparing' && status !== 'failed' && status !== 'expired') throw invalidResponse();
+      return status;
+    });
+  }
+
+  dismissDownload(reviewId: string): void {
+    void this.call('dismissDownload', { reviewId }, empty).catch(() => undefined);
+  }
+
   chooser(target: ChooserTarget, step: { part: { kind: 'check' } } | { token: string; part: UploadPart }): Promise<string> {
     return this.call('chooser', { ...target, ...step }, value => {
       const receipt = object(value), token = uuid(receipt['token']);
@@ -196,9 +222,22 @@ export class BrowserLink {
 
   command(command: TaskBrowserCommand): Promise<BrowserState> { return this.call('command', command, this.update); }
 
-  layout(box: Layout): Promise<BrowserState> {
+  async presentPanel(colorScheme: Layout['colorScheme']): Promise<void> {
+    if (this.presented) return;
+    this.presenting ??= this.layout({
+      width: Math.min(2560, Math.max(100, window.innerWidth)), height: Math.min(1600, Math.max(100, window.innerHeight)),
+      visible: true, interactive: true, pixelRatio: Math.max(1, Math.min(2, window.devicePixelRatio || 1)), colorScheme,
+    }).finally(() => this.presenting = undefined);
+    await this.presenting;
+  }
+
+  async layout(box: Layout): Promise<BrowserState> {
     // A tabId here would create a detached presentation, which takes control on the host.
-    return this.call('layout', { ...box, sequence: ++this.sequence }, this.update);
+    this.presented = false;
+    const sequence = ++this.sequence;
+    const state = await this.call('layout', { ...box, sequence }, this.update);
+    if (sequence === this.sequence) this.presented = box.visible && box.interactive;
+    return state;
   }
 
   input(tabId: string, generation: number, input: TaskBrowserStreamInput): Promise<number> {

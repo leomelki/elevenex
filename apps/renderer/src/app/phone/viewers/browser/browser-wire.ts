@@ -23,6 +23,7 @@ export interface BrowserState extends PhoneTarget {
   readonly ports: readonly number[];
   readonly video: boolean;
   readonly phoneChooser: boolean;
+  readonly phoneDownload: boolean;
   readonly requests: readonly Help[];
   readonly picking: boolean;
   readonly notice?: string;
@@ -88,10 +89,29 @@ export function browserState(value: unknown, target: PhoneTarget): BrowserState 
   return {
     ...target, revision: count(raw['revision']), active, tabs, ports: [...new Set(ports)],
     video: raw['videoStream'] === 'h264', phoneChooser: raw['phoneChooser'] === 1,
+    phoneDownload: raw['phoneDownload'] === 1,
     picking: boolean(raw['picking']) || raw['picked'] != null,
     notice: raw['attention'] === undefined ? undefined : text(object(raw['attention'])['message'], 400),
     requests,
   };
+}
+
+export interface DownloadReview {
+  readonly reviewId: string;
+  readonly name: string;
+  readonly origin: string | null;
+  readonly size: number;
+}
+
+export function downloadReview(value: unknown, expected: string): DownloadReview {
+  const raw = object(value), name = text(raw['name'], 200), origin = nullable(raw['origin'], 300);
+  const size = count(raw['size']), reviewId = uuid(raw['reviewId']);
+  if (Object.keys(raw).length !== 4 || raw['origin'] !== origin || name !== expected || !name ||
+      /^[. ]|[. ]$|[\\/:"<>|?*∕⁄／＼\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(name) ||
+      size > 32 * 1024 * 1024 || origin !== null && (!/^https?:\/\//.test(origin) || new URL(origin).origin !== origin)) {
+    throw invalidResponse();
+  }
+  return { reviewId, name, origin, size };
 }
 
 interface Picture extends ScreenSize {

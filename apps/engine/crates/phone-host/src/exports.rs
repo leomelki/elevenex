@@ -7,8 +7,8 @@ use std::{collections::HashMap, sync::OnceLock, time::SystemTime};
 use tokio::time::Instant;
 
 mod sources;
-pub(super) use sources::request;
 pub use sources::{DownloadSelection, VerifiedDownload};
+pub(super) use sources::{request, site};
 
 const CHUNK: usize = 192 * 1024;
 const LIFETIME: Duration = Duration::from_secs(180);
@@ -169,6 +169,10 @@ impl Slot {
 }
 
 impl NativeExports {
+    pub(crate) fn enabled(&self) -> bool {
+        self.live().is_ok()
+    }
+
     pub(super) fn new(machine_id: String, port: u16, stop: CancellationToken) -> Self {
         Self {
             machine_id,

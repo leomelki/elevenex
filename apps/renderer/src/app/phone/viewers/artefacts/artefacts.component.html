@@ -31,6 +31,13 @@
         <span aria-live="polite">{{ feedback() === 'Link' ? 'Link copied' : 'Copy link' }}</span>
       </button>
     </div>
+    @if (!menu() && hub.task()?.state === 'ready' && (item.format === 'text' || item.format === 'markdown' || item.format === 'chart')) {
+      @if (hub.connection.canSave()) {
+        <ex-phone-save [source]="item" />
+      } @else if (hub.connection.connect) {
+        <small>Use an updated Connect app to save to Files.</small>
+      }
+    }
     @if (manual()) {
       <small role="status">Clipboard unavailable. Select and copy the text below.</small>
       <textarea #fallback class="ph-field" readonly aria-label="Copy manually" [value]="manual()" (focus)="fallback.select()"></textarea>

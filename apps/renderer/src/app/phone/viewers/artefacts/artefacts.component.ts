@@ -14,6 +14,7 @@ import { promptText } from '../../context/reference-text';
 import { routePath, type ViewerRoute } from '../../navigation/phone-route';
 import { ViewerMemory, type ViewerPlace } from '../viewer-memory';
 import { ViewerSession } from '../viewer-session';
+import { SaveToFilesComponent } from '../save-to-files.component';
 import { ArtefactImageComponent } from './artefact-image.component';
 import { ArtefactListComponent } from './artefact-list.component';
 import { artefactDocument } from './artefact-values';
@@ -27,7 +28,7 @@ type Route = Extract<ViewerRoute, { screen: 'artefacts' }>;
 @Component({
   selector: 'ex-phone-artefacts',
   providers: [ViewerSession],
-  imports: [ReferenceChoiceComponent, ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent, ReportReaderComponent],
+  imports: [SaveToFilesComponent, ReferenceChoiceComponent, ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent, ReportReaderComponent],
   templateUrl: './artefacts.component.html',
   styleUrl: './artefacts.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

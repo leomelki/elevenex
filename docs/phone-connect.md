@@ -57,7 +57,7 @@ Reads and event streams use Fetch mode `same-origin`. WebKit 26.5 can send a nul
 
 ### Save a pinned result to Files
 
-Only the private Connect host supports this opt-in. The native client sends `{"type":"open","id":"<machine id>","exports":true}` for this workspace. The ordinary launch, grant and document proof stay unchanged. No export events reach older clients. The optional HTTPS host has no such routes.
+Only the private Connect host supports this opt-in. The native client sends `{"type":"open","id":"<machine id>","exports":true}` for this workspace. The ordinary launch, grant and document proof stay unchanged. When the native reader is enabled the `/phone/open` lease includes top-level `phoneExports: 1`. Require both this value and a Connect document. No export events reach older clients. The optional HTTPS host has no such routes.
 
 Use the write rules above, including the exact Origin, `X-Elevenex-Document`, `X-Elevenex-Phone: 1` and `Content-Type: application/json`. All three operations are POSTs without a query. Bodies accept exactly the fields shown, once each, within 1024 bytes. Use a fresh lowercase UUIDv4 as `requestId` for each deliberate selection.
 
@@ -93,9 +93,21 @@ For these commands `ex_mobile_send` validates the transition immediately. A resu
 
 ### Verified browser downloads
 
-The future trusted Rust task-browser adapter can reserve the same slot with `PhoneHost::select_download(scope_id, task_id, operation, viewer_end)` after explicit selection. Supply the cancellation token owned by that live authenticated viewer and cancel on lost ownership or replacement. Race the bounded read against `DownloadSelection::cancelled()`. Verify the selected workflow and exact bytes on that same viewer, then consume the selection once with `offer_verified(VerifiedDownload { label, origin, bytes })`. Drop the selection on failure. No web or C byte submission exists.
+The [Rust adapter](../apps/engine/crates/phone-host/src/browser/download.rs) owns a single review on the task’s existing authenticated browser viewer. Require `phoneDownload: 1` on live state and an acknowledged visible, interactive panel layout. The selected tab must be active, ready, human-controlled and outside element picking. Previewing a tab or receiving a site request does not start a review.
 
-The adapter supplies 1 byte through 32 MiB and optionally a bare HTTP(S) site origin. The native source is `{"kind":"download","taskId":4,"origin":"https://example.test"}` with explicit null when unknown. The proposal is `download-4.bin` with `application/octet-stream`. No browser workflow, picker or OS write runs in this Rust layer.
+The WebView sends only the following additional messages over that viewer, with increasing positive IDs in the ordinary `{id, method, body}` envelope.
+
+| Method | Exact body | Result |
+| --- | --- | --- |
+| `inspectDownload` | `{tabId, requestId, generation}` for a ready workflow | `{reviewId, name, origin, size}` with the original HTTP(S) origin or explicit null |
+| `saveDownload` | `{reviewId, operation}` with the returned review ID and a fresh UUIDv4 | `{requestId: operation, status}` with `preparing`, `expired` or `failed`. Use the export status and cancel routes above. |
+| `dismissDownload` | `{reviewId}` | null. Retires only that review and any pending selection. |
+
+Rust binds a fresh review ID to the verified [browser-host inspection](../apps/browser-host/README.md#private-download-review). Only the explicit second tap can reserve the shared slot through the implementation of `PhoneHost::select_download`. A review expires after two minutes. Reserve 683 consecutive viewer IDs starting at the save message ID for private, serial 48 KiB reads. Each upstream receipt must match its transaction, token, offset, fixed size and canonical Base64 length. Each step has a 30-second deadline within the absolute reservation lifetime. The viewer token, bytes and native claim stay out of WebView. A failed read requires fresh inspection. No retry or desktop transfer fallback exists.
+
+The adapter admits 1 byte through 32 MiB. Empty files can be inspected only. The reported name is isolated display text. A known origin must also fit the native bare HTTP(S) origin rules (300 bytes). The native source is `{"kind":"download","taskId":4,"origin":"https://example.test"}` with explicit null when unknown. The proposal is `download-4.bin` with `application/octet-stream`. Only `offer_verified` passes the complete checked bytes to native review. Loss of the viewer, workflow, generation or workspace revokes access through the picker. One deliberate Files round trip can retain this viewer while hidden. Returning checks the receipt in the same scope.
+
+Inspection, leaving review, cancellation and successful saving leave the browser’s copy in place. Only **Discard download… → Discard** sends the existing workflow cancellation command. Browser expiry or teardown also removes that copy.
 
 ## Build and offline checks
 

@@ -126,16 +126,30 @@ impl PhoneHost {
         operation: &str,
         viewer_end: CancellationToken,
     ) -> Option<DownloadSelection> {
+        self.state.select_download(scope_id, task_id, operation, viewer_end)
+    }
+}
+impl State {
+    pub(crate) fn select_download(
+        &self,
+        scope_id: &str,
+        task_id: u64,
+        operation: &str,
+        viewer_end: CancellationToken,
+    ) -> Option<DownloadSelection> {
         request_id(operation).ok()?;
         if !(1..=SAFE).contains(&task_id) {
             return None;
         }
-        let scope = self.state.require(scope_id).ok()?;
-        let reservation = self.state.reserve(&scope, operation.to_owned(), viewer_end).ok()?;
+        let scope = self.require(scope_id).ok()?;
+        let reservation = self.reserve(&scope, operation.to_owned(), viewer_end).ok()?;
         Some(DownloadSelection { reservation, task_id })
     }
 }
 impl DownloadSelection {
+    pub(crate) fn done(&self) -> CancellationToken {
+        self.reservation.done.clone()
+    }
     pub const LIMIT: usize = 32 * MIB;
     pub async fn cancelled(&self) {
         self.reservation.done.cancelled().await;
@@ -163,7 +177,7 @@ impl DownloadSelection {
     }
 }
 
-fn site(origin: &str) -> bool {
+pub(crate) fn site(origin: &str) -> bool {
     if origin.len() > 300 {
         return false;
     }

@@ -1,6 +1,7 @@
 use super::{validate::*, *};
 use std::collections::{HashMap, HashSet};
 mod chooser;
+mod download;
 mod input;
 
 // Project exactly the state used by the phone. No authenticator, file picker,
@@ -8,10 +9,13 @@ mod input;
 pub fn state(v: &mut Value, task: u64, scope: &str) -> Result<()> {
     project(
         v,
-        "taskId revision privacy tabs active ports agentRequests attention picking picked phoneChooser",
+        "taskId revision privacy tabs active ports agentRequests attention picking picked phoneChooser phoneDownload",
     )?;
     if let Some(version) = v.get("phoneChooser") {
         check(version == 1)?;
+    }
+    if v["phoneDownload"] != 1 {
+        v.as_object_mut().ok_or(Invalid)?.remove("phoneDownload");
     }
     check(v["taskId"] == task && v["privacy"] == "content-withheld")?;
     count(&v["revision"])?;
@@ -48,8 +52,9 @@ pub fn state(v: &mut Value, task: u64, scope: &str) -> Result<()> {
             flag(&tab[key])?;
         }
         if let Some(workflows) = tab.get_mut("workflows") {
+            let mut workflow_ids = HashSet::new();
             for w in list(workflows, 4)? {
-                id(&w["id"])?;
+                check(workflow_ids.insert(id(&w["id"])?.to_owned()))?;
                 match w["kind"].as_str() {
                     Some("dialog") => {
                         project(w, "kind id type message defaultValue")?;
@@ -100,6 +105,8 @@ pub fn state(v: &mut Value, task: u64, scope: &str) -> Result<()> {
 
 #[derive(Default)]
 pub struct Browser {
+    pub(crate) panel: Arc<CancellationToken>,
+    downloads: download::Downloads,
     last: u64,
     pending: HashMap<u64, (String, Option<chooser::Receipt>)>,
     videos: HashMap<String, (String, u64)>,
@@ -153,6 +160,7 @@ impl Browser {
         if v["event"] == "state" {
             project(&mut v, "event state")?;
             state(&mut v["state"], task, scope)?;
+            self.downloads.observe(&v["state"], None)?;
             return Ok(Some(v));
         }
         if v["event"] == "video-ended" {
@@ -168,6 +176,9 @@ impl Browser {
         }
         let Some((method, receipt)) = self.pending.remove(&n) else { return Ok(None) };
         if v["failed"] == true {
+            if method == "layout" {
+                self.downloads.hide();
+            }
             return Ok(Some(json!({"id":n,"failed":true})));
         }
         if let Some(receipt) = receipt {
@@ -177,7 +188,10 @@ impl Browser {
         project(&mut v, "id result")?;
         let result = v.get_mut("result").ok_or(Invalid)?;
         match method.as_str() {
-            "state" | "command" | "layout" => state(result, task, scope)?,
+            "state" | "command" | "layout" => {
+                state(result, task, scope)?;
+                self.downloads.observe(result, (method == "layout").then_some(n))?;
+            }
             "input" => {
                 project(result, "generation revision clipboard")?;
                 positive(&result["generation"])?;
