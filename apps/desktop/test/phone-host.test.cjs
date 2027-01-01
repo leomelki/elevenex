@@ -918,6 +918,42 @@ test('app frames, user input, browser state and legitimate viewer takeover retai
   assert.equal(reason.toString(), 'taken');
 });
 
+test('phone browser restricts chooser actions and receipts on the private stream', async t => {
+  const f = await fixture(t);
+  await f.enroll();
+  const { ws, peer } = await connect(f, browser + '/stream');
+  const ready = once(ws, 'message', deadline());
+  peer.send(JSON.stringify({ event: 'state', state: { ...state, phoneChooser: 1 } }));
+  assert.equal(JSON.parse((await ready)[0]).state.phoneChooser, 1);
+  const target = { tabId: generation, generation: 1, requestId: generation, origin: 'http://localhost:3000' };
+  let id = 0;
+  for (const part of [{ kind: 'check' }, { kind: 'verify' }, { kind: 'upload-start', files: [{ name: 'hello.txt', size: 2 }] },
+    { kind: 'upload-chunk', index: 0, offset: 0, data: 'b2s=' }, { kind: 'upload-finish' }]) {
+    const body = { ...target, part, ...(id ? { token: generation } : {}) };
+    const message = { id: ++id, method: 'chooser', body };
+    const sent = once(peer, 'message', deadline());
+    ws.send(JSON.stringify(message));
+    assert.deepEqual(JSON.parse((await sent)[0]), message);
+    const received = once(ws, 'message', deadline());
+    const reply = { id, result: { kind: part.kind, token: generation } };
+    peer.send(JSON.stringify(reply));
+    assert.deepEqual(JSON.parse((await received)[0]), reply);
+  }
+  ws.close();
+  const { BrowserViewer } = require('../dist/phone/browser');
+  const viewer = new BrowserViewer('lease', 4);
+  const send = extra => viewer.request({ id: 1, method: 'chooser', body: { ...target, token: generation,
+    part: { kind: 'upload-finish' }, ...extra } });
+  for (const extra of [{ origin: 'https://user@localhost' }, { origin: 'https://localhost/' }, { origin: 'null' },
+    { selector: 'input' }, { generation: 0 }, { token: undefined }, { part: { kind: 'download-read', offset: 0 } },
+    { part: { kind: 'upload-start', files: [{ name: '../a.txt', size: 1 }] } },
+    { part: { kind: 'upload-start', files: [{ name: 'a', size: 33554432 }, { name: 'b', size: 1 }] } },
+    { part: { kind: 'upload-chunk', index: 0, offset: 0, data: 'eB==' } }]) assert.throws(() => send(extra));
+  send({});
+  assert.throws(() => viewer.response(Buffer.from(JSON.stringify({ id: 1, result: {
+    kind: 'upload-finish', token: generation, secret: 'private' } })), false));
+});
+
 test('phone browser withholds unsolicited element data on both reads and events', () => {
   const { browserState, BrowserViewer } = require('../dist/phone/browser');
   const picked = { tag: 'button', selector: 'css=[data-elevenex-picked="' + generation + '"]', x: 1, y: 1, width: 2, height: 2 };

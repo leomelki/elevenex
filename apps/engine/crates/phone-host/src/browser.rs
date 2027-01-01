@@ -1,11 +1,18 @@
 use super::{validate::*, *};
 use std::collections::{HashMap, HashSet};
+mod chooser;
 mod input;
 
 // Project exactly the state used by the phone. No authenticator, file picker,
 // desktop job, source snapshot or private browser session leaves the engine.
 pub fn state(v: &mut Value, task: u64, scope: &str) -> Result<()> {
-    project(v, "taskId revision privacy tabs active ports agentRequests attention picking picked")?;
+    project(
+        v,
+        "taskId revision privacy tabs active ports agentRequests attention picking picked phoneChooser",
+    )?;
+    if let Some(version) = v.get("phoneChooser") {
+        check(version == 1)?;
+    }
     check(v["taskId"] == task && v["privacy"] == "content-withheld")?;
     count(&v["revision"])?;
     v["scopeId"] = json!(scope);
@@ -94,7 +101,7 @@ pub fn state(v: &mut Value, task: u64, scope: &str) -> Result<()> {
 #[derive(Default)]
 pub struct Browser {
     last: u64,
-    pending: HashMap<u64, String>,
+    pending: HashMap<u64, (String, Option<chooser::Receipt>)>,
     videos: HashMap<String, (String, u64)>,
 }
 impl Browser {
@@ -103,11 +110,13 @@ impl Browser {
         let n = integer(&v["id"], self.last + 1, SAFE)?;
         let method = text(&v["method"], 16)?;
         let b = &v["body"];
+        let mut receipt = None;
         match method {
+            "chooser" => receipt = Some(chooser::request(b)?),
             "state" => check(v.get("body").is_none())?,
             "cancel" => {
                 let previous = positive(b)?;
-                if self.pending.get(&previous).is_some_and(|m| m == "frame") {
+                if self.pending.get(&previous).is_some_and(|(m, _)| m == "frame") {
                     self.pending.remove(&previous);
                 }
             }
@@ -136,7 +145,7 @@ impl Browser {
         self.last = n;
         check(self.pending.len() < 32)?;
         if method != "video" || b["oneWay"] != true {
-            self.pending.insert(n, method.into());
+            self.pending.insert(n, (method.into(), receipt));
         }
         Ok(())
     }
@@ -157,9 +166,13 @@ impl Browser {
         if v["failed"] == true {
             self.videos.retain(|_, (_, i)| *i != n);
         }
-        let Some(method) = self.pending.remove(&n) else { return Ok(None) };
+        let Some((method, receipt)) = self.pending.remove(&n) else { return Ok(None) };
         if v["failed"] == true {
             return Ok(Some(json!({"id":n,"failed":true})));
+        }
+        if let Some(receipt) = receipt {
+            receipt.validate(&v)?;
+            return Ok(Some(v));
         }
         project(&mut v, "id result")?;
         let result = v.get_mut("result").ok_or(Invalid)?;
@@ -202,7 +215,7 @@ impl Browser {
         }
         keys(&v, "id sequence width height displayEpoch")?;
         let n = positive(&v["id"])?;
-        if !self.pending.get(&n).is_some_and(|m| m == "frame") {
+        if !self.pending.get(&n).is_some_and(|(m, _)| m == "frame") {
             return Ok(false);
         }
         self.pending.remove(&n);

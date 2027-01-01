@@ -1,0 +1,18 @@
+:host { min-width: 0; overflow-wrap: anywhere; }
+section.ph-group { gap: var(--space-3); padding-block: var(--space-2); }
+.destination { padding-block: var(--space-2); }
+.destination ex-icon { color: var(--accent); }
+.ph-info > * { overflow-wrap: anywhere; }
+bdi { white-space: break-spaces; }
+ul { padding: 0; margin: 0; list-style: none; }
+input {
+  width: 100%; min-width: 0; min-height: var(--phone-hit); font: inherit; color: var(--ink-muted);
+  font-size: .875rem; border-radius: var(--radius-md); text-overflow: ellipsis;
+}
+input::file-selector-button {
+  min-height: var(--phone-hit); width: 100%; border: 0; padding-inline: var(--space-3); margin: 0;
+  background: var(--accent-soft); color: var(--accent); font: inherit; font-weight: 600; border-radius: var(--radius-md);
+}
+input:enabled::file-selector-button { cursor: pointer; }
+input:enabled:hover::file-selector-button { box-shadow: inset 0 0 0 1px var(--accent); }
+progress { display: block; width: 100%; accent-color: var(--accent); }

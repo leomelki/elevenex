@@ -151,6 +151,9 @@ export class TaskBrowser {
     const view = this.presentations.get(tabId);
     return this.alive && (view ? view.visible : this.active === tabId && this.visible);
   }
+  canShareFiles(tabId: string): boolean {
+    return this.active === tabId && !this.presentations.has(tabId) && this.canInput(tabId) && !this.picked && !this.picking;
+  }
   private canInput(tabId: string): boolean {
     const view = this.presentations.get(tabId);
     return this.isPresented(tabId) && (view ? view.interactive : this.interactive);
@@ -268,8 +271,9 @@ export class TaskBrowser {
     this.ports = [...ports];
     this.revision++;
   }
-  state(): TaskBrowserState {
+  state(): TaskBrowserState & { phoneChooser: 1 } {
     return {
+      phoneChooser: 1,
       agentRequests: this.interactions.pending,
       ...(this.webAuthn.snapshot() ? { webAuthnRequest: this.webAuthn.snapshot() } : {}),
       scopeId: this.id,

@@ -22,6 +22,7 @@ export interface BrowserState extends PhoneTarget {
   readonly active: string | null;
   readonly ports: readonly number[];
   readonly video: boolean;
+  readonly phoneChooser: boolean;
   readonly requests: readonly Help[];
   readonly picking: boolean;
   readonly notice?: string;
@@ -86,7 +87,8 @@ export function browserState(value: unknown, target: PhoneTarget): BrowserState 
       requests.some(request => !names.has(request.tabId))) throw invalidResponse();
   return {
     ...target, revision: count(raw['revision']), active, tabs, ports: [...new Set(ports)],
-    video: raw['videoStream'] === 'h264', picking: boolean(raw['picking']) || raw['picked'] != null,
+    video: raw['videoStream'] === 'h264', phoneChooser: raw['phoneChooser'] === 1,
+    picking: boolean(raw['picking']) || raw['picked'] != null,
     notice: raw['attention'] === undefined ? undefined : text(object(raw['attention'])['message'], 400),
     requests,
   };

@@ -1,5 +1,64 @@
 use super::*;
 
+#[test]
+fn chooser_restricts_parts_and_receipts() {
+    let mut viewer = browser::Browser::default();
+    let request = |n, part: Value| {
+        let mut b = json!({"tabId": ID, "generation": 2, "requestId": ID,
+            "origin":"https://localhost:3000", "part":part});
+        if part["kind"] != "check" {
+            b["token"] = json!(ID);
+        }
+        json!({"id":n,"method":"chooser","body":b})
+    };
+    for (i, part) in [
+        json!({"kind":"check"}),
+        json!({"kind":"verify"}),
+        json!({"kind":"upload-start","files":[{"name":"a.txt","size":1}]}),
+        json!({"kind":"upload-chunk","data":"eA==","offset":0,"index":0}),
+        json!({"kind":"upload-finish"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let n = i + 1;
+        viewer.request(&request(n, part.clone())).unwrap();
+        let reply = json!({"id":n,"result":{"kind":part["kind"],"token":ID}});
+        assert_eq!(viewer.response(reply.clone(), 4, "scope").unwrap(), Some(reply));
+    }
+    for part in [
+        json!({"kind":"download-read","offset":0}),
+        json!({"kind":"upload-start","files":[{"name":"../a","size":1}]}),
+        json!({"kind":"upload-start","files":[{"name":"a","size":33554432},{"name":"b","size":1}]}),
+        json!({"kind":"upload-chunk","data":"eB==","offset":0,"index":0}),
+        json!({"kind":"upload-finish","path":"x"}),
+    ] {
+        assert!(viewer.request(&request(6, part)).is_err());
+    }
+    let last = request(6, json!({"kind":"upload-finish"}));
+    for (key, value) in [
+        ("origin", "http://user@localhost"),
+        ("origin", "http://host/path"),
+        ("origin", "null"),
+        ("selector", "input"),
+        ("token", ""),
+    ] {
+        let mut bad = last.clone();
+        bad["body"][key] = json!(value);
+        assert!(viewer.request(&bad).is_err());
+    }
+    viewer.request(&last).unwrap();
+    assert!(
+        viewer
+            .response(
+                json!({"id":6,"result":{"kind":"upload-finish","token":ID,"secret":true}}),
+                4,
+                "scope"
+            )
+            .is_err()
+    );
+}
+
 impl Phone {
     async fn ws(
         &self,

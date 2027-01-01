@@ -1,0 +1,18 @@
+# Sharing device files with a task browser
+
+Open **Tools → Browser** and the requesting tab. If the task browser pauses for human control, confirm **Take control** first. An active, human-controlled page with a file request replaces the page picture with one review. Check the HTTP(S) origin, task number and name. Use the native file input, review every basename and byte count, then choose **Share** or **Cancel request**. Selecting again replaces the list. Closing the native picker alone leaves the site request open.
+
+The phone keeps File objects only in the mounted review. It reads no file contents and sends no names, sizes or bytes until Share. Sharing places the files in the website's input on the computer. The site can read them immediately, even before a form is submitted. Cancel can stop a partial transfer. Once final submission starts it cannot be recalled. A missing or stale final receipt leaves the outcome unknown. Check the page before trying again.
+
+## Ownership and limits
+
+- The live viewer must advertise `phoneChooser: 1` through the Connect phone host or HTTPS phone gateway. Older hosts offer desktop selection and cancellation. The phone never falls back to the desktop `transfer` method.
+- `BrowserSession` pins the active tab and invalidates the review on changes between renders. `UploadComponent` owns selection, reads, progress and cancellation. `BrowserLink` keeps the same viewer during a native picker for up to 60 seconds. While hidden it cannot write. Page exit, lease loss, takeover and ordinary backgrounding close the channel. Returning never reclaims control or replays a transfer.
+- The private `chooser` method checks the original input before selection and verifies it again before metadata. Each subsequent part includes the same viewer-bound review token, tab, generation, request ID and canonical origin. Both gateways validate each part and correlate step and token receipts. The browser host checks human control, foreground presentation, the live top-level frame, document and original file element on each part, including finish. Embedded, opaque, credential-bearing, replaced and directory requests are unsupported. No selectors, paths, workspace reads or chat actions are involved.
+- One outstanding request on the tab, one file unless multiple selection is allowed, at most 16 files and 32 MiB combined. Basenames are at most 200 UTF-16 units with no path separators, colons, control characters, directional controls or line separators. Empty files are supported. Each 48 KiB chunk (shorter at end of file) waits for its receipt. The host shares a 32 MiB budget across up to two task uploads and expires requests five minutes after they open. Partial buffers are released on cancellation, viewer exit or expiry.
+
+## Disposable trial
+
+Run `pnpm --dir apps/browser-host test workflows validation` for real Chromium file inputs on loopback. Run `pnpm --dir apps/renderer exec ng test --watch=false --include 'src/app/phone/viewers/**/*.spec.ts'` for the scoped Angular trial.
+
+For the native capture, follow the [viewer guide](../README.md#disposable-capture) with private loopback port `4465` and the same `Local\ElevenexPhone24Capture` mutex. Use `scripts/desktop-capture/scenarios/phone-upload.mjs` and an empty output directory under `artifacts/`. The scenario supplies disposable File objects to the real input in the isolated preview, checks that only the eligibility check precedes Share, then interrupts the second chunk. Inspect the PNGs and require `verified: true` in `report.json`. This trial does not open a device's native picker or require an account.

@@ -3,6 +3,7 @@ import { remoteBrowserState } from '../browser/remote-state';
 import { command, streamInput } from '../browser/validation';
 import { invalid } from './errors';
 import { uuid } from './routes';
+import { chooserReply, chooserRequest, type ChooserReceipt } from './chooser';
 
 /** A phone viewer is never a desktop authenticator or a native file picker. */
 export function browserState(value: unknown, scope: string, task: number) {
@@ -12,6 +13,7 @@ export function browserState(value: unknown, scope: string, task: number) {
   const { scopeId, taskId, revision, privacy, active, ports, videoStream } = state;
   return {
     scopeId, taskId, revision, privacy, active, ports, videoStream,
+    ...(object(value)['phoneChooser'] === 1 ? { phoneChooser: 1 } : {}),
     picking: state.picking || !!state.picked, picked: null,
     attention: state.attention && { message: state.attention.message },
     tabs: state.tabs.map(({ id, url, title, driver, agentSessionId, generation, displayEpoch, loading, ready,
@@ -91,7 +93,7 @@ function picture(bytes: Buffer): number | { tab: string; subscription: string } 
 /** Correlate state, pictures and receipts without storing page content or input. */
 export class BrowserViewer {
   private last = 0;
-  private readonly pending = new Map<number, string>();
+  private readonly pending = new Map<number, string | ChooserReceipt>();
   private readonly videos = new Map<string, { subscription: string; id: number }>();
 
   constructor(private readonly scope: string, private readonly task: number) {}
@@ -99,7 +101,8 @@ export class BrowserViewer {
   request(message: Record<string, unknown>): string {
     keys(message, ['id', 'method', 'body']);
     const id = integer(message['id'], this.last + 1), method = text(message['method'], 16);
-    const body = viewerBody(method, message['body']);
+    const body = method === 'chooser' ? message['body'] : viewerBody(method, message['body']);
+    const expected = method === 'chooser' ? chooserRequest(body) : method;
     this.last = id;
     if (method === 'cancel' && typeof body === 'number' && this.pending.get(body) === 'frame') this.pending.delete(body);
     if (this.pending.size >= 32) invalid();
@@ -112,7 +115,7 @@ export class BrowserViewer {
         this.videos.delete(tab);
       }
     }
-    if (method !== 'video' || !object(body)['oneWay']) this.pending.set(id, method);
+    if (method !== 'video' || !object(body)['oneWay']) this.pending.set(id, expected);
     return JSON.stringify({ id, method, body });
   }
 
@@ -145,6 +148,10 @@ export class BrowserViewer {
     this.pending.delete(id);
     if (message['failed'] === true) return JSON.stringify({ id, failed: true });
     const result = message['result'];
+    if (typeof method !== 'string') {
+      keys(message, ['id', 'result']);
+      return JSON.stringify({ id, result: chooserReply(result, method) });
+    }
     if (method === 'state' || method === 'command' || method === 'layout') return JSON.stringify({ id, result: state(result) });
     if (method === 'input') {
       const receipt = object(result);
