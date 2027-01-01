@@ -1,0 +1,29 @@
+<div class="ph-row">
+  <h2 tabindex="-1" #heading class="ph-grow">{{ image() ? 'Review image' : 'Select an area' }}</h2>
+  <button class="ph-link" (click)="cancelled.emit()">Cancel</button>
+</div>
+<div class="selection" [hidden]="!!image()">
+  <small>Drag around the part you want to share, or tap to center a box.</small>
+  <div class="frame">
+    <button #paper type="button" class="paper" [style.--ratio]="picture().width / picture().height"
+      aria-label="Select area. Arrow keys move the box. Shift and arrows resize it."
+      [disabled]="preparing()" (keydown)="adjust($event)" (pointerdown)="start($event)" (pointermove)="move($event)"
+      (pointerup)="move($event, true)" (lostpointercapture)="interrupt($event)" (pointercancel)="interrupt($event)"
+      (contextmenu)="$event.preventDefault()">
+      @if (box(); as rect) {
+        <span class="ring" [style.left.%]="rect.x * 100" [style.top.%]="rect.y * 100"
+          [style.width.%]="rect.width * 100" [style.height.%]="rect.height * 100"></span>
+      }
+    </button>
+  </div>
+  @if (error()) { <small class="ph-error" role="alert">{{ error() }}</small> }
+  <button exButton variant="primary" class="ph-button" [disabled]="!box() || preparing()" (click)="preview()">
+    {{ preparing() ? 'Preparing…' : 'Review image' }}
+  </button>
+</div>
+@if (image(); as selected) {
+  <img [src]="selected.preview" alt="Selected part of the browser page" />
+  <button class="ph-link" (click)="reset()"><ex-icon name="target" /> Adjust area</button>
+  <small>Only this image goes into the draft. Check for passwords or private details first.</small>
+  <ex-phone-thread-choice [target]="target()" (chosen)="choose($event)" />
+}

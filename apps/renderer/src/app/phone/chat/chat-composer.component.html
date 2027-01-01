@@ -4,6 +4,12 @@
 @let request = session.decision();
 <div class="composer" [class.typing]="keyboard()" [class.tight]="tight()">
   <div class="notices">
+    @if (session.browserImages().length) {
+      <button class="ph-link" [class.ph-error]="unsupported()" (click)="context()">
+        <ex-icon name="target" />
+        {{ unsupported() ? 'Agent can’t receive images · Remove' : 'Review browser images · ' + session.browserImages().length }}
+      </button>
+    }
     @if (chat.error() || chat.streamError()) {
       <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.error() || chat.streamError() }}</small>
         <button class="ph-link" [disabled]="!session.connected() || chat.loading()" (click)="chat.refresh()">Reload</button></div>

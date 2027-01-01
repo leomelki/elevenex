@@ -27,6 +27,7 @@ export class BrowserSession {
   readonly problem = signal('');
   readonly notice = signal('');
   readonly selected = signal<string | null>(null);
+  readonly selecting = signal<BrowserTab | null>(null);
   readonly tab = computed(() => this.state()?.tabs.find(tab => tab.id === this.selected()));
   private opening?: AbortController;
   private readonly visits = inject(BrowserVisits);
@@ -114,6 +115,8 @@ export class BrowserSession {
     // Revisions belong to the connected host. A freshly restarted host may start below /initial.
     if (!intent && state.revision < (this.state()?.revision ?? 0)) return;
     this.state.set(state);
+    const selecting = this.selecting();
+    if (selecting && !this.canSelect(selecting)) this.selecting.set(null);
     if (intent) {
       this.intent = undefined;
       this.connecting.set(false);
@@ -150,6 +153,13 @@ export class BrowserSession {
       current.url === tab.url && current.agentSessionId === tab.agentSessionId && current.waiting === tab.waiting;
   }
 
+  canSelect(tab: BrowserTab): boolean {
+    const state = this.state(), current = this.tab();
+    return this.matches(tab) && state?.active === tab.id && tab.driver === 'you' && !!current?.ready &&
+      !current.loading && !current.error && !current.workflows?.length && !state.picking &&
+      !state.requests.length && !this.busy() && this.session.hub.task()?.state === 'ready';
+  }
+
   async command(command: TaskBrowserCommand, owner?: BrowserTab): Promise<BrowserState | null> {
     const link = this.link();
     if (!link || this.busy() || this.connecting() || !this.session.current() || !this.session.visible()) return null;
@@ -180,6 +190,7 @@ export class BrowserSession {
   }
 
   tabs(): void {
+    this.selecting.set(null);
     this.selected.set(null);
     this.present(undefined);
   }

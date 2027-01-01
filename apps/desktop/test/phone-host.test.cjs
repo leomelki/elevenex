@@ -918,6 +918,24 @@ test('app frames, user input, browser state and legitimate viewer takeover retai
   assert.equal(reason.toString(), 'taken');
 });
 
+test('phone browser withholds unsolicited element data on both reads and events', () => {
+  const { browserState, BrowserViewer } = require('../dist/phone/browser');
+  const picked = { tag: 'button', selector: 'css=[data-elevenex-picked="' + generation + '"]', x: 1, y: 1, width: 2, height: 2 };
+  const raw = { ...state, picked, pickerMessage: 'private' };
+  const viewer = new BrowserViewer('lease', 4);
+  const update = JSON.parse(viewer.response(Buffer.from(JSON.stringify({ event: 'state', state: raw })), false));
+  for (const result of [browserState(raw, 'lease', 4), update.state]) {
+    assert.equal(result.picked, null);
+    assert.equal(result.picking, true);
+    assert.equal(result.pickerMessage, undefined);
+    assert.equal(result.elementSnapshots, undefined);
+  }
+  for (const body of [{ kind: 'pick', enabled: true, visual: 1 }, { kind: 'agent-request-pick', requestId: generation }]) {
+    assert.throws(() => viewer.request({ id: 1, method: 'command', body }));
+  }
+  viewer.request({ id: 1, method: 'command', body: { kind: 'pick', enabled: false } });
+});
+
 test('a replaced or ended browser video cannot deliver late frames or end its replacement', async t => {
   const f = await fixture(t);
   await f.enroll();

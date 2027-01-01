@@ -16,6 +16,8 @@ input::placeholder { color: var(--ink-muted); }
 .confirm { padding: var(--space-4); background: var(--surface-raised); border-radius: var(--radius-lg); box-shadow: var(--shadow-raised); }
 .confirm .ph-row { justify-content: space-between; flex-wrap: wrap; }
 .linked { background: var(--accent-soft); }
+:host.selecting { position: relative; }
+:host.selecting > :not(ex-phone-browser-surface) { visibility: hidden; }
 :host-context(ex-phone.keyboard):has(ex-phone-browser-surface:focus-within) .location,
 :host-context(ex-phone.keyboard):has(ex-phone-browser-surface:focus-within) .history { display: none; }
 @media (max-height: 470px) {

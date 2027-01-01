@@ -103,6 +103,22 @@ async fn viewer_protocol_typed_frames_and_shutdown() {
 }
 
 #[test]
+fn phone_withholds_unsolicited_picks_and_agent_selections() {
+    let mut value = json!({
+        "taskId":4,"revision":1,"privacy":"content-withheld","ports":[],"active":ID,
+        "picking":false,"picked":{"snapshot":"private"},"pickerMessage":"private",
+        "tabs":[{"id":ID,"title":"Test","url":"","driver":"you","generation":1,
+            "loading":false,"ready":true,"canGoBack":false,"waiting":false,"target":"private"}],
+        "agentRequests":[{"id":ID,"tabId":ID,"sessionId":1,"message":"Help","kind":"element",
+            "status":"pending","selection":{"snapshot":"private"}}]
+    });
+    browser::state(&mut value, 4, "lease").unwrap();
+    assert_eq!(value["picking"], true);
+    assert!(value["picked"].is_null());
+    assert!(!value.to_string().contains("private"));
+}
+
+#[test]
 fn stale_frames_and_privileged_browser_commands() {
     let mut browser = browser::Browser::default();
     let frame = json!({"id":1,"method":"frame","body":{"tabId":ID,"after":3}});
@@ -114,6 +130,8 @@ fn stale_frames_and_privileged_browser_commands() {
     assert!(!browser.picture(&bytes).unwrap());
     for command in [
         json!({"kind":"new-tab","location":"local"}),
+        json!({"kind":"pick","enabled":true,"visual":1}),
+        json!({"kind":"agent-request-pick","requestId":ID}),
         json!({"kind":"choose-files","tabId":ID,"requestId":ID}),
         json!({"kind":"open","url":"file:///tmp/"}),
         json!({"kind":"open","url":"http://user:pass@localhost/"}),

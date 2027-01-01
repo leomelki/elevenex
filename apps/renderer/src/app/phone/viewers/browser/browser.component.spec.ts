@@ -35,6 +35,97 @@ async function present() {
 describe('phone browser interaction', () => {
   afterEach(cleanup);
 
+  async function selectArea() {
+    const trial = await present();
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(() => undefined);
+    (await trial.wait('[data-focus=pick-region]:enabled')).click();
+    const area = await trial.wait('.paper');
+    touch(area, 'pointerdown', 70, 60);
+    touch(area, 'pointermove', 190, 160);
+    touch(area, 'pointerup', 190, 160);
+    (await trial.wait('ex-phone-region .ph-button:enabled')).click();
+    expect(encode).toHaveBeenCalledOnce();
+    expect(encode.mock.calls[0]?.slice(1)).toEqual(['image/jpeg', .75]);
+    const finish = (size = 200) => encode.mock.calls[0]![0](new Blob([new Uint8Array(size)], { type: 'image/jpeg' }));
+    return { ...trial, finish };
+  }
+
+  it('only reviews the crop in the chosen task thread, without uploading or sending on navigation', async () => {
+    const { socket, wait, root, finish, host, network } = await selectArea();
+    finish();
+    const thread = await wait('ex-phone-thread-choice .ph-line');
+    expect(root.querySelectorAll('ex-phone-thread-choice .ph-line')).toHaveLength(2);
+    expect(thread.textContent).toContain('#101');
+    expect(socket.sent.some(item => ['command', 'input'].includes(String(item['method'])))).toBe(false);
+    thread.click();
+    (await wait('ex-phone-chat-incoming .ph-link')).click();
+    await wait('ex-phone-chat:not([inert]) ex-phone-page:not([inert]) [data-focus=composer]');
+    expect(location.pathname).toBe('/threads/11/101');
+    expect(host.sent).toEqual([]);
+    expect(network.mock.calls.some(([url]) => String(url).includes('attachments'))).toBe(false);
+    expect(JSON.stringify([history.state, localStorage])).not.toMatch(/data:image|Browser selection|localhost:3000/);
+  });
+
+  it('uses only loaded same-task conversations on a legacy host and releases discarded context', async () => {
+    const { wait, root, finish, host, settle } = await selectArea();
+    host.threads.legacy = true;
+    finish();
+    (await wait('ex-phone-thread-choice .ph-line')).click();
+    const add = await wait('ex-phone-chat-incoming .ph-button:enabled');
+    add.click();
+    add.click();
+    (await wait('[aria-label="Add context"]')).click();
+    const remove = await wait('[aria-label="Remove Browser selection.jpg"]');
+    expect(root.querySelectorAll('.picked')).toHaveLength(1);
+    remove.click();
+    await settle();
+    expect(root.querySelector('.picked')).toBeNull();
+    expect(host.sent).toEqual([]);
+  });
+
+  it('rejects an oversized crop before opening the directory', async () => {
+    const { finish, wait, host } = await selectArea();
+    finish(750001);
+    await wait('ex-phone-region [role=alert]');
+    expect(host.threads.requests).toEqual([]);
+  });
+
+  it('cancels a superseded directory read and ignores a thread button after viewer replacement', async () => {
+    const { socket, wait, finish, host, settle, root } = await selectArea();
+    host.threads.hold = true;
+    finish();
+    const field = await wait('ex-phone-thread-choice input') as HTMLInputElement;
+    await vi.waitFor(() => expect(host.threads.requests).toHaveLength(1));
+    field.value = 'idempotency';
+    field.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(host.threads.cancelled).toBe(1));
+    host.threads.release();
+    const row = await wait('ex-phone-thread-choice .ph-line');
+    expect(row.textContent).toContain('#201');
+    socket.close(4001);
+    row.click();
+    await settle();
+    expect(root.querySelector('ex-phone-chat')).toBeNull();
+    expect(host.sent).toEqual([]);
+  });
+
+  it.each(['generation', 'tab', 'driver', 'request', 'disconnect', 'dismiss'])('drops late encoding after %s', async reason => {
+    const { socket, wait, root, settle, finish, host } = await selectArea();
+    if (reason === 'disconnect') socket.close();
+    else if (reason === 'dismiss') (await wait('ex-phone-region .ph-link')).click();
+    else socket.show({ event: 'state', state: { ...state, revision: 3,
+      active: reason === 'tab' ? null : tab.id,
+      tabs: [{ ...tab, generation: reason === 'generation' ? 2 : 1, driver: reason === 'driver' ? 'agent' : 'you' }],
+      agentRequests: reason === 'request' ? [{ id: crypto.randomUUID(), tabId, sessionId: 101, message: 'Help',
+        kind: 'element', status: 'pending' }] : [],
+    } });
+    finish();
+    await settle();
+    expect(root.querySelector('ex-phone-region')).toBeNull();
+    expect(host.threads.requests).toEqual([]);
+    expect(host.sent).toEqual([]);
+  });
+
   it('carries one tab tap into its route, cancels the handshake and keeps Back and tab switches passive', async () => {
     const { wait, viewer, sockets, root, settle } = launch('browser', () => Response.json(state));
     (await wait(tabButton)).click();

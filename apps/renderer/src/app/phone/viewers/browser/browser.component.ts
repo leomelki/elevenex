@@ -18,6 +18,7 @@ interface Confirmation {
 
 @Component({
   selector: 'ex-phone-browser',
+  host: { '[class.selecting]': '!!browser.selecting()' },
   providers: [ViewerSession, BrowserSession],
   imports: [BrowserSurfaceComponent, IconComponent, ButtonComponent, StatusGlyphComponent],
   templateUrl: './browser.component.html',

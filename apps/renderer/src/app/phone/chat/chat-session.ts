@@ -13,6 +13,7 @@ import { SessionChatStore, type ChatSelection } from '../../session-chat/session
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { parseRoute, routePath, type PhoneRoute } from '../navigation/phone-route';
 import { PhoneWorkspace } from '../phone-workspace';
+import { DraftHandoff, type DraftContext } from '../context/draft-context';
 import { ChatForms } from './chat-writing';
 
 export type ChatDecision =
@@ -20,6 +21,7 @@ export type ChatDecision =
   | { kind: 'question'; request: NonNullable<SessionChatState['question']> };
 
 export type ChatPanel =
+  | { kind: 'incoming'; context: DraftContext; target: ChatSelection }
   | { kind: 'settings'; modes?: boolean }
   | { kind: 'presets' | 'queue' | 'history' | 'agents' }
   | { kind: 'context'; tab?: 'commands' | 'mentions' | 'files'; start: number; end: number; draft: string }
@@ -60,6 +62,8 @@ export class ChatSession {
   readonly drafts = inject(SessionChatDrafts);
   private readonly forms = inject(ChatForms);
   readonly uploads = inject(SessionChatAttachments);
+  readonly handoff = inject(DraftHandoff);
+  readonly browserImages = computed(() => this.uploads.files().filter(item => this.handoff.images.has(item.file)));
   readonly media = inject(SessionChatMedia);
   private readonly visibility = inject(WindowVisibilityService);
   private readonly document = inject(DOCUMENT);
