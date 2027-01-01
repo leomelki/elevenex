@@ -5,6 +5,13 @@ import UIKit
 @MainActor
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        _ = ExportCopy.startup
+        return true
+    }
+
+    func application(
         _ application: UIApplication,
         configurationForConnecting session: UISceneSession,
         options: UIScene.ConnectionOptions

@@ -3,7 +3,7 @@ import Network
 import UIKit
 import WebKit
 
-/// One launch owns one WebKit document, rule list, network observer and picker.
+/// One launch owns one WebKit document, rule list, network observer and Files UI.
 @MainActor
 final class Workspace: NSObject, ObservableObject {
     @Published private(set) var connection = ConnectionState()
@@ -13,6 +13,20 @@ final class Workspace: NSObject, ObservableObject {
 
     let policy: NavigationPolicy
     let picker = AttachmentPicker()
+    var sendExport: ((ConnectCommand) -> Bool)?
+    private var exportReady: Bool {
+        visible && !closed && !picker.busy && connection.phase == .ready && navigation == nil
+            && warning == nil && policy.permitsResponse(webView?.url)
+    }
+    lazy var exports = ExportTransfer(
+        machine: machineID, port: policy.port,
+        presenter: ExportPanel(machine: name) { [weak self] in
+            guard let self, self.exportReady else { return nil }
+            return self.webView?.window?.rootViewController
+        },
+        ready: { [weak self] in self?.exportReady == true },
+        send: { [weak self] in self?.sendExport?($0) == true }
+    )
     private(set) var webView: WKWebView?
     private(set) var visible = false
     let machineID: String
@@ -89,10 +103,12 @@ final class Workspace: NSObject, ObservableObject {
         guard !closed, self.visible != visible else { return }
         self.visible = visible
         if !visible {
+            exports.interrupt(locked: false)
             webView?.endEditing(true)
             webView?.pauseAllMediaPlayback(completionHandler: nil)
             return
         }
+        exports.resume()
         if webView != nil && connection.phase == .preparing { loadOnce() }
         recoverIfNeeded()
     }
@@ -126,6 +142,7 @@ final class Workspace: NSObject, ObservableObject {
         navigation = nil
         path.cancel()
         dismissPrompts()
+        sendExport = nil
         picker.close()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
@@ -158,6 +175,7 @@ final class Workspace: NSObject, ObservableObject {
     }
 
     private func fail(_ issue: ConnectionIssue) {
+        exports.cancel()
         timeout?.cancel()
         timeout = nil
         navigation = nil
@@ -176,7 +194,7 @@ final class Workspace: NSObject, ObservableObject {
         timeout = nil
         navigation = nil
         connection.completed()
-        if visible && notify {
+        if visible && notify && !exports.busy {
             warning = issue == .blocked ? "This link can’t open in the workspace." : "Couldn’t open the next page."
         }
     }

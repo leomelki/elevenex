@@ -26,7 +26,7 @@ private final class RecordedClient: ConnectClient {
     func close() { receive = nil }
 
     func deliver(_ json: String) throws {
-        receive?(try JSONDecoder().decode(ConnectEvent.self, from: Data(json.utf8)))
+        receive?(try ConnectEvent.decode(Data(json.utf8)))
     }
 }
 
@@ -157,7 +157,7 @@ final class PhoneIntegrationTests: XCTestCase {
         original.reopen?()
         XCTAssertNil(model.workspace)
         XCTAssertFalse(original.visible)
-        XCTAssertEqual(client.commands, [.open(id: first.id), .disconnect, .open(id: first.id)])
+        XCTAssertEqual(client.commands, [.open(id: first.id, exports: true), .disconnect, .open(id: first.id, exports: true)])
         client.receive?(.closed(id: first.id, failed: false))
         XCTAssertEqual(model.opening, first)
         let cancelled = try XCTUnwrap(client.receive)
@@ -205,7 +205,51 @@ final class PhoneIntegrationTests: XCTestCase {
         XCTAssertFalse(model.readFailed)
         XCTAssertNil(model.workspace)
         XCTAssertNil(model.flow.state)
-        XCTAssertEqual(client.commands, [.open(id: "a")])
+        XCTAssertEqual(client.commands, [.open(id: "a", exports: true)])
+    }
+
+    @MainActor
+    func testNativeFilesRequiresALiveVisibleDocumentAndTheOriginalClient() throws {
+        let client = RecordedClient()
+        let model = phone(client)
+        defer { model.disconnect() }
+        model.becameActive()
+        let wire = directory.replacingOccurrences(of: #""id":"a""#, with: #""id":"\#(ExportFixture.machine)""#)
+        try client.deliver(wire)
+        model.open(try XCTUnwrap(model.flow.state?.machines.first))
+        let launch = WorkspaceLaunch(
+            id: ExportFixture.machine, name: "Mac", port: 41007, launch: String(repeating: "a", count: 64))
+        client.receive?(.workspace(launch))
+        let workspace = try XCTUnwrap(model.workspace)
+        let stale = try XCTUnwrap(workspace.sendExport)
+        // No WebKit page has committed in this main-actor turn.
+        try client.deliver(ExportFixture.report)
+        XCTAssertEqual(client.commands.last, .exportCancel(ExportFixture.claim))
+        XCTAssertFalse(workspace.exports.busy)
+        try client.deliver(wire.replacingOccurrences(of: #""name":"Mac""#, with: #""name":"Changed""#))
+        XCTAssertNil(model.workspace)
+        XCTAssertFalse(stale(.exportClaim(ExportFixture.claim)))
+        XCTAssertEqual(client.commands.last, .disconnect)
+    }
+
+    @MainActor
+    func testExportReviewAtNarrowWidthsAndAccessibilitySizes() throws {
+        for wire in [ExportFixture.report, ExportFixture.download] {
+            let proposal = try ExportFixture.proposal(wire)
+            for theme in [ColorScheme.light, .dark] {
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let view = ExportReview(machine: "Mac", proposal: proposal) { _ in
+                        XCTFail("Layout must never start a claim")
+                    }
+                    .environment(\.colorScheme, theme)
+                    .dynamicTypeSize(size)
+                    let host = UIHostingController(rootView: view)
+                    let bounds = host.sizeThatFits(in: CGSize(width: 320, height: 568))
+                    XCTAssertGreaterThan(bounds.height, 0)
+                    XCTAssertLessThanOrEqual(bounds.width, 320)
+                }
+            }
+        }
     }
 
     @MainActor

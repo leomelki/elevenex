@@ -10,10 +10,14 @@ enum ConnectCommand: Encodable, Equatable, Sendable {
     case approve(id: String, code: String)
     case revoke(id: String, code: String)
     case signOut, refresh, disconnect
-    case open(id: String)
+    case open(id: String, exports: Bool = false)
+    case exportClaim(String)
+    case exportRead(String, offset: Int)
+    case exportCancel(String)
+    case exportFinish(String, outcome: ExportOutcome)
     case stored(id: UInt64, ok: Bool)
 
-    private enum Key: CodingKey { case type, provider, name, code, id, ok }
+    private enum Key: CodingKey { case type, provider, name, code, id, ok, exports, claimId, offset, outcome }
 
     func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
@@ -36,9 +40,24 @@ enum ConnectCommand: Encodable, Equatable, Sendable {
             type = "refresh"
         case .disconnect:
             type = "disconnect"
-        case .open(let id):
+        case .open(let id, let exports):
             type = "open"
             try fields.encode(id, forKey: .id)
+            if exports { try fields.encode(true, forKey: .exports) }
+        case .exportClaim(let claim):
+            type = "export-claim"
+            try fields.encode(claim, forKey: .claimId)
+        case .exportRead(let claim, let offset):
+            type = "export-read"
+            try fields.encode(claim, forKey: .claimId)
+            try fields.encode(offset, forKey: .offset)
+        case .exportCancel(let claim):
+            type = "export-cancel"
+            try fields.encode(claim, forKey: .claimId)
+        case .exportFinish(let claim, let outcome):
+            type = "export-finish"
+            try fields.encode(claim, forKey: .claimId)
+            try fields.encode(outcome.rawValue, forKey: .outcome)
         case .stored(let id, let ok):
             type = "stored"
             try fields.encode(id, forKey: .id)
@@ -122,9 +141,16 @@ enum ConnectEvent: Decodable, Sendable {
     case browser(URL)
     case store(id: UInt64, value: String?)
     case workspace(WorkspaceLaunch)
+    case export(ExportEvent)
     case closed(id: String, failed: Bool)
 
     private enum Key: CodingKey { case type, url, id, value, error }
+
+    static func decode(_ data: Data) throws -> Self {
+        let event = try JSONDecoder().decode(Self.self, from: data)
+        if case .export(let value) = event { try value.validateWire(data) }
+        return event
+    }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
@@ -156,6 +182,8 @@ enum ConnectEvent: Decodable, Sendable {
                 item.launch.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
             else { throw MobileError.invalidEvent }
             self = .workspace(item)
+        case "export":
+            self = .export(try ExportEvent(from: decoder))
         case "closed":
             self = .closed(
                 id: try fields.decode(String.self, forKey: .id),

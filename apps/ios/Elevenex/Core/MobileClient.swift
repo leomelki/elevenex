@@ -118,7 +118,7 @@ final class MobileClient: ConnectClient {
         let limit = 1024 * 1024
         let size = strnlen(raw, limit + 1)
         guard size <= limit else { throw MobileError.invalidEvent }
-        let event = try JSONDecoder().decode(ConnectEvent.self, from: Data(bytes: raw, count: size))
+        let event = try ConnectEvent.decode(Data(bytes: raw, count: size))
         guard case .store(let id, let value) = event else { return event }
         let ok: Bool
         do {

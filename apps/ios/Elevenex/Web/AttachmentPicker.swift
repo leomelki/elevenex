@@ -10,6 +10,7 @@ final class AttachmentPicker: NSObject, UIDocumentPickerDelegate, UIAdaptivePres
     private weak var panel: UIDocumentPickerViewController?
     private var reply: Reply?
     private var imports: Set<URL> = []
+    var busy: Bool { reply != nil }
 
     func present(from presenter: UIViewController, multiple: Bool, reply: @escaping Reply) {
         guard self.reply == nil, presenter.presentedViewController == nil,

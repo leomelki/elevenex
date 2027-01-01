@@ -58,6 +58,7 @@ extension Workspace: WKUIDelegate, UIGestureRecognizerDelegate {
     }
 
     func dismissPrompts() {
+        exports.cancel()
         picker.cancel()
     }
 
@@ -66,7 +67,7 @@ extension Workspace: WKUIDelegate, UIGestureRecognizerDelegate {
         initiatedByFrame frame: WKFrameInfo,
         completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
     ) {
-        guard visible, view === webView, connection.phase == .ready, policy.permitsResponse(view.url),
+        guard visible, !exports.busy, view === webView, connection.phase == .ready, policy.permitsResponse(view.url),
             trustedMainFrame(frame), !parameters.allowsDirectories,
             let presenter = view.window?.rootViewController
         else {

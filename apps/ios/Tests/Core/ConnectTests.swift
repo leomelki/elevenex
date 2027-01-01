@@ -12,7 +12,7 @@ final class ConnectTests: XCTestCase {
     private let start = "https://connect.elevenex.app/auth/start/" + String(repeating: "A", count: 43)
 
     private func event(_ text: String) throws -> ConnectEvent {
-        try JSONDecoder().decode(ConnectEvent.self, from: Data(text.utf8))
+        try ConnectEvent.decode(Data(text.utf8))
     }
 
     private func snapshot(_ phase: String, _ details: String = "") throws -> ConnectState {
@@ -159,12 +159,20 @@ final class ConnectTests: XCTestCase {
     }
 
     func testCommandWireFormat() throws {
+        let claim = ExportFixture.claim
         let commands: [(ConnectCommand, String)] = [
             (.signIn(.github, name: "iPad"), #"{"type":"sign-in","provider":"github","name":"iPad"}"#),
             (.confirm(code: deviceCode), #"{"type":"confirm","code":"\#(deviceCode)"}"#),
             (.approve(id: "a", code: deviceCode), #"{"type":"approve","id":"a","code":"\#(deviceCode)"}"#),
             (.revoke(id: "b", code: deviceCode), #"{"type":"revoke","id":"b","code":"\#(deviceCode)"}"#),
             (.open(id: "b"), #"{"type":"open","id":"b"}"#),
+            (.open(id: "b", exports: true), #"{"type":"open","id":"b","exports":true}"#),
+            (.exportClaim(claim), #"{"type":"export-claim","claimId":"\#(claim)"}"#),
+            (.exportRead(claim, offset: 196608), #"{"type":"export-read","claimId":"\#(claim)","offset":196608}"#),
+            (.exportCancel(claim), #"{"type":"export-cancel","claimId":"\#(claim)"}"#),
+            (.exportFinish(claim, outcome: .saved), #"{"type":"export-finish","claimId":"\#(claim)","outcome":"saved"}"#),
+            (.exportFinish(claim, outcome: .failed), #"{"type":"export-finish","claimId":"\#(claim)","outcome":"failed"}"#),
+            (.exportFinish(claim, outcome: .unknown), #"{"type":"export-finish","claimId":"\#(claim)","outcome":"unknown"}"#),
             (.stored(id: 7, ok: false), #"{"type":"stored","id":7,"ok":false}"#),
             (.refresh, #"{"type":"refresh"}"#), (.disconnect, #"{"type":"disconnect"}"#),
             (.signOut, #"{"type":"sign-out"}"#),
@@ -181,6 +189,7 @@ final class ConnectTests: XCTestCase {
             let client = MobileClient(profile: FileManager.default.temporaryDirectory, vault: FixtureVault())
             defer { client.close() }
             var receivedState = false
+            var receivedChunk = false
             var failed = false
             client.start { event in
                 switch event {
@@ -188,6 +197,9 @@ final class ConnectTests: XCTestCase {
                     receivedState = state.phase == .signedOut
                     XCTAssertTrue(client.send(.refresh))
                     XCTAssertFalse(client.send(.signOut))
+                case .export(let event):
+                    guard case .chunk(0, 196608, let bytes) = event.body else { return XCTFail("Unexpected event") }
+                    receivedChunk = bytes == Data(repeating: 0, count: 196608)
                 case nil:
                     failed = true
                 default:
@@ -198,11 +210,12 @@ final class ConnectTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(10))
             }
             XCTAssertTrue(receivedState)
+            XCTAssertTrue(receivedChunk)
             XCTAssertTrue(failed)
             client.close()
             XCTAssertFalse(client.send(.refresh))
             XCTAssertEqual(fixture_stores(), 3)
-            XCTAssertEqual(fixture_frees(), 4)
+            XCTAssertEqual(fixture_frees(), 5)
             XCTAssertEqual(fixture_closes(), 1)
             XCTAssertEqual(fixture_failures(), 0)
         }

@@ -63,7 +63,8 @@ final class PhoneModel: ObservableObject {
         protection.enteredBackground(requiresUnlock: requiresUnlock && !readFailed)
         context?.invalidate()
         context = nil
-        workspace?.dismissPrompts()
+        workspace?.picker.cancel()
+        workspace?.exports.interrupt(locked: protection.locked)
         if case .review = flow.page { flow.account() }
         if flow.page == .signOut { flow.home() }
     }
@@ -219,7 +220,7 @@ final class PhoneModel: ObservableObject {
         else { return }
         flow.message = nil
         opening = device
-        send(.open(id: device.id))
+        send(.open(id: device.id, exports: true))
     }
 
     func showMachines() {
@@ -288,12 +289,13 @@ final class PhoneModel: ObservableObject {
         switch event {
         case .state(let state):
             let changedAccount = flow.state?.account != state.account
+            let previous = flow.state
             flow.update(state)
             if opening == nil && flow.waiting == nil { cancelDeadline() }
             if let id = opening?.id ?? workspace?.machineID {
-                if changedAccount || !state.enrolled
-                    || (state.phase == .online && !state.machines.contains(where: { $0.id == id }))
-                    || (opening != nil && (state.error != nil || state.phase != .online))
+                let selected = opening ?? previous?.machines.first { $0.id == id }
+                if changedAccount || selected.map(state.canOpen) != true
+                    || (opening != nil && state.error != nil)
                 {
                     showMachines()
                     flow.message = "Connection ended. Check your account and machine sharing."
@@ -301,14 +303,25 @@ final class PhoneModel: ObservableObject {
             }
         case .browser(let url):
             flow.offer(url)
+        case .export(let event):
+            workspace?.exports.receive(event)
         case .workspace(let launch):
-            guard let target = opening, target.id == launch.id, workspace == nil,
+            guard let target = opening, target.id == launch.id, target.name == launch.name, workspace == nil,
                 flow.state?.canOpen(target) == true
-            else { return }
+            else {
+                workspace?.exports.cancel()
+                return
+            }
             cancelDeadline()
             closingID = nil
             opening = nil
             let next = Workspace(launch: launch)
+            let session = generation
+            next.sendExport = { [weak self, weak next] command in
+                guard let self, let next, self.workspace === next,
+                    self.generation == session, session != nil else { return false }
+                return self.client.send(command)
+            }
             next.showMachines = { [weak self, weak next] in
                 guard let self, let next, self.workspace === next else { return }
                 self.showMachines()
