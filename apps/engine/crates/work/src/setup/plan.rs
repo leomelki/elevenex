@@ -46,8 +46,14 @@ mod oid {
 
 impl Work {
     /// Decide what to check out, after bringing the remote branch it depends on
-    /// up to date. Needs no turn: other tasks can be prepared meanwhile.
-    pub(super) async fn plan(&self, row: &Row, repository: &Repository) -> Result<Plan, Halt> {
+    /// up to date. Needs no turn: other tasks can be prepared meanwhile. With
+    /// `known`, a new branch starts there and nothing is fetched here.
+    pub(super) async fn plan(
+        &self,
+        row: &Row,
+        repository: &Repository,
+        known: Option<Oid>,
+    ) -> Result<Plan, Halt> {
         if let Some(plan) = &row.setup.plan {
             return Ok(plan.clone());
         }
@@ -61,13 +67,19 @@ impl Work {
                 if let Some(made) = tip.filter(|tip| row.setup.has_made(*tip)) {
                     return Ok(plan(made, How::Existing));
                 }
+                if let Some(known) = known {
+                    return Ok(plan(known, How::New));
+                }
                 let base = match base.clone().or_else(|| row.base_ref.clone()) {
                     Some(base) => base,
-                    None => repository.default_base().await?.ok_or_else(|| {
-                        Error::conflict(
-                            "This repository has no usual main branch. Choose what the task should start from.",
-                        )
-                    })?,
+                    None => match repository.default_base().await? {
+                        Some(base) => base,
+                        None => self.checked_out(row).await?.ok_or_else(|| {
+                            Error::conflict(
+                                "This repository has no usual main branch. Choose what the task should start from.",
+                            )
+                        })?,
+                    },
                 };
                 plan(self.commit_of(row, repository, &base).await?, How::New)
             }
@@ -98,6 +110,16 @@ impl Work {
             }
         };
         Ok(plan)
+    }
+
+    /// For a first message, with which nobody chose anything: what the person's
+    /// own checkout is on.
+    async fn checked_out(&self, row: &Row) -> Result<Option<String>> {
+        if row.start.is_none() {
+            return Ok(None);
+        }
+        let Some(own) = self.0.git.open(&row.repo_path).await?.worktree else { return Ok(None) };
+        Ok(own.head().await?.commit.map(|commit| commit.to_string()))
     }
 
     /// The commit a stored name is on now, as its server says.

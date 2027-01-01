@@ -55,7 +55,7 @@ const REMEMBERED: usize = 512;
 const FETCH: Duration = Duration::from_secs(20 * 60);
 
 impl Freshness {
-    fn is_fresh(&self, key: &(PathBuf, String), limit: Duration) -> bool {
+    pub fn is_fresh(&self, key: &(PathBuf, String), limit: Duration) -> bool {
         self.0.lock().get(key).is_some_and(|at| at.elapsed() < limit)
     }
     fn note(&self, key: (PathBuf, String)) {
@@ -186,6 +186,22 @@ impl Work {
                 tracing::debug!(?error, "a base was not fetched in advance");
             }
         });
+    }
+
+    /// The same for somebody who is about to write a first message, which will
+    /// probably be about this repository.
+    pub async fn warm_repository(&self, repo: RepoId) -> Result<()> {
+        let repository = self.repository_of(repo).await?;
+        let base = self.0.store.read(move |db| {
+            let sql = "SELECT base_ref FROM repo WHERE id = ?1";
+            Ok(db.query_row(sql, [repo.get()], |row| row.get::<_, Option<String>>(0))?)
+        });
+        let base = match base.await? {
+            Some(base) => Some(base),
+            None => repository.default_base().await?,
+        };
+        self.warm(&repository, base.as_deref());
+        Ok(())
     }
 
     /// Bring a remote branch up to date, unless that has just been done or

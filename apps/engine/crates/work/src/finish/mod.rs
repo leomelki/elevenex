@@ -9,6 +9,7 @@ pub use preview::{ClosePreview, Kept};
 use crate::{
     Work,
     checkout::pool,
+    held,
     task::{FinishRequest, Issue, Row, State, Task},
     work::Alone,
 };
@@ -318,6 +319,7 @@ impl Work {
             if changed == 0 {
                 return Ok(false);
             }
+            held::drop_with(db, id)?;
             match fate {
                 Fate::Free(commit) => {
                     db.execute(

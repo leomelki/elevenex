@@ -2,6 +2,7 @@ use super::{Setup, Start, StartWith};
 use crate::{
     Work,
     checkout::pool,
+    held,
     task::{Issue, Row, State, Task},
 };
 use base::{Error, Millis, Result, TaskId};
@@ -52,8 +53,11 @@ impl Work {
                 let row = Row::load(db, id)?;
                 row.check_open()?;
                 let changes = retry.recovery.is_some() || start.is_some();
+                let resumed = held::again(db, id)?;
                 match row.state {
                     State::Failed => {}
+                    // The workspace is fine. Only the message failed.
+                    State::Preparing | State::Ready if resumed && !changes => return Ok(true),
                     State::Preparing | State::Ready if !changes => return Ok(false),
                     _ => return Err(changed().into()),
                 }

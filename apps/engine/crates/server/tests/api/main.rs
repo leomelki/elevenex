@@ -14,6 +14,7 @@ mod live;
 mod private;
 mod process;
 mod socket;
+mod start;
 mod tools;
 mod workspace;
 mod world;

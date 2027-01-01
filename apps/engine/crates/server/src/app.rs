@@ -55,6 +55,7 @@ pub struct App {
     pub reviews: Reviews,
     pub tools: Tools,
     pub leads: crate::leads::Leads,
+    pub starts: crate::start::Starts,
     pub terminals: Terminals,
     pub browsers: Browsers,
     pub apps: Apps,
