@@ -96,7 +96,7 @@ struct ReviewView: View {
             Text(review.device.name).font(Theme.title)
             if let account = review.account { Text(account).font(Theme.note).foregroundStyle(Theme.muted) }
         }
-        ComparisonCode(code: review.device.code)
+        ComparisonCode(label: review.device.pending ? "Device approval code" : "Device code", code: review.device.code)
         if review.device.pending {
             Text("Compare every group on the requesting device. A name alone can’t identify it.")
             InfoLine(
@@ -108,10 +108,13 @@ struct ReviewView: View {
         } else {
             Text("Revoking removes this device from the account. It will need to join again to use shared machines.")
         }
-        Button(review.device.pending ? "Reject request" : "Revoke access", role: .destructive) {
+        Button(role: .destructive) {
             model.decide(.revoke, review: review)
+        } label: {
+            Text(review.device.pending ? "Reject request" : "Revoke access")
+                .font(Theme.title).foregroundStyle(Theme.danger)
+                .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
         }
-        .font(Theme.title).foregroundStyle(Theme.danger).frame(maxWidth: .infinity, minHeight: 48)
         .accessibilityIdentifier("account.revoke")
     }
 }

@@ -2,11 +2,13 @@ package app.elevenex.phone;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
@@ -54,11 +56,38 @@ final class PhonePage {
         });
     }
 
-    void welcome() {
-        inflater.inflate(R.layout.connect, body);
+    void welcome(Runnable googleSignIn, Runnable githubSignIn) {
+        View card = inflater.inflate(R.layout.connect, body, false);
+        ImageButton google = card.findViewById(R.id.google);
+        Button github = card.findViewById(R.id.github);
+        // Scale both choices with text size, within the space available for the
+        // complete 720 × 160 Google button. Keep the hit area even in split screen.
+        float density = context.getResources().getDisplayMetrics().density;
+        int preferred = Math.round(Math.max(216 * density, Math.min(324 * density, github.getTextSize() * 14)));
+        card.addOnLayoutChangeListener((v, left, top, right, bottom, l, t, r, b) -> {
+            if (right - left == r - l) return;
+            int width = Math.min(preferred, right - left - v.getPaddingLeft() - v.getPaddingRight());
+            int height = Math.max(Math.round(48 * density), Math.round(width / 4.5f));
+            ViewGroup.LayoutParams bounds = google.getLayoutParams();
+            bounds.width = width;
+            bounds.height = height;
+            google.setLayoutParams(bounds);
+            github.setWidth(width);
+            github.setMinHeight(height);
+            github.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(15 * density, width / 14f));
+        });
+        google.setTag(R.string.google);
+        github.setTag(R.string.github);
+        google.setOnClickListener(v -> googleSignIn.run());
+        github.setOnClickListener(v -> githubSignIn.run());
+        body.addView(card);
     }
 
-    void detail(CharSequence name, int description, String code) {
+    void detail(CharSequence name, int description) {
+        detail(name, description, null, 0);
+    }
+
+    void detail(CharSequence name, int description, String code, int codeLabel) {
         View card = inflater.inflate(R.layout.detail, body, false);
         ((TextView) card.findViewById(R.id.label)).setText(name);
         ((TextView) card.findViewById(R.id.detail)).setText(description);
@@ -66,16 +95,16 @@ final class PhonePage {
         if (code == null) value.setVisibility(View.GONE);
         else {
             value.setText(code);
-            value.setContentDescription(code.replace("", " ").trim());
+            value.setContentDescription(context.getString(codeLabel) + ", " + code.replace("", " ").trim());
             // Never strand a character on its own when a narrow display or
             // large font needs multiple lines for the comparison.
             value.addOnLayoutChangeListener((v, left, top, right, bottom, l, t, r, b) -> {
                 if (right - left == r - l) return;
-                int width = right - left;
+                int width = right - left - v.getPaddingLeft() - v.getPaddingRight();
                 String lines = code;
                 if (value.getPaint().measureText(code) > width) {
-                    lines = value.getPaint().measureText(code, 0, 10) > width
-                            ? code.replace("-", "-\n") : code.substring(0, 10) + "\n" + code.substring(10);
+                    lines = value.getPaint().measureText(code, 0, 9) > width
+                            ? code.replace("-", "\n") : code.substring(0, 9) + "\n" + code.substring(10);
                 }
                 if (!lines.contentEquals(value.getText())) value.setText(lines);
             });
@@ -158,6 +187,13 @@ final class PhonePage {
     }
 
     void waiting() {
+        for (int id : new int[]{R.id.google, R.id.github}) {
+            View provider = body.findViewById(id);
+            if (provider != null) {
+                provider.setEnabled(false);
+                provider.setAlpha(0.55f);
+            }
+        }
         for (int i = 0; i < body.getChildCount(); i++) {
             if (body.getChildAt(i) instanceof Button button) {
                 button.setEnabled(false);

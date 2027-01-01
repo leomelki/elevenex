@@ -60,6 +60,14 @@ final class PhoneIntegrationTests: XCTestCase {
         }
         XCTAssertNotNil(UIColor(named: "Surface"))
         XCTAssertNotNil(UIImage(named: "Mark"))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            for name in ["Google", "GitHub"] {
+                let image = UIImage(named: name, in: .main, compatibleWith: traits)
+                XCTAssertNotNil(image, name)
+                XCTAssertEqual(image?.renderingMode, .alwaysOriginal, name)
+            }
+        }
     }
 
     @MainActor
@@ -208,18 +216,22 @@ final class PhoneIntegrationTests: XCTestCase {
         model.becameActive()
         @MainActor func layout() {
             for theme in [ColorScheme.light, .dark] {
-                let root = PhoneRoot(model: model)
-                    .environment(\.colorScheme, theme)
-                    .dynamicTypeSize(.accessibility2)
-                let controller = UIHostingController(rootView: root)
-                let size = controller.sizeThatFits(in: CGSize(width: 320, height: 568))
-                XCTAssertGreaterThan(size.height, 0)
-                XCTAssertLessThanOrEqual(size.width, 320)
+                for type in [DynamicTypeSize.small, .large, .accessibility2, .accessibility5] {
+                    let root = PhoneRoot(model: model)
+                        .environment(\.colorScheme, theme)
+                        .dynamicTypeSize(type)
+                    let controller = UIHostingController(rootView: root)
+                    let size = controller.sizeThatFits(in: CGSize(width: 320, height: 568))
+                    XCTAssertGreaterThan(size.height, 0)
+                    XCTAssertLessThanOrEqual(size.width, 320)
+                }
             }
         }
         try client.deliver(#"{"type":"state","phase":"signed-out","devices":[]}"#)
         layout()
-        try client.deliver(#"{"type":"state","phase":"pending","code":"ABCD-1234-EF12-4323","devices":[]}"#)
+        try client.deliver(#"{"type":"state","phase":"signing-in","code":"4CE2-178B-6540-AEF2","devices":[]}"#)
+        layout()
+        try client.deliver(#"{"type":"state","phase":"pending","code":"9B73-42CD-805E-F61A","devices":[]}"#)
         layout()
         try client.deliver(directory)
         layout()

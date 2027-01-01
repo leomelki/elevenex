@@ -196,6 +196,21 @@ def check_resources():
         asset = json.loads(manifest.read_text(encoding="utf-8"))
         for image in asset.get("images", []):
             require((manifest.parent / image["filename"]).is_file(), f"Missing asset in {manifest}")
+    for provider in ["Google", "GitHub"]:
+        folder = catalog / f"{provider}.imageset"
+        asset = json.loads((folder / "Contents.json").read_text(encoding="utf-8"))
+        require(asset["properties"]["template-rendering-intent"] == "original", f"Tinted {provider} branding")
+        for theme in ["light", "dark"]:
+            appearance = [] if theme == "light" else [{"appearance": "luminosity", "value": "dark"}]
+            image, = [item for item in asset["images"] if item.get("appearances", []) == appearance]
+            path = folder / image["filename"]
+            require(path.stem == f"{provider.lower()}-{theme}", f"Wrong {provider} variant for {theme}")
+            if provider == "Google":
+                require(struct.unpack(">II", path.read_bytes()[16:24]) == (720, 160), "Unexpected Google button size")
+            else:
+                mark = ET.parse(path).find(".//{http://www.w3.org/2000/svg}path")
+                require(mark is not None and mark.get("fill") == ("black" if theme == "light" else "white"),
+                        f"Unexpected GitHub mark for {theme}")
     icon_dir = catalog / "AppIcon.appiconset"
     icon, = json.loads((icon_dir / "Contents.json").read_text(encoding="utf-8"))["images"]
     require(icon["size"] == "1024x1024" and icon["platform"] == "ios", "Invalid icon slot")

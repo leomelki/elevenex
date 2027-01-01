@@ -117,15 +117,13 @@ final class ConnectPages {
     private PhonePage page(int title, CharSequence note, Runnable back) {
         PhonePage page = new PhonePage(parent, title, note, back, actions::privacy);
         current = page;
-        if (state.error()) page.detail(context.getText(R.string.request_failed), R.string.command_error, null);
+        if (state.error()) page.detail(context.getText(R.string.request_failed), R.string.command_error);
         return page;
     }
 
     private void welcome() {
         PhonePage page = page(R.string.machines, context.getText(R.string.welcome), null);
-        page.welcome();
-        page.action(R.string.google, true, () -> signIn(true));
-        page.action(R.string.github, false, () -> signIn(false));
+        page.welcome(() -> signIn(true), () -> signIn(false));
         actions.present(page, null, 0);
     }
 
@@ -138,7 +136,8 @@ final class ConnectPages {
     private void signingIn(int direction) {
         PhonePage page = page(R.string.browser_title, context.getText(R.string.browser_hint), null);
         String code = state.code();
-        page.detail(context.getText(R.string.browser_code), R.string.browser_step, code);
+        page.detail(context.getText(R.string.browser_code),
+                code == null ? R.string.waiting_code : R.string.browser_step, code, R.string.browser_code);
         // Never start an activity from a background event. Both events and a tap
         // on the page displaying this exact code are required, in either event order.
         if (login) page.action(R.string.open_browser, true, browser == null || code == null ? null : () -> {
@@ -156,8 +155,9 @@ final class ConnectPages {
     private void pending(int direction) {
         PhonePage page = page(R.string.pending_title, context.getText(R.string.pending_hint), null);
         String code = state.code();
+        int detail = state.confirmed() ? R.string.waiting_detail : R.string.pending_detail;
         page.detail(context.getText(state.confirmed() ? R.string.waiting : R.string.pending_code),
-                state.confirmed() ? R.string.waiting_detail : R.string.pending_detail, code);
+                code == null ? R.string.waiting_code : detail, code, R.string.pending_code);
         if (state.canConfirm(code)) page.action(R.string.confirm_phone, true, () -> {
             if (state.canConfirm(code)) submit(ConnectProtocol.confirm(code));
         });
@@ -173,7 +173,7 @@ final class ConnectPages {
                 : context.getText(account ? R.string.account_hint : R.string.choose_hint);
         if (!account && (!connected || state.devices().stream().noneMatch(Device::shared))) note = null;
         PhonePage page = page(account ? R.string.account : R.string.machines, note, back);
-        if (!connected) page.detail(context.getText(R.string.connect), R.string.offline_directory, null);
+        if (!connected) page.detail(context.getText(R.string.connect), R.string.offline_directory);
         boolean requests = false;
         boolean shared = false;
         for (Device device : state.devices()) {
@@ -197,7 +197,7 @@ final class ConnectPages {
                 show(1);
             });
         } else {
-            if (!shared && connected) page.detail(context.getText(R.string.empty), R.string.empty_detail, null);
+            if (!shared && connected) page.detail(context.getText(R.string.empty), R.string.empty_detail);
             page.action(requests ? R.string.account_requests : R.string.account, requests, this::devices);
         }
         page.action(R.string.refresh, false, () -> actions.send(ConnectProtocol.REFRESH));
@@ -214,7 +214,8 @@ final class ConnectPages {
         Review selected = review;
         Device device = selected.device();
         PhonePage page = page(R.string.review, state.account(), this::backToAccount);
-        page.detail(device.name(), device.pending() ? R.string.approve_hint : R.string.revoke_hint, device.code());
+        page.detail(device.name(), device.pending() ? R.string.approve_hint : R.string.revoke_hint,
+                device.code(), device.pending() ? R.string.pending_code : R.string.device_code);
         if (device.pending()) page.action(R.string.approve, true, () -> manage(selected, true));
         danger(page, device.pending() ? R.string.deny : R.string.revoke, () -> manage(selected, false));
         page.action(R.string.cancel, false, this::backToAccount);
