@@ -46,6 +46,11 @@ Do not put output through Signals, and do not add a second way to read it.
 
 ## Behaviour
 
+- `TerminalSurface` opens xterm with the window's style nonce. Desktop adds
+  WebGL by default, falls back to DOM on activation failure or context loss,
+  and retries on reattachment. The [phone viewer](../phone/terminal/README.md)
+  passes `{ renderer: 'dom' }` to keep the original DOM renderer throughout
+  the surface lifetime. Both paths use the same buffer, theme and accessible rows.
 - Opening the panel starts one shell if the task has none, once. A skeleton of its first
   prompt is shown when that takes longer than 150 ms. `terminal-metrics.ts` mirrors how
   xterm 6 rounds its cells; look at it again when xterm is upgraded.

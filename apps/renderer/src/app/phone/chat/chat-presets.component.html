@@ -1,0 +1,83 @@
+@if (chat.state(); as state) {
+  @if (form(); as edit) {
+    <h2>{{ edit.preset ? 'Edit preset' : 'Save these settings' }}</h2>
+    <label class="ph-group">
+      Name
+      <input #name class="ph-field" maxlength="48" autocomplete="off" placeholder="Preset name" [disabled]="locked() || !!confirm()"
+        [value]="edit.name" (input)="change({name:name.value})" (compositionstart)="composing.set(true)"
+        (compositionend)="composing.set(false)" (blur)="composing.set(false)" />
+    </label>
+    @if (duplicate()) { <small class="ph-error" role="alert">Choose a different name.</small> }
+    <div class="ph-stack">
+      @if (edit.preset; as preset) {
+        <button class="ph-line" [disabled]="!!confirm() || locked()" [attr.aria-pressed]="!edit.useCurrent" [class.selected]="!edit.useCurrent" (click)="change({useCurrent:false})">
+          <span class="ph-info"><strong>Keep saved settings</strong><small>{{ describe(preset) }}</small></span>
+          @if (!edit.useCurrent) { <ex-icon name="check" /> }
+        </button>
+      }
+      <button class="ph-line" [disabled]="!!confirm() || locked()" [attr.aria-pressed]="edit.useCurrent" [class.selected]="edit.useCurrent" (click)="change({useCurrent:true})">
+        <span class="ph-info"><strong>Use this conversation’s settings</strong><small>{{ describe(edit.initial) }}</small></span>
+        @if (edit.useCurrent) { <ex-icon name="check" /> }
+      </button>
+    </div>
+    @if (stale()) { <p class="ph-warning" role="alert">The preset list or settings changed. Go back and check the new values.</p> }
+    @if (confirm(); as action) {
+      <div class="ph-group confirm inset">
+        <strong>{{ action === 'delete' ? 'Delete ' + edit.preset?.name + '?' : 'Use ' + edit.preset?.name + ' as the default?' }}</strong>
+        <p>{{ action === 'delete' ? 'This removes the saved preset from this machine.' :
+          'This applies the saved preset here and to new conversations on this machine.' }}</p>
+        <div class="actions">
+          <button exButton class="ph-button" (click)="confirm.set(null)">Cancel</button>
+          <button exButton class="ph-button" [variant]="action === 'delete' ? 'danger' : 'primary'" [disabled]="locked() || stale()"
+            (click)="action === 'delete' ? remove(edit) : default(edit)">{{ action === 'delete' ? 'Delete' : 'Apply default' }}</button>
+        </div>
+      </div>
+    } @else {
+      <div class="actions">
+        <button exButton class="ph-button" (click)="cancel()">Cancel</button>
+        <button exButton class="ph-button" variant="primary" [disabled]="locked() || composing() || duplicate() || !edit.name.trim() || stale()"
+          (click)="save(edit)">Save preset</button>
+      </div>
+      @if (edit.preset; as preset) {
+        @if (state.presetDefault.id !== edit.id && (!state.providerLocked || preset.provider === state.provider)) {
+          <button class="ph-link" [disabled]="locked() || stale()" (click)="confirm.set('default')">Make default…</button>
+        }
+        <button class="ph-link danger" [disabled]="locked() || stale()" (click)="confirm.set('delete')">Delete preset…</button>
+      }
+    }
+  } @else {
+    <div class="ph-row">
+      <button class="ph-link ph-grow" (click)="session.open({kind:'settings'})"><ex-icon name="sliders" /> Agent settings</button>
+      <button class="ph-link ph-grow" [disabled]="locked() || state.presets.length >= 24" (click)="start(state)">
+        <ex-icon name="plus" /> New preset
+      </button>
+    </div>
+    @if (undo(); as action) {
+      @if (state.presetDefault.revision === action.expectedRevision) {
+        <div class="ph-row"><small class="ph-grow" role="status">{{ action.type === 'preset-restore' ? 'Preset deleted' : 'Default changed' }}</small>
+          <button class="ph-link" [disabled]="locked()" (click)="restore(action)">Undo</button></div>
+      }
+    }
+    @if (state.providerLocked) { <small>Only {{ session.agent() }} presets can be applied here.</small> }
+    <div class="ph-stack">
+      @for (preset of state.presets; track preset.id; let i = $index; let last = $last) {
+        <button class="ph-line" [class.selected]="selected() === preset.id" [attr.aria-pressed]="selected() === preset.id"
+          [disabled]="locked() || state.providerLocked && preset.provider !== state.provider" (click)="use(preset,state)">
+          <ex-agent-mark [harness]="preset.provider" [mark]="preset.providerLabel.slice(0,2)" appearance="tinted" />
+          <span class="ph-info"><strong>{{ preset.name }}{{ state.presetDefault.id === preset.id ? ' · Default' : '' }}</strong>
+            <small>{{ describe(preset) }}</small></span>
+          @if (selected() === preset.id) { <ex-icon name="check" /> }
+        </button>
+        <div class="ph-row">
+          @if (state.presets.length > 1) {
+            <button class="ph-action" [disabled]="locked() || !i" [attr.aria-label]="'Move ' + preset.name + ' up'" (click)="move(state,i,-1)">
+              <ex-icon name="arrow-up" /></button>
+            <button class="ph-action" [disabled]="locked() || last" [attr.aria-label]="'Move ' + preset.name + ' down'" (click)="move(state,i,1)">
+              <ex-icon name="arrow-down" /></button>
+          }
+          <button class="ph-link ph-grow" [disabled]="locked()" (click)="start(state,preset)">Edit preset</button>
+        </div>
+      } @empty { <p class="ph-empty">Save your current agent, model and effort to use them again.</p> }
+    </div>
+  }
+}

@@ -1,0 +1,125 @@
+@if (chat.state(); as state) {
+  @let disabled = !available();
+  <div class="ph-stack">
+    @if (state.providerLocked || state.providers.length < 2) {
+      <div class="ph-row inset">
+        <ex-agent-mark appearance="tinted" [harness]="state.provider" [mark]="session.agent().slice(0, 2)" />
+        <span class="ph-info"><strong>{{ session.agent() }}</strong>
+          @if (state.providerLocked) { <small>Fixed for this conversation</small> }
+        </span>
+        @if (state.providerLocked) { <ex-icon name="lock" /> }
+      </div>
+    } @else {
+      <label class="choice">
+        <strong>Agent</strong>
+        <select #agent class="ph-field" [disabled]="disabled" (change)="select('provider', agent, state)">
+          @for (provider of state.providers; track provider.id) {
+            <option [value]="provider.id" [selected]="provider.id === state.provider">{{ provider.label }}</option>
+          }
+        </select>
+      </label>
+    }
+    <button class="ph-line" (click)="session.open({kind:'presets'})">
+      <ex-icon name="layers" [size]="20" /><strong class="ph-grow">Presets</strong>
+      <span class="ph-count">{{ state.presets.length }}</span><ex-icon name="chevron-right" />
+    </button>
+  </div>
+  <div class="ph-group">
+    <div class="ph-row"><h2 class="ph-grow">Model</h2>
+      <button class="ph-link" [disabled]="!session.connected() || catalog.loading()" (click)="refresh()">
+        <ex-icon name="refresh" /> Refresh
+      </button>
+    </div>
+    @if (catalog.loading()) { <small role="status">Reading models from {{ session.agent() }}…</small> }
+    @if (catalog.error()) { <small class="ph-warning" role="alert">{{ catalog.error() }}</small> }
+    @if (models().length > 8) {
+      <input #filter class="ph-field" type="search" aria-label="Filter models" placeholder="Filter models" [value]="query()"
+        autocapitalize="off" autocomplete="off" (input)="query.set(filter.value)" />
+    }
+    <select #modelSelect aria-label="Model" class="ph-field" [disabled]="disabled || !models().length"
+      (change)="select('model', modelSelect, state)">
+      <option value="" [selected]="!state.model">Agent default</option>
+      @if (state.model && !model()) { <option disabled selected [value]="state.model">{{ state.model }}</option> }
+      @for (choice of filtered(); track choice.id) {
+        <option [value]="choice.id" [selected]="choice.id === state.model">{{ choice.label || choice.id }}</option>
+      }
+    </select>
+    @if (state.controls.reasoning && efforts().length) {
+      <label class="choice ph-stack"><strong>Effort</strong>
+        <select #effort class="ph-field" [disabled]="disabled" (change)="select('reasoning', effort, state)">
+          <option value="" [selected]="!state.reasoning">Agent default</option>
+          @if (state.reasoning && !efforts().includes(state.reasoning)) {
+            <option [value]="state.reasoning" disabled selected>{{ state.reasoning }}</option>
+          }
+          @for (item of efforts(); track item) {
+            <option [value]="item" [selected]="state.reasoning === item">{{ item }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (canFast()) {
+      <button class="ph-line ph-stack" role="switch" [attr.aria-checked]="state.fast" [disabled]="disabled" (click)="toggle('fast',state)">
+        <ex-icon name="bolt" [size]="20" /><strong class="ph-grow">Fast mode</strong><span>{{ state.fast ? 'On' : 'Off' }}</span>
+      </button>
+    }
+  </div>
+  @if (state.controls.plan || state.permissionModes.length) {
+    <div class="ph-group">
+      <h2 #modes tabindex="-1">Mode and permissions</h2>
+      <div class="ph-stack">
+        @if (state.controls.plan) {
+          <button class="ph-line" [attr.aria-checked]="state.plan" role="switch" [disabled]="disabled" (click)="toggle('plan',state)">
+            <ex-icon name="plan" [size]="20" />
+            <span class="ph-info"><strong>Plan mode</strong><small>Propose changes before coding.</small></span>
+            <span>{{ state.plan ? 'On' : 'Off' }}</span>
+          </button>
+        }
+        @if (state.permissionModes.length) {
+          <label class="choice"><strong>Permissions</strong>
+            <select #permissions class="ph-field" [disabled]="disabled || state.plan" (change)="select('permissionMode', permissions, state)">
+              @if (!state.permissionMode || !state.permissionModes.includes(state.permissionMode)) {
+                <option disabled selected [value]="state.permissionMode || ''">{{ permissionName(state.permissionMode, state.provider) }}</option>
+              }
+              @for (mode of state.permissionModes; track mode) {
+                <option [value]="mode" [selected]="mode === state.permissionMode">{{ permissionName(mode, state.provider) }}</option>
+              }
+            </select>
+          </label>
+        }
+      </div>
+      @if (pendingMode(); as next) {
+        @if (next.provider === state.provider && state.permissionMode === next.from && !state.plan) {
+          <div class="ph-group confirm inset">
+            <strong>Switch to {{ permissionName(next.to, state.provider) }}?</strong>
+            <p>{{ permissionDetail(next.to, state.provider) }}</p>
+            <div class="actions">
+              <button exButton class="ph-button" (click)="pendingMode.set(null)">Cancel</button>
+              <button exButton class="ph-button" variant="primary" [disabled]="disabled" (click)="applyMode()">Apply</button>
+            </div>
+          </div>
+        }
+      }
+      @if (state.fullAutoUntilTurnEnd) { <p class="ph-warning">Full auto is still active until this turn ends.</p> }
+    </div>
+  }
+  @if (state.context || usage() || limits().length) {
+    <div class="ph-group">
+      <h2>Usage</h2>
+      @if (state.context; as context) {
+        <div class="ph-row">
+          <ex-context-meter [used]="context.percentage / 100" />
+          <small>{{ context.tokens.toLocaleString() }} of {{ context.limit.toLocaleString() }} tokens</small>
+        </div>
+      }
+      @if (usage(); as plan) {
+        <strong>{{ plan.tier || plan.name }}</strong>
+        @for (window of plan.windows; track window.id) {
+          <small>{{ window.label }} · {{ (window.left * 100).toFixed(0) }}% left {{ window.reset ? '· Resets ' + window.reset : '' }}</small>
+        }
+      }
+      @for (limit of limits(); track limit.id) {
+        <small>{{ limit.label }} · {{ (limit.left * 100).toFixed(0) }}% left {{ limit.reset ? '· Resets ' + limit.reset : '' }}</small>
+      }
+    </div>
+  }
+}

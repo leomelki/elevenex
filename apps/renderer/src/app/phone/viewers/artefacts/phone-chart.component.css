@@ -1,0 +1,12 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); font-variant-numeric: tabular-nums; gap: var(--space-1); }
+.ph-info { text-align: center; }
+.plot { padding: 0; width: min(100%, 532px); justify-self: center; border-radius: var(--radius-md); background: var(--surface-raised); }
+svg { display: block; width: 100%; }
+.ph-stack { margin-top: var(--space-2); }
+.ph-line { min-height: 52px; --phone-divider: var(--space-3); }
+.ph-line strong { max-width: 55%; text-align: right; }
+.ph-line[aria-pressed=true] { color: var(--accent); }
+.dot { border-radius: var(--radius-full); width: 10px; height: 10px; }
+summary { line-height: var(--phone-hit); min-height: var(--phone-hit); color: var(--accent); cursor: pointer; font-weight: 580; }
+.values { padding: var(--space-2) 0; border-top: 1px solid var(--line); }
+.values div { font-size: .9375rem; }

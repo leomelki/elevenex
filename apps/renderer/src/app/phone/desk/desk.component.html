@@ -1,0 +1,242 @@
+@let page = route();
+@if (page.screen === 'lead') {
+  @defer (on immediate) {
+    <ex-phone-desk-lead [route]="page" />
+  } @placeholder {
+    <div class="ph-empty" role="status">Opening lead…</div>
+  } @error {
+    <ex-phone-page title="Lead"><div class="ph-empty" role="alert">Couldn’t load the lead view. Reopen Elevenex.</div></ex-phone-page>
+  }
+} @else {
+  <ex-phone-page title="Desk">
+    <button phoneAction class="ph-press machine" aria-label="Machine settings" data-focus="machine" (click)="nav.open({screen:'machine'})">
+      <span class="island"><i [class.off]="!hub.scope()"></i><span class="ph-clip">{{ hub.connection.machine()?.name }}</span></span>
+    </button>
+    <button phoneAction class="ph-action find" aria-label="Find a thread" (click)="nav.open({screen:'threads'})"><ex-icon name="search" [size]="21" /></button>
+    <button phoneAction class="ph-action ph-main" aria-label="New work" (click)="nav.open({screen:'new'})"><ex-icon name="plus" [size]="23" /></button>
+    @if (leads.error()) {
+      <div class="ph-row">
+        <p class="ph-error ph-grow" role="alert">{{ leads.error() }}</p>
+        <button class="ph-link" [disabled]="!hub.scope()" (click)="leads.retry()">Retry</button>
+      </div>
+    }
+    @if (attention() || otherRequests()) {
+      <section class="ph-group">
+        <h2>Needs you <span class="ph-count">{{ attentionCount() }}{{ leads.moreRequests() ? '+' : '' }}</span></h2>
+        @if (questions()[0]; as first) {
+          @if (first.question; as q) {
+            <button class="ph-card hero" [attr.data-focus]="'lead-' + first.task" (click)="openQuestion(first)">
+              <small class="ph-row">
+                @if (leads.projectFor(first); as project) { <ex-phone-mark [face]="project" [size]="21" /> }
+                <span class="ph-clip">{{ first.projectName }} · {{ first.title }}</span>
+              </small>
+              <strong class="question">{{ q.title }}</strong>
+              @if (q.reason) { <small class="reason">{{ q.reason }}</small> }
+              <span class="ph-row ph-warning">
+                <ex-status-glyph status="attention" />
+                <span class="ph-grow">{{ q.blocked ? q.blocked + (q.blocked === 1 ? ' agent waiting' : ' agents waiting') : 'Waiting for you' }}</span>
+                <ex-icon name="chevron-right" />
+              </span>
+            </button>
+          }
+        }
+        <div class="ph-stack">
+          @for (card of questions().slice(1, desk.requestLimit()); track card.task) {
+            <button class="ph-line" [attr.data-focus]="'lead-' + card.task" (click)="openQuestion(card)">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><small class="ph-clip">{{ card.projectName }} · {{ card.title }}</small>
+                <strong>{{ card.question?.title }}</strong>
+                <small class="ph-row ph-warning"><ex-status-glyph status="attention" />{{ card.question?.urgent ? 'Time sensitive' : 'Needs you' }}</small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (request of leads.requests().slice(0, desk.requestLimit()); track request.session) {
+            <button class="ph-line" [attr.data-focus]="'request-' + request.session" (click)="desk.chat(request)">
+              <ex-phone-mark [face]="hub.mark(request.project, request.projectName)" />
+              <span class="ph-info"><strong>{{ request.name }}</strong>
+                <small class="ph-row"><ex-status-glyph status="attention" /> {{ request.projectName }} · Open in chat</small>
+              </span>
+              <ex-icon name="chat" [size]="19" />
+            </button>
+          }
+          @for (row of held().slice(0, desk.requestLimit()); track row.talk.id) {
+            <button class="ph-line" [attr.data-focus]="'held-' + row.card.task" (click)="desk.open(row.card, 'Replies', row.talk.id)">
+              @if (leads.projectFor(row.card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ row.card.title }}</strong>
+                <small class="ph-row ph-warning"><ex-status-glyph status="attention" /> {{ row.card.projectName }} · Queue paused</small>
+                <small class="ph-clip">{{ row.talk.text }}</small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (card of concerns().slice(0, desk.requestLimit()); track card.task) {
+            <button class="ph-line" [attr.data-focus]="'concern-' + card.task" (click)="desk.open(card)">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ card.title }}</strong>
+                <small class="ph-row"><ex-status-glyph status="failed" />{{ card.projectName }} · {{ labels[leads.summary(card).phase] }}</small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (row of threadsByState().attention.slice(0, desk.requestLimit()); track row.session.id) {
+            <ex-phone-thread-row [row]="row" [now]="threads.now()" (opened)="nav.thread({taskId:row.task.id,sessionId:row.session.id}, 'desk')" />
+          }
+        </div>
+        @if (moreWaiting()) {
+          <button class="ph-link" data-focus="more-waiting" (click)="desk.requestLimit.set(desk.requestLimit() + 10)">Show more requests</button>
+        } @else if (otherRequests()) {
+          <button class="ph-link" data-focus="desk-unread" (click)="threads.browse('Unread')">See more requests in Threads</button>
+        }
+      </section>
+    }
+    @if (replies().length || threadsByState().replies.length) {
+      <section class="ph-group">
+        <h2>Latest replies <span class="ph-count">{{ leads.unread() + threadsByState().replies.length }}</span></h2>
+        <div class="ph-stack">
+          @for (reply of visibleReplies(); track reply.talk.id) {
+            <button class="ph-line" [attr.data-focus]="'reply-' + reply.card.task"
+              (click)="desk.open(reply.card, 'Replies', reply.talk.id)">
+              @if (leads.projectFor(reply.card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ reply.card.title }}</strong>
+                <small class="ph-row"><ex-status-glyph status="review" />{{ reply.card.projectName }} ·
+                  {{ reply.talk.state === 'stopped' ? 'Stopped' : (reply.talk.unread ?? 0) > 1 ? reply.talk.unread + ' new replies' : 'New reply' }}</small>
+                <small class="reason"><ex-markdown-inline [nodes]="reply.preview" [linksEnabled]="false" /></small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (row of threadsByState().replies.slice(0, desk.replyLimit()); track row.session.id) {
+            <ex-phone-thread-row [row]="row" [now]="threads.now()" (opened)="nav.thread({taskId:row.task.id,sessionId:row.session.id}, 'desk')" />
+          }
+        </div>
+        @if (moreReplies()) {
+          <button class="ph-link" data-focus="more-replies" (click)="desk.replyLimit.set(desk.replyLimit() + 10)">Show more replies</button>
+        }
+      </section>
+    }
+    @if (ready().length) {
+      <section class="ph-group">
+        <h2>Ready for review <span class="ph-count">{{ ready().length }}</span></h2>
+        <div class="ph-stack">
+          @for (card of ready().slice(0, limit()); track card.task) {
+            <button class="ph-line review" [attr.data-focus]="'review-' + card.task" (click)="desk.open(card)">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info">
+                <small>{{ card.projectName }}</small><strong>{{ card.title }}</strong>
+                <small class="reason">{{ card.headline || card.next }}</small>
+                <small class="ph-row ph-accent"><ex-goal-ring phase="ready" [checks]="leads.summary(card).checks" />
+                  {{ card.checks?.length }} {{ card.checks?.length === 1 ? 'check' : 'checks' }} passed
+                </small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+    @for (group of groups(); track group.title) {
+      <section class="ph-group">
+        <h2>{{ group.title }} <span class="ph-count">{{ group.rows.length + group.cards.length }}</span></h2>
+        <div class="ph-stack">
+          @for (card of group.cards.slice(0, limit()); track card.task) {
+            @let summary = leads.summary(card);
+            @let talk = card.talks?.[0];
+            <button class="ph-line" [attr.data-focus]="'goal-' + card.task" (click)="desk.open(card)">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ card.title }}</strong>
+                <small class="ph-clip">{{ card.projectName }} · {{ talk?.state === 'replying' ? 'Replying' : talk?.state === 'waiting' ? 'Queued' : summary.headline }}</small>
+                <small class="ph-row"><ex-goal-ring [phase]="summary.phase" [checks]="summary.checks" />
+                  {{ labels[summary.phase] }} @if (leads.working(card)) { · {{ leads.working(card) }} running }
+                  @else if (card.children.length) { · {{ card.done }} of {{ card.children.length }} tasks done }
+                </small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+          @for (row of group.rows.slice(0, limit()); track row.session.id) {
+            <ex-phone-thread-row [row]="row" [now]="threads.now()" (opened)="nav.thread({taskId:row.task.id,sessionId:row.session.id}, 'desk')" />
+          }
+        </div>
+      </section>
+    }
+    @if (later().length) {
+      <section class="ph-group">
+        <h2>For later <span class="ph-count">{{ later().length }}</span></h2>
+        <div class="ph-stack">
+          @for (card of later().slice(0, limit()); track card.task) {
+            <button class="ph-line" [attr.data-focus]="'later-' + card.task" (click)="openQuestion(card)">
+              @if (leads.projectFor(card); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ card.question?.title }}</strong><small>{{ card.projectName }} · {{ card.title }}</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+    @if (leads.closed().length) {
+      <section class="ph-group">
+        <h2>Recently finished</h2>
+        <div class="ph-stack">
+          @for (row of leads.closed(); track row.task) {
+            <button class="ph-line" [attr.data-focus]="'finished-' + row.task" (click)="desk.open(row)">
+              @if (hub.projects().get(row.project); as project) { <ex-phone-mark [face]="project" /> }
+              <span class="ph-info"><strong>{{ row.title }}</strong>
+                <small>{{ hub.projects().get(row.project)?.name ?? 'Project #' + row.project }} · {{ row.published ? 'Pushed and finished' : 'Finished locally' }}</small>
+              </span>
+              <ex-icon name="chevron-right" />
+            </button>
+          }
+        </div>
+      </section>
+    }
+    @if (threads.waiting.error() || threads.running.error()) {
+      <button class="ph-link" (click)="threads.browse(threads.waiting.error() ? 'Unread' : 'Running')">Check activity in Threads</button>
+    } @else if (!empty() && (threads.running.next() || hub.store.activity().running > threadsByState().working.length)) {
+      <button class="ph-link" data-focus="desk-running" (click)="threads.browse('Running')">See running threads</button>
+    }
+    @if (empty() && !leads.error() && !threads.waiting.error() && !threads.running.error()) {
+      <div class="ph-empty" role="status">
+        @if (!hub.scope()) { <strong>Reconnect to check your Desk</strong> }
+        @else if (hub.store.loading() || !leads.known() || threads.waiting.loading() || threads.running.loading()) { <strong>Reading your workspace…</strong> }
+        @else if (hub.store.activity().running) {
+          <ex-status-glyph status="running" [size]="22" /><strong>Work is running in other conversations</strong>
+          <button class="ph-link" (click)="threads.browse('Running')">See running threads</button>
+        } @else {
+          <ex-icon name="check" [size]="28" /><strong>Nothing waiting for you</strong>
+          <span>Pick up a conversation or start something new.</span>
+          <button class="ph-link" (click)="nav.select('threads')">Open Threads</button>
+        }
+      </div>
+    }
+    @if (more()) {
+      <button class="ph-link" (click)="limit.set(limit() + 20)">Show more</button>
+    } @else if (leads.more() || leads.older().length) {
+      <div class="ph-row">
+        @if (leads.older().length) { <button class="ph-link ph-grow" [disabled]="leads.paging()" (click)="latest()">Latest</button> }
+        @if (leads.more()) {
+          <button class="ph-link ph-grow" [disabled]="!hub.scope() || leads.paging()" (click)="leads.refresh(true)">
+            {{ leads.paging() ? 'Loading…' : 'Older leads' }}
+          </button>
+        }
+      </div>
+    }
+    <div phoneFooter>
+      @if (notice(); as receipt) {
+        <div class="ph-row receipt" [attr.role]="receipt.kind === 'ok' ? 'status' : 'alert'"
+          (focusin)="receiptFocused.set(true)" (focusout)="receiptFocused.set(false)">
+          <button class="ph-press ph-info" (click)="desk.open(receipt)">
+            <small class="ph-clip">{{ receipt.title }}</small>
+            <strong [class.ph-accent]="receipt.kind === 'ok'" [class.ph-warning]="receipt.kind !== 'ok'">{{ receipt.message }}</strong>
+          </button>
+          @if (receipt.undo) {
+            <button class="ph-link" [disabled]="!hub.scope() || desk.pending(receipt.task) || undoing()" (click)="undo()">{{ undoing() ? 'Checking…' : 'Undo' }}</button>
+          }
+          @if (receipt.kind !== 'unknown') {
+            <button class="ph-action" aria-label="Dismiss confirmation" (click)="desk.dismiss(receipt)"><ex-icon name="x" /></button>
+          }
+        </div>
+      }
+    </div>
+  </ex-phone-page>
+}

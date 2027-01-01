@@ -12,12 +12,9 @@ use hyper::{body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf, time::Duration};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
-/// A connection whose other end is known.
-pub type Stream = Box<dyn Io>;
+pub use crate::Stream;
 
 /// Where an engine answers.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

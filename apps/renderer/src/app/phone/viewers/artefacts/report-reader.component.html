@@ -1,0 +1,87 @@
+<ng-container *ngTemplateOutlet="tree; context: { $implicit: report().nodes }" />
+<ng-template #tree let-nodes>
+  @for (node of nodes; track node) {
+    <ng-template #inside><ng-container *ngTemplateOutlet="tree; context: { $implicit: node.children }" /></ng-template>
+    @switch (node.kind) {
+      @case ('text') {
+        @if (node === marked()) {
+          <mark data-current tabindex="-1">{{ node.text }}</mark>
+        } @else {
+          <ng-container>{{ node.text }}</ng-container>
+        }
+      }
+      @case ('h1') { <h1><ng-container *ngTemplateOutlet="inside" /></h1> }
+      @case ('h2') { <h2><ng-container *ngTemplateOutlet="inside" /></h2> }
+      @case ('h3') { <h3><ng-container *ngTemplateOutlet="inside" /></h3> }
+      @case ('h4') { <h4><ng-container *ngTemplateOutlet="inside" /></h4> }
+      @case ('h5') { <h5><ng-container *ngTemplateOutlet="inside" /></h5> }
+      @case ('h6') { <h6><ng-container *ngTemplateOutlet="inside" /></h6> }
+      @case ('p') { <p><ng-container *ngTemplateOutlet="inside" /></p> }
+      @case ('strong') { <strong><ng-container *ngTemplateOutlet="inside" /></strong> }
+      @case ('em') { <em><ng-container *ngTemplateOutlet="inside" /></em> }
+      @case ('blockquote') { <blockquote><ng-container *ngTemplateOutlet="inside" /></blockquote> }
+      @case ('ol') { <ol><ng-container *ngTemplateOutlet="inside" /></ol> }
+      @case ('ul') { <ul><ng-container *ngTemplateOutlet="inside" /></ul> }
+      @case ('li') { <li><ng-container *ngTemplateOutlet="inside" /></li> }
+      @case ('pre') { <pre><ng-container *ngTemplateOutlet="inside" /></pre> }
+      @case ('code') { <code><ng-container *ngTemplateOutlet="inside" /></code> }
+      @case ('caption') { <caption><ng-container *ngTemplateOutlet="inside" /></caption> }
+      @case ('thead') { <thead><ng-container *ngTemplateOutlet="inside" /></thead> }
+      @case ('tbody') { <tbody><ng-container *ngTemplateOutlet="inside" /></tbody> }
+      @case ('tfoot') { <tfoot><ng-container *ngTemplateOutlet="inside" /></tfoot> }
+      @case ('tr') { <tr><ng-container *ngTemplateOutlet="inside" /></tr> }
+      @case ('th') { <th><ng-container *ngTemplateOutlet="inside" /></th> }
+      @case ('td') { <td><ng-container *ngTemplateOutlet="inside" /></td> }
+      @case ('figure') { <figure><ng-container *ngTemplateOutlet="inside" /></figure> }
+      @case ('figcaption') { <figcaption><ng-container *ngTemplateOutlet="inside" /></figcaption> }
+      @case ('group') { <div><ng-container *ngTemplateOutlet="inside" /></div> }
+      @case ('br') { <br /> }
+      @case ('table') {
+        <div class="table" tabindex="0" role="region" aria-label="Report table">
+          <table><ng-container *ngTemplateOutlet="inside" /></table>
+        </div>
+      }
+      @case ('details') {
+        <details [attr.data-offset]="node.source" [open]="expanded(node)">
+          <ng-container *ngTemplateOutlet="inside" />
+        </details>
+      }
+      @case ('summary') {
+        <summary [attr.data-focus]="'summary-' + node.source"><ng-container *ngTemplateOutlet="inside" /></summary>
+      }
+      @case ('a') {
+        @if (node.link; as link) {
+          <button class="ph-link jump" [attr.data-focus]="'section-' + node.source"
+            [attr.aria-current]="link.part && link.part === active()?.id && !link.page ? 'location' : null"
+            (click)="followed.emit(link)"><ng-container *ngTemplateOutlet="inside" /></button>
+        } @else { <ng-container *ngTemplateOutlet="inside" /> }
+      }
+      @case ('img') {
+        @if (node.picture && !failed().has(node.source)) {
+          <img [src]="node.picture" [alt]="node.text ?? 'Saved image'" decoding="async" (error)="unavailable(node)"
+            [attr.data-current]="node === active() ? '' : null" />
+        } @else if (node.text || node.picture) {
+          <small class="fallback">{{ node.text || 'Image unavailable' }}</small>
+        }
+      }
+      @case ('steps') {
+        @let at = index(node);
+        <section class="steps" aria-label="Illustrated steps">
+          <div class="ph-row">
+            <button class="ph-action" aria-label="Previous step" [attr.data-focus]="'previous-' + node.source"
+              [attr.aria-disabled]="at === 0" (click)="turn(node,-1)"><ex-icon name="back" [size]="20" /></button>
+            <strong aria-live="polite" aria-atomic="true">Step {{ at + 1 }} of {{ node.children.length }}</strong>
+            <button class="ph-action" aria-label="Next step" [attr.data-focus]="'next-' + node.source"
+              [attr.aria-disabled]="at + 1 === node.children.length" (click)="turn(node,1)"><ex-icon name="forward" [size]="20" /></button>
+          </div>
+          @for (step of [node.children[at]]; track step.source) {
+            <figure [class.changed]="moved() === node.source">
+              <ng-container *ngTemplateOutlet="tree; context: { $implicit: step.children }" />
+            </figure>
+          }
+        </section>
+      }
+      @default { <ng-container *ngTemplateOutlet="inside" /> }
+    }
+  }
+</ng-template>

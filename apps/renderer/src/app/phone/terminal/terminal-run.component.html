@@ -1,0 +1,202 @@
+@let terminal = row();
+@let agent = terminal.agent;
+@let task = hub.task();
+@let connection = stream();
+@let phase = connection?.phase();
+@let panel = mode();
+@let asking = agent?.state === 'asking';
+@let issue = notes().inputIssue();
+<div class="layout" [class.compact]="panel === 'live' && !asking">
+  <header>
+    <button class="ph-action" aria-label="Back" (click)="back()"><ex-icon name="back" [size]="23" /></button>
+    <h1 #heading tabindex="-1" class="heading ph-grow">
+      @if (panel === 'live') {
+        <button class="ph-press switcher" [attr.data-focus]="'terminal-' + terminal.id" aria-current="true"
+          [attr.aria-label]="'Change terminal, ' + terminal.title + ' #' + terminal.id"
+          [attr.aria-description]="task?.projectName + ' · ' + task?.name" (click)="showList.emit()">
+          <span class="selected">
+            <span class="ph-clip">{{ terminal.title }}</span>
+            <span class="ph-count">#{{ terminal.id }}</span>
+            <ex-icon name="chevron-down" />
+          </span>
+          <small class="ph-clip">{{ task?.projectName }} · {{ task?.name }}</small>
+        </button>
+      } @else {
+        <span class="ph-clip">{{ panels[panel] }}</span>
+        <small class="ph-clip">{{ task?.projectName }} · {{ task?.name }}</small>
+      }
+    </h1>
+    @if (panel === 'live') {
+      <button class="ph-action" aria-label="Terminal controls" data-focus="controls" (click)="show('controls')">
+        <ex-icon name="more" [size]="24" />
+      </button>
+    } @else {
+      <button class="ph-action" aria-label="All terminals" (click)="showList.emit()"><ex-icon name="layers" [size]="21" /></button>
+    }
+  </header>
+  @if (panel === 'live' && !asking) {
+    <div class="toolbar">
+      <span class="state">
+        <ex-status-glyph aria-hidden="true" [status]="status().glyph" [size]="16" />
+        <small class="ph-clip" role="status">{{ receipt() || status().label }}</small>
+      </span>
+      @if (scrolled()) {
+        <button class="ph-link" (click)="latest()"><ex-icon name="arrow-down" /> Latest</button>
+      }
+      <button class="ph-action" aria-label="Output history and copy" [disabled]="!connection" (click)="show('history')">
+        <ex-icon name="copy" [size]="20" />
+      </button>
+      @if (terminal.alive) {
+        <button class="ph-link" [disabled]="!mayType() && !notes().paste()" (click)="show('paste')">
+          {{ notes().paste() ? 'Draft' : 'Paste' }}
+        </button>
+      }
+      @if (chat(); as thread) {
+        <button class="ph-action" aria-label="Return to chat" (click)="hub.nav.open(thread)"><ex-icon name="chat" [size]="21" /></button>
+      } @else {
+        <button class="ph-action" aria-label="Open task" (click)="hub.nav.open({screen:'task',taskId:terminal.taskId})">
+          <ex-icon name="task" [size]="21" />
+        </button>
+      }
+    </div>
+  }
+  <main class="surface" [hidden]="panel !== 'live' || asking" aria-label="Terminal output">
+    @if (!asking) { <div class="screen" #screen></div> }
+  </main>
+  @if (panel === 'live') {
+    @if (asking) {
+      <main class="scroll">
+        <section class="ph-group">
+          <h2 class="ph-row"><ex-status-glyph status="attention" [size]="20" /> Command request</h2>
+          <p>Conversation #{{ agent?.sessionId }} wants to run this command.</p>
+          <pre>{{ visibleText(agent?.proposal || '') }}</pre>
+          <small>Working directory</small><code>{{ visibleText(terminal.cwd) }}</code>
+          <div class="decision">
+            <button exButton class="ph-button" (click)="act({type:'decide', allow:false})">Decline</button>
+            <button exButton variant="primary" class="ph-button" [disabled]="!agent?.proposal"
+              (click)="act({type:'decide', allow:true})">Run command</button>
+          </div>
+          @if (chat(); as thread) { <button class="ph-link" (click)="hub.nav.open(thread)">Open conversation</button> }
+        </section>
+      </main>
+    } @else {
+      <div class="feedback">
+        @if (issue) {
+          <div class="banner warning" role="alert">
+            <span class="ph-grow">{{ issue }}</span>
+            <button class="ph-link" [disabled]="phase !== 'live'" (click)="notes().inputIssue.set('')">Checked</button>
+          </div>
+        }
+        @if (problem()) {
+          <div class="banner warning" role="alert">
+            <span class="ph-grow">{{ problem() }}</span>
+            <button class="ph-action" aria-label="Dismiss message" (click)="problem.set('')"><ex-icon name="x" /></button>
+          </div>
+        }
+        @if (loadFailed()) {
+          <div class="banner warning" role="alert"><span class="ph-grow">Couldn’t load the terminal screen.</span>
+            <button class="ph-link" (click)="load()">Retry</button>
+          </div>
+        } @else if (phase === 'invalid' || phase === 'disconnected') {
+          <div class="banner warning" role="status">
+            <span class="ph-grow">{{ phase === 'invalid' ? 'Output is out of sync. Typing paused.' : 'Connection lost. Reconnecting…' }}</span>
+            <button class="ph-link" (click)="connection?.connect()">Reconnect</button>
+          </div>
+        } @else if (phase !== 'live') {
+          <div class="banner" role="status">{{ phase === 'paused' ? 'Terminal paused' : 'Connecting…' }}</div>
+        } @else if (terminal.canRerun) {
+          <div class="banner" role="status"><span class="ph-grow ph-clip">{{ terminal.command || 'Last command failed' }}</span>
+            <button class="ph-link" (click)="act({type:'rerun'})">Run again</button>
+          </div>
+        } @else if (terminal.alive && agent?.keyboard === 'agent') {
+          <div class="banner" role="status"><span class="ph-grow">The agent has the keyboard.</span>
+            <button class="ph-link" (click)="act({type:'take-keyboard'})">Take over</button>
+          </div>
+        } @else if (terminal.alive && !connection?.control()) {
+          <div class="banner" role="status"><span class="ph-grow">Another view has the keyboard.</span>
+            <button class="ph-link" (click)="connection?.focus()">Use here</button>
+          </div>
+        } @else if (!foreground()) {
+          <div class="banner" role="status">Typing paused while the app is in the background.</div>
+        } @else if (agent && terminal.alive) {
+          <div class="banner" role="status">
+            <span class="ph-grow">{{ agent.shared ? 'Agent watching' : 'Agent paused' }} · #{{ agent.sessionId }}</span>
+            @if (agent.shared) { <button class="ph-link" (click)="act({type:'unshare'})">Stop sharing</button> }
+            @else { <button class="ph-link" (click)="act({type:'hand-back'})">Hand back</button> }
+          </div>
+        } @else if (!terminal.alive) {
+          <div class="banner" role="status"><span class="ph-grow">{{ agent?.detail || (terminal.status === 'starting' ? 'Starting…' : 'This program has ended.') }}</span>
+            <button class="ph-link" (click)="show('controls')">Details</button>
+          </div>
+        }
+      </div>
+      @if (mayType()) {
+        <ex-phone-terminal-keyboard [applicationCursor]="applicationCursor()" (typing)="cursor($event)"
+          [receipt]="connection?.pending() ? 'Sending…' : connection?.accepted() ? 'Received' : ''"
+          (typed)="type($event)" (interrupt)="act({type:'interrupt'})" (pasteText)="paste($event)" (problem)="problem.set($event)" />
+      }
+    }
+  } @else if (panel === 'controls') {
+    <main class="scroll">
+      <section class="ph-group">
+        <h2>{{ terminal.title }} · #{{ terminal.id }}</h2>
+        <div class="ph-row">
+          <ex-status-glyph [status]="status().glyph" /> {{ status().label }}
+          @if (agent) { <small>· Conversation #{{ agent.sessionId }}</small> }
+        </div>
+        @if (terminal.command) { <pre>{{ visibleText(terminal.command) }}</pre> }
+        <code>{{ visibleText(terminal.currentCwd || terminal.cwd) }}</code>
+        @if (agent?.detail) { <small>{{ agent?.detail }}</small> }
+        @if (terminal.services.length) {
+          <small>Listening on @for (service of terminal.services; track service.port) { <code>{{ service.port }} </code> }</small>
+        }
+        @if (connection?.restored()) { <small>Screen restored. Older output may have expired.</small> }
+      </section>
+      <section class="ph-stack">
+        @if (terminal.canRerun) {
+          <button class="ph-line" (click)="act({type:'rerun'})"><ex-icon name="play" /> Run again</button>
+        }
+        @if (terminal.alive) {
+          <button class="ph-line" (click)="act({type:'interrupt'})"><ex-icon name="stop" /> Interrupt</button>
+        }
+        @if (agent && terminal.alive) {
+          @if (agent.keyboard === 'agent') {
+            <button class="ph-line" (click)="act({type:'take-keyboard'})"><ex-icon name="keyboard" /> Take over</button>
+          } @else {
+            <button class="ph-line" (click)="act({type:'hand-back'})"><ex-icon name="hand" /> Hand back</button>
+          }
+        }
+        @if (terminal.alive && (!agent || agent.shared)) {
+          <button class="ph-line" (click)="show('share')"><ex-icon name="agent" /> {{ agent ? 'Change sharing' : 'Share with agent' }}</button>
+        }
+        @if (agent?.shared) {
+          <button class="ph-line" (click)="act({type:'unshare'})"><ex-icon name="lock" /> Stop sharing</button>
+        }
+        <button class="ph-line" (click)="show('context')"><ex-icon name="clock" /> Recent context</button>
+        <button class="ph-line close" (click)="request.emit({type:'close', row:terminal})"><ex-icon name="x" /> Close terminal</button>
+      </section>
+      <section class="ph-group">
+        <h2>In this task</h2>
+        <div class="ph-stack">
+          @if (chat(); as thread) {
+            <button class="ph-line" (click)="hub.nav.open(thread)"><ex-icon name="chat" /> Return to chat</button>
+          }
+          <button class="ph-line" (click)="showList.emit()"><ex-icon name="terminal" /> Shells and scripts</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'files',taskId:terminal.taskId})"><ex-icon name="folder" /> Files</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'changes',taskId:terminal.taskId})"><ex-icon name="changes" /> Changes</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'git',taskId:terminal.taskId})"><ex-icon name="branch" /> Git</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'browser',taskId:terminal.taskId})"><ex-icon name="globe" /> Browser</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'apps',taskId:terminal.taskId})"><ex-icon name="window" /> Apps</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'artefacts',taskId:terminal.taskId})"><ex-icon name="layers" /> Artefacts</button>
+          <button class="ph-line" (click)="hub.nav.open({screen:'switch',taskId:terminal.taskId})"><ex-icon name="task" /> Change task</button>
+        </div>
+      </section>
+    </main>
+  } @else if (panel === 'share') {
+    <main class="scroll"><ex-phone-terminal-share [target]="place()" [row]="terminal" (request)="request.emit($event)" /></main>
+  } @else {
+    <ex-phone-terminal-text [mode]="panel" [target]="place()" [row]="terminal" [history]="history()" [notes]="notes()"
+      [writable]="mayType()" [sharingChanged]="sharingChanged()" [bracketed]="bracketed()"
+      (submitText)="pasteReviewed($event)" (done)="back()" />
+  }
+</div>

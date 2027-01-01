@@ -1,0 +1,6 @@
+:host { display: block; height: 100%; }
+.stage.ph-line { min-height: 52px; }
+.stage[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.ref { font: var(--text-body-size)/var(--text-body-line) var(--font-mono); user-select: text; }
+.submit:not(:empty) { padding: var(--space-2) var(--phone-gutter); text-align: center; }
+.submit p { max-height: max(44px, calc(var(--phone-height, 100dvh) * .17)); overflow-y: auto; font-size: .9375rem; }

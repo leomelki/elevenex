@@ -1,0 +1,57 @@
+@if (mode() === 'paste') {
+  @let review = paste();
+  <div class="ph-row">
+    <strong class="ph-clip ph-grow">{{ row().title }} · #{{ row().id }}</strong>
+    @if (!notes().paste()) {
+      <button class="ph-link" [disabled]="reading()" (click)="read()">Read clipboard</button>
+    } @else {
+      <button class="ph-link" (click)="notes().save(''); feedback.set('')">Clear</button>
+    }
+  </div>
+  <textarea class="ph-field" [value]="notes().paste()" #editor aria-label="Review text to paste" placeholder="Paste or type text here"
+    autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" [readOnly]="reading()"
+    (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
+    (input)="edit(editor)"></textarea>
+  @if (review.error) { <small class="ph-error" role="alert">{{ review.error }}</small> }
+  @if (sharingChanged()) {
+    <small class="ph-warning" role="alert">Sharing changed. Keep this draft and check who has access before pasting.</small>
+  } @else if (row().agent?.shared) {
+    <small class="ph-warning">Conversation #{{ row().agent?.sessionId }} can see this terminal.</small>
+  }
+  @if (!writable()) {
+    <small role="status">Typing is paused. Your text stays here until this terminal is ready.</small>
+  } @else if (review.lines > 1 || notes().paste().includes('\t')) {
+    <small class="ph-warning" role="alert">
+      {{ review.lines }} lines{{ review.endsLine ? ' · Ends with Return' : '' }}. Line breaks or tabs may run commands immediately.
+    </small>
+  } @else {
+    <small>Check the prompt before pasting. No extra Return will be sent.</small>
+  }
+  @if (feedback()) { <small role="status">{{ feedback() }}</small> }
+  <div class="choices">
+    <button exButton class="ph-button" (click)="done.emit()">{{ notes().paste() ? 'Keep draft' : 'Cancel' }}</button>
+    <button exButton class="ph-button" variant="primary"
+      [disabled]="!writable() || sharingChanged() || !review.keys || composing() || reading() || !!feedback()"
+      (click)="submitText.emit(review.keys)">Paste text</button>
+  </div>
+} @else {
+  @let result = context.value();
+  @if (mode() === 'context' && context.isLoading()) {
+    <p role="status">Reading recent output…</p>
+  } @else if (mode() === 'context' && result && !result.ok) {
+    <p role="alert">{{ result.error.message }}</p>
+    <button class="ph-link" (click)="context.reload()">Retry</button>
+  } @else if (text()) {
+    <div class="ph-row">
+      <input #query type="search" class="ph-field" placeholder="Find in output" aria-label="Find in output" maxlength="160"
+        (keydown.enter)="find(query.value)" autocapitalize="off" autocorrect="off" spellcheck="false" />
+      <button class="ph-link" (click)="find(query.value)">Next</button>
+    </div>
+    <textarea #outputField class="ph-field" [value]="text()" aria-label="Terminal output" readonly wrap="off" spellcheck="false"></textarea>
+    <small role="status">{{ feedback() || (mode() === 'context' ? 'Last lines from the computer.' :
+      history().clipped ? 'Latest output only. Older lines were omitted.' : 'Select part to copy, or copy all shown output.') }}</small>
+    <button exButton variant="primary" class="ph-button" (click)="copy()"><ex-icon name="copy" /> Copy</button>
+  } @else {
+    <p class="ph-empty">No output to copy.</p>
+  }
+}

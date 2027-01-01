@@ -246,6 +246,18 @@ impl Terminals {
         self.end_all(vec![terminal]).await
     }
 
+    /// Keep the reviewed instance through stop and removal. A script rerun
+    /// can reuse its ID, but remove checks the identity of the Arc.
+    pub async fn close_generation(
+        &self,
+        task: TaskId,
+        id: TerminalId,
+        generation: &str,
+    ) -> Result<()> {
+        let terminal = self.find_generation(task, id, generation)?;
+        self.end_all(vec![terminal]).await
+    }
+
     /// A window or app has closed: so do the terminals it opened. Agents' own
     /// belong to the task and stay.
     pub async fn close_owner(&self, owner: &str) -> Result<()> {

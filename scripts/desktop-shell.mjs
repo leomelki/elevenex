@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { stageRelease } from './desktop-release.mjs';
 import { buildDevelopmentEngine, developmentBrowserHost, stageBrowserHost, stagePackagedEngine } from './desktop-engine.mjs';
 import { generateDesktopIcons } from './desktop-icons.mjs';
+import { phoneTestArgs } from './phone-test-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const desktop = join(root, 'apps/desktop');
@@ -80,11 +81,19 @@ async function syncTokens() {
   await copyFile(source, join(destination, 'tokens.css'));
 }
 
+async function buildPhone() {
+  await run(ng, ['build', '--configuration', 'production,phone'], renderer);
+  const profile = join(desktop, '.stage/phone-icons');
+  await mkdir(profile, { recursive: true });
+  await completed(launchCommand(desktopRequire('electron'), [
+    join(root, 'scripts/phone.mjs'), `--user-data-dir=${profile}`,
+  ], root, { ELECTRON_RUN_AS_NODE: undefined }));
+}
+
 async function build() {
-  // Both builds read the shared package's emitted files. Their own outputs
-  // live in separate directories and can be built concurrently once it is ready.
-  await Promise.all([compileShared(), syncTokens()]);
-  await Promise.all([compileMain(false), run(ng, ['build'], renderer)]);
+  // Both Angular entries use the same local fonts, icons and shared contracts.
+  await Promise.all([compileShared(), syncTokens(), generateDesktopIcons(root)]);
+  await Promise.all([compileMain(false), run(ng, ['build'], renderer), buildPhone()]);
 }
 
 async function stopChildren() {
@@ -225,9 +234,19 @@ try {
   switch (mode) {
     case 'dev': await dev(args); break;
     case 'build': await build(); break;
+    case 'phone-build':
+      await Promise.all([compileShared(), syncTokens(), generateDesktopIcons(root)]);
+      await buildPhone();
+      break;
+    case 'phone-test':
+      await Promise.all([compileShared(), syncTokens()]);
+      await run(tsc, ['-p', join(renderer, 'tsconfig.phone.json'), '--noEmit']);
+      await run(ng, ['test', '--watch=false', '--include', 'src/app/phone/**/*.spec.ts'], renderer);
+      break;
     case 'preview':
       await compileMain();
       await syncTokens();
+      console.log('Phone preview at http://127.0.0.1:4310/phone');
       await run(ng, ['serve', '--build-target', 'renderer:build:component-preview', '--host', '127.0.0.1', '--port', '4310'], renderer);
       break;
     case 'package':
@@ -239,6 +258,7 @@ try {
     case 'test':
       await compileMain();
       await syncTokens();
+      await run(null, await phoneTestArgs(desktop), desktop);
       await run(null, ['--test', 'test/application-identity.test.cjs', 'test/desktop-updates.test.cjs', 'test/task-artefacts.test.cjs'], desktop);
       await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-link.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
@@ -250,10 +270,11 @@ try {
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
         '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
-        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
+        'scripts/phone-host-test.mjs', 'scripts/phone-test-files.mjs',
+        'scripts/desktop-shell.mjs', 'scripts/phone.mjs', 'scripts/desktop-engine.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;
-    default: throw new Error('Use dev, preview, build, package, test or lint');
+    default: throw new Error('Use dev, preview, build, phone-build, phone-test, package, test or lint');
   }
 } catch (error) {
   console.error(error);

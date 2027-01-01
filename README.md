@@ -17,6 +17,13 @@ It is built to replace the usual pile of editor windows, terminal tabs, browser 
 - Keeps browser-based flows contained inside the app, with isolation designed to avoid leaking the wrong cookies or auth state between contexts.
 - Stores workspace state on the machine where the work happens. Conversations stay in the files of each agent, so one you continue in a terminal still shows up.
 
+## Use Elevenex on a phone
+
+[Get started with Elevenex Connect](docs/phone-start.md) on iOS or Android.
+Sign in with the same provider and account as on your computer. Keep the
+computer awake, shared and running Elevenex. You can also
+[try the phone workspace without an account](docs/phone-start.md#try-it-without-an-account).
+
 ## Conversations
 
 Agents are a core part of the workspace instead of a raw terminal bolted onto the side. Elevenex uses the agents you have installed, with their own sign-ins.
@@ -76,6 +83,10 @@ open `http://127.0.0.1:4310`.
 ```bash
 pnpm desktop:preview
 ```
+
+See [phone commands](docs/phone.md#try-it-locally) for the Angular preview,
+native builds and disposable trials. [Optional HTTPS browser pairing](docs/phone-host.md)
+is a separate way to use the workspace in a web browser.
 
 ### Build And Package
 

@@ -1,0 +1,15 @@
+<main>
+  <div class="brand"><img src="/icons/icon.svg" width="48" height="48" alt="" />Elevenex Connect</div>
+  @if (connection.phase() === 'opening') {
+    <h1 role="status">Opening workspace…</h1>
+  } @else {
+    <section class="ph-group" role="status">
+      <h1>{{ connection.phase() === 'offline' ? 'Can’t open workspace' : 'Workspace closed' }}</h1>
+      <p>{{ connection.message() }}</p>
+    </section>
+    @if (connection.phase() === 'offline') {
+      <button exButton variant="primary" class="ph-button" (click)="connection.open()">Try again</button>
+    }
+  }
+  <a class="ph-link" href="/phone/machines" target="_top"><ex-icon name="back" /> Back to Machines</a>
+</main>

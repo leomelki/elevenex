@@ -1,0 +1,167 @@
+@let task = work.task();
+@let writing = work.writing();
+@let draft = work.draft();
+@let owner = work.owner();
+@let which = panel();
+<ex-phone-page [title]="which ? titles[which] : task?.name || 'Task'"
+  [subtitle]="(which ? task?.name : task?.projectName) || hub.connection.machine()?.name || ''">
+  @if (task && task.state === 'ready' && !which) {
+    <button phoneAction class="ph-action" aria-label="Task tools" data-focus="task-tools" (click)="nav.tools(task.id)">
+      <ex-icon name="grid" [size]="22" />
+    </button>
+  }
+  @if (work.error()) {
+    <p class="ph-error" role="alert">{{ work.error() }}</p>
+    <button class="ph-link" [disabled]="!hub.scope()" (click)="work.retry()">Retry</button>
+  } @else if (task) {
+    @switch (which) {
+      @case ('task') {
+        @if (changed() && !writing.busy()) {
+          <div class="ph-group">
+            <p class="ph-warning" role="alert">This task changed elsewhere. The saved version is “{{ task.name }}” · {{ labels[task.stage] }}.</p>
+            <div class="ph-row">
+              <button class="ph-link ph-grow" [disabled]="work.disabled()" data-focus="accept-task" (click)="review(task, false)">Use saved</button>
+              <button class="ph-link ph-grow" [disabled]="work.disabled()" data-focus="keep-edits" (click)="review(task, true)">Keep my edits</button>
+            </div>
+          </div>
+        }
+        <label class="ph-group">
+          <strong>Task name</strong>
+          <input #name class="ph-field" [value]="draft.taskName() ?? task.name" [disabled]="work.disabled()"
+            maxlength="160" data-focus="rename-task" (input)="draft.taskName.set(name.value)" />
+        </label>
+        <div class="ph-group" role="group" aria-label="Stage">
+          <h2>Stage</h2>
+          <div class="ph-stack">
+            @for (value of stages; track value) {
+              @let on = (draft.stage() || task.stage) === value;
+              <button class="ph-line stage" [disabled]="work.disabled()" [attr.data-focus]="'stage-' + value"
+                [attr.aria-pressed]="on" (click)="draft.stage.set(value)">
+                <ex-stage-glyph [stage]="value" [size]="18" /><span class="ph-grow">{{ labels[value] }}</span>
+                @if (on) { <ex-icon name="check" [size]="19" /> }
+              </button>
+            }
+          </div>
+        </div>
+        <button class="ph-link" [disabled]="work.disabled()" (click)="draft.taskName.set(null); show(null)">Cancel</button>
+      }
+      @case ('session') {
+        <label class="ph-group">
+          <strong>Session name (optional)</strong>
+          <input #sessionName class="ph-field" placeholder="Session name (optional)" aria-label="Session name"
+            [value]="draft.sessionName()" [disabled]="work.disabled()" data-focus="session-name" maxlength="160"
+            (input)="draft.sessionName.set(sessionName.value)" />
+          <small>Start a new conversation in this task’s workspace. Choose the agent in Chat before sending.</small>
+        </label>
+        <button class="ph-link" [disabled]="work.disabled()" (click)="show(null)">Cancel</button>
+      }
+      @case ('manage') {
+        @if (session(); as sessionId) {
+          <ex-phone-session-actions [work]="work" [sessionId]="sessionId" (dismissed)="show(null)" />
+        }
+      }
+      @case ('finish') {
+        <ex-phone-finish-task [work]="work" [task]="task" (cancelled)="show(null)" (finished)="show(null)" />
+      }
+      @case ('reopen') {
+        <div class="ph-group">
+          <h2 data-focus="panel-head" tabindex="-1">Reopen {{ task.name }}?</h2>
+          <p>Prepare the workspace again and bring back the conversations closed with this task. Stopped work won’t restart.</p>
+          @if (task.keptWorkspace; as kept) { <small>{{ kept.path }} · {{ kept.reason }}</small> }
+          <button class="ph-button" exButton variant="primary" data-focus="confirm-reopen" [disabled]="work.disabled()"
+            (click)="stateChange(task, 'reopen')">Reopen task</button>
+          <button class="ph-link" [disabled]="work.disabled()" (click)="show(null)">Cancel</button>
+        </div>
+      }
+      @case ('keep') {
+        <div class="ph-group">
+          <h2 data-focus="panel-head" tabindex="-1">Keep {{ task.name }} open?</h2>
+          <p>The agent that created this temporary task will no longer close it automatically.</p>
+          <button class="ph-button" exButton variant="primary" [disabled]="work.disabled()" data-focus="confirm-keep"
+            (click)="stateChange(task, 'keep')">Keep task open</button>
+          <button class="ph-link" [disabled]="work.disabled()" (click)="show(null)">Cancel</button>
+        </div>
+      }
+      @default {
+        <div class="ph-row">
+          <div class="ph-info">
+            <strong class="ph-row"><ex-stage-glyph [stage]="stage(task)" [size]="17" /> {{ labels[stage(task)] }}</strong>
+            <small class="ph-row"><ex-icon name="branch" /><span class="ref">{{ task.branchName || 'Detached checkout' }}</span></small>
+            @if (task.projectRepositoryCount > 1) { <small>{{ task.repoName }}</small> }
+          </div>
+          @if (task.state === 'ready' && !owner && work.known()) {
+            <button class="ph-action" aria-label="Edit task" data-focus="edit-task" [disabled]="work.disabled()" (click)="show('task')">
+              <ex-icon name="pencil" [size]="20" />
+            </button>
+          }
+        </div>
+        @if (brief(); as destination) {
+          <button class="ph-link" data-focus="resume-brief" [disabled]="!work.places.canResume(destination)" (click)="work.places.resume(destination)">
+            <ex-icon name="pencil" /> Return to brief
+          </button>
+        }
+        @if (work.ownerError()) {
+          <div class="ph-row"><p class="ph-error ph-grow" role="alert">{{ work.ownerError() }}</p>
+            <button class="ph-link" [disabled]="!hub.scope()" (click)="work.retry()">Retry</button>
+          </div>
+        } @else if (owner) {
+          <div class="ph-stack">
+            <button class="ph-line" data-focus="lead-owner" (click)="nav.thread({taskId:owner.task, sessionId:owner.session}, 'desk')">
+              <ex-icon name="target" [size]="22" />
+              <span class="ph-info"><strong>Managed on Desk</strong><small>Lead · {{ owner.title }}</small></span>
+              <ex-icon name="chevron-right" />
+            </button>
+          </div>
+        } @else if (!work.known()) { <small role="status">Checking task ownership…</small> }
+        @if (writing.uncertain()) {
+          <div class="ph-group">
+            <p class="ph-warning" role="alert">{{ writing.uncertain() }} wasn’t confirmed. Check this task before taking another action.</p>
+            <button class="ph-link" [disabled]="work.loading() || !hub.scope()" data-focus="check-task" (click)="check()">Check saved task</button>
+          </div>
+        }
+        @if (task.keptWorkspace; as kept) {
+          <div class="ph-group">
+            <strong>Workspace kept</strong>
+            <small>{{ kept.reason }}</small><span class="ref">{{ kept.path }}</span>
+          </div>
+        }
+        @if (task.state !== 'ready' && task.state !== 'finished') {
+          <ex-phone-setup [task]="task" [work]="work" />
+        }
+        @if (work.notice()) { <small class="ph-accent" role="status">{{ work.notice() }}</small> }
+        <ex-phone-session-list [work]="work" (edit)="show('manage', $event)" (create)="show('session')" />
+        @if (!owner && work.known() && task.state !== 'finishing' && task.state !== 'preparing') {
+          <div class="ph-stack">
+            @if (task.state === 'finished') {
+              <button class="ph-line" data-focus="reopen-task" [disabled]="work.disabled()" (click)="show('reopen')">
+                <ex-icon name="reset" /> Reopen task
+              </button>
+            } @else {
+              @if (task.temporary && task.state === 'ready') {
+                <button class="ph-line" [disabled]="work.disabled()" data-focus="keep-task" (click)="show('keep')">
+                  <ex-icon name="task" /> Keep open
+                </button>
+              }
+              <button class="ph-line" data-focus="close-task" [disabled]="work.disabled()" (click)="show('finish')">
+                <ex-icon name="close-task" />
+                <span class="ph-info"><strong>{{ task.setupIssue?.closeFailed ? 'Retry close' : 'Close task' }}</strong>
+                  <small>Review what will stop and what stays.</small></span>
+                <ex-icon name="chevron-right" />
+              </button>
+            }
+          </div>
+        }
+      }
+    }
+  } @else { <p role="status">Reading task…</p> }
+  <div phoneFooter class="ph-group submit">
+    @if (writing.error()) { <p class="ph-error" role="alert">{{ writing.error() }}</p> }
+    @else if (writing.busy()) { <small role="status">{{ writing.busy() }}…</small> }
+    @if (task && which === 'session') {
+      <button class="ph-button" exButton variant="primary" data-focus="create-session" [disabled]="work.disabled()" (click)="create(task)">Create session</button>
+    } @else if (task && which === 'task') {
+      <button class="ph-button" exButton variant="primary" data-focus="save-task" [disabled]="work.disabled() || changed() || !(draft.taskName() ?? task.name).trim() ||
+          (draft.taskName() ?? task.name).trim() === task.name && (draft.stage() || task.stage) === task.stage" (click)="save(task)">Save changes</button>
+    }
+  </div>
+</ex-phone-page>

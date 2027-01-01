@@ -1,0 +1,8 @@
+:host { display: block; }
+.heading, .controls { flex-wrap: wrap; }
+.heading h2 { flex-basis: max-content; }
+.options { flex-wrap: wrap; margin-inline-start: auto; }
+.controls { justify-content: flex-end; gap: var(--space-4); padding-inline: var(--space-3); }
+ex-fold + ex-fold .pin { border-top: 1px solid var(--line); }
+.missing { padding: var(--space-3) var(--space-3) 0; min-height: 66px; }
+.ph-link { outline-offset: -3px; }

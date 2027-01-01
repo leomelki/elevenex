@@ -1,0 +1,21 @@
+<header [class.detail]="nav.canGoBack() || subtitle()">
+  @if (nav.canGoBack()) {
+    <button class="ph-action" aria-label="Back" (click)="nav.back()"><ex-icon name="back" [size]="23" /></button>
+  }
+  <div class="head">
+    <h1>{{ title() }}</h1>
+    @if (project()) {
+      <small class="context"><span class="ph-clip">{{ project() }}</span> · <span class="ph-clip">{{ subtitle() }}</span></small>
+    } @else if (subtitle()) { <small>{{ subtitle() }}</small> }
+  </div>
+  <div class="actions"><ng-content select="[phoneAction]" /></div>
+</header>
+<main #main tabindex="-1" [attr.aria-label]="title()" (scroll)="scrolled()">
+  <div class="content" #content><ng-content /></div>
+</main>
+<footer>
+  @if (latest() && away()) {
+    <button class="ph-link jump" (click)="jumpToLatest()"><ex-icon name="arrow-down" /> Latest</button>
+  }
+  <ng-content select="[phoneFooter]" />
+</footer>

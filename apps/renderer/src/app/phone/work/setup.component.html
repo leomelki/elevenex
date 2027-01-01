@@ -1,0 +1,29 @@
+@if (progress(); as info) {
+  <section class="ph-group">
+    <h2>{{ info.label }}</h2>
+    <p role="status" class="ph-note">{{ info.description }}</p>
+    @if (steps(); as list) { <ex-step-list [steps]="list" label="Workspace setup" /> }
+    @if (task().setupIssue; as issue) {
+      <p class="ph-warning" role="alert">{{ issue.message }}</p>
+      @if (issue.workspacePath) { <small class="path">{{ issue.workspacePath }}</small> }
+    }
+    @if (!work().owner() && work().known()) {
+      @if (review(); as choice) {
+        <strong>{{ choice.label }}?</strong>
+        <p>{{ choice.effect }}</p>
+        @if (choice.recovery === 'use-saved-ref') { <small class="path">{{ task().setupIssue?.savedCommit }}</small> }
+        <button class="ph-button" exButton variant="primary" data-focus="confirm-setup" [disabled]="blocked()"
+          (click)="retry(choice)">{{ choice.label }}</button>
+        <button class="ph-link" [disabled]="blocked()" (click)="selected.set(null)">Cancel</button>
+      } @else {
+        @for (choice of choices(); track choice.label) {
+          <button class="ph-button" exButton [disabled]="blocked()" [attr.data-focus]="'setup-' + (choice.recovery || 'retry')"
+            (click)="choice.recovery ? selected.set(choice) : retry(choice)">{{ choice.label }}</button>
+        }
+      }
+    }
+    @if (task().state === 'preparing' || task().state === 'finishing') {
+      <button class="ph-link" [disabled]="!work().hub.scope() || work().loading()" (click)="work().retry()">Check progress</button>
+    }
+  </section>
+}

@@ -1,0 +1,184 @@
+@let task = hub.task();
+@let state = git();
+@let summary = state?.summary();
+@let writes = record();
+@let step = state?.step() ?? 'status';
+@let plan = state?.plan();
+<ex-phone-page [title]="titles[step]" [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + route().taskId">
+  <ng-container phoneAction>
+    @if (state && step !== 'status') {
+      <button class="ph-link" data-focus="cancel-git" [disabled]="writes.pending()" (click)="state.cancel()">Cancel</button>
+    } @else if (state) {
+      <button class="ph-action" data-focus="git-refresh" aria-label="Refresh Git status" [disabled]="state.loading() || writes.pending()" (click)="state.refresh()">
+        <ex-icon name="refresh" [size]="20" />
+      </button>
+    }
+  </ng-container>
+  @if (hub.error()) {
+    <div class="ph-empty" role="alert">{{ hub.error() }}<button class="ph-link" (click)="hub.retry()">Retry</button></div>
+  } @else if (!hub.scope()) { <p class="ph-empty" role="status">Reconnect to check Git status.</p> }
+  @else if (task && task.state !== 'ready') { <p class="ph-empty">Git is available when the task workspace is ready.</p> }
+  @else if (!state || !task) { <p class="ph-empty" role="status">Opening Git…</p> }
+  @else {
+    @if (state.error()) {
+      <div role="alert" class="ph-group">
+        <p class="ph-error">{{ state.error() }}</p>
+        @if (step === 'status') { <button class="ph-link" (click)="state.refresh()">Try again</button> }
+      </div>
+    }
+    @if (state.loading()) { <small role="status">Checking Git status…</small> }
+    @if (!summary && writes.pending()) { <small role="status">Waiting for the workspace operation to finish…</small> }
+    @if (writes.git(); as receipt) {
+      <section class="ph-group recovery">
+        <h2 class="ph-warning" role="alert">{{ label[receipt.type] }} not confirmed</h2>
+        <p>The computer may have completed the action on <code class="path">{{ receipt.branch }}</code>. Nothing was repeated.</p>
+        @if (state.checked() && summary) {
+          <small>{{ summary.changesRevision === receipt.changesRevision ? 'The local checkout looks unchanged.' : 'The local checkout has changed.' }}
+            Check the branch and any remote changes on the computer before continuing.</small>
+          <button class="ph-link" data-focus="acknowledge" (click)="state.acknowledge()">I checked the result</button>
+        } @else {
+          <button class="ph-link" data-focus="check-status" [disabled]="state.loading()" (click)="state.refresh(true)">Check status</button>
+        }
+      </section>
+    } @else if (writes.file()) {
+      <button class="ph-link" (click)="hub.nav.open({screen:'files',taskId:route().taskId})">Check file operation in Files</button>
+    } @else if (writes.message()) { <small class="ph-accent" role="status">{{ writes.message() }}</small> }
+    @if (summary && step === 'status') {
+      <section class="ph-group">
+        <div class="ph-row">
+          <ex-icon name="branch" [size]="23" />
+          <span class="ph-info"><strong class="branch">{{ summary.branch || 'Detached checkout' }}</strong><small>{{ task.repoName }}</small></span>
+          <button class="ph-link" data-focus="rename-branch" [disabled]="state.disabled() || !!drafts().length" (click)="state.begin('rename-branch')">Rename</button>
+        </div>
+        <div class="ph-stack">
+          <button class="ph-line" data-focus="review-files" (click)="changes()">
+            <ex-icon name="changes" [size]="21" />
+            <span class="ph-info">
+              <strong>{{ summary.files ? summary.files + (summary.files === 1 ? ' changed file' : ' changed files') : 'Working tree clean' }}</strong>
+              @if (summary.files) { <span class="ph-row"><span class="add">+{{ summary.additions }}</span><span class="del">−{{ summary.deletions }}</span></span> }
+              @else { <small>Open changes</small> }
+            </span>
+            <ex-icon name="chevron-right" />
+          </button>
+        </div>
+        @if (summary.conflicted) { <p class="ph-warning">Resolve conflicts before continuing.</p> }
+        @if (!summary.branch) { <p class="ph-warning">Check out a branch on the computer to continue.</p> }
+        @if (summary.commitPhase || writes.pending()) { <p role="status">A workspace operation is in progress.</p> }
+        @if (drafts().length) {
+          <p class="ph-warning">{{ drafts().length }} unsaved on this phone. Only edits on disk can be committed. Recover drafts before pulling or renaming.</p>
+          <button class="ph-link" (click)="hub.nav.open({screen:'files',taskId:route().taskId})">Open drafts</button>
+        }
+        @if (summary.files) {
+          <button class="ph-press ph-main ph-button" data-focus="prepare-commit" [disabled]="state.disabled()" (click)="state.begin('commit')">
+            <ex-icon name="commit" [size]="20" />Prepare commit
+          </button>
+        }
+      </section>
+      <section class="ph-group">
+        <h2>Remote</h2>
+        <p class="path">{{ summary.upstream || 'No upstream branch' }}</p>
+        <small>{{ summary.ahead }} ahead · {{ summary.behind }} behind</small>
+        <div class="ph-stack">
+          <button class="ph-line" data-focus="pull" [disabled]="state.disabled() || !summary.upstream || !!drafts().length" (click)="state.begin('sync')">
+            <ex-icon name="download" [size]="21" /><span class="ph-info"><strong>Pull</strong>
+              <small>{{ summary.upstream ? 'Fetch and integrate upstream changes' : 'Set an upstream on the computer first' }}</small>
+            </span><ex-icon name="chevron-right" />
+          </button>
+          <button class="ph-line" data-focus="push" [disabled]="state.disabled()" (click)="state.begin('push')">
+            <ex-icon name="push" [size]="21" /><span class="ph-info"><strong>Push</strong><small>Publish commits from this branch</small></span><ex-icon name="chevron-right" />
+          </button>
+        </div>
+      </section>
+    } @else if (step === 'commit' && summary) {
+      <div class="ph-group step">
+        <h2 tabindex="-1" data-step-heading class="ph-row"><ex-icon name="branch" [size]="20" />{{ summary.branch }}</h2>
+        <ex-phone-commit [git]="state" (diff)="changes($event)" />
+      </div>
+    } @else if (step === 'rename' && summary) {
+      <section class="ph-group step">
+        <small>Local branch in {{ task.repoName }}</small>
+        <code class="path">{{ summary.branch }}</code>
+        <label class="ph-group">
+          <strong>New branch name</strong>
+          <input #branch class="ph-field" data-focus="branch-name" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off"
+            [maxLength]="nameLimit" [value]="writes.branchName()" (input)="writes.branchName.set(branch.value)" />
+        </label>
+        @if (writes.branchName() !== summary.branch && !state.validName()) { <small class="ph-warning">Use a valid Git branch name without spaces.</small> }
+        <small>The remote branch keeps its current name.</small>
+      </section>
+    } @else if (step === 'confirm' && plan) {
+      <section class="ph-group step">
+        <h2 data-step-heading tabindex="-1">{{ verb[plan.type] }}?</h2>
+        <small>{{ hub.connection.machine()?.name }} · {{ task.projectName }} · {{ task.repoName }} · {{ task.name }}</small>
+        <div class="ph-stack details">
+          <span class="ph-row"><ex-icon name="branch" [size]="20" /><strong class="branch">{{ plan.before.branch }}</strong></span>
+          @switch (plan.type) {
+            @case ('commit') {
+              <p class="message">{{ plan.message }}</p>
+              <span class="ph-row totals">
+                <strong>{{ plan.preview.selected.files }} of {{ plan.preview.total }} files</strong>
+                <span class="add">+{{ plan.preview.selected.add }}</span><span class="del">−{{ plan.preview.selected.del }}</span>
+              </span>
+              <small>{{ plan.selection.includeUnstaged ? 'Working tree' : 'Staged versions only' }} · Counts may omit large or binary files.</small>
+              @if (plan.files.length) {
+                <div class="ph-group">
+                  @for (path of plan.files; track path) { <code class="path">{{ path }}</code> }
+                  @if (plan.preview.selected.files > plan.files.length) { <small>And {{ plan.preview.selected.files - plan.files.length }} more selected</small> }
+                </div>
+              } @else { <small>The selection includes files outside this page.</small> }
+              @if (plan.selection.includedSecrets.length) {
+                <p class="ph-error">These files may contain secrets. Committing puts their contents in Git history.</p>
+                @for (path of plan.selection.includedSecrets; track path) { <code class="path">{{ path }}</code> }
+              }
+              @if (plan.preview.runningCount || plan.preview.running.length) {
+                <p class="ph-warning">{{ plan.preview.runningCount ?? plan.preview.running.length }} active {{ (plan.preview.runningCount ?? plan.preview.running.length) === 1 ? 'session' : 'sessions' }}. Files may change.</p>
+                @for (name of plan.preview.running; track $index) { <small>{{ name }}</small> }
+              }
+              <p>Save the selected files in a local commit. Push is a separate action.</p>
+            }
+            @case ('sync') {
+              <small>Pull from</small><code class="path">{{ plan.before.upstream }}</code>
+              <p>Fetch new commits and update this checkout. Git settings can cause a merge or rebase. Conflicts may need attention.</p>
+              @if (plan.before.files) { <p class="ph-warning">{{ plan.before.files }} files have local changes. Git may set them aside during the pull.</p> }
+            }
+            @case ('push') {
+              <small>Currently tracks</small><code class="path">{{ plan.before.upstream || 'No upstream' }}</code>
+              <p>{{ plan.before.ahead }} ahead · {{ plan.before.behind }} behind</p>
+              <p class="ph-warning">Publish this branch’s commits. Other people may see the code.</p>
+              <p>Git chooses the destination on the computer. It can differ from the upstream. Check your push settings if unsure.</p>
+              @if (!plan.before.upstream) { <small>This may create a remote branch and set an upstream.</small> }
+            }
+            @case ('rename-branch') {
+              <small>Rename local branch to</small><code class="path">{{ plan.branch }}</code>
+              <p>Update this checkout and the task branch. Other tools using the old name may need updating. The remote branch stays as it is.</p>
+            }
+          }
+        </div>
+        @if (state.risk()) {
+          <button class="ph-line risk" data-focus="accept-risk" role="checkbox" [attr.aria-checked]="state.acknowledged()"
+            [disabled]="state.disabled()" (click)="state.acknowledged.set(!state.acknowledged())">
+            <span class="box">@if (state.acknowledged()) { <ex-icon name="check" [size]="18" /> }</span>
+            <span class="ph-grow">{{ state.risk() }}</span>
+          </button>
+        }
+      </section>
+    }
+  }
+  <ng-container phoneFooter>
+    @if (state && task?.state === 'ready' && step !== 'status') {
+      <div class="ph-group footer">
+        @if (step === 'commit') {
+          <button class="ph-press ph-main ph-button" data-focus="review-commit" [disabled]="!state.canCommit()" (click)="state.review()">
+            Review commit{{ state.selection.preview() ? ' · ' + state.selection.preview()!.selected.files : '' }}
+          </button>
+        } @else if (step === 'rename') {
+          <button class="ph-press ph-main ph-button" data-focus="review-rename" [disabled]="!state.validName() || state.disabled()" (click)="state.review()">Review rename</button>
+        } @else if (plan) {
+          <button class="ph-press ph-main ph-button" data-focus="confirm-git" [disabled]="!state.canConfirm()" (click)="state.confirm()">
+            {{ state.checking() ? 'Checking status…' : writes.pending() ? 'Working…' : verb[plan.type] }}
+          </button>
+        }
+      </div>
+    }
+  </ng-container>
+</ex-phone-page>

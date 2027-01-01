@@ -1,0 +1,22 @@
+<ex-phone-tool-page [title]="names[route().screen]">
+  @for (visit of visits(); track visit.key) {
+    @let place = visit.route;
+    @switch (place.screen) {
+      @case ('browser') {
+        @defer (on immediate) { <ex-phone-browser [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening browser…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load the browser. Reopen Elevenex.</p> }
+      }
+      @case ('apps') {
+        @defer (on immediate) { <ex-phone-apps [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening apps…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load apps. Reopen Elevenex.</p> }
+      }
+      @case ('artefacts') {
+        @defer (on immediate) { <ex-phone-artefacts [route]="place" /> }
+        @placeholder { <p class="ph-empty" role="status">Opening artefacts…</p> }
+        @error { <p class="ph-empty" role="alert">Couldn’t load artefacts. Reopen Elevenex.</p> }
+      }
+    }
+  }
+</ex-phone-tool-page>

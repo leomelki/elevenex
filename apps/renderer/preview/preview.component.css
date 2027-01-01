@@ -56,3 +56,4 @@ a.selected {
   overflow: auto;
 }
 .preview:has(ex-machine-startup-demo.standalone) nav { display: none; }
+.preview:has(ex-phone-demo) > nav { display: none; }

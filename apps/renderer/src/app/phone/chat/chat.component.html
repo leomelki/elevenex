@@ -1,0 +1,173 @@
+@let target = route();
+@let task = wrongProject() ? null : hub.task();
+@let conversation = wrongProject() ? null : row();
+@let state = chat.state();
+@let local = panel();
+<ex-phone-page [latest]="!chat.historical()" [title]="conversation?.name || task?.name || 'Conversation'"
+  [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + target.taskId"
+  [class.covered]="!!local" [attr.inert]="local ? '' : null">
+  @if (pinnable()) {
+    <button phoneAction class="ph-link pin" [class.pinned]="!!pin()" data-focus="pin-thread"
+      [attr.aria-label]="pin() ? 'Unpin conversation' : 'Pin conversation'"
+      [disabled]="!session.connected()" (click)="togglePin()">{{ pin() ? 'Unpin' : 'Pin' }}</button>
+  }
+  <button phoneAction class="ph-action" data-focus="tools" aria-label="Task tools" [disabled]="!task" (click)="hub.nav.tools(target.taskId)">
+    <ex-icon name="grid" [size]="22" />
+  </button>
+  @if (wrongProject()) {
+    <p class="ph-empty" role="alert">This task no longer matches the pinned project. Check your pins in Threads → All.</p>
+  } @else if (hub.error()) {
+    <div class="ph-empty" role="alert">{{ hub.error() }}<button class="ph-link" (click)="hub.retry()">Retry</button></div>
+  } @else if (!current()) {
+    <p class="ph-empty" role="status">{{ hub.scope() ? 'Opening conversation…' : 'Reconnect to open this conversation.' }}</p>
+  } @else {
+    <div class="transcript" exChatReading>
+      @if (chat.before()) {
+        <button class="ph-link" data-focus="earlier" [disabled]="!session.connected() || chat.historyLoading()" (click)="adjacent('older')">
+          <ex-icon name="arrow-up" /> Earlier messages
+        </button>
+      }
+      @if (chat.historyError() || chat.turnHistoryError()) {
+        <p class="ph-error" role="alert">{{ chat.historyError() || chat.turnHistoryError() }}</p>
+      }
+      @for (turn of session.turns(); track turn.renderId ?? turn.id) {
+        <ex-phone-chat-turn [turn]="turn" [attr.data-turn]="turn.id" tabindex="-1" />
+      } @empty {
+        @if (chat.loading()) { <p class="ph-empty" role="status">Reading messages…</p> }
+        @else if (!chat.error() && state && !state.error) {
+          <div class="ph-empty">
+            <ex-icon name="chat" [size]="26" /><strong>Start a conversation with {{ session.agent() }}</strong>
+            @if (!chat.readOnly()) {
+              <button class="ph-link" (click)="session.open({kind:'settings'})"><ex-icon name="sliders" />Choose your agent</button>
+              @if (state.presets.length) { <button class="ph-link" (click)="session.open({kind:'presets'})">Choose a preset</button> }
+            }
+          </div>
+        }
+      }
+      @if (chat.next()) {
+        <button class="ph-link" [disabled]="!session.connected() || chat.historyLoading()" (click)="adjacent('newer')">Newer messages</button>
+      }
+      @if (hasWork()) {
+        <button class="ph-link" data-focus="agents" (click)="session.open({kind:'agents'})">
+          <ex-icon name="agent" [size]="19" /> Agents and activity
+          @if (state?.work?.totalRunning; as count) { <span class="ph-count">{{ count }} running</span> }
+          <ex-icon name="chevron-right" />
+        </button>
+      }
+      @if (chat.readOnly() && (chat.error() || chat.streamError())) {
+        <div class="ph-group" role="alert">{{ chat.error() || chat.streamError() }}
+          <button class="ph-link" [disabled]="!hub.scope()" (click)="chat.refresh()">Reload conversation</button>
+        </div>
+      } @else if (state?.error && session.turns().at(-1)?.error !== state?.error) {
+        <p class="ph-warning" role="alert">{{ state?.error }}</p>
+      }
+    </div>
+  }
+  <div phoneFooter>
+    @if (pinNotice() || pins.error()) {
+      <p class="ph-warning pin-notice" role="alert">{{ pinNotice() || pins.error() }}</p>
+    }
+    @if (current() && !hub.error()) {
+      @if (chat.historical()) {
+        <button class="ph-link latest" [disabled]="chat.loading() || chat.historyLoading() || !session.connected()" (click)="latest()">
+          <ex-icon name="arrow-down" /> Latest
+        </button>
+      }
+      @if (chat.readOnly()) {
+        <div class="ph-row archived">
+          <small class="ph-grow">{{ conversation?.status === 'archived' ? 'Archived conversation' : 'Read-only workspace' }}</small>
+          <button class="ph-link" (click)="session.open({kind:'history'})"><ex-icon name="clock" /> History</button>
+        </div>
+      } @else {
+        <ex-phone-chat-composer (latest)="latest()" />
+      }
+    }
+  </div>
+</ex-phone-page>
+
+@if (local) {
+  <section class="local">
+    <header class="ph-row">
+      <button class="ph-action" [attr.aria-label]="returningToSource() ? 'Back to source' : 'Back to conversation'" (click)="back()"><ex-icon name="back" [size]="23" /></button>
+      <span class="ph-info"><strong class="ph-clip">{{ titles[local.kind] }}</strong>
+        <small class="ph-clip">{{ task?.projectName }} · {{ task?.name }} · {{ conversation?.name }}</small>
+      </span>
+      @if (local.kind === 'context') {
+        <button class="ph-link" (click)="session.close(true)">Done</button>
+      }
+    </header>
+    <div #detail class="detail" role="region" [attr.aria-label]="titles[local.kind]" tabindex="-1">
+      @if (!current()) { <p role="status">Waiting for the conversation…</p> }
+      @else {
+        @switch (local.kind) {
+          @case ('incoming') { <ex-phone-chat-incoming [review]="local" /> }
+          @case ('reference') { <ex-phone-chat-incoming [review]="local" /> }
+          @case ('settings') { <ex-phone-chat-settings /> }
+          @case ('presets') { <ex-phone-chat-presets /> }
+          @case ('queue') { <ex-phone-chat-queue /> }
+          @case ('decision') { <ex-phone-chat-decision [review]="local" /> }
+          @case ('agents') { <ex-phone-chat-agents /> }
+          @case ('native') { <ex-phone-chat-agents [agentId]="local.agentId" /> }
+          @case ('context') { <ex-phone-chat-context [context]="local" /> }
+          @case ('media') {
+            @if (session.matches(local.target)) {
+              <ex-phone-chat-media [asset]="local.asset" [path]="local.path" [caption]="local.caption" [expanded]="true" />
+            } @else { <p class="ph-warning">Reopen the attachment after reconnecting.</p> }
+          }
+          @case ('content') { <ex-phone-chat-content [itemId]="local.id" /> }
+          @case ('history') {
+            <div class="ph-group">
+              <input #search type="search" class="ph-field" [value]="query()" (input)="query.set(search.value)"
+                placeholder="Find in loaded messages" aria-label="Find in loaded messages" maxlength="160" />
+              @if (chat.next()) {
+                <button class="ph-link" [disabled]="chat.historyLoading() || !session.connected()" (click)="adjacent('newer')">Newer messages</button>
+              }
+              @if (chat.historyError()) { <p role="alert" class="ph-error">{{ chat.historyError() }}</p> }
+              <div class="ph-stack">
+                @for (turn of history(); track turn.id) {
+                  <button class="ph-line" (click)="jump(turn.id)">
+                    @if (turn.status === 'live') { <ex-status-glyph status="running" /> }
+                    @else if (turn.filesTotal) { <ex-icon name="changes" /> }
+                    @else { <ex-icon name="chat" /> }
+                    <span class="ph-info">
+                      <strong class="ph-clip">{{ turn.prompt || turn.author || session.agent() }}</strong>
+                      <small class="ph-clip">{{ turn.time }} · {{ turn.answer || turn.error || turn.status }}</small>
+                    </span>
+                  </button>
+                } @empty { <p class="ph-empty">No matching messages.</p> }
+              </div>
+              @if (chat.before()) { <button class="ph-link" [disabled]="chat.historyLoading() || !session.connected()" (click)="adjacent('older')">Earlier messages</button> }
+            </div>
+          }
+          @case ('stop') {
+            @if (state?.canInterrupt && local.prompt === session.activePrompt() && session.matches(local.target)) {
+              <div class="ph-group">
+                <h2>Stop {{ session.agent() }}?</h2>
+                <p>This interrupts the current turn. Queued messages will wait for you to resume.</p>
+                <button exButton class="ph-button" variant="danger" [disabled]="!session.writable()" (click)="stop(local)">Stop this turn</button>
+                <button class="ph-link" (click)="session.close()">Keep working</button>
+              </div>
+            } @else { <p role="status">This turn is no longer active.</p> }
+          }
+          @default {
+            @if (selected(); as turn) {
+              @switch (local.kind) {
+                @case ('work') { <ex-phone-chat-work [turn]="turn" /> }
+                @case ('changes') { <ex-phone-chat-changes [turnId]="turn.id" /> }
+                @default { <ex-phone-chat-prompt [turn]="turn" [mode]="local.kind" (edited)="latest()" /> }
+              }
+            } @else { <p role="status">This turn is no longer in the loaded conversation.</p> }
+          }
+        }
+      }
+    </div>
+    <div class="messages">
+      @if (!session.connected()) { <small role="status">Reconnect to continue in this conversation.</small> }
+      @else if (chat.streamError() || chat.error()) {
+        <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.streamError() || chat.error() }}</small>
+          <button class="ph-link" [disabled]="!session.connected() || chat.loading()" (click)="chat.refresh()">Reload</button></div>
+      } @else if (chat.busy()) { <small role="status">{{ chat.notice() || 'Updating…' }}</small> }
+      @else if (session.feedback()) { <small role="status">{{ session.feedback() }}</small> }
+    </div>
+  </section>
+}

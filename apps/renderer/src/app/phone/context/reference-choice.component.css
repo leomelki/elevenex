@@ -1,0 +1,7 @@
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); overflow-wrap: anywhere; }
+code { padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md);
+  font: .875rem/1.5 var(--font-mono); white-space: pre-wrap; }
+@media (prefers-reduced-motion: no-preference) {
+  :host { animation: arrive var(--dur-base) var(--ease-out); }
+  @keyframes arrive { from { opacity: .8; transform: translateX(var(--space-3)); } }
+}

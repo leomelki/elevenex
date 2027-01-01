@@ -79,7 +79,11 @@ impl Directory {
         // Checked when it was read.
         self.device(&self.own).unwrap_or(&self.devices[0])
     }
-    fn device(&self, id: &str) -> Option<&Entry> {
+    pub fn devices(&self) -> &[Entry] {
+        &self.devices
+    }
+
+    pub fn device(&self, id: &str) -> Option<&Entry> {
         self.devices.iter().find(|device| device.id == id)
     }
     /// Whether this other device may come in.

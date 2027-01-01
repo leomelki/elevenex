@@ -1,0 +1,157 @@
+@let task = hub.task();
+@let list = inventory();
+@let selected = row();
+@let draft = runNotes();
+@let request = review();
+@let action = notes().action();
+<div class="workspace" [hidden]="!!request" [attr.inert]="request ? '' : null">
+  <div class="feedback">
+    @if (action === 'unknown') {
+      <div class="message" role="alert">
+        <span class="ph-grow">The last action wasn’t confirmed. Check this task before trying again.</span>
+        <button class="ph-link" [disabled]="reading()" (click)="refresh(true)">Check now</button>
+      </div>
+    } @else if (action === 'pending') {
+      <div class="message" role="status">Waiting for the computer…</div>
+    }
+    @if (problem() && list) {
+      <div class="message" role="alert"><span class="ph-grow">{{ problem() }}</span>
+        <button class="ph-link" [disabled]="reading()" (click)="problem.set(''); refresh()">Refresh</button>
+      </div>
+    }
+  </div>
+  @if (selected && draft) {
+    <ex-phone-terminal-run [place]="place()" [row]="selected" [notes]="draft" [reviewing]="!!request || !!action"
+      [windowsBuild]="list?.windowsBuild ?? null" (rowChange)="changed($event)" (closed)="closed()"
+      (request)="ask($event)" (showList)="open()" />
+  } @else {
+    <ex-phone-tool-page title="Terminal" [loading]="!list && reading()" [error]="list ? '' : problem()"
+      (retry)="problem.set(''); refresh()">
+      @if (list && place().runId) {
+        <div class="ph-empty" role="status">
+          <ex-icon name="terminal" [size]="28" />
+          <strong>This run is no longer available.</strong>
+          <p>It may have closed, restarted or stopped sharing.</p>
+          <button exButton class="ph-button" (click)="open()">All terminals</button>
+        </div>
+      } @else if (list) {
+        @let full = list.terminals.length >= list.limit;
+        <section class="ph-group">
+          <div class="ph-row">
+            <h2 class="ph-grow">Terminals <span class="ph-count">{{ list.terminals.length }} of {{ list.limit }}</span></h2>
+            <button exButton variant="primary" class="ph-button" data-focus="new-shell" [disabled]="locked() || full" (click)="launch()">
+              <ex-icon name="plus" [size]="18" /> New shell
+            </button>
+          </div>
+          @if (full) { <small class="ph-warning">Close a terminal to start another shell or script.</small> }
+          <div class="ph-stack">
+            @for (terminal of list.terminals; track terminal.generation) {
+              @let state = status(terminal);
+              <button class="ph-line" [attr.data-focus]="'terminal-' + terminal.id" [class.asking]="state.glyph === 'attention'"
+                (click)="open(terminal.agent?.handle || terminal.generation)">
+                <ex-status-glyph aria-hidden="true" [status]="state.glyph" [size]="20" />
+                <span class="ph-info">
+                  <strong class="name"><span class="ph-clip">{{ terminal.title }}</span><span class="ph-count">#{{ terminal.id }}</span></strong>
+                  <small class="ph-clip">{{ state.label }}@if (terminal.unread) { · New output }@if (terminal.activity) { · {{ terminal.activity }} }</small>
+                  @if (terminal.alive && notes().hasDraft(terminal)) { <small class="ph-accent">Unsent paste</small> }
+                  @if (terminal.agent; as agent) {
+                    <small class="ph-clip">{{ agent.shared ? 'Shared' : 'Agent' }} · Conversation #{{ agent.sessionId }}</small>
+                  }
+                </span>
+                <ex-icon name="chevron-right" />
+              </button>
+            } @empty {
+              <div class="ph-empty">
+                <ex-icon name="terminal" [size]="28" />
+                <strong>No terminals open</strong>
+                <span>Start a shell or run a project script in this workspace.</span>
+              </div>
+            }
+          </div>
+        </section>
+        <section class="ph-group">
+          <h2>Project scripts <span class="ph-count">{{ list.scripts.length }}</span></h2>
+          @if (list.scripts.length > 8) {
+            <input #search class="ph-field" type="search" aria-label="Find a script" placeholder="Find a script or command"
+              maxlength="160" data-focus="find-script" [value]="query()" (input)="query.set(search.value); count.set(24)" />
+          }
+          <div class="ph-stack">
+            @for (script of scripts().slice(0, count()); track script.name) {
+              <button class="ph-line" [attr.data-focus]="'script-' + $index" [disabled]="full || locked()" (click)="launch(script)">
+                <ex-icon class="ph-accent" name="play" [size]="20" />
+                <span class="ph-info">
+                  <strong class="ph-clip">{{ visibleText(script.name) }}</strong>
+                  <small class="ph-clip"><code>{{ visibleText(script.command) }}</code></small>
+                </span>
+                <ex-icon name="chevron-right" />
+              </button>
+            } @empty {
+              <p class="ph-empty">{{ list.scripts.length ? 'No matching scripts.' : 'No scripts in this project.' }}</p>
+            }
+          </div>
+          @if (count() < scripts().length) {
+            <button class="ph-link" (click)="count.set(count() + 24)">Show more scripts</button>
+          }
+        </section>
+        @if (endedDrafts().length) {
+          <section class="ph-group">
+            <h2>Unsent text</h2>
+            <small>These runs ended. You can still select and copy your drafts.</small>
+            @for (draft of endedDrafts(); track draft.key) {
+              <details class="recovery">
+                <summary>{{ draft.title }} · #{{ draft.id }}</summary>
+                <textarea class="ph-field" #saved aria-label="Unsent paste" readonly spellcheck="false" [value]="draft.notes.paste()"></textarea>
+                <div class="ph-row">
+                  @if (discard() === draft.key) {
+                    <button class="ph-link" (click)="discard.set(null)">Cancel</button>
+                    <button exButton variant="danger" class="ph-button" (click)="draft.notes.save(''); discard.set(null)">Discard draft</button>
+                  } @else {
+                    <button class="ph-link" (click)="saved.focus(); saved.select()">Select text</button>
+                    <button class="ph-link" (click)="discard.set(draft.key)">Discard</button>
+                  }
+                </div>
+              </details>
+            }
+          </section>
+        }
+        <div class="ph-row">
+          <button class="ph-link" data-focus="switch" (click)="hub.nav.open({screen:'switch', taskId:place().taskId})">Change task</button>
+          <span class="ph-grow"></span>
+          <button class="ph-link" [disabled]="reading()" (click)="refresh()"><ex-icon name="refresh" /> Refresh</button>
+        </div>
+      }
+    </ex-phone-tool-page>
+  }
+</div>
+@if (request) {
+  @let details = describe(request);
+  <section class="confirm" aria-label="Review terminal action">
+    <div class="ph-group">
+      <small>{{ task?.projectName }} · {{ task?.name }}</small>
+      <h2 tabindex="-1">{{ details.label }}?</h2>
+      @if (request.type === 'create') {
+        <strong>{{ task?.branchName || task?.repoName }}</strong>
+        @if (request.script; as script) {
+          <strong>{{ visibleText(script.name) }}</strong>
+          <pre>{{ visibleText(script.command) }}</pre>
+        }
+      } @else {
+        @let rowToCheck = request.row;
+        <strong>{{ rowToCheck.title }} · #{{ rowToCheck.id }}</strong>
+        <code>{{ visibleText(rowToCheck.agent?.proposal ? rowToCheck.cwd : rowToCheck.currentCwd || rowToCheck.cwd) }}</code>
+        @if (request.type === 'act' && request.operation.type === 'share') {
+          <span>{{ request.conversation }} · Conversation #{{ request.operation.sessionId }}</span>
+        } @else if (rowToCheck.agent; as agent) {
+          <span>Conversation #{{ agent.sessionId }}</span>
+        }
+        @if (rowToCheck.agent?.proposal || rowToCheck.command; as command) { <pre>{{ visibleText(command) }}</pre> }
+      }
+      <p>{{ details.effect }}</p>
+    </div>
+    <div class="choices">
+      <button exButton class="ph-button" [disabled]="locked()" (click)="cancel()">Cancel</button>
+      <button exButton [variant]="details.danger ? 'danger' : 'primary'" class="ph-button"
+        [disabled]="locked()" (click)="confirm()">{{ checking() ? 'Waiting…' : details.label }}</button>
+    </div>
+  </section>
+}

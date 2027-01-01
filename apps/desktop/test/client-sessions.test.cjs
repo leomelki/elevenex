@@ -10,7 +10,7 @@ const version = 'a'.repeat(40);
 const path = '/api/desktop-client/sessions';
 const workspace = { role: 'workspace' };
 const review = { role: 'review', taskId: 7 };
-const session = (digit = '1') => ({ token: digit.repeat(64), expiresAt: Date.now() + 900_000 });
+const session = (digit = '1', issuedAt = Date.now()) => ({ token: digit.repeat(64), expiresAt: issuedAt + 900_000 });
 const json = (body, status = 200) => globalThis.Response.json(body, { status });
 const revoked = () => new globalThis.Response(null, { status: 204 });
 
@@ -27,7 +27,8 @@ function setup(t, url = 'http://127.0.0.1:12345') {
 }
 
 test('one review session per window, revoked on document reset', { timeout: 5000 }, async t => {
-  const issued = session();
+  const issuedAt = Date.now();
+  const issued = session('1', issuedAt);
   const requests = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -41,7 +42,7 @@ test('one review session per window, revoked on document reset', { timeout: 5000
       res.writeHead(204).end();
       server.emit('revoked');
     } else {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(issued));
+      res.writeHead(200, { 'content-type': 'application/json', date: new Date(issuedAt).toUTCString() }).end(JSON.stringify(issued));
     }
   });
   server.listen(0, '127.0.0.1');

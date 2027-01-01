@@ -1,0 +1,3 @@
+:host { display: block; }
+.ph-group { gap: var(--space-3); }
+.danger.ph-line { color: var(--danger); }

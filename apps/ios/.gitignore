@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+artifacts/
+__pycache__/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcarchive/
+*.ipa

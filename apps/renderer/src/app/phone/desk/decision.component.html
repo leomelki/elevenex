@@ -1,0 +1,122 @@
+@let q = choice();
+@let picked = selected().pick;
+@let mode = selected().mode;
+@let desk = plan().desk;
+<section class="ph-group">
+  <small class="ph-row ph-warning"><ex-status-glyph status="attention" />
+    {{ question().deferred ? 'For later · ' : '' }}{{ q.waiting || 'Waiting for you' }}
+  </small>
+  <h2 class="question">{{ q.title }}</h2>
+  <p>{{ q.reason }}</p>
+  @if (q.evidence) {
+    @if (q.evidence.length > 160) {
+      <details><summary>How the lead checked</summary><small class="pre">{{ q.evidence }}</small></details>
+    } @else { <small>{{ q.evidence }}</small> }
+  }
+  @if (q.continues) { <small class="ph-row"><ex-icon name="play" />{{ q.continues }}</small> }
+</section>
+<section class="ph-group">
+  <div class="ph-row">
+    <h2 class="ph-grow">{{ comparing() ? 'By measure' : 'Choose an approach' }}</h2>
+    @if (q.measures.length > 1 || q.options.length > 2) {
+      <button class="ph-link" [attr.aria-pressed]="comparing()" data-focus="compare" (click)="comparing.set(!comparing())">
+        {{ comparing() ? 'By option' : 'Compare' }}
+      </button>
+    }
+  </div>
+  @if (comparing()) {
+    @for (measure of q.measures; track $index; let axis = $index) {
+      <div class="ph-stack">
+        <h3>{{ measure }}</h3>
+        @for (option of q.options; track $index; let i = $index) {
+          <button class="ph-line metric" [attr.aria-pressed]="picked === i && mode === 'Note'" [disabled]="plan().pending()"
+            (click)="choose(i)" [attr.data-focus]="'metric-' + axis + '-' + i">
+            <span class="ph-info">{{ option.title }}
+              @if (q.recommend === i) { <small>Recommended</small> }
+            </span>
+            <strong [class.ph-accent]="q.better?.[axis] === i">{{ option.values[axis] }}
+              @if (q.better?.[axis] === i) { <small class="best ph-accent">Best</small> }
+            </strong>
+          </button>
+        }
+      </div>
+    }
+    <div class="ph-stack">
+      <h3>Trade-offs</h3>
+      @for (option of q.options; track $index; let i = $index) {
+        <button class="ph-line metric" [attr.aria-pressed]="picked === i && mode === 'Note'" [disabled]="plan().pending()"
+          [attr.data-focus]="'risk-' + i" (click)="choose(i)">
+          <span class="ph-info"><strong>{{ option.title }}</strong><small>{{ option.risk }}</small></span>
+        </button>
+      }
+    </div>
+  } @else {
+    @for (option of q.options; track $index; let i = $index) {
+      <button class="ph-press choice" [attr.aria-pressed]="picked === i && mode === 'Note'" (click)="choose(i)"
+        [disabled]="plan().pending()" [attr.data-focus]="'option-' + i">
+        <span class="name">
+          <strong>{{ option.title }}</strong>
+          @if (q.recommend === i) { <small class="ph-accent">Recommended</small> }
+        </span>
+        @for (value of option.values; track $index) {
+          <small class="measure" [class.ph-accent]="q.better?.[$index] === i">
+            {{ q.measures[$index] }} · {{ value }}
+            @if (q.better?.[$index] === i) { <strong class="best">Best</strong> }
+          </small>
+        }
+        <small>{{ option.risk }}</small>
+      </button>
+    }
+  }
+  @if (mode === 'Note' && option()?.impacts?.length) {
+    <div class="ph-stack">
+      <h3>{{ option()?.title }} would change</h3>
+      @for (impact of option()?.impacts; track impact.task) {
+        @if (affected(impact.task); as worker) {
+          <button class="ph-line" [attr.data-focus]="'impact-' + worker.task" (click)="desk.chat(worker)">
+            <span class="ph-info"><strong>{{ worker.name }}</strong><small class="pre">{{ impact.brief }}</small></span>
+            <ex-icon name="chat" [size]="18" />
+          </button>
+        }
+      }
+      @if (!goal().paused && !eligible() && !invalid()) {
+        <p class="ph-warning pad">An affected task is no longer with the lead. Ask for an updated choice.</p>
+      }
+    </div>
+  }
+</section>
+<section class="ph-group">
+  <div class="tabs" role="group" aria-label="Reply type" exFittedHighlight="[aria-pressed=true]" [highlightKey]="mode">
+    @for (name of modes; track name) {
+      <button class="ph-press" [attr.aria-pressed]="mode === name" [disabled]="plan().pending()"
+        [attr.data-focus]="'mode-' + $index" (click)="changeMode(name)">{{ name }}</button>
+    }
+  </div>
+  @if (mode !== 'Delegate') {
+    <label class="ph-group">
+      <small>{{ mode === 'Ask lead' ? 'Ask a question and keep this decision open' :
+        mode === 'My answer' ? 'Answer in your own words' : 'Add a condition to ' + option()?.title }}</small>
+      <textarea #message class="ph-field" [placeholder]="full() ? 'Clear an earlier draft first' : mode === 'Note' ? 'Optional' : 'Write a reply…'"
+        rows="2" maxlength="4000" [value]="text()" [readOnly]="plan().pending() || full()" [attr.aria-invalid]="invalid()"
+        (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
+        (input)="write(message.value)" [attr.data-focus]="'note-' + mode"></textarea>
+    </label>
+    @if (invalid()) { <small class="ph-error" role="alert">Use up to 4,000 bytes of plain text.</small> }
+  } @else {
+    <p>The lead will choose a reversible approach and explain it. This grants no additional permissions.</p>
+  }
+  @if (q.delegable) {
+    <button class="ph-link" [disabled]="plan().pending()" [attr.aria-pressed]="mode === 'Delegate'"
+      (click)="changeMode(mode === 'Delegate' ? 'Note' : 'Delegate')" data-focus="delegate">
+      {{ mode === 'Delegate' ? 'Choose myself' : 'Leave this to the lead' }}
+    </button>
+  }
+  @if (plan().talks().length) {
+    <button class="ph-line ph-stack" (click)="desk.open(goal(), 'Replies')" data-focus="lead-replies">
+      <ex-icon name="chat" /><span class="ph-info"><strong>Messages with the lead</strong>
+        <small class="ph-clip">{{ plan().talks()[0]?.reply || plan().talks()[0]?.text }}</small></span>
+      <ex-icon name="chevron-right" />
+    </button>
+  }
+  <button class="ph-link" data-focus="progress" (click)="desk.open(goal())">View progress and team <ex-icon name="chevron-right" /></button>
+</section>

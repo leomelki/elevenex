@@ -1,0 +1,200 @@
+@let saved = pending();
+@let selected = repo();
+@let section = draft.section();
+<ex-phone-page [title]="saved?.taskId ? 'Your task' : 'New work'" [subtitle]="saved?.projectName || hub.connection.machine()?.name || ''">
+  @if (saved) {
+    <section class="ph-group">
+      <h2>{{ saved.input.name }}</h2>
+      @if (flow.task(); as task) {
+        <small class="ph-row"><ex-icon name="branch" /> {{ task.branchName || 'Detached checkout' }}</small>
+        @if (status(task); as setup) { <p role="status">{{ setup.description }}</p> }
+      }
+      @if (saved.taskId; as taskId) {
+        <div class="ph-row">
+          <button class="ph-link ph-grow" data-focus="saved-task" (click)="hub.nav.open({screen:'task', taskId})">
+            <ex-icon name="task" /> Open task
+          </button>
+          @if (saved.sessionId; as sessionId) {
+            <button class="ph-link ph-grow" data-focus="saved-session" (click)="hub.nav.thread({taskId,sessionId}, lead() ? 'desk' : 'threads')">
+              <ex-icon name="chat" /> Open chat
+            </button>
+          }
+        </div>
+      }
+      @if (checking() && !busy()) { <p class="ph-warning" role="status">Delivery wasn’t confirmed. Check before sending anything else.</p> }
+      @else if (!saved.taskId && !busy()) { <p class="ph-note">Check the original request to find out whether the machine created this task.</p> }
+      @else if (flow.message()) { <p role="status">{{ flow.message() }}</p> }
+      @else if (!busy() && !draft.error()) {
+        <p class="ph-note">Your brief stays here until you send it.</p>
+      }
+      @if (places.saved().length < 12 && !busy()) {
+        <button class="ph-link" data-focus="save-for-later" (click)="later()">
+          <ex-icon name="clock" /> Keep brief for later
+        </button>
+      }
+    </section>
+  }
+  <label class="ph-group">
+    <strong>{{ planning() ? 'What are you planning?' : 'What should happen?' }}</strong>
+    <textarea #message class="ph-field" rows="3" [value]="draft.text()" [disabled]="locked()" maxlength="8000"
+      (input)="write(message.value)" placeholder="Describe the change" data-focus="brief"></textarea>
+  </label>
+  @if (draft.review()) {
+    <section class="ph-group">
+      <strong>Brief restored on this phone</strong>
+      <small>Check Projects and chat for an earlier start or send. Review the branch and choose agent and team settings again.</small>
+      <button class="ph-link" data-focus="review-brief" (click)="draft.review.set(false)">I’ve checked</button>
+    </section>
+  }
+  @if (draft.recovered() && !locked()) {
+    @if (discarding()) {
+      <div class="ph-group">
+        <small>Remove the brief from this phone? Tasks on the computer won’t change.</small>
+        <div class="ph-row">
+          <button class="ph-link ph-error" data-focus="discard-brief" (click)="draft.complete(); discarding.set(false)">Discard brief</button>
+          <button class="ph-link" (click)="discarding.set(false)">Cancel</button>
+        </div>
+      </div>
+    } @else {
+      <button class="ph-link" data-focus="remove-brief" (click)="discarding.set(true)">Discard restored brief…</button>
+    }
+  }
+  @if (!saved) {
+    <section class="ph-group">
+      <label class="ph-group">Project
+        <span class="ph-row">
+          @if (mark(); as face) { <ex-phone-mark [face]="face" [size]="36" /> }
+          <select #project class="ph-field ph-grow" [disabled]="!!busy()" (change)="projectChanged(+project.value)" data-focus="project">
+            @if (pinned() && projectId()) {
+              <option selected [value]="projectId()">{{ detail()?.project?.name || 'Project #' + projectId() }}</option>
+            }
+            @for (item of directory.rows(); track item.id) {
+              <option [value]="item.id" [selected]="+item.id === projectId()">{{ item.name }}</option>
+            }
+          </select>
+        </span>
+      </label>
+      @if (directory.earlier() || directory.next()) {
+        <div class="ph-row">
+          @if (directory.earlier()) {
+            <button class="ph-link ph-grow" data-focus="first-projects" [disabled]="!!busy() || directory.loading()" (click)="projects()">First projects</button>
+          }
+          @if (directory.next(); as next) {
+            <button class="ph-link ph-grow" data-focus="more-projects" [disabled]="!!busy() || directory.loading()" (click)="projects(next)">Next projects</button>
+          }
+        </div>
+      }
+      @if (directory.error()) {
+        <div class="ph-row"><small role="alert" class="ph-error ph-grow">{{ directory.error() }}</small>
+          <button class="ph-link" (click)="directory.retry()">Retry</button>
+        </div>
+      }
+      @if (loading()) { <small role="status">Reading repositories…</small> }
+      @else if (error()) {
+        <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ error() }}</small>
+          <button class="ph-link" [disabled]="!hub.scope()" (click)="retry()">Retry</button>
+        </div>
+      } @else if (repositories().length > 1 || repositories().length && !selected) {
+        <label class="ph-group">Repository
+          <select #repository class="ph-field" [disabled]="!!busy()" (change)="draft.changeRepository(+repository.value)" data-focus="repository">
+            @if (!selected) { <option selected disabled>Choose a repository</option> }
+            @for (item of repositories(); track item.id) {
+              <option [value]="item.id" [selected]="item.id === selected?.id">{{ item.name }}</option>
+            }
+          </select>
+          @if (selected) { <small>{{ selected.path }}</small> }
+        </label>
+      } @else if (!selected && projectId() && hub.scope()) {
+        <button class="ph-link" (click)="hub.nav.open({screen:'settings', projectId:projectId()})">Add a repository</button>
+      }
+    </section>
+    <section class="ph-group">
+      <label class="ph-group">Run with
+        <select #modeField class="ph-field" [disabled]="!!busy()" data-focus="mode" (change)="setMode(modeField.value)">
+          <option value="task" [selected]="mode() === 'task'">One agent</option>
+          <option value="lead" [selected]="lead()" [disabled]="!!draft.existing() || draft.picking() === 'existing'">A lead with a team</option>
+          <option value="plan" [selected]="planning()">Plan for later</option>
+        </select>
+      </label>
+      <small>
+        @if (planning()) { Save a task without starting an agent. The unsent brief stays on this phone until reload. }
+        @else if (lead()) { A lead divides the work, coordinates agents and brings decisions to Desk. }
+        @else if (draft.existing()) { One agent on this branch. A lead needs its own new branch. }
+        @else { One conversation in a separate workspace. }
+      </small>
+    </section>
+  }
+  @if (!saved || saved.taskId && !checking()) {
+    <section class="ph-group">
+      @if (lead() && (!leads.known() || leads.error())) {
+        @if (leads.error()) {
+          <div class="ph-row"><small role="alert" class="ph-error ph-grow">{{ leads.error() }}</small>
+            <button class="ph-link" [disabled]="!hub.scope() || leads.loading()" (click)="leads.retry()">Retry</button>
+          </div>
+        } @else { <small role="status">Checking team limits…</small> }
+      }
+      <div class="ph-stack">
+        @if (!planning()) {
+          <button class="ph-line" [attr.aria-expanded]="section === 'agent'" [disabled]="locked()" (click)="toggle('agent')" data-focus="agent-options">
+            <ex-icon name="agent" [size]="21" />
+            <span class="ph-info"><strong>{{ lead() ? 'Lead agent' : 'Agent and preset' }}</strong><small class="ph-clip">{{ agentLabel() }}</small></span>
+            <ex-icon [name]="section === 'agent' ? 'chevron-up' : 'chevron-down'" />
+          </button>
+        }
+        @if (lead()) {
+          <button class="ph-line" [attr.aria-expanded]="section === 'limits'" [disabled]="locked()" (click)="toggle('limits')" data-focus="team-options">
+            <ex-icon name="layers" [size]="21" />
+            <span class="ph-info"><strong>Team options</strong>
+              <small [class.ph-error]="!leads.validLimits(limits())">{{ limitSummary() }} · {{ limits().integrate ? 'Combine locally' : 'Wait for you' }}</small>
+            </span>
+            <ex-icon [name]="section === 'limits' ? 'chevron-up' : 'chevron-down'" />
+          </button>
+        }
+        @if (!saved && selected) {
+          <button class="ph-line" [attr.aria-expanded]="section === 'branch'" [disabled]="locked()" (click)="toggle('branch')" data-focus="task-options">
+            <ex-icon name="branch" [size]="21" />
+            <span class="ph-info"><strong>Task and branch</strong>
+              <small class="ph-clip">{{ draft.existing()?.name || draft.branch() || 'New branch' }} · {{ draft.manual() && !planning() ? 'Review first' : source() }}</small>
+            </span>
+            <ex-icon [name]="section === 'branch' ? 'chevron-up' : 'chevron-down'" />
+          </button>
+        }
+      </div>
+      @if (section === 'agent' || section === 'limits') {
+        <ex-fold [open]="true" [animateOpenOnMount]="true">
+          <ex-phone-agent-options [draft]="draft" [projectId]="projectId()" [limits]="limits()" [disabled]="locked()" />
+        </ex-fold>
+      }
+      @if (section === 'branch' && !saved && selected) {
+        <ex-fold [open]="true" [animateOpenOnMount]="true">
+          <div class="ph-group fields">
+            <label class="ph-group">Task name
+              <input #taskName class="ph-field" [value]="draft.title()" [disabled]="locked()" [placeholder]="title() || 'Use the first line'"
+                data-focus="task-name" maxlength="160" (input)="draft.title.set(taskName.value)" />
+            </label>
+            <ex-phone-branch-choice [draft]="draft" [title]="title()" [repository]="selected" [lead]="lead()" [disabled]="locked()" />
+            @if (!planning()) {
+              <button class="ph-line ph-stack manual" [attr.aria-pressed]="draft.manual()" [disabled]="locked()" data-focus="manual"
+                (click)="draft.manual.set(!draft.manual())">
+                <span class="ph-info"><strong>Review before sending</strong>
+                  <small>Prepare the workspace and pause before handing over the brief.</small>
+                </span>
+                <ex-icon [name]="draft.manual() ? 'check' : 'minus'" [size]="20" />
+              </button>
+            }
+          </div>
+        </ex-fold>
+      }
+    </section>
+  }
+  <div phoneFooter class="ph-group submit">
+    @if (draft.error()) { <p class="ph-error" role="alert">{{ draft.error() }}</p> }
+    @else if (selected || saved) {
+      <small class="ph-clip">{{ saved?.repository || selected?.name }} · {{ source() }}</small>
+    }
+    <button class="ph-button" exButton variant="primary" data-focus="start" [disabled]="!enabled()" [attr.aria-busy]="!!busy()" (click)="start()">
+      @if (busy()) { <ex-status-glyph status="running" /> }
+      {{ label() }}
+    </button>
+  </div>
+</ex-phone-page>

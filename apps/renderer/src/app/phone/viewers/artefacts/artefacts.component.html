@@ -1,0 +1,144 @@
+@let result = data.value();
+@if (!route().id) {
+  <ex-phone-artefact-list (opened)="open($event)" />
+} @else if (result && !result.ok) {
+  <div class="ph-empty" role="alert">
+    <strong>Couldn’t open this artefact</strong>
+    {{ result.error.message }}
+    <button class="ph-link" (click)="data.reload()">Try again</button>
+    <button class="ph-link" (click)="hub.nav.open({screen:'artefacts',taskId:route().taskId})">All artefacts</button>
+  </div>
+} @else if (references.visit()) {
+  <ex-phone-reference-choice [owner]="references" />
+} @else if (body(); as doc) {
+  @let item = doc.artefact;
+  <section class="ph-group title">
+    @if (item.folder.length) { <small class="ph-row"><ex-icon name="folder" />{{ item.folder.join(' / ') }}</small> }
+    <h2>{{ item.title }}</h2>
+    @if (item.versionLabel) { <small>{{ item.versionLabel }}</small> }
+    <div class="ph-row actions">
+      <button class="ph-link" data-focus="versions" [attr.aria-expanded]="menu() === 'versions'"
+        aria-label="Versions" (click)="toggle('versions')"><ex-icon name="clock" />v{{ item.revision }}</button>
+      @if (item.parts.length || doc.pages.length || doc.images.length) {
+        <button class="ph-link" data-focus="contents" [attr.aria-expanded]="menu() === 'contents'"
+          (click)="toggle('contents')"><ex-icon name="layers" />Contents</button>
+      }
+      @if (!menu() && !picture() && !missingPart() && hub.task()?.state === 'ready') {
+        <button #chat class="ph-link" data-focus="report-chat" (pointerdown)="$event.preventDefault()"
+          (click)="ask(chat)"><ex-icon name="chat" />Add to chat</button>
+      }
+      <button class="ph-link" data-focus="copy-reference" (click)="copy(reference(),'Link')"><ex-icon name="link" />
+        <span aria-live="polite">{{ feedback() === 'Link' ? 'Link copied' : 'Copy link' }}</span>
+      </button>
+    </div>
+    @if (!menu() && hub.task()?.state === 'ready' && (item.format === 'text' || item.format === 'markdown' || item.format === 'chart')) {
+      @if (hub.connection.canSave()) {
+        <ex-phone-save [source]="item" />
+      } @else if (hub.connection.connect) {
+        <small>Use an updated Connect app to save to Files.</small>
+      }
+    }
+    @if (manual()) {
+      <small role="status">Clipboard unavailable. Select and copy the text below.</small>
+      <textarea #fallback class="ph-field" readonly aria-label="Copy manually" [value]="manual()" (focus)="fallback.select()"></textarea>
+    }
+  </section>
+  @if (menu() === 'versions') {
+    <ex-phone-artefact-list [versions]="item" (opened)="open($event)" />
+  } @else if (menu() === 'contents') {
+    <section class="ph-group">
+      @if (item.parts.length) {
+        <h2>Sections</h2>
+        <div class="ph-stack">
+          @for (section of item.parts; track section.id) {
+            <button class="ph-line" [attr.aria-current]="part() === section.id && (!route().page || route().page === doc.pages[0]) ? 'true' : null"
+              (click)="openSection(section.id)">{{ section.label }}</button>
+          }
+          <button class="ph-line" (click)="choose(null)">Whole document</button>
+        </div>
+      }
+      @if (doc.pages.length) {
+        <h2>Saved pages</h2>
+        <div class="ph-stack">
+          @for (page of doc.pages; track page) {
+            <button class="ph-line" [attr.aria-current]="page === (route().page || doc.pages[0]) ? 'true' : null"
+              (click)="open(item,page)"><ex-icon name="file" />{{ page }}</button>
+          }
+        </div>
+      }
+      @if (doc.images.length) {
+        <h2>Images</h2>
+        <div class="ph-stack">
+          @for (file of doc.images; track file.path) {
+            <button class="ph-line" (click)="image.set(file.path); toggle(null)"><ex-icon name="eye" />{{ file.path }}</button>
+          }
+        </div>
+      }
+    </section>
+  } @else if (picture(); as asset) {
+    <div class="ph-row"><strong class="ph-grow">{{ asset.path }}</strong>
+      <button class="ph-link" (click)="image.set(null)">Back to page</button>
+    </div>
+    <ex-phone-artefact-image [url]="asset.url" [name]="asset.path" />
+  } @else {
+    @if (missingPart()) {
+      <div class="ph-row" role="status"><small class="ph-warning ph-grow">This version has no matching section for “{{ part() }}”.</small>
+        <button class="ph-link" (click)="choose(null)">Clear</button>
+      </div>
+    }
+    @if (item.format === 'html') {
+      <div class="ph-row inspect">
+        <small class="ph-grow"><strong>{{ route().page || doc.pages[0] || 'HTML' }}</strong><br />Saved content only</small>
+        @if (html()?.readable) {
+          <button class="ph-link" data-focus="report-source" (click)="toggleSource()">{{ source() ? 'Read text' : 'View source' }}</button>
+        } @else { <small>Source only</small> }
+      </div>
+      @if (html()?.limited && html()?.readable && !source()) {
+        <small role="status">Only part of this page could be read. View source for the full page.</small>
+      }
+    }
+    <article #article>
+      @switch (item.format) {
+        @case ('markdown') {
+          @for (section of sections(); track $index) {
+            <section [attr.data-current]="section.part?.id === part() ? '' : null" [attr.aria-label]="section.part?.label">
+              <ex-markdown [source]="section.text" [linksEnabled]="false" [copiedCode]="copied()"
+                (copyCode)="copy($event,'Code',true)" />
+            </section>
+          }
+        }
+        @case ('image') { <ex-phone-artefact-image [url]="doc.content" [name]="item.title" /> }
+        @case ('chart') {
+          @if (doc.chart; as chart) { <ex-phone-chart [chart]="chart" [part]="part()" (selected)="choose($event)" /> }
+        }
+        @default {
+          @let report = html();
+          @let state = position();
+          @if (report?.readable && state && !source()) {
+            <ex-phone-report-reader [report]="report" [active]="active()" [position]="state"
+              (followed)="follow($event)" (selected)="step($event)" />
+          } @else {
+            @let block = reading();
+            <pre>{{ block.before }}@if (block.selected) {<mark #mark>{{ block.selected }}</mark>}{{ block.after }}</pre>
+          }
+        }
+      }
+    </article>
+    @if (item.format !== 'image' && (item.format !== 'html' || source() || !html()?.readable || html()?.text)) {
+      <div class="ph-row copy">
+        @if (selection()) {
+          @if (!missingPart() && hub.task()?.state === 'ready') {
+            <button #quote class="ph-link" data-focus="quote-chat" (pointerdown)="$event.preventDefault()"
+              (click)="ask(quote)"><ex-icon name="chat" />Ask about selection</button>
+          }
+          <button class="ph-link" (pointerdown)="$event.preventDefault()" (click)="copy(selection(),'Selection')"><ex-icon name="copy" />Copy selection</button>
+        } @else {
+          <button class="ph-link" (click)="copy(reading().before + reading().selected + reading().after,'Text')">
+            <ex-icon name="copy" />{{ item.format === 'chart' ? 'Copy data' : item.format === 'markdown' ? 'Copy Markdown' : item.format === 'html' && (source() || !html()?.readable) ? 'Copy source' : 'Copy text' }}
+          </button>
+        }
+        <small aria-live="polite" class="ph-accent">{{ feedback() && feedback() !== 'Link' ? feedback() + ' copied' : '' }}</small>
+      </div>
+    }
+  }
+} @else { <p class="ph-empty" role="status">Opening artefact…</p> }

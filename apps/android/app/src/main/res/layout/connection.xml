@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Card" android:orientation="horizontal" android:gravity="center_vertical"
+    android:layout_marginBottom="16dp">
+    <ImageView android:id="@+id/machine_icon"
+        android:layout_width="40dp" android:layout_height="40dp"
+        android:background="@drawable/accent_badge" android:padding="8dp"
+        android:contentDescription="@null" android:src="@drawable/ic_machine" />
+    <TextView
+        android:id="@+id/host" style="@style/Text.Title"
+        android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="12dp" />
+    <ProgressBar
+        android:id="@+id/progress" style="?android:attr/progressBarStyleSmall"
+        android:layout_width="24dp" android:layout_height="24dp"
+        android:layout_marginStart="8dp" android:importantForAccessibility="no" />
+</LinearLayout>

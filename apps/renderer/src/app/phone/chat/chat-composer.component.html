@@ -1,0 +1,107 @@
+@let state = chat.state();
+@let pending = session.waiting();
+@let urgent = chat.undelivered().length || chat.visibleRetained().length;
+@let request = session.decision();
+<div class="composer" [class.typing]="keyboard()" [class.tight]="tight()">
+  <div class="notices">
+    @if (session.reference(); as item) {
+      <button class="ph-link" data-focus="review-reference" (click)="session.open({kind:'reference',item})">
+        <ex-icon name="link" /><span class="ph-clip">Edit reference · {{ item.text }}</span>
+      </button>
+    }
+    @if (session.browserImages().length) {
+      <button class="ph-link" [class.ph-error]="unsupported()" (click)="context()">
+        <ex-icon name="target" />
+        {{ unsupported() ? 'Agent can’t receive images · Remove' : 'Review browser images · ' + session.browserImages().length }}
+      </button>
+    }
+    @if (chat.error() || chat.streamError()) {
+      <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.error() || chat.streamError() }}</small>
+        <button class="ph-link" [disabled]="!session.connected() || chat.loading()" (click)="chat.refresh()">Reload</button></div>
+    } @else if (chat.delivery()?.checking) { <small role="status">Checking delivery…</small> }
+    @else if (chat.confirmingLiveState()) { <small role="status">Checking the latest messages…</small> }
+    @if (chat.draftError() && !hub.connection.device?.issue()) {
+      <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.draftError() }}</small>
+        <button class="ph-link" (click)="chat.retryDraft()">Retry</button></div>
+    }
+    @if (chat.sendError()) { <small class="ph-error" role="alert">{{ chat.sendError() }}</small> }
+    @if (session.message().length > limit) { <small class="ph-error" role="alert">Shorten this message to 64,000 characters.</small> }
+    @if (hub.leads.reserved()) { <small class="ph-warning">{{ hub.leads.reserved() }}</small> }
+    @if (state?.fullAutoUntilTurnEnd) { <small class="ph-warning">Full auto until this turn ends. New permissions apply next turn.</small> }
+    @if (session.feedback()) { <small role="status">{{ session.feedback() }}</small> }
+    @if (request) {
+      <button class="ph-link needs" data-focus="review-request" (click)="session.review()" [disabled]="!session.connected()">
+        <ex-status-glyph status="attention" /><strong class="ph-clip">{{ requestLabel() }}</strong><ex-icon name="chevron-right" />
+      </button>
+    } @else if (session.pendingChild(); as child) {
+      <button class="ph-link needs" (click)="session.thread(child.session)">
+        <ex-status-glyph status="attention" /><span class="ph-clip">{{ child.session.title || 'An agent' }} needs you</span>
+        <ex-icon name="chevron-right" />
+      </button>
+    } @else if (maxPending() || urgent || state?.queueHeld) {
+      <button class="ph-link needs" (click)="session.open({kind:'queue'})">
+        <ex-status-glyph status="attention" />{{ urgent || maxPending() ? 'Check delivery' : 'Queue paused' }}<ex-icon name="chevron-right" />
+      </button>
+    }
+    @if (failed() || uploads.error()) {
+      <button class="ph-link ph-error" (click)="context()">{{ uploads.error() || 'Upload failed · Review attachments' }}</button>
+    } @else if (uploading(); as file) {
+      <button class="ph-link" (click)="context()"><span class="ph-clip">{{ file.name }}</span> {{ file.progress }}%</button>
+    } @else if (suggestion(); as picker) {
+      <button class="ph-link" data-focus="suggest" (click)="context(picker)">
+        <ex-icon [name]="picker === 'commands' ? 'bolt' : 'at'" />{{ picker === 'commands' ? 'Skills and commands' : 'Mention a conversation' }}
+      </button>
+    }
+  </div>
+  <div class="meta">
+    <button class="ph-press agent" aria-label="Agent settings" data-focus="agent" [disabled]="!state" (click)="session.open({kind:'settings'})">
+      <ex-agent-mark [mark]="session.agent().slice(0, 2)" [harness]="state?.provider" />
+      <span class="ph-clip">{{ session.agent() }}{{ model() ? ' · ' + model() : '' }}{{ state?.reasoning ? ' · ' + state?.reasoning : '' }}</span>
+      @if (state?.fast) { <ex-icon name="bolt" /> }
+      <ex-icon name="chevron-down" [size]="13" />
+    </button>
+    @if (state && (state.controls.plan || state.permissionModes.length)) {
+      <button class="ph-press mode" data-focus="mode" [class.ph-warning]="state.fullAutoUntilTurnEnd"
+        (click)="session.open({kind:'settings',modes:true})" [attr.aria-label]="'Mode and permissions · ' + mode()">
+        <span class="ph-clip">{{ mode() }}</span>
+      </button>
+    }
+    @if (session.queue() || pending) {
+      <button class="ph-link queue" data-focus="queue" [attr.aria-label]="'Message queue, ' + pending + ' waiting'" (click)="session.open({kind:'queue'})">
+        <ex-icon name="clock" [size]="17" />{{ pending ? pending + ' waiting' : 'Up next' }}
+      </button>
+    } @else {
+      <button class="ph-action" data-focus="history" aria-label="Conversation history" (click)="session.open({kind:'history'})">
+        <ex-icon name="clock" [size]="19" />
+      </button>
+    }
+    <button class="ph-action" data-focus="changes" aria-label="Review task changes"
+      (click)="session.taskChanges()"><ex-icon name="changes" [size]="20" /></button>
+  </div>
+  <div class="compose">
+    <button class="ph-action" aria-label="Add context" data-focus="add" [disabled]="composing()" (click)="context()">
+      <ex-icon name="plus" [size]="22" />
+      @if (count()) { <span class="count">{{ count() }}</span> }
+    </button>
+    <textarea #message rows="1" autocomplete="off" autocorrect="off" autocapitalize="sentences" [maxLength]="limit" enterkeyhint="enter"
+      [value]="chat.draft()" (input)="input(message)" (select)="suggest(message)" (click)="suggest(message)" (keyup)="$event.key !== 'Escape' && suggest(message)" (paste)="paste($event)"
+      [attr.aria-label]="'Message ' + session.agent()" [placeholder]="(session.queue() ? 'Queue a message' : 'Message ' + session.agent()) + '…'"
+      (keydown)="shortcut($event)" (compositionstart)="composing.set(true); suggestion.set(null)"
+      (compositionend)="composing.set(false); input(message)" (blur)="composing.set(false)" data-focus="composer"></textarea>
+    @if (canSteer() && chat.draft().trim() && !chat.historical()) {
+      <button class="ph-link steer" aria-label="Steer now" [disabled]="!sendable()" (click)="submit('steer')">Steer</button>
+    } @else if (running()) {
+      <button class="ph-action" aria-label="Stop turn" [disabled]="!session.writable()" (click)="session.reviewStop()"><ex-icon name="stop" [size]="18" /></button>
+    }
+    <!-- A touch begun on Queue must never finish on Send if the turn ends under it. -->
+    @if (chat.historical()) {
+      <button class="ph-action ph-main" aria-label="Return to latest before sending" [disabled]="!session.connected() || chat.loading() || chat.historyLoading()"
+        (click)="latest.emit()"><ex-icon name="arrow-down" [size]="22" /></button>
+    } @else if (intent() === 'queue') {
+      <button class="ph-action ph-main enqueue" aria-label="Queue message" [disabled]="!sendable()" (click)="submit('queue')">Queue</button>
+    } @else {
+      <button class="ph-action ph-main" aria-label="Send message" [disabled]="!sendable()" (click)="submit('send')">
+        <ex-icon name="arrow-up" [size]="22" /></button>
+    }
+  </div>
+</div>

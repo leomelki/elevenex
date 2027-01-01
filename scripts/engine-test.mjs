@@ -45,7 +45,10 @@ function run({ path, folder, name }) {
 }
 
 const programs = await build(), results = [], began = performance.now();
-const lanes = Math.max(3, Math.ceil(availableParallelism() / 3));
+// PR runners share a host. Limit the number of independently threaded suites
+// there without slowing the default local run.
+const lanes = Number(process.env.ELEVENEX_TEST_LANES ?? Math.max(3, Math.ceil(availableParallelism() / 3)));
+if (!Number.isSafeInteger(lanes) || lanes < 1) throw new Error('Expected a positive ELEVENEX_TEST_LANES');
 console.log(`\n${programs.length} test programs, ${lanes} at a time`);
 await Promise.all(Array.from({ length: lanes }, async () => {
   for (let next = programs.shift(); next; next = programs.shift()) results.push(await run(next));

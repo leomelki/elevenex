@@ -1,0 +1,53 @@
+:host { display: block; min-width: 0; }
+.composer {
+  padding: 0 var(--space-3) var(--space-2);
+  display: grid; grid-template-columns: minmax(0, 1fr);
+}
+.notices {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  max-height: max(46px, calc(var(--phone-height, 100dvh) * .17));
+  overflow-y: auto; overscroll-behavior: contain;
+}
+.notices > small { text-align: center; padding-inline: var(--space-2); }
+.notices .needs { order: -1; color: var(--attention); background: var(--attention-soft); padding-inline: var(--space-3); }
+.meta { display: flex; align-items: center; min-width: 0; color: var(--ink-muted); }
+.meta .ph-press, .meta .queue { font-size: .84375rem; min-width: var(--phone-hit); padding-inline: var(--space-2); gap: var(--space-1); }
+.meta .queue { white-space: nowrap; flex: none; }
+.meta .agent { flex: 1; justify-content: flex-start; font-weight: 580; }
+.agent ex-icon, .agent ex-agent-mark { flex: none; }
+.meta .mode { max-width: 32%; }
+.compose {
+  display: flex; align-items: flex-end; gap: var(--space-1); padding: 5px;
+  background: var(--surface-raised); border-radius: 28px;
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-raised);
+}
+.compose:focus-within { box-shadow: 0 0 0 1.5px var(--accent); }
+textarea {
+  min-width: 0; flex: 1; background: transparent; padding: 10px 0; line-height: 24px; min-height: var(--phone-hit);
+  font-size: max(1rem, 16px); field-sizing: content; max-height: max(68px, calc(var(--phone-height, 100dvh) * .20));
+  border: 0; resize: none; outline: none;
+}
+textarea::placeholder { color: var(--ink-muted); }
+.count {
+  position: absolute; inset: 0 0 auto auto; font-size: .75rem; font-weight: 650;
+  min-width: 20px; line-height: 20px; text-align: center; border-radius: var(--radius-full);
+  color: var(--on-accent); background: var(--accent);
+}
+.compose .steer, .compose .enqueue { font-weight: 600; font-size: .9375rem; }
+.compose .steer { padding-inline: var(--space-1); }
+.compose .enqueue { padding-inline: var(--space-3); }
+@media (max-width: 350px) {
+  .composer { padding-inline: var(--space-2); }
+  .meta .ph-press, .meta .queue { padding-inline: var(--space-1); }
+  .meta .agent ex-agent-mark { display: none; }
+  .compose .enqueue { padding-inline: var(--space-2); }
+}
+@media (max-height: 470px) { .composer { padding-block-end: var(--space-1); } }
+.typing { padding-block-end: var(--space-1); }
+.typing textarea { max-height: max(68px, calc(var(--phone-height) * .19)); }
+/* In landscape the software keyboard can leave only one row for composing. */
+.tight .meta { display: none; }
+.tight textarea { max-height: clamp(var(--phone-hit), calc(var(--phone-height) - 92px), 68px); }
+.tight:has(.notices:not(:empty)) textarea { max-height: var(--phone-hit); }
+.tight .notices { max-height: var(--phone-hit); }
+textarea, .notices { scrollbar-width: thin; }

@@ -1,0 +1,23 @@
+<div class="ph-group">
+  <h2>Choose a conversation</h2>
+  <input #search class="ph-field" type="search" aria-label="Find a conversation in this task"
+    placeholder="Search this task" maxlength="96" autocomplete="off" spellcheck="false"
+    (input)="query.set(search.value)" />
+  @if (legacy()) { <small>This engine shows only conversations already loaded for this task.</small> }
+  <div class="ph-stack">
+    @for (row of rows(); track row.id) {
+      <button class="ph-line" [attr.data-thread]="row.id" (click)="choose(row)">
+        <ex-icon name="chat" [size]="20" />
+        <span class="ph-info"><strong>{{ row.name }}</strong><small>{{ row.provider }} · #{{ row.id }}</small></span>
+        <ex-icon name="chevron-right" />
+      </button>
+    }
+  </div>
+  @if (list.loading()) { <small role="status">Finding conversations…</small> }
+  @else if (list.error()) {
+    <small role="alert" class="ph-error">{{ list.error() }}</small>
+    <button class="ph-link" (click)="load('retry')">Retry</button>
+  } @else if (list.next() && !legacy()) {
+    <button class="ph-link" (click)="load('more')">More conversations</button>
+  } @else if (!rows().length) { <small role="status">No matching conversations in this task.</small> }
+</div>

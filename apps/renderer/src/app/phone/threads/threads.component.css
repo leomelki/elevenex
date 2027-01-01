@@ -1,0 +1,19 @@
+.filters {
+  position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: var(--space-1);
+  border-radius: var(--radius-full); background: var(--surface-sunken); --highlight-radius: var(--radius-full);
+}
+.filters button { font-size: .9rem; font-weight: 560; border-radius: var(--radius-full); }
+.filters button[aria-pressed=true] { color: var(--accent); }
+.search { position: relative; }
+.search ex-icon { position: absolute; left: 13px; top: 50%; translate: 0 -50%; color: var(--ink-muted); pointer-events: none; }
+.search input { padding-left: 40px; }
+.refresh.changed { color: var(--accent); background: var(--accent-soft); }
+.refresh.changed::after { content: ''; position: absolute; right: 4px; top: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.entry { display: flex; align-items: center; position: relative; }
+.entry + .entry::before { content: ''; position: absolute; inset: 0 0 auto 56px; height: 1px; background: var(--line); }
+.ph-stack:empty { display: none; }
+section { container-type: inline-size; }
+@container (width < 18rem) {
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--radius-lg); }
+}
+@media (max-width: 350px) { .search input { padding-right: var(--space-2); } }

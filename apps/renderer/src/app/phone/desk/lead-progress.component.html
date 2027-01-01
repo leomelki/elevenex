@@ -1,0 +1,195 @@
+@let g = goal();
+@let p = plan();
+@let v = view();
+@let proof = g.proof;
+@let place = p.place();
+<section class="ph-group">
+  <div class="ph-row summary">
+    <ex-goal-ring [phase]="p.finished() ? 'done' : v.phase" [checks]="v.checks" [size]="58">
+      @if (v.phase === 'asking') { <ex-status-glyph status="attention" [size]="21" /> }
+      @else if (g.paused) { <ex-icon name="stop" /> }
+      @else if (v.checks.length) { <strong>{{ passed() }}/{{ v.checks.length }}</strong> }
+      @else { <ex-icon name="plan" [size]="22" /> }
+    </ex-goal-ring>
+    <div class="ph-info">
+      <h2>{{ p.finished() ? 'Finished' : labels[v.phase] }}</h2>
+      <small>{{ p.finished() ? (g.closed?.remote ? 'Pushed to ' + g.closed.remote + '/' + g.branch : 'Finished locally') :
+        active() ? doing() : v.headline }}</small>
+    </div>
+  </div>
+  @if (!p.finished() && !g.closed && !g.paused && (active() || v.phase === 'waiting')) {
+    <ol class="stages" aria-label="Progress">
+      @for (stage of stages(); track stage.id) {
+        <li [attr.data-state]="stage.state" [attr.aria-current]="stage.state === 'running' ? 'step' : null">{{ stage.label }}</li>
+      }
+    </ol>
+  }
+  @if (g.question; as q) {
+    <button class="ph-line ph-stack" (click)="p.question(g)" data-focus="question">
+      <ex-status-glyph status="attention" />
+      <span class="ph-info"><small class="ph-warning">{{ q.deferred ? 'For later' : 'Needs you' }}</small><strong>{{ q.choice.title }}</strong></span>
+      <ex-icon name="chevron-right" />
+    </button>
+  }
+  @if (p.live().get(g.session)?.status === 'waiting') {
+    <button class="ph-link" (click)="p.desk.chat(g)">Open request in chat <ex-icon name="chat" /></button>
+  }
+  @if (g.summary && g.summary !== v.headline) { <p class="pre">{{ g.summary }}</p> }
+  @if (g.next && g.next !== v.headline && !p.finished() && !g.closed) { <small>Next · {{ g.next }}</small> }
+  @if (g.brief && g.brief !== g.summary) {
+    <details><summary>Original brief</summary><p class="pre">{{ g.brief }}</p></details>
+  }
+  <button class="ph-line ph-stack team" (click)="sectionRequested.emit('Team')" data-focus="team">
+    <ex-icon name="agent" [size]="22" />
+    <span class="ph-info"><strong>{{ g.workers.length + 1 }} {{ g.workers.length ? 'agents' : 'agent' }} · {{ g.used }} {{ g.used === 1 ? 'assignment' : 'assignments' }}</strong>
+      <small>{{ p.running() ? p.running() + ' running · ' : '' }}View team and activity</small>
+    </span>
+    <ex-icon name="chevron-right" />
+  </button>
+</section>
+@if (p.finished() || g.closed) {
+  <ex-phone-lead-finish [plan]="p" [goal]="g" />
+}
+@if (v.checks.length || proof) {
+  <section class="ph-group">
+    <h2>Checks <span class="ph-count">{{ passed() }} of {{ v.checks.length }} passed</span></h2>
+    @if (proof?.stale) {
+      <p class="ph-warning" role="status">Earlier checks don’t verify the current work. Check it again before accepting.</p>
+    }
+    <div class="ph-stack">
+      @for (check of checks(); track check.id; let i = $index) {
+        @let expanded = place.check() === check.id;
+        <div class="check">
+          <button class="ph-line" [attr.data-focus]="'check-' + i" [attr.aria-expanded]="expanded"
+            (click)="place.check.set(expanded ? null : check.id)">
+            <ex-check-mark [state]="check.state" />
+            <span class="ph-info"><strong>{{ check.text }}</strong>
+              <small [class.ph-error]="check.state === 'failed'" [class.ph-accent]="check.state === 'passed'">{{ checkLabel[check.state] }}
+                @if (check.tries && check.tries > 1) { · {{ check.tries }} attempts }
+              </small>
+            </span>
+            <ex-icon [name]="expanded ? 'chevron-up' : 'chevron-down'" />
+          </button>
+          <ex-fold [open]="expanded">
+            <div class="ph-group evidence">
+              @if (check.detail) { <p>{{ check.detail }}</p> }
+              @if (check.observation && proof) {
+                <p class="pre">{{ check.observation.observation }}</p>
+                @if (check.observation.proof; as evidence) {
+                  @switch (evidence.kind) {
+                    @case ('count') {
+                      <strong>{{ evidence.value }} {{ evidence.unit }}</strong>
+                      @if (evidence.items?.length) { <ul>@for (item of evidence.items; track $index) { <li>{{ item }}</li> }</ul> }
+                    }
+                    @case ('change') {
+                      <div class="comparison">
+                        <span class="ph-info"><small>Before</small><strong>{{ evidence.before }} {{ evidence.unit }}</strong></span>
+                        <ex-icon name="forward" />
+                        <span class="ph-info"><small>After</small><strong>{{ evidence.after }} {{ evidence.unit }}</strong></span>
+                      </div>
+                    }
+                    @case ('shots') {
+                      @if (expanded && p.current() && !p.outdated()) {
+                        @for (shot of evidence.shots; track $index) { <ex-phone-evidence-image [owner]="proof" [shot]="shot" /> }
+                      } @else if (expanded) {
+                        <small>Refresh the plan to see the evidence for this version.</small>
+                      }
+                    }
+                  }
+                }
+              } @else { <small>No current observation for this check.</small> }
+              @if (!g.closed && !p.finished()) {
+                <button class="ph-link" [attr.data-focus]="'ask-check-' + i"
+                  (click)="feedback(proof, check.text, 'About “' + (check.detail || check.text) + '”\n\n')">Ask about this check</button>
+              }
+            </div>
+          </ex-fold>
+        </div>
+      }
+    </div>
+    @if (proof) {
+      <button class="ph-line ph-stack team" (click)="p.desk.chat(proof)" data-focus="verifier">
+        <ex-icon name="shield" [size]="21" />
+        <span class="ph-info">
+          <strong>{{ proof.stale ? 'Previous verifier' : 'Independent check' }}</strong>
+          <small>{{ proof.checker }} · Task #{{ proof.task }} @if (proof.checkedAt) { · {{ ago(proof.checkedAt, p.now()) }} }</small>
+        </span>
+        <ex-icon name="chat" [size]="19" />
+      </button>
+      @if (proof.stale) {
+        <details class="previous">
+          <summary>Previous checks</summary>
+          <div class="ph-group">
+            <code>{{ proof.candidate }}</code>
+            @for (entry of proof.checks; track $index) {
+              <strong>{{ entry.criterion }} · {{ checkLabel[entry.verdict] }}</strong>
+              <small>{{ entry.observation }}</small>
+            }
+          </div>
+        </details>
+      }
+    }
+  </section>
+}
+@if (v.ends.length) {
+  <section class="ph-group">
+    <h2>Left open</h2>
+    <div class="ph-stack">
+      @for (end of v.ends; track end.id; let i = $index) {
+        <div class="ph-group pad check">
+          <small class="ph-row ph-warning"><ex-icon [name]="end.kind === 'risk' ? 'bug' : 'eye'" />{{ end.kind === 'risk' ? 'Risk' : 'Untested' }}</small>
+          <p>{{ end.detail || end.text }}</p>
+          @if (!g.closed && !p.finished()) {
+            <button class="ph-link" [attr.data-focus]="'point-' + i"
+              (click)="feedback(proof, end.text, end.ask)">{{ end.kind === 'risk' ? 'Ask for a fix' : 'Ask for a check' }}</button>
+          }
+        </div>
+      }
+    </div>
+  </section>
+}
+<section class="ph-group">
+  <h2>{{ proof?.stale || !proof ? 'Current work' : 'Checked version' }}</h2>
+  <div class="ph-stack">
+    <div class="pad ph-group">
+      <small class="ph-row"><ex-icon name="branch" /><code>{{ g.branch }}</code></small>
+      @if (g.candidate) { <code>{{ g.candidate }}</code> }
+      @if (g.published; as published) {
+        <small>Already pushed to <code>{{ published.remote }}/{{ g.branch }}</code> at <code>{{ published.candidate }}</code>.</small>
+      }
+    </div>
+    @if (!p.finished()) {
+      <button class="ph-line" (click)="p.changes()" data-focus="review-changes">
+        <ex-icon name="changes" [size]="19" />
+        <span class="ph-info"><strong>{{ v.diff ? 'Review local edits' : 'Review branch changes' }}</strong>
+          @if (v.diff; as diff) {
+            <small>{{ diff.files }} {{ diff.files === 1 ? 'file' : 'files' }}
+              <span class="adds">+{{ diff.added }}</span> <span class="dels">−{{ diff.removed }}</span>
+            </small>
+          } @else { <small>Task #{{ g.task }} · Current branch</small> }
+        </span>
+        <ex-icon name="chevron-right" />
+      </button>
+    }
+    @if (trial(); as result) {
+      <button class="ph-line" data-focus="result" (click)="p.hub.nav.open({screen:'artefacts', taskId:g.task, id:result.id, revision:result.version})">
+        <ex-icon name="layers" [size]="19" />
+        <span class="ph-info"><strong>{{ result.title }}</strong><small>Task #{{ g.task }} · Revision {{ result.version }}</small></span>
+        <ex-icon name="chevron-right" />
+      </button>
+    }
+  </div>
+  @if (proof?.undo && !proof?.stale) {
+    <details><summary>How to undo the work</summary><p>{{ proof?.undo }}</p></details>
+  }
+</section>
+@if (!p.finished() && !g.closed) {
+  @if (v.phase === 'failed' || v.phase === 'stale') {
+    <button class="ph-button" exButton variant="primary" data-focus="recheck"
+      (click)="feedback(proof, 'Checks', v.phase === 'stale' ? 'Verify the current candidate again.' : 'Address the failed or untested checks, then verify the result.')">
+      {{ v.phase === 'stale' ? 'Request a recheck' : 'Ask for a fix' }}
+    </button>
+  } @else {
+    <ex-phone-lead-finish [plan]="p" [goal]="g" />
+  }
+}

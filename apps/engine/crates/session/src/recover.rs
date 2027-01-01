@@ -37,6 +37,9 @@ pub(crate) async fn run(hub: &Hub) -> Result<()> {
 }
 
 fn settle(db: &Transaction<'_>) -> Outcome<()> {
+    // A rebuildable access path only. Existing engines can still open this
+    // database, and no directory read ever has to write or sort all sessions.
+    db.execute(crate::row::threads::INDEX, [])?;
     let now = Millis::now().0;
     let doubt = "Elevenex stopped before the agent confirmed this message.";
     let lost = "Elevenex stopped while this was in progress.";

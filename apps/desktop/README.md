@@ -31,6 +31,28 @@ The app talks to an engine written in Rust: see [its architecture](../engine/ARC
 For the local machine it is part of the app, and the app brings the same engine to
 servers, see [servers](REMOTE_DEVELOPMENT.md).
 
+## Phone access
+
+The native apps use **Elevenex Connect** only. Follow the
+[phone walkthrough](../../docs/phone-start.md) to share this computer,
+compare codes and open a workspace with the same provider and account.
+Keep Elevenex running. For local installs see
+[Android debug builds](../android/README.md#install-a-debug-build) or
+[iOS simulator and device requirements](../ios/README.md#build-the-native-app).
+
+On an approved desktop, **Machines → Review access** opens pending requests.
+In **Account**, **Revoke…** removes a device's access to all shared machines.
+**Stop sharing** ends incoming Connect access to this computer for everyone.
+See [Connect access and security](src/connect/README.md).
+
+### Optional web browser access
+
+**File → Pair Web Browser…** and **Revoke Web Browser Access…** also appear
+in the tray. They control a separate, temporary browser session on a private
+HTTPS site. Neither command changes Connect membership or sharing. The
+[browser setup guide](../../docs/phone-host.md) covers certificates, shortcuts,
+the existing `phone-host.json` profile, access limits and the disposable trial.
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)
@@ -230,6 +252,7 @@ are generated locally.
 | `packages/shared/src/index.ts` | Serializable IPC contracts and bridge types |
 | `scripts/desktop-shell.mjs` | Build, development and validation orchestration |
 | `apps/desktop/src/backend` | Finding, starting and restarting the local engine; verified downloads for updates and servers |
+| `apps/desktop/src/phone` | Optional web browser pairing, HTTPS policy, document scopes, task operations and WSS viewers |
 
 Production uses `app://elevenex/`, with history fallback for routes, confined
 asset paths and a nonce-based CSP. Development permits inline CSS for Vite's
@@ -430,6 +453,11 @@ ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> node_modules/electron/dist/electro
 ```
 
 `--browser` adds the suites of the task browser that need no engine.
+`--phone` drives first use and cancellation in the native setup sheet, then
+checks that opening Connect leaves browser access off. It exercises browser
+pairing with simulated picker results, consent and a disposable,
+certificate-pinned loopback client. It reports whether the bundled web workspace or
+a fixture supplied the shell.
 [`real-engine.mjs`](../../scripts/desktop-capture/scenarios/real-engine.mjs) goes further:
 project, task, terminal, reload, editor and a killed engine.
 

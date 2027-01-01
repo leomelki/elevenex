@@ -1,0 +1,4 @@
+module CMobile {
+    header "elevenex_mobile.h"
+    export *
+}

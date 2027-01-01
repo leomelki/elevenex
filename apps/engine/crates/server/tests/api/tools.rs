@@ -320,3 +320,36 @@ async fn a_task_an_agent_makes_is_no_freer_than_the_agent() {
     assert_eq!(mode(another().await.into()).await, "bypassPermissions");
     world.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_only_the_reviewed_terminal_in_its_task() {
+    let mut world = World::new().await;
+    let (_, repo) = world.project("Close").await;
+    let task = world.task(repo, "Shells").await;
+    let other = world.task(repo, "Other").await;
+    let path = format!("/api/desktop-workspace/tasks/{task}/terminals");
+    let create = json!({ "owner": "phone", "integration": false });
+    let first = world.machine(Method::POST, &path, create.clone()).await.ok();
+    let second = world.machine(Method::POST, &path, create).await.ok();
+    let id = first["id"].as_i64().unwrap();
+    let one = format!("{path}/{id}");
+    let wrong = format!("/api/desktop-workspace/tasks/{other}/terminals/{id}");
+    let close = json!({ "type": "close", "generation": first["generation"] });
+    assert_eq!(world.post(&one, close.clone()).await.status, 404);
+    assert_eq!(world.machine(Method::POST, &wrong, close.clone()).await.status, 404);
+    assert_eq!(world.machine(Method::POST, &one, json!({"type":"close"})).await.status, 400);
+    let stale = json!({ "type": "close", "generation": second["generation"] });
+    let refused = world.machine(Method::POST, &one, stale).await;
+    assert_eq!(refused.status, 409);
+    assert_eq!(refused.json()["code"], "stale-terminal");
+    let mut viewer = world.terminal(task, id, "").await;
+    assert_eq!(world.machine(Method::POST, &one, close).await.ok()["accepted"], true);
+    while viewer.hear().await.unwrap().0["type"] != "closed" {}
+    let listed = world.native(Method::GET, &path, None).await.ok();
+    assert_eq!(listed["terminals"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["terminals"][0]["generation"], second["generation"]);
+    let legacy = format!("{path}/{}", second["id"]);
+    assert_eq!(world.native(Method::DELETE, &legacy, None).await.ok()["accepted"], true);
+    assert_eq!(world.native(Method::GET, &path, None).await.ok()["terminals"], json!([]));
+    world.close().await;
+}

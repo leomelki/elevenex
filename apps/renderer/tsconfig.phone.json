@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "outDir": "./out-tsc/phone" },
+  "files": ["src/app/phone/main.ts", "src/elevenex.d.ts"]
+}

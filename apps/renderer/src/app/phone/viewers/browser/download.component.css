@@ -1,0 +1,10 @@
+:host { min-width: 0; overflow-wrap: anywhere; }
+section.ph-group { gap: var(--space-4); }
+ex-icon { color: var(--accent); }
+.ph-row { flex-wrap: wrap; }
+bdi { white-space: break-spaces; }
+[data-focus=download-details] strong { font-size: .875rem; }
+[data-focus=download-details] {
+  background: var(--surface-sunken); padding: var(--space-3);
+  border-radius: var(--radius-md); gap: var(--space-1);
+}

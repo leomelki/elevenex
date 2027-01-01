@@ -1,0 +1,11 @@
+:host { display: block; height: 100%; }
+.submit { padding: var(--space-2) var(--phone-gutter); text-align: center; }
+.submit p { max-height: max(44px, calc(var(--phone-height, 100dvh) * .17)); overflow-y: auto; font-size: .9375rem; }
+.fields { gap: var(--space-3); }
+.manual.ph-stack { background: var(--surface-raised); }
+.manual[aria-pressed=true] > ex-icon { color: var(--accent); }
+@media (max-height: 470px) {
+  .submit { gap: var(--space-1); padding-block: var(--space-1); }
+  .submit small { display: none; }
+  textarea.ph-field { max-height: min(96px, calc(var(--phone-height, 100dvh) * .34)); }
+}

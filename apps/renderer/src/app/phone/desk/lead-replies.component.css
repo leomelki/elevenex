@@ -1,0 +1,5 @@
+.prompt { font-size: .9375rem; }
+.prompt small { display: block; margin-bottom: var(--space-1); }
+ex-markdown { font-size: 1rem; line-height: 1.5; padding: var(--space-2) 0; }
+.actions { border-block: 1px solid var(--line); }
+.actions [aria-pressed=true] { background: var(--accent-soft); }

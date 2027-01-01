@@ -1,0 +1,91 @@
+@let g = plan.goal();
+@let qid = route().question;
+@let notice = plan.notice();
+<ex-phone-page [title]="plan.title()" [project]="plan.project()" [subtitle]="qid ? 'Lead question' : 'Lead'">
+  <button phoneAction class="ph-action" data-focus="chat" aria-label="Open conversation" (click)="plan.desk.chat(plan.target())">
+    <ex-icon name="chat" [size]="22" />
+  </button>
+  @if (!g) {
+    <div class="ph-empty">
+      @if (problem()) {
+        <strong role="alert">{{ problem() }}</strong>
+        <button class="ph-link" [disabled]="plan.loading() || !plan.hub.scope()" (click)="plan.retry()">Retry</button>
+      } @else if (!plan.hub.scope()) {
+        <p role="status">Reconnect to read the plan.</p>
+      } @else {
+        <ex-status-glyph status="running" [size]="24" />
+        <strong role="status">{{ qid ? 'Reading the question…' : 'Reading the plan…' }}</strong>
+      }
+    </div>
+  } @else if (qid) {
+    @if (g.question && g.question.id === qid) {
+      <ex-phone-decision [plan]="plan" [goal]="g" [question]="g.question" />
+    } @else {
+      <div class="ph-empty">
+        <ex-icon name="check" [size]="26" />
+        <strong role="status">This question is no longer waiting for an answer.</strong>
+        <button class="ph-link" (click)="plan.desk.open(g)">View progress</button>
+      </div>
+    }
+  } @else {
+    <div class="tabs" role="group" aria-label="Lead details" exFittedHighlight="[aria-pressed=true]" [highlightKey]="section()">
+      @for (name of sections; track name) {
+        <button class="ph-press" [attr.data-focus]="'tab-' + name" [attr.aria-pressed]="section() === name" (click)="show(name)">
+          {{ name }}
+          @if (name === 'Replies' && waiting()) { <i aria-label="New activity"></i> }
+        </button>
+      }
+    </div>
+    @if (g.paused && section() !== 'Manage') {
+      <button class="ph-line ph-stack banner" (click)="show('Manage')" data-focus="manage-paused">
+        <ex-icon name="stop" /><strong class="ph-grow">Team paused</strong> <span class="ph-accent">Manage</span>
+      </button>
+    }
+    @if (plan.detail()?.problem; as issue) {
+      <p class="ph-warning">{{ issue }}</p>
+    }
+    @switch (section()) {
+      @case ('Progress') { <ex-phone-lead-progress [plan]="plan" [goal]="g" (sectionRequested)="show($event, true)" /> }
+      @case ('Team') { <ex-phone-lead-team [plan]="plan" [goal]="g" /> }
+      @case ('Replies') {
+        <ex-phone-lead-replies [plan]="plan" [goal]="g" (followRequested)="follow($event)" (exchangeSelected)="page().jumpToTop()" />
+      }
+      @case ('Manage') { <ex-phone-lead-manage [plan]="plan" [goal]="g" /> }
+    }
+  }
+  <div phoneFooter>
+    @if (g && problem()) {
+      <div class="ph-row feedback">
+        <small role="alert" class="ph-warning ph-grow">{{ problem() }}</small>
+        <button class="ph-link" [disabled]="plan.loading() || !plan.hub.scope()" (click)="plan.retry()">Refresh</button>
+      </div>
+    } @else if (notice) {
+      <div class="ph-row feedback">
+        <small class="ph-grow" [class.ph-warning]="notice.kind !== 'ok'" [attr.role]="notice.kind === 'ok' ? 'status' : 'alert'">{{ notice.message }}</small>
+        @if (notice.kind === 'unknown') {
+          <button class="ph-link" data-focus="check-delivery" [disabled]="!canConfirm()" (click)="plan.desk.dismiss(notice)">I checked</button>
+        } @else {
+          @if (notice.undo) { <button class="ph-link" [disabled]="plan.disabled()" (click)="plan.desk.undo(notice)">Undo</button> }
+          <button class="ph-action" aria-label="Dismiss confirmation" (click)="plan.desk.dismiss(notice)"><ex-icon name="x" /></button>
+        }
+      </div>
+    } @else if (g && plan.pending() && !qid) {
+      <div class="ph-row feedback" role="status"><ex-status-glyph status="running" /> Updating {{ g.title }}…</div>
+    }
+    @if (g && qid && choice(); as answer) {
+      <div class="ph-row actions">
+        @if (g.paused) {
+          <button class="ph-button ph-grow" exButton (click)="plan.desk.open(g, 'Manage')">Manage paused lead</button>
+        } @else {
+          <button class="ph-link" data-focus="later" [disabled]="plan.disabled()" (click)="answer.later()">
+            {{ g.question?.deferred ? 'Move back' : 'Later' }}
+          </button>
+          <button class="ph-button ph-grow" exButton variant="primary" data-focus="answer" [disabled]="!answer.enabled()"
+            (click)="answer.send()">{{ plan.pending() ? 'Sending…' : answer.label() }}</button>
+        }
+      </div>
+    } @else if (g && !qid && section() === 'Replies' && !plan.finished() && !g.closed) {
+      <ex-phone-lead-message [plan]="plan" [goal]="g" />
+    }
+  </div>
+</ex-phone-page>

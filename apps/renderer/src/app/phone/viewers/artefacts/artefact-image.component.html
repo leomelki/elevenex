@@ -1,0 +1,25 @@
+@if (!fits()) {
+  <div class="ph-empty" role="alert">
+    <strong>Image unavailable</strong>
+    <span>The picture is too large or its dimensions are unreadable. Inspect the file on the computer.</span>
+  </div>
+} @else if (failed()) {
+  <div class="ph-empty" role="alert">
+    <strong>Couldn’t display this image</strong>
+    <span>The saved file may be damaged or unsupported on this phone.</span>
+    <button class="ph-link" (click)="retry()">Try again</button>
+  </div>
+} @else {
+  <div class="ph-row">
+    <small class="ph-grow" role="status">{{ size() || 'Opening image…' }}</small>
+    <button class="ph-action" aria-label="Zoom out" [disabled]="!size() || zoom() <= 1" (click)="zoom.set(zoom() - .5)"><ex-icon name="minus" [size]="20" /></button>
+    <button class="ph-link" aria-label="Fit image" [disabled]="!size()" (click)="zoom.set(1)">{{ zoom()*100 }}%</button>
+    <button class="ph-action" aria-label="Zoom in" [disabled]="!size() || zoom() >= 4" (click)="zoom.set(zoom() + .5)"><ex-icon name="plus" [size]="20" /></button>
+  </div>
+  <div class="image" role="region" [attr.aria-label]="name()" tabindex="0">
+    @for (id of [attempt()]; track id) {
+      <img #image [src]="url()" [alt]="name()" decoding="async" [style.width.%]="zoom()*100"
+        (load)="loaded(image)" (error)="failed.set(true)" />
+    }
+  </div>
+}

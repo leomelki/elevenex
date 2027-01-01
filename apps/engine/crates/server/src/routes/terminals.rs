@@ -67,6 +67,7 @@ async fn create(app: Arc<App>, call: Call) -> Result<Answer> {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 enum Action {
+    Close,
     Interrupt,
     Rerun,
     /// Take the keyboard from the agent, or give it back.
@@ -97,6 +98,7 @@ async fn act(app: Arc<App>, call: Call) -> Result<Answer> {
     let ((task, id), terminals) = (target(&call)?, &app.terminals);
     let Act { generation, action } = call.json()?;
     match action {
+        Action::Close => terminals.close_generation(task, id, &generation).await?,
         Action::Rerun => {
             return Answer::json(&terminals.rerun(task, id, &generation).await?);
         }

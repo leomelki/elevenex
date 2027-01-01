@@ -1,0 +1,9 @@
+strong, small { overflow-wrap: anywhere; }
+.reference { font: .875rem/1.5 var(--font-mono); }
+textarea.reference { min-height: 34dvh; }
+img { display: block; max-width: 100%; max-height: 32dvh; object-fit: contain; border-radius: var(--radius-md); }
+.draft:not(.reference) { max-height: 20dvh; overflow-y: auto; }
+.draft {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md);
+}

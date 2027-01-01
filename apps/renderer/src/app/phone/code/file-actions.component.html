@@ -1,0 +1,57 @@
+@let item = subject();
+@let action = choice();
+<section class="ph-group">
+  <div class="ph-row">
+    <h2 tabindex="-1" #heading class="ph-grow">{{ action ? labels[action] : item.kind === 'folder' ? 'Folder actions' : 'File actions' }}</h2>
+    <button class="ph-link" [disabled]="busy()" (click)="closed.emit()">Cancel</button>
+  </div>
+  <code class="path">{{ item.path || 'Workspace' }}</code>
+  @if (!action) {
+    <div class="ph-stack">
+      @if (item.kind === 'folder') {
+        <button class="ph-line" data-focus="new-file" (click)="choose('create')"><ex-icon name="file" [size]="20" />New file</button>
+        <button class="ph-line" data-focus="new-folder" (click)="choose('mkdir')"><ex-icon name="folder" [size]="20" />New folder</button>
+      } @else {
+        @if (canReference()) {
+          <button #chat class="ph-line" data-focus="file-chat" (click)="reference.emit(chat)"><ex-icon name="chat" [size]="20" />Add to chat</button>
+        }
+        @if (!item.readOnly) {
+          <button class="ph-line" data-focus="toggle-edit" (click)="preview.emit()"><ex-icon [name]="editing() ? 'eye' : 'pencil'" [size]="20" />{{ editing() ? 'Read file' : 'Edit file' }}</button>
+          <button class="ph-line" data-focus="copy-file" (click)="choose('copy')"><ex-icon name="copy" [size]="20" />Save a copy</button>
+        }
+        <button class="ph-line" data-focus="check-disk" (click)="reload.emit()"><ex-icon name="refresh" [size]="20" />Check disk</button>
+        @if (dirty()) { <button class="ph-line ph-error" data-focus="discard-file" (click)="choose('discard')"><ex-icon name="reset" [size]="20" />Discard draft</button> }
+      }
+      @if (item.path && (item.kind !== 'file' || !item.readOnly)) {
+        <button class="ph-line" data-focus="rename-entry" [disabled]="blocked()" (click)="choose('rename')"><ex-icon name="pencil" [size]="20" />Rename</button>
+        <button class="ph-line ph-error" data-focus="delete-entry" [disabled]="blocked() || (item.kind === 'folder' && (!!item.entries.length || !!item.next))" (click)="choose('delete')">
+          <ex-icon name="trash" [size]="20" />Delete {{ item.kind === 'folder' ? 'empty folder' : 'file' }}
+        </button>
+      }
+    </div>
+    @if (blocked()) { <small>Save or recover edits in this location before renaming or deleting it.</small> }
+    @if (item.kind === 'file') { <small>{{ item.readOnly || 'Only Save changes the file on your computer. Connect can restore eligible drafts on this phone. Save before leaving a browser or private file.' }}</small> }
+  } @else {
+    @if (action === 'delete' || action === 'discard') {
+      <p class="ph-warning">{{ action === 'discard' ? 'Remove your unsaved changes on this phone? The file on disk will stay as it is.' :
+        'Permanently remove this ' + item.kind + ' from the task workspace? This can’t be undone here.' }}</p>
+    } @else {
+      <label class="ph-group">
+        <strong>{{ action === 'rename' ? 'New name' : action === 'mkdir' ? 'Folder name' : 'File name' }}</strong>
+        <input class="ph-field" #nameField data-focus="entry-name" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" maxlength="255"
+          [value]="name()" (input)="name.set(nameField.value)" [disabled]="busy()" />
+      </label>
+      @if (target(); as next) {
+        <p>{{ action === 'rename' ? 'Rename to' : 'Create' }} <code class="path">{{ next }}</code></p>
+        @if (sensitive(next) || sensitive(item.path)) { <small class="ph-warning">This file may contain secrets. Check that the destination is private.</small> }
+        @if (action === 'copy') { <small>The original file and draft stay here. The copy may be visible to Git.</small> }
+      } @else if (name()) { <small class="ph-error" role="alert">Use a single file or folder name without a path.</small> }
+      @if (action === 'rename') { <small>This moves the current entry on disk, including any external changes.</small> }
+    }
+    @if (error()) { <p class="ph-error" role="alert">{{ error() }}</p> }
+    <button class="ph-press ph-main ph-button" data-focus="confirm-entry" [class.destructive]="action === 'delete' || action === 'discard'"
+      [disabled]="busy() || (action !== 'delete' && action !== 'discard' && (!target() || target() === item.path))" (click)="commit()">
+      {{ busy() ? 'Working…' : labels[action] }}
+    </button>
+  }
+</section>

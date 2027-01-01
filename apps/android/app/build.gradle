@@ -1,0 +1,112 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Keep verification of Java and resources independent of a native toolchain. Every
+// APK/bundle must merge the actual ABI pair, even on a previously built checkout.
+def targets = ['arm64-v8a': 'aarch64-linux-android', 'x86_64': 'x86_64-linux-android']
+def abis = providers.gradleProperty('phoneAbis').orElse('arm64-v8a,x86_64').get().split(',') as Set
+if (!abis || !targets.keySet().containsAll(abis)) throw new GradleException('Unsupported phoneAbis')
+def rust = file(providers.gradleProperty('mobileTargetDir').orElse('../../engine/target').get())
+def ndkHome = providers.environmentVariable('ANDROID_NDK_HOME')
+def os = System.getProperty('os.name')
+def host = os.startsWith('Windows') ? 'windows' : os.startsWith('Mac') ? 'darwin' : 'linux'
+def toolchain = ndkHome.map { "$it/toolchains/llvm/prebuilt/${host}-x86_64/bin" }
+abstract class CollectConnect extends Sync {
+    @OutputDirectory abstract DirectoryProperty getJniDirectory()
+}
+
+// Keep the trial self-contained. Only the instrumentation APK gets this copy.
+abstract class CollectPhoneTrial extends Sync {
+    @OutputDirectory abstract DirectoryProperty getTrialDirectory()
+}
+def linkTasks = abis.collect { abi ->
+    def target = targets[abi]
+    def library = new File(rust, "$target/release/libelevenex_mobile.so")
+    def adapter = file('src/main/c/mobile_jni.c')
+    def output = layout.buildDirectory.file("connect/linked/$abi/libelevenex_jni.so").get().asFile
+    tasks.register("linkConnect_$abi", Exec) {
+        inputs.file(adapter)
+        inputs.file(library)
+        inputs.property('toolchain', toolchain)
+        outputs.file(output)
+        doFirst {
+            output.parentFile.mkdirs()
+            commandLine "${toolchain.get()}/clang${host == 'windows' ? '.exe' : ''}",
+                    "--target=${target}30", '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
+                    '-shared', '-fPIC', '-fvisibility=hidden', '-Wl,--no-undefined,-z,max-page-size=16384',
+                    '-Wl,-soname,libelevenex_jni.so', adapter, "-L${library.parent}", '-l:libelevenex_mobile.so', '-o', output
+        }
+    }
+}
+android {
+    namespace = 'app.elevenex.phone'
+    compileSdk = 37
+    buildToolsVersion = '36.0.0'
+    sourceSets.androidTest.java.srcDir 'src/checks/java'
+
+    defaultConfig {
+        applicationId = 'app.elevenex.phone'
+        minSdk = 30
+        targetSdk = 37
+        versionCode = 1
+        versionName = '1.0'
+        testInstrumentationRunner = 'app.elevenex.phone.PhoneChecks'
+        ndk.abiFilters.addAll(abis)
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def nativeLibraries = tasks.register("collect${variant.name.capitalize()}Connect", CollectConnect) {
+        dependsOn linkTasks
+        into jniDirectory
+        abis.each { abi ->
+            into(abi) {
+                from layout.buildDirectory.file("connect/linked/$abi/libelevenex_jni.so")
+                from new File(rust, "${targets[abi]}/release/libelevenex_mobile.so")
+            }
+        }
+    }
+    variant.sources.jniLibs.addGeneratedSourceDirectory(nativeLibraries) { it.jniDirectory }
+    variant.deviceTests.each { name, test ->
+        def trial = tasks.register("collect${test.name.capitalize()}Phone", CollectPhoneTrial) {
+            def bundle = file('../../desktop/phone')
+            inputs.file(new File(bundle, 'index.html')).withPropertyName('phoneBuild')
+            from(bundle) {
+                include 'index.html', 'main-*.js', 'chunk-*.js', 'styles-*.css', 'manifest.webmanifest',
+                        'fonts/*.woff2', 'fonts/*.ttf', 'icons/*.svg', 'icons/*.png', 'icons/*.ico'
+                into 'phone'
+            }
+            into trialDirectory
+        }
+        test.sources.assets.addGeneratedSourceDirectory(trial) { it.trialDirectory }
+    }
+}
+
+def policyClasses = tasks.register('compilePolicyChecks', JavaCompile) {
+    source 'src/main/java/app/elevenex/phone/MachineOrigin.java'
+    source 'src/main/java/app/elevenex/phone/ConnectState.java'
+    source 'src/main/java/app/elevenex/phone/ExportEvent.java'
+    source 'src/main/java/app/elevenex/phone/SaveTransfer.java'
+    source 'src/main/java/app/elevenex/phone/EncryptedVault.java'
+    source 'src/checks/java'
+    classpath = files()
+    options.release = 17
+    options.encoding = 'UTF-8'
+    destinationDirectory = layout.buildDirectory.dir('policy-checks')
+}
+
+def checkPolicies = tasks.register('checkPolicies', JavaExec) {
+    group = 'verification'
+    description = 'Run Connect, vault and navigation checks on the host JDK.'
+    classpath = files(policyClasses)
+    mainClass = 'app.elevenex.phone.PolicyChecks'
+}
+
+tasks.named('check') { dependsOn checkPolicies }
+tasks.withType(Test).configureEach { dependsOn checkPolicies }

@@ -24,7 +24,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/install.sh"
     # Runners of our own keep these folders on disk instead.
     - uses: actions/cache@v4
-      if: runner.environment == 'github-hosted'
+      if: runner.environment == 'github-hosted' && github.event_name != 'pull_request'
       with:
         path: |
           ~/.cargo/registry/index

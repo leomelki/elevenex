@@ -1,0 +1,45 @@
+<section class="ph-group" aria-labelledby="share-title">
+  <h2 id="share-title">Share files with this site?</h2>
+  <div class="destination ph-row">
+    <ex-icon name="globe" [size]="22" />
+    <div class="ph-info">
+      <strong dir="ltr">{{ target.origin }}</strong>
+      <small>Task #{{ browser.session.target.taskId }} · {{ browser.session.hub.task()?.name }}</small>
+    </div>
+  </div>
+  @if (phase() === 'checking') {
+    <p class="ph-note" role="status">Checking the page…</p>
+  } @else if (phase() === 'ready') {
+    <p class="ph-note">Files stay on this device until you tap Share. {{ request.multiple ? 'Up to 16 files' : 'One file' }}, 32 MiB total.</p>
+    <input type="file" [multiple]="request.multiple" [disabled]="!enabled()" aria-label="Choose local files"
+      (click)="choosing(true)" (cancel)="choosing(false)" (change)="select(picker)" #picker />
+  }
+  @if (files().length) {
+    <ul class="ph-stack">
+      @for (file of files(); track $index) {
+        <li class="ph-line">
+          <ex-icon name="file" [size]="20" />
+          <span class="ph-info"><bdi>{{ file.name }}</bdi><small>{{ file.size }} bytes</small></span>
+        </li>
+      }
+    </ul>
+  }
+  @if (phase() === 'sharing' || phase() === 'finishing') {
+    <div role="status">
+      <small>{{ phase() === 'finishing' ? 'Waiting for the site…' : 'Sharing ' + sent() + ' of ' + total() + ' bytes' }}</small>
+      <progress aria-label="Sharing progress" [max]="total() || 1" [value]="sent()"></progress>
+    </div>
+  }
+  @if (error()) { <p class="ph-error" role="alert">{{ error() }}</p> }
+  @if (phase() === 'finishing' || phase() === 'cancelled') {
+    <button class="ph-link" (click)="browser.close()">Disconnect browser</button>
+  } @else {
+    <div class="ph-row">
+      @if (phase() === 'ready') {
+        <button exButton variant="primary" data-focus="share-files" class="ph-grow ph-button"
+          [disabled]="!enabled() || !files().length" (click)="share()">Share{{ files().length ? ' ' + files().length + (files().length === 1 ? ' file' : ' files') : '' }}</button>
+      }
+      <button class="ph-link ph-grow" [disabled]="browser.busy()" (click)="cancel()">Cancel request</button>
+    </div>
+  }
+</section>

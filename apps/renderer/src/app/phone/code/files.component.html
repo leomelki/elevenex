@@ -1,0 +1,113 @@
+@let task = hub.task();
+@let item = data();
+@let file = doc();
+@let checkout = target();
+@let screen = panel();
+<ex-phone-page [title]="file || item?.kind === 'blocked' || item?.kind === 'sensitive' ? name() : 'Files'"
+  [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + route().taskId">
+  <ng-container phoneAction>
+  @if (screen === 'main') {
+    @if (file) {
+      @if (file.editing()) {
+        <button phoneAction class="ph-link" data-focus="save" [disabled]="!canSave()" (click)="save()">Save</button>
+      } @else if (!file.base().readOnly) {
+        <button phoneAction class="ph-link" data-focus="edit" (click)="toggleEdit()">Edit</button>
+      }
+    } @else if (item?.kind === 'folder') {
+      <button phoneAction class="ph-action" aria-label="New file or folder" data-focus="new" [disabled]="!canManage()" (click)="manage()">
+        <ex-icon name="plus" [size]="22" />
+      </button>
+    }
+  }
+  </ng-container>
+  @if (hub.error() || error()) {
+    <div [class]="file ? 'ph-group' : 'ph-empty'" role="alert">
+      <strong>{{ file ? 'Saving paused' : 'Couldn’t open this location' }}</strong>
+      <span>{{ hub.error() || error() }}</span>
+      <div class="ph-row">
+        <button class="ph-link" (click)="hub.error() ? hub.retry() : refresh()">Try again</button>
+        @if (path()) { <button class="ph-link" (click)="open(parent(path()))">Open folder</button> }
+      </div>
+      @if (file) {
+        <div class="ph-row">
+          @if (aligned() && !file.base().readOnly) {
+            <button class="ph-link" [disabled]="writes().blocked()" (click)="manage(true)">Save a copy</button>
+          } @else if (file.unsaved() && !revealed()) {
+            <button class="ph-link" (click)="copyDraft(file)">Copy text</button>
+          }
+          @if (file.unsaved()) { <button class="ph-link" (click)="panel.set('discard')">Discard draft</button> }
+        </div>
+      }
+    </div>
+  }
+  @if (writes().file(); as operation) {
+    <div class="ph-group" role="alert">
+      <strong class="ph-warning">Couldn’t confirm {{ operation.action }}</strong>
+      <code class="path">{{ operation.path }}{{ operation.target ? ' → ' + operation.target : '' }}</code>
+      @if (checkout && operation.identity !== checkout.identity) {
+        <p>The checkout changed. Verify the earlier operation on the computer before continuing.</p>
+        <button class="ph-link" (click)="verifiedOnComputer()">I checked on the computer</button>
+      } @else {
+        <button class="ph-link" data-focus="check-result" [disabled]="!checkout || inspecting()" (click)="inspect()">{{ inspecting() ? 'Checking…' : 'Check result' }}</button>
+      }
+    </div>
+  } @else if (writes().git()) {
+    <button class="ph-link" (click)="hub.nav.open({screen:'git',taskId:route().taskId})">Check Git status to resume writes</button>
+  }
+  @if (recovery()) { <p class="ph-note" role="status">{{ recovery() }}</p> }
+  @if (references.visit()) {
+    <ex-phone-reference-choice [owner]="references" />
+  } @else if ((screen === 'actions' || screen === 'copy') && item && (item.kind === 'folder' || item.kind === 'file')) {
+    <ex-phone-file-actions [subject]="file?.base() ?? item" [busy]="writes().pending()" [editing]="!!file?.editing()"
+      [copy]="screen === 'copy'" [dirty]="!!file?.unsaved()" [blocked]="hasDraft() || !!error()" [error]="actionError()"
+      [canReference]="!!reference()" (reference)="ask($event)"
+      (submitIntent)="perform($event)" (closed)="close()" (discard)="discard()" (reload)="refresh()" (preview)="toggleEdit()" />
+  } @else if (screen === 'discard') {
+    <section class="ph-group">
+      <h2 tabindex="-1" data-confirm>Discard your draft?</h2>
+      <code class="path">{{ path() }}</code>
+      <p>Unsaved code in this draft will be lost. This won’t change anything on the computer.</p>
+      <button class="ph-press ph-button destructive" (click)="discard()">Discard draft</button>
+      <button class="ph-link" (click)="close()">Cancel</button>
+    </section>
+  } @else if (screen === 'compare' && file && file.latest(); as disk) {
+    <section class="ph-group">
+      <div class="ph-row">
+        <h2 tabindex="-1" data-confirm class="ph-grow">Changed on disk</h2>
+        <button class="ph-link" (click)="close()">Cancel</button>
+      </div>
+      <code class="path">{{ path() }}</code>
+      @if (comparisonLine(); as line) { <small>First difference on line {{ line }}. Scroll each version to review.</small> }
+      @if (disk.readOnly) { <small class="ph-warning">{{ disk.readOnly }}</small> }
+    </section>
+    <section class="ph-group"><h2>On disk</h2><ex-phone-source [path]="path()" [text]="disk.content" [line]="comparisonLine()" [compare]="true" /></section>
+    <section class="ph-group"><h2>Your draft</h2><ex-phone-source [path]="path()" [text]="file.text()" [line]="comparisonLine()" [compare]="true" /></section>
+    <section class="ph-group">
+      <p>Keep editing to save over this version later. Save will check the file again.</p>
+      <button class="ph-press ph-main ph-button" data-focus="keep-draft" [disabled]="!!disk.readOnly" (click)="file.keepDraft(); close()">Keep editing my draft</button>
+      <div class="ph-row">
+        <button class="ph-link ph-grow" data-focus="use-disk" (click)="file.useDisk(disk); close()">Use disk version</button>
+        <button class="ph-link ph-grow" data-focus="copy-file" [disabled]="!canManage()" (click)="manage(true)">Save a copy</button>
+      </div>
+    </section>
+  } @else if (file) {
+    <ex-phone-editor [doc]="file" [line]="route().line" [column]="route().column" [checked]="aligned()" [writable]="canSave()" [canManage]="canManage()"
+      (save)="save()" (manage)="manage(false, $event)" (check)="refresh()" (compare)="panel.set('compare')" (folder)="open(parent(path()))" />
+  } @else if (!hub.error() && !error()) {
+    @if (!hub.scope()) { <p class="ph-empty" role="status">Reconnect to view files.</p> }
+    @else if (busy() || !item || !checkout) { <p class="ph-empty" role="status">Opening {{ name() }}…</p> }
+    @else if (item.kind === 'folder') {
+      <ex-phone-folder [folder]="item" [target]="checkout" [cursors]="cursors()" [canManage]="canManage()" (page)="turn()" (manage)="manage()" (refresh)="refresh()" />
+    } @else if (item.kind !== 'file') {
+      <section class="ph-empty">
+        <ex-icon [name]="item.kind === 'sensitive' ? 'lock' : 'file'" [size]="28" />
+        <strong>{{ path() }}</strong>
+        <p>{{ item.message }}</p>
+        @if (item.kind === 'sensitive') {
+          <button class="ph-link" (click)="revealed.set(checkout)">Show file</button>
+        }
+        <button class="ph-link" (click)="open(parent(path()))">Open folder</button>
+      </section>
+    }
+  }
+</ex-phone-page>

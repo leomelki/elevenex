@@ -28,7 +28,7 @@
           } @else {
             <ex-icon name="peer" [size]="18" />
           }
-          <h2 id="connect-title">{{ directory ? 'Your machines' : 'Elevenex Connect' }}</h2>
+          <h2 id="connect-title">{{ directory ? 'Your devices' : 'Elevenex Connect' }}</h2>
           <ex-icon-button icon="x" label="Close" (pressed)="active.set(false)" />
         </header>
 
@@ -58,7 +58,7 @@
             @if (device.pending) {
               <div>
                 <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
-                <p>Check the code on the new computer. Approval gives it shell access to machines you share.</p>
+                <p>Compare this code on both devices. Confirm on the new device and approve here only if the codes match. This grants shell access to all shared machines.</p>
               </div>
               <code>{{ device.code }}</code>
               <footer>
@@ -69,7 +69,7 @@
             } @else {
               <div>
                 <h3>Revoke access for <bdi>{{ device.name }}</bdi>?</h3>
-                <p>This disconnects the machine and blocks future access. Its files stay in place.</p>
+                <p>This device will lose Connect access to all shared machines. Files stay in place. Revoke web browser access separately from File.</p>
               </div>
               <p class="fingerprint">Device code <bdi>{{ device.code }}</bdi></p>
               <footer>
@@ -90,7 +90,7 @@
           } @else {
             <div>
               <h3>Sign out on this computer?</h3>
-              <p>This ends account access and stops any sharing on this computer.</p>
+              <p>This ends Connect access and stops sharing on this computer. Other devices stay signed in.</p>
             </div>
             <footer>
               <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
@@ -100,7 +100,7 @@
         } @else {
           @switch (account.phase) {
             @case ('signed-out') {
-              <p>Open your shared machines from anywhere.</p>
+              <p>Open shared machines on your phone or another computer. Use the same Google or GitHub account on both devices.</p>
               <div class="providers">
                 <button exButton class="google" cdkFocusInitial [disabled]="busy()" aria-label="Sign in with Google" (click)="run({kind:'sign-in',provider:'google'})">
                   <img width="180" height="40" alt="" [src]="'connect/google-' + theme() + '.png'" />
@@ -123,8 +123,8 @@
             @case ('pending') {
               <div role="status">
                 <h3>{{ account.confirmed ? 'Waiting for approval' : 'Verify this computer' }}</h3>
-                <p>@if (account.confirmed) { Approve this computer on your trusted machine. }
-                  @else { Choose <strong>Machines → Review access</strong> on a trusted computer and compare codes. }</p>
+                <p>@if (account.confirmed) { Finish on an approved device. Choose Review access to approve this computer. }
+                  @else { On an approved computer, open <strong>Machines → Review access</strong>. Compare the code on both devices before confirming here. }</p>
               </div>
               @if (account.code; as code) { <code>{{ code }}</code> }
               <footer>
@@ -160,13 +160,18 @@
                     </div>
                     <p class="notice">
                       @switch (control.mode) {
-                        @case ('off') { Give approved devices shell access here. No SSH required. }
-                        @case ('on') { Approved devices have shell access while Elevenex is open. }
+                        @case ('off') { Share only the computer you want to reach. Approved devices will have shell access here. }
+                        @case ('on') { Keep Elevenex running for shell access. Stop sharing to disconnect every Connect device from this computer. }
                         @case ('paused') { Sharing will resume when you reconnect. }
                         @case ('starting') { Waiting for Elevenex Connect… }
                       }
                     </p>
                   </div>
+                }
+                @if (account.phase === 'online' && !requests()) {
+                  <p class="notice"><ex-icon name="phone" [size]="16" />
+                    Sign in on your phone with the same {{ provider() }} account. On an approved computer, choose Review access and compare both codes. Then open the shared computer in Machines on your phone.
+                  </p>
                 }
                 @if (devices().length) {
                   <ul>

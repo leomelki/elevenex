@@ -1,0 +1,137 @@
+<ex-phone-page [title]="directory.archive() ? 'Archive' : 'Threads'">
+  @if (global()) {
+    <button phoneAction class="ph-action refresh" data-focus="refresh-threads" [class.changed]="list.changed()"
+      [attr.aria-label]="list.changed() ? 'Updates available. Refresh threads' : 'Refresh threads'"
+      [disabled]="list.loading() || !hub.scope()" (click)="load('latest')"><ex-icon name="refresh" [size]="21" /></button>
+  }
+  <button phoneAction class="ph-action" [attr.aria-label]="directory.archive() ? 'Show active threads' : 'Browse archived threads'"
+    [attr.aria-pressed]="directory.archive()" (click)="toggleArchive()"><ex-icon name="archive" [size]="22" /></button>
+  <button phoneAction class="ph-action ph-main" aria-label="New work" (click)="nav.open({screen:'new'})">
+    <ex-icon name="plus" [size]="23" />
+  </button>
+  <section class="ph-group" aria-label="Filter conversations">
+    <label class="search">
+      <ex-icon name="search" [size]="20" />
+      <input #query type="search" class="ph-field" [value]="directory.query()" maxlength="160" data-focus="search"
+        [placeholder]="directory.archive() ? 'Search archive' : directory.filter() === 'Drafts' ? 'Search drafts' : 'Search threads'"
+        aria-label="Search threads" (input)="find(query.value)" autocomplete="off" />
+    </label>
+    @if (!directory.archive()) {
+      <div class="filters" role="group" aria-label="Show threads" exFittedHighlight="[aria-pressed=true]" [highlightKey]="directory.filter()">
+        @for (filterName of filters; track filterName) {
+          <button #filterButton class="ph-press" [attr.aria-pressed]="filterName === directory.filter()" [attr.data-focus]="filterName"
+            (click)="filter(filterName)">{{ filterName }}</button>
+        }
+      </div>
+    }
+  </section>
+  @if (directory.pinned().length) {
+    <ex-phone-pinned-group (lastPinRemoved)="firstFilter()?.nativeElement.focus()" />
+  }
+  @if (directory.showPins() && directory.pins.saved.error()) {
+    <p role="alert" class="ph-error">{{ directory.pins.saved.error() }}</p>
+  }
+  @if (directory.limited() && directory.filter() !== 'Drafts') {
+    <p class="ph-note">This machine shows conversations from the current task page only. Update Elevenex for machine-wide search.</p>
+  }
+  @if (directory.archive() && directory.limited()) {
+    <section class="ph-group">
+      <h2>Archived conversations</h2>
+      <div class="ph-stack">
+        @for (task of older(); track task.id) {
+          <button class="ph-line" [attr.data-focus]="'archive-' + task.id" (click)="nav.open({screen:'task', taskId: task.id})">
+            <ex-phone-mark [face]="hub.mark(task.projectId, task.projectName)" />
+            <span class="ph-info"><strong>{{ task.name }}</strong><small>{{ task.projectName }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        } @empty { <p class="ph-empty">No archived conversations on this page.</p> }
+      </div>
+      <p class="ph-note">Find closed tasks by name above or open a project to browse its closed tasks.</p>
+    </section>
+  } @else {
+    <section class="ph-group" aria-label="Conversations">
+      @if (directory.pinned().length && visible().length) { <h2>Recent</h2> }
+      <div class="ph-stack">
+        @for (row of visible(); track row.session.id) {
+          <div class="entry">
+            <ex-phone-thread-row class="ph-grow" [row]="row" [now]="directory.now()" (opened)="nav.thread({ taskId: row.task.id, sessionId: row.session.id })" />
+            @if (archiveLinks().get(row.task.id) === row.session.id) {
+              <button class="ph-action" [attr.data-focus]="'archive-' + row.task.id" [attr.aria-label]="'Open task ' + row.task.name"
+                (click)="nav.open({screen:'task', taskId:row.task.id})"><ex-icon name="task" [size]="20" /></button>
+            }
+          </div>
+        }
+        @for (saved of directory.elsewhere(); track saved.target.sessionId) {
+          <button class="ph-line" (click)="resume(saved.target)" [attr.data-focus]="'draft-' + saved.target.sessionId">
+            <ex-icon name="pencil" />
+            <span class="ph-info"><strong>Task #{{ saved.target.taskId }} · Chat #{{ saved.target.sessionId }}</strong><small class="ph-clip">{{ saved.draft.text.slice(0, 160) || 'Check delivery' }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+      @if (directory.filter() === 'Drafts' && directory.draftError()) {
+        <p class="ph-error" role="alert">{{ directory.draftError() }}</p>
+      } @else if (global() && list.error()) {
+        <p role="alert" class="ph-error">{{ list.error() }}</p>
+        <button class="ph-link" data-focus="retry-threads" [disabled]="!hub.scope()" (click)="load('retry')">Retry</button>
+      } @else if (global() && list.loading()) {
+        <p role="status" class="ph-note">Reading conversations…</p>
+      } @else if (global() && list.next()) {
+        <button class="ph-link" data-focus="more-threads" [disabled]="!hub.scope()" (click)="load('more')">
+          {{ list.full() ? 'Next conversations' : visible().length ? 'Show more conversations' : 'Keep searching' }}
+        </button>
+      } @else if (!global() && directory.count() < recent().length) {
+        <button class="ph-link" (click)="directory.count.set(directory.count() + 40)">Show more conversations</button>
+      } @else if (!directory.matches().length && !directory.elsewhere().length && !search.loading() && !directory.pinned().length) {
+        <div class="ph-empty" role="status">
+          <ex-icon name="chat" [size]="28" />
+          @if (!hub.scope() && global()) { <strong>Reconnect to check conversations</strong> }
+          @else if (store.loading() && directory.limited()) { <strong>Reading conversations…</strong> }
+          @else if (directory.limited() && directory.filter() !== 'Drafts') { <strong>No matching conversations on this page</strong> }
+          @else if (directory.query()) { <strong>No matching conversations</strong> }
+          @else if (directory.filter() === 'Drafts') { <strong>No drafts on this phone</strong> }
+          @else if (directory.filter() === 'Running') { <strong>No agents running</strong> }
+          @else if (directory.filter() === 'Unread') { <strong>No unread replies or requests</strong> }
+          @else if (directory.archive()) { <strong>No archived conversations</strong> }
+          @else { <strong>No conversations here yet</strong> }
+        </div>
+      }
+    </section>
+  }
+  @if (search.loading()) { <p class="ph-note" role="status">Finding tasks…</p> }
+  @if (search.error()) { <p class="ph-error" role="alert">{{ search.error() }}</p> }
+  @if (moreTasks().length) {
+    <section class="ph-group">
+      <h2>{{ directory.archive() ? 'Closed tasks' : 'Matching tasks' }}</h2>
+      <div class="ph-stack">
+        @for (task of moreTasks(); track task.id) {
+          <button class="ph-line" [attr.data-focus]="'task-' + task.id" (click)="nav.open({screen:'task', taskId:task.id})">
+            <ex-icon name="task" [size]="22" />
+            <span class="ph-info"><strong>{{ task.name }}</strong><small>{{ hub.projects().get(task.projectId)?.name }} · {{ task.branchName }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    </section>
+  }
+  @if (directory.limited() && !directory.archive() && !directory.query() && directory.filter() === 'All' && older().length) {
+    <section class="ph-group">
+      <h2>Earlier and nested threads</h2>
+      <div class="ph-stack">
+        @for (task of older(); track task.id) {
+          <button class="ph-line" (click)="nav.open({screen:'task', taskId:task.id})" [attr.data-focus]="'older-' + task.id">
+            <ex-phone-mark [face]="hub.mark(task.projectId, task.projectName)" />
+            <span class="ph-info"><strong>{{ task.name }}</strong><small>{{ task.projectName }}</small></span>
+            <ex-icon name="chevron-right" />
+          </button>
+        }
+      </div>
+    </section>
+  }
+  @if (directory.limited() && directory.filter() !== 'Drafts' && (store.taskPage() || store.tasksCursor())) {
+    <div class="ph-row">
+      @if (store.taskPage()) { <button class="ph-link ph-grow" [disabled]="store.loading()" (click)="page()">First tasks</button> }
+      @if (store.tasksCursor(); as cursor) { <button class="ph-link ph-grow" [disabled]="store.loading()" (click)="page(cursor)">Next tasks <ex-icon name="forward" /></button> }
+    </div>
+  }
+</ex-phone-page>

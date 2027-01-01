@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="surface">#F7F9FB</color>
+    <color name="raised">#FFFFFF</color>
+    <color name="sunken">#EEF1F5</color>
+    <color name="line">#DCE2E8</color>
+    <color name="ink">#0E1621</color>
+    <color name="muted">#556271</color>
+    <color name="accent">#08716A</color>
+    <color name="accent_soft">#DCF3F0</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="danger">#C0283A</color>
+    <color name="github_mark">#000000</color>
+    <color name="provider_fill">#FFFFFF</color>
+    <color name="provider_border">#747775</color>
+    <color name="logo_background">#0E0E0D</color>
+    <color name="logo_ink">#E1E5E8</color>
+</resources>

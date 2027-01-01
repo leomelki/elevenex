@@ -1,0 +1,16 @@
+@let task = hub.task();
+<ex-phone-page [title]="title()" [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + hub.taskId()">
+  @if (chat(); as thread) {
+    <button phoneAction class="ph-action" aria-label="Return to chat" (click)="hub.nav.open(thread)"><ex-icon name="chat" [size]="22" /></button>
+  } @else if (task) {
+    <button phoneAction class="ph-action" aria-label="Open task" (click)="hub.nav.open({screen:'task', taskId:task.id})"><ex-icon name="task" [size]="22" /></button>
+  }
+  @if (hub.error() || error()) {
+    <div class="ph-empty" role="alert">
+      <strong>Couldn’t open {{ title() }}</strong>{{ hub.error() || error() }}
+      <button class="ph-link" (click)="hub.error() ? hub.retry() : retry.emit()">Try again</button>
+    </div>
+  } @else if (!hub.scope()) { <p class="ph-empty" role="status">Reconnect to view this task.</p> }
+  @else if (loading() || !task) { <p class="ph-empty" role="status">Loading {{ title() }}…</p> }
+  @else { <ng-content /> }
+</ex-phone-page>

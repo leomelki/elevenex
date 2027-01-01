@@ -1,0 +1,115 @@
+@let writable = session.writable();
+@if (confirm(); as action) {
+  @let repeat = action.kind === 'send-again';
+  <h2>{{ repeat ? 'Send this message again?' : action.kind === 'remove' ? 'Remove from queue?' : 'Discard this copy?' }}</h2>
+  <p class="ph-stack inset prose">{{ action.text || 'Message with attachments' }}</p>
+  @if (action.id && previews().shortened.has(action.id)) {
+    <small class="ph-warning">This preview may be shortened. The action applies to the whole message.</small>
+  }
+  @if (repeat) {
+    <p class="ph-warning">Check the conversation first. If the agent already received this, the same work could run twice.</p>
+  } @else if (action.kind !== 'remove') {
+    <p>This clears the saved message. It can’t stop work that has already started.</p>
+  }
+  <div class="actions">
+    <button exButton class="ph-button" (click)="confirm.set(null)">Cancel</button>
+    <button exButton class="ph-button" [variant]="repeat ? 'primary' : 'danger'" (click)="act(action)"
+      [disabled]="!writable || repeat && !ready()">{{ repeat ? 'Send again' : action.kind === 'remove' ? 'Remove' : 'Discard' }}</button>
+  </div>
+} @else if (edit(); as draft) {
+  <label class="ph-group">
+    <strong>Edit queued text</strong>
+    <textarea #message class="ph-field" rows="5" maxlength="64000" [value]="draft.text" [disabled]="draft.phase === 'removing'"
+      (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)" (blur)="composing.set(false)"
+      (input)="write(message.value)"></textarea>
+  </label>
+  @if (draft.phase === 'uncertain' || draft.phase === 'editing' && !original()) {
+    <p class="ph-warning" role="alert">The queue changed or removal wasn’t confirmed. Check the conversation before using this text.</p>
+    <button class="ph-link" (click)="session.copy(draft.text, 'Text')">Copy edited text</button>
+  } @else {
+    <small>{{ draft.phase === 'removed' ? 'The original was removed.' :
+      'This removes the original from the queue and moves the edited text to the composer. It loses its old place.' }}
+      Add any attachments and mentions again before sending.</small>
+    @if (occupied()) { <small class="ph-warning">Keep your existing draft safe. Finish it before moving this message.</small> }
+    <button exButton class="ph-button" variant="primary" [disabled]="!writable || !draft.text.trim() || composing() || occupied() || draft.phase === 'removing'"
+      (click)="transfer()">{{ draft.phase === 'removing' ? 'Removing…' : draft.phase === 'removed' ? 'Use draft' : 'Remove and move to draft' }}</button>
+  }
+  <button class="ph-link" [disabled]="draft.phase === 'removing'" (click)="session.writing()?.queue?.set(null)">
+    {{ draft.phase === 'editing' ? 'Cancel edit' : 'Discard edit' }}
+  </button>
+} @else {
+  @if (held()) {
+    <div class="ph-group inset confirm">
+      <strong>Queue paused</strong><span>{{ held() }}</span>
+      <button exButton class="ph-button" variant="primary" [disabled]="!canResume()" (click)="resume()">Resume queue</button>
+    </div>
+  }
+  @if (checkingCount() || chat.delivery()) { <small role="status">Checking delivery with the machine…</small> }
+  @for (saved of chat.visibleRetained(); track saved.id) {
+    <section class="ph-stack ph-group inset">
+      <strong class="ph-warning">{{ saved.rejected ? 'Message declined' : 'Delivery unconfirmed' }}</strong>
+      <p class="prose">{{ saved.text || 'Message with attachments' }}</p>
+      @if (!saved.rejected) { <small>It may have arrived. Check the conversation. Nothing will be sent automatically.</small> }
+      <div class="actions">
+        @if (saved.rejected) {
+          <button class="ph-link" [disabled]="occupied() || !writable" (click)="chat.removeRetained(saved.id, true)">Restore draft</button>
+        } @else if (saved.id) {
+          <button class="ph-link" [disabled]="!!checking() || !session.connected()" (click)="check(saved.id)">Check delivery</button>
+        }
+        @if (saved.text) { <button class="ph-link" (click)="session.copy(saved.text, 'Text')">Copy</button> }
+        <button class="ph-link danger" [disabled]="!writable" (click)="confirm.set({kind:'dismiss', id:saved.id, text:saved.text})">Discard</button>
+      </div>
+    </section>
+  }
+  @for (message of chat.undelivered(); track message.id) {
+    <section class="ph-stack ph-group inset">
+      <strong class="ph-warning">{{ message.state === 'failed' ? 'Not sent' : 'Delivery unconfirmed' }}</strong>
+      @if (previews().senders.get(message.id); as author) { <small>From {{ author }}</small> }
+      <p class="prose">{{ message.text }}</p>
+      @if (previews().shortened.has(message.id)) { <small>Preview may be shortened.</small> }
+      <small>{{ message.reason }}</small>
+      @if (message.state === 'unconfirmed') { <small>This may already be in the conversation. Check before sending again.</small> }
+      <div class="actions">
+        <button class="ph-link" [disabled]="!ready()" (click)="confirm.set({kind:'send-again', id:message.id, text:message.text})">Send again…</button>
+        <button class="ph-link danger" [disabled]="!writable" (click)="confirm.set({kind:'discard', id:message.id, text:message.text})">Discard</button>
+      </div>
+    </section>
+  }
+  <section class="ph-group">
+    <div class="ph-row">
+      <h2 class="ph-grow">Up next <span class="ph-count">{{ chat.queue().length }}</span></h2>
+      @if (chat.state()?.canInterrupt) {
+        <button class="ph-link danger" [disabled]="!writable" (click)="session.reviewStop()"><ex-icon name="stop" /> Stop turn</button>
+      }
+    </div>
+    @if (chat.queue().length >= 50) { <small>Showing the first 50. Reordering needs the full queue.</small> }
+    @if (chat.running() && !held()) {
+      <small>Queued messages wait until this turn ends. @if (chat.state()?.canSteer) { Steer gives the agent a message at its next step. }</small>
+    }
+    <div class="ph-stack">
+      @for (row of chat.queue(); track row.renderId ?? row.id; let i = $index; let last = $last) {
+        <div class="queued ph-group">
+          @if (previews().senders.get(row.id); as author) { <small>From {{ author }}</small> }
+          <div class="ph-row"><small>{{ i + 1 }}</small><p class="prose ph-grow">{{ row.text }}</p></div>
+          @if (previews().shortened.has(row.id)) { <small>Preview may be shortened. Editing is unavailable.</small> }
+          @if (row.removable !== false) {
+            <div class="actions">
+              @if (chat.queueReorderable()) {
+                <button class="ph-action" [attr.aria-label]="'Move message ' + (i + 1) + ' up'" [disabled]="!i || !writable" (click)="move(row,-1)">
+                  <ex-icon name="arrow-up" [size]="18" /></button>
+                <button class="ph-action" [attr.aria-label]="'Move message ' + (i + 1) + ' down'" [disabled]="last || !writable" (click)="move(row,1)">
+                  <ex-icon name="arrow-down" [size]="18" /></button>
+              }
+              @if (previews().editable.has(row.id)) { <button class="ph-link" [disabled]="!writable" (click)="begin(row)">Edit</button> }
+              @if (row.steerable !== false && chat.running() && !held()) {
+                <button class="ph-link" [disabled]="!ready()" (click)="steer(row)">Steer</button>
+              }
+              <button class="ph-action" [attr.aria-label]="'Remove message ' + (i + 1)" [disabled]="!writable"
+                (click)="confirm.set({kind:'remove', id:row.id, text:row.text})"><ex-icon name="trash" [size]="18" /></button>
+            </div>
+          } @else { <small>Confirming…</small> }
+        </div>
+      } @empty { <p class="ph-empty">No queued messages.</p> }
+    </div>
+  </section>
+}

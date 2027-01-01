@@ -1,0 +1,15 @@
+@for (place of target(); track place.key) {
+  @defer (on immediate) {
+    <ex-phone-terminal-workspace [place]="place" />
+  } @placeholder {
+    <p class="ph-empty" role="status">Opening terminal…</p>
+  } @error {
+    <ex-phone-tool-page title="Terminal">
+      <p class="ph-empty" role="alert">Couldn’t load the terminal. Reopen this tool.</p>
+    </ex-phone-tool-page>
+  }
+} @empty {
+  <ex-phone-tool-page title="Terminal" [loading]="!hub.task()">
+    <p class="ph-empty" role="status">The workspace must be ready to use terminals.</p>
+  </ex-phone-tool-page>
+}

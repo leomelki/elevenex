@@ -1,0 +1,43 @@
+:host {
+  --text-body-size: 1rem; --text-body-line: 1.55;
+  --markdown-action-size: var(--phone-hit); --markdown-action-position: static; --markdown-action-opacity: 1;
+  --markdown-action-width: 100%; --markdown-file-fill: transparent; --markdown-file-ink: var(--accent);
+  position: relative; min-width: 0;
+}
+.ph-link.pin { flex: none; padding-inline: var(--space-1); }
+.pin.pinned { background: var(--accent-soft); }
+.pin-notice { padding: var(--space-1) var(--phone-gutter); font-size: .875rem; }
+.transcript {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6); min-width: 0;
+}
+:host .latest {
+  position: absolute; bottom: calc(100% + var(--space-1)); left: 50%; translate: -50% 0;
+  background: var(--surface-raised); padding: 0 var(--space-4);
+  box-shadow: var(--shadow-pop); border-radius: var(--radius-full);
+}
+.archived { padding: var(--space-1) var(--phone-gutter) var(--space-2); }
+/* Keep the transcript's layout and scroll anchor while the local screen owns focus. */
+.covered { visibility: hidden; }
+.local {
+  position: absolute; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  background: var(--surface);
+}
+.local header { padding: var(--space-1) var(--space-2); min-height: 64px; }
+.local header small { font-size: .8125rem; }
+.local header strong { font-size: 1.05rem; line-height: 1.32; letter-spacing: var(--text-title-tracking); }
+.detail {
+  min-height: 0; min-width: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: var(--space-3) var(--phone-gutter) var(--space-6); scroll-padding: var(--space-4);
+}
+.detail:focus-visible { outline-offset: -3px; }
+.messages { text-align: center; padding-inline: var(--phone-gutter); max-height: max(48px, calc(var(--phone-height) * .22)); overflow: auto; }
+.messages:not(:empty) { padding-block: var(--space-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .local { animation: arrive var(--dur-base) var(--ease-out); }
+  @keyframes arrive { from { opacity: .8; transform: translateX(var(--space-3)); } }
+}
+@media (max-width: 350px), (max-height: 470px) {
+  .transcript { gap: var(--space-4); }
+  .local header { min-height: 48px; padding-block: 0; }
+}

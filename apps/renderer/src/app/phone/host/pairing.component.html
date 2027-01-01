@@ -1,0 +1,45 @@
+<main>
+  <div class="brand"><img src="/icons/icon.svg" width="48" height="48" alt="" />Elevenex</div>
+  @switch (connection.phase()) {
+    @case ('pair') {
+      <div class="ph-group">
+        <h1>Pair this phone</h1>
+        <p>Start pairing in Elevenex on your computer, then enter the eight digits shown there.</p>
+      </div>
+      <form (submit)="submit($event, code)" autocomplete="off">
+        <label class="ph-group">Phone name
+          <input #label class="ph-field" type="text" [value]="name()" maxlength="64" required
+            (input)="name.set(label.value)" autocomplete="off" />
+        </label>
+        <label class="ph-group">Pairing code
+          <input #code class="ph-field digits" type="text" inputmode="numeric" pattern="[0-9]{8}" required
+            (input)="edited(code)" autocomplete="one-time-code" enterkeyhint="go" placeholder="00000000" />
+        </label>
+        @if (connection.message()) { <p class="ph-warning" role="status">{{ connection.message() }}</p> }
+        <button exButton variant="primary" type="submit" class="ph-button" [disabled]="!complete() || !name().trim()">Request access</button>
+      </form>
+    }
+    @case ('confirm') {
+      <div class="ph-group" role="status">
+        <h1>Check your computer</h1>
+        <p>Confirm the request for <strong>{{ name() }}</strong> in Elevenex. Keep this page open while you approve it.</p>
+      </div>
+    }
+    @case ('offline') {
+      <div class="ph-group" role="alert">
+        <h1>Computer unavailable</h1>
+        <p>{{ connection.message() }}</p>
+      </div>
+      <button exButton variant="primary" class="ph-button" (click)="connection.open()">Try again</button>
+    }
+    @default { <h1 role="status">Connecting…</h1> }
+  }
+  <div class="trust ph-row">
+    <ex-icon name="lock" [size]="20" />
+    <small>Only pair with a computer you trust. This phone will have access to its projects, files and commands.
+      <strong>{{ connection.origin }}</strong></small>
+  </div>
+  @if (connection.nativePicker) {
+    <a class="ph-link" href="/phone/machines" target="_top"><ex-icon name="back" /> Change machine</a>
+  }
+</main>

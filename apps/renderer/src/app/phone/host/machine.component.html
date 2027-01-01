@@ -1,0 +1,69 @@
+@if (connection.connect) {
+  <ex-phone-page title="Machine" subtitle="Elevenex Connect">
+    @if (confirm()) {
+      <section class="ph-group">
+        <h2 #action tabindex="-1">Disconnect from {{ connection.machine()?.name }}?</h2>
+        <p>You’ll stay signed in. Your drafts, pins and recent places will be here when you return.</p>
+        <p class="ph-note">Copy private file edits before leaving. Unsent attachments won’t be kept.</p>
+      </section>
+      <section class="ph-group">
+        <button exButton variant="danger" class="ph-button" [disabled]="!connection.online() || leaving()" (click)="disconnect()">Disconnect</button>
+        <button class="ph-link" [disabled]="leaving()" (click)="review(false)">Keep connected</button>
+      </section>
+    } @else {
+      <section class="ph-stack">
+        <div class="ph-line">
+          <ex-icon name="laptop" [size]="22" />
+          <span class="ph-info"><strong>{{ connection.machine()?.name }}</strong>
+            <small [class.ph-accent]="connection.online()">{{ connection.online() ? 'Connected' : 'Offline' }}</small>
+          </span>
+        </div>
+        <a class="ph-line" href="/phone/machines" target="_top" (click)="machines($event)">
+          <ex-icon name="back" /><strong class="ph-grow ph-accent">Back to Machines</strong>
+        </a>
+      </section>
+      <section class="ph-group">
+        <h2>{{ device.drafts().length }} chat {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} on this phone</h2>
+        <p class="ph-note">File edits, briefs and replies stay on this phone until you save or send them.</p>
+        @if (device.storageError()) { <p class="ph-warning" role="alert">{{ device.storageError() }}</p> }
+        @if (connection.device?.issue()) {
+          <a class="ph-link ph-error" href="/phone/machines" target="_top">Leave without saving changes</a>
+        }
+      </section>
+      <button #action exButton variant="secondary" class="ph-button" [disabled]="!connection.online() || leaving()" (click)="review(true)">Disconnect workspace</button>
+    }
+  </ex-phone-page>
+} @else {
+<ex-phone-page title="Machine" [subtitle]="connection.machine()?.name ?? ''">
+  <section class="ph-group">
+    <h2 class="ph-row"><ex-icon name="laptop" [size]="22" /> {{ connection.machine()?.name }}</h2>
+    <p class="ph-note">{{ connection.origin }}</p>
+    <p class="ph-row ph-accent"><ex-icon name="shield" /> {{ connection.online() ? 'Paired and connected' : 'Paired · offline' }}</p>
+    @if (connection.nativePicker) {
+      <a class="ph-link" href="/phone/machines" target="_top"><ex-icon name="back" /> Change machine</a>
+    }
+  </section>
+  <section class="ph-group">
+    <h2>Trust and storage</h2>
+    <p>This phone can read conversations and work with files and commands on this computer.</p>
+    <p class="ph-note">{{ device.drafts().length }} saved {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} on this phone. Disconnecting removes drafts, pins and recent places for this machine.</p>
+    @if (device.storageError()) { <p class="ph-warning">{{ device.storageError() }}</p> }
+  </section>
+  @if (!connection.nativePicker) {
+    <section class="ph-group">
+      <h2>Add to Home Screen</h2>
+      <p class="ph-note">In Safari, open Share and choose Add to Home Screen. In Chrome, open the menu and choose Install app or Add to Home screen.</p>
+    </section>
+  }
+  @if (confirm()) {
+    <section class="ph-group">
+      <h2>Disconnect from {{ connection.machine()?.name }}?</h2>
+      <p>This revokes the phone’s access. You’ll need a new code to pair again.</p>
+      <button exButton variant="danger" class="ph-button" [disabled]="!connection.online()" (click)="disconnect()">Revoke access and clear drafts</button>
+      <button class="ph-link" (click)="confirm.set(false)">Keep connected</button>
+    </section>
+  } @else {
+    <button exButton variant="secondary" class="ph-button" (click)="confirm.set(true)">Disconnect this phone</button>
+  }
+</ex-phone-page>
+}

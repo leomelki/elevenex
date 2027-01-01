@@ -1,0 +1,7 @@
+:host { display: block; }
+.ph-stack.heading { background: var(--surface-raised); }
+.appearance { padding-block-start: var(--space-3); }
+.swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); }
+.swatches button, .looks button { border-radius: var(--radius-md); }
+.swatches button[aria-pressed=true], .looks button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.hue { display: grid; place-items: center; width: 30px; height: 30px; border-radius: var(--radius-full); color: var(--on-project); }

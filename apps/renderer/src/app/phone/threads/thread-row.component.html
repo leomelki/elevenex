@@ -1,0 +1,20 @@
+@let item = row();
+<button class="ph-line" [class.compact]="compact()" [attr.data-thread]="item.session.id" [attr.data-focus]="'thread-' + item.session.id" (click)="opened.emit()">
+  <ex-phone-mark [face]="item.project" />
+  <span class="ph-info">
+    <span class="ph-row title">
+      <strong class="name ph-grow">@if (item.session.parentSessionId) { <ex-icon name="subtask" [size]="16" /> }{{ item.session.name || item.task.name }}</strong>
+      @if (!compact()) { <time [attr.datetime]="item.session.updatedAt">{{ time() }}</time> }
+    </span>
+    <small class="identity">{{ item.task.projectName }} · {{ item.task.name }}</small>
+    <small class="state" [attr.data-state]="status()">
+      <ex-status-glyph aria-hidden="true" [status]="status()" [size]="13" />
+      {{ item.session.status === 'archived' ? 'Archived' : labels[status()] }}
+      @if (item.session.parentSessionId) { <span class="agent">· Subagent</span> }
+      @if (item.draft) {
+        <strong class="draft">Draft</strong>
+        @if (!compact()) { <span class="ph-clip">{{ item.draft.slice(0, 160) }}</span> }
+      } @else if (!compact()) { <span class="ph-clip provider">{{ item.session.provider }}</span> }
+    </small>
+  </span>
+</button>

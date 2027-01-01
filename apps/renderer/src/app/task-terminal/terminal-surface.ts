@@ -43,7 +43,11 @@ export class TerminalSurface {
     input: (data: string) => boolean | void,
     private readonly fits: (size: TaskTerminalSize) => void,
     private readonly retainStyles: () => TerminalStyleLease,
-    private readonly interaction: { readonly binary?: (data: string) => void; readonly focused?: () => void } = {},
+    private readonly options: {
+      readonly binary?: (data: string) => void;
+      readonly focused?: () => void;
+      readonly renderer?: 'webgl' | 'dom';
+    } = {},
   ) {
     this.terminal = new Terminal({
       scrollback: 2000,
@@ -68,7 +72,7 @@ export class TerminalSurface {
         this.navigationMarker = undefined;
         if (input(data) !== false) this.localEcho.input(data);
       }),
-      this.terminal.onBinary(data => { this.localEcho.suspend(); this.interaction.binary?.(data); }),
+      this.terminal.onBinary(data => { this.localEcho.suspend(); this.options.binary?.(data); }),
       this.terminal.onScroll(viewport => {
         if (viewport !== this.terminal.buffer.active.baseY) this.localEcho.suspend();
         if (viewport !== this.navigationViewport) this.navigationMarker = undefined;
@@ -122,11 +126,12 @@ export class TerminalSurface {
         const element = this.terminal.element;
         const blur = () => this.localEcho.suspend();
         element?.addEventListener('focusout', blur);
-        const focused = () => this.interaction.focused?.();
+        const focused = () => this.options.focused?.();
         element?.addEventListener('focusin', focused);
         this.disposers.push({ dispose: () => element?.removeEventListener('focusout', blur) });
         this.disposers.push({ dispose: () => element?.removeEventListener('focusin', focused) });
-        this.cellRenderer = new TerminalCellRenderer(this.terminal, lease);
+        // open() already installed xterm's DOM renderer under the style lease.
+        if (this.options.renderer !== 'dom') this.cellRenderer = new TerminalCellRenderer(this.terminal, lease);
         this.mounted = true;
       } catch (error) {
         lease.release();

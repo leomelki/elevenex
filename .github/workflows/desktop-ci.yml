@@ -1,8 +1,6 @@
 name: Desktop CI
 
 on:
-  pull_request:
-    paths-ignore: ['**/*.md']
   workflow_dispatch:
     inputs:
       build-engines:
@@ -17,8 +15,7 @@ concurrency:
   group: desktop-ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Our own runners only get code from people who can push to this repository. A
-# fork could do anything to them, so its pull requests run on hosted ones.
+# Full manual matrix. Automatic pull request checks live in pr-checks.yml.
 jobs:
   # First, because it has the most steps that wait for each other.
   desktop:

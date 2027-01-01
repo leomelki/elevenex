@@ -28,6 +28,39 @@ the engine passes them on unread. `src/main.ts` lists every order. The first is
   more than 4 MiB on its way is let go; video slows down long before.
 - The host asks the engine one thing: whether a conversation is open in a task.
 
+### Private download review
+
+Only offer this when live viewer state has `phoneDownload: 1`. Its absence means
+unsupported. Use the existing tab's ready download workflow ID. Require human
+control (`driver: "you"`) of the active, visible, interactive panel tab. Keep the
+same viewer, tab, generation and document throughout review and reading.
+
+Send `{id, method:"download", body}` with increasing positive safe integer IDs.
+The only accepted bodies and corresponding `{id, result}` payloads are
+
+| Body | Result |
+| --- | --- |
+| `{tabId, requestId, generation, part:{kind:"inspect"}}` | `{kind:"inspect", token, name, origin, size}` |
+| `{tabId, requestId, generation, token, part:{kind:"read", offset}}` | `{kind:"read", token, offset, size, data}` |
+
+Identifiers and the host-issued token are UUIDs. Generation is a positive safe
+integer. Show the exact untrusted, sanitized basename (`name`, at most 200 UTF-16
+units), byte count (`size`, 0–33,554,432) and download's HTTP(S) origin before
+asking for consent. Render them as isolated plain text. Show `null` origin as
+unknown. Never substitute the tab's address. On decline, drop the token.
+
+After approval, read serially starting at offset 0. Match the ID, kind, token,
+offset and size. Canonical base64 `data` decodes to exactly
+`min(49152, size - offset)` bytes. Advance by that count and stop at size,
+including one empty read for size zero. The host checks each chunk against
+the completed file. A fresh inspection replaces the token. On `{id, failed:true}`,
+interruption or lost reply, abandon partial bytes and review again. Never fall
+back to desktop `transfer` or expose it to phones.
+
+Reading leaves the workflow intact until its five-minute expiry or teardown.
+Only explicitly discard or acknowledge a separately confirmed save through the
+existing workflow cancellation path. This method cannot discard, open or run files.
+
 ## What it keeps
 
 `<data>/tasks/<id>/profile` (cookies and storage of a task), `tabs.json` beside

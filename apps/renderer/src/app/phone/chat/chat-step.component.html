@@ -1,0 +1,63 @@
+@let row = step();
+@if (row.agentReply; as reply) {
+  @let sender = reply.sender;
+  @if (sender.kind === 'session') {
+    <button class="ph-link" (click)="session.thread(sender.session)">{{ senderTitle(sender) }} <ex-icon name="chevron-right" /></button>
+  } @else if (sender.kind === 'native' && sender.target; as target) {
+    <button class="ph-link" (click)="session.inspect(target)">{{ senderTitle(sender) }} <ex-icon name="chevron-right" /></button>
+  } @else { <strong>{{ senderTitle(sender) }}</strong> }
+  @if (reply.withheld) { <small>The agent kept this message private.</small> }
+  @else {
+    <ex-phone-chat-markdown [source]="reply.text" [resolveMedia]="resolveMedia()" />
+    @if (reply.truncated) { <small>Partial message</small> }
+  }
+} @else if (row.agentBoard; as board) {
+  @for (agent of board.agents; track agent.id) {
+    @if (agent.target; as target) {
+      <button class="ph-line" (click)="session.inspect(target)">
+        <span class="ph-info"><strong>{{ agent.title }}</strong><small>{{ agent.detail }}</small></span><ex-icon name="chevron-right" />
+      </button>
+    } @else { <p>{{ agent.title }} · {{ agent.detail }}</p> }
+  }
+} @else if (row.kind === 'say' || row.kind === 'note' && !row.marker && !row.agentAction) {
+  <ex-phone-chat-markdown [source]="row.text || row.detail || ''" [resolveMedia]="resolveMedia()" />
+} @else if (row.kind !== 'media') {
+  <button class="ph-line step" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+    @if (row.status === 'running') { <ex-status-glyph status="running" /> }
+    @else if (row.status === 'failed') { <ex-status-glyph status="failed" /> }
+    @else { <ex-icon [name]="icon(row)" [size]="18" /> }
+    <span class="ph-info">
+      <strong [class.ph-error]="row.status === 'failed'">{{ row.agentAction?.label || verb(row,row.status === 'running') }}
+        {{ row.detail || row.title || '' }}</strong>
+      @if (row.meta || row.result || row.status === 'failed') {
+        <small>{{ row.status === 'failed' ? 'Failed' : '' }} {{ row.meta || row.result }}</small>
+      }
+    </span>
+    <ex-icon [name]="open() ? 'chevron-up' : 'chevron-down'" />
+  </button>
+  @if (open()) {
+    @let result = inspection()?.state();
+    @if (result?.status === 'loading') { <p role="status">Reading tool details…</p> }
+    @else if (result?.status === 'error') {
+      <div class="ph-row" role="alert">
+        <small class="ph-error ph-grow">{{ result.reason === 'changed' ? 'This tool changed.' : 'Tool details unavailable.' }}</small>
+        <button class="ph-link" (click)="inspection()?.retry()">Retry</button>
+      </div>
+    } @else if (evidence().presentation; as data) {
+      <ex-tool-content [presentation]="data" [status]="row.status || 'unknown'" [fullContent]="evidence().fullContent"
+        [copiedCode]="session.copied()" (copyCode)="session.copy($event)" (openLink)="session.link($event)" (openFile)="session.file($event)"
+        (contentRequested)="session.open({kind:'content',id:$event.itemId})" />
+    } @else if (row.text || row.output || row.agentAction?.detail) {
+      <p class="text">{{ row.text || row.output || row.agentAction?.detail }}</p>
+    } @else if (!row.images?.length) { <small>No additional details.</small> }
+    @if (row.agentAction?.target; as target) {
+      <button class="ph-link" (click)="session.inspect(target)">Open agent <ex-icon name="chevron-right" /></button>
+    }
+    @for (image of row.images; track image.mediaId) {
+      <ex-phone-chat-media [asset]="images()?.(image)" [caption]="image.caption" [path]="image.path" />
+    }
+  }
+}
+@for (item of row.media; track $index) {
+  <ex-phone-chat-media [asset]="session.media.resolve(item.path)" [caption]="item.caption" [path]="item.path" />
+}

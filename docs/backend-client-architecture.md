@@ -158,9 +158,9 @@ Electron IPC handlers or page acknowledgement messages are needed.
 ```text
 Angular feature -> BACKEND_API -> scoped HttpClient -> Fetch
                                                          |
-                                      desktop transport  |  future web transport
+                                      desktop transport  |  phone transport
                                                          |
-                         private HTTPS origin in Electron    same-origin service
+                         private HTTPS origin in Electron    opt-in HTTPS host
                                       |                            |
                           local engine or SSH forward              |
                                       +----------------------------+
@@ -200,8 +200,11 @@ under way and revoke the session. A 401 throws the token away and the next reque
 another; a 403 refuses that one operation. Nothing is ever tried again with the engine's key.
 
 There is one contract. App, engine and page come from the same build, so there are no
-capability flags, versions or fallbacks to negotiate, and none should be added. A future web
-host needs an authenticated origin of its own and its own way to open sessions. Never give
+capability flags, versions or fallbacks to negotiate, and none should be added.
+The [phone host](phone-host.md) has its own authenticated HTTPS origin and
+one document per paired device. It uses a dedicated client bound to the
+owning window's live machine lease. It shares the session exchange and
+streaming code without involving the desktop renderer protocol. Never give
 the engine's key to JavaScript of a page.
 
 | Location | Responsibility |
@@ -214,10 +217,13 @@ the engine's key to JavaScript of a page.
 | `apps/desktop/src/backend-client/client-sessions.ts` | Opening, renewing and revoking a window's token |
 | `apps/desktop/src/backend-client/gateway*.ts` | Window isolation, credential injection and byte streaming |
 | `apps/desktop/src/backend-client/terminal-view.ts` | The channel between a terminal on screen and the engine |
+| `apps/desktop/src/phone` | Phone origin and consent, scoped HTTP and allowlisted native task operations and viewers |
 
-Machine lifecycle, SSH setup, native windows, local drafts, terminal ownership,
-editor and browser integration, app viewers and artefact leases use the typed
-preload. These resources have native ownership beyond a browser API call.
+In Electron, machine lifecycle, SSH setup, native windows, local drafts,
+terminal ownership, editor and browser integration, app viewers and artefact
+leases use the typed preload. The phone has no preload. Main keeps machine
+selection and credentials private and exposes only the named task operations
+and viewer protocols described in the phone host guide.
 
 ## Using the HTTP client
 
@@ -238,11 +244,12 @@ async loadTask(scopeId: string, taskId: number) {
 }
 ```
 
-The portable client accepts a transport and a selected scope. A future web
-host can supply a same-origin Fetch adapter
-with `createBackendApi(client)` and `client.select(scope)`. Supply an authenticated
-same-origin deployment and a host-specific scope lifecycle before deploying on
-the web. Fetch omits cookies by default. Call `client.dispose()` at teardown.
+The portable client accepts a transport and a selected scope. The phone
+transport uses `createBackendApi(client)` and `client.select(scope)` with
+the document returned by `POST /phone/open`. Its same-origin Fetch adapter
+prefixes the portable routes with `/phone/{scope.id}`, opts into same-origin
+cookies and adds the phone header. Call `client.dispose()` and release the
+document at teardown. See the [wire contract and limits](phone-host.md#host-contract-and-trust-boundaries).
 
 Each client admits up to 64 concurrent operations. Identical pending reads
 share work within a scope. Mutations never share a promise or replay after a

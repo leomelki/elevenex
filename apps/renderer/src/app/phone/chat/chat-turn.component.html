@@ -1,0 +1,78 @@
+@let row = turn();
+@let live = row.status === 'live';
+@if (row.sender; as sender) {
+  <button class="ph-link sender" (click)="session.thread(sender.session)">
+    <ex-icon name="agent" [size]="20" />{{ sender.purpose === 'assignment' ? 'Assigned by' : 'From' }} {{ title(sender.session) }}
+    <ex-icon name="chevron-right" />
+  </button>
+}
+@if (row.prompt || row.mentions?.length || row.attachments?.length) {
+  <div class="mine" [class.delegated]="!!row.sender">
+    @if (promptLinks()) {
+      <ex-phone-chat-markdown [source]="row.prompt" [active]="!session.panel()" />
+    } @else { <ng-container>{{ row.prompt }}</ng-container> }
+    @for (mention of row.mentions; track mention.id) {
+      <small class="ph-row"><ex-icon name="at" />{{ mention.label }}</small>
+    }
+    @for (file of row.attachments; track file.id) {
+      @if (file.kind === 'file') {
+        <button class="ph-link" (click)="session.copy(file.path,'Path')">
+          <ex-icon name="attach" /><span>{{ file.name }}</span><ex-icon name="copy" />
+        </button>
+      } @else if (session.media.resolve(file.path); as asset) {
+        <ex-phone-chat-media [asset]="asset" [caption]="file.name" [path]="file.path" />
+      } @else {
+        <small class="ph-row"><ex-icon name="attach" />{{ file.name }}</small>
+      }
+    }
+  </div>
+}
+<div class="author ph-row">
+  <ex-agent-mark [mark]="row.mark ?? session.agent().slice(0, 2)" [harness]="row.harness" appearance="tinted" />
+  <strong class="ph-clip">{{ row.author || session.agent() }}</strong>
+  @if (row.time) { <time>{{ row.time }}</time> }
+  @if (live) { <ex-status-glyph status="running" /><small class="ph-clip ph-accent">Running</small> }
+  @else if (row.status === 'failed') { <ex-status-glyph status="failed" /><small class="ph-error">Failed</small> }
+  @else if (row.status === 'stopped') { <small>Stopped</small> }
+  <button class="ph-action" aria-label="Message actions" [attr.data-focus]="'actions-' + row.id"
+    (click)="session.open({kind:'turn', id:row.id})"><ex-icon name="more" [size]="20" /></button>
+</div>
+@if (row.steps.length || row.deferredWork) {
+  <button class="ph-line activity" [attr.data-focus]="'work-' + row.id" (click)="session.open({kind:'work',id:row.id})">
+    <span class="ph-info">
+      <strong class="ph-clip">{{ now() || (live ? 'Working' : row.duration ? 'Worked ' + duration(row.duration) : 'Activity') }}</strong>
+      @if (summary()) { <small [class.ph-error]="failure()">{{ summary() }}</small> }
+    </span>
+    <ex-icon name="chevron-right" />
+  </button>
+}
+@for (agent of row.agentCards; track agent.id) {
+  @if (agent.target; as target) {
+    <button class="ph-line activity" (click)="session.inspect(target)">
+      <ex-status-glyph [status]="status(agent.status).glyph" />
+      <span class="ph-info"><strong>{{ agent.title }}</strong><small>{{ status(agent.status).label }}</small></span>
+      <ex-icon name="chevron-right" />
+    </button>
+  }
+}
+@if (row.answer) {
+  <ex-phone-chat-markdown [source]="row.answer" [streaming]="!!row.streaming" [active]="!session.panel()" />
+}
+@if (row.error) { <p class="ph-error">{{ row.error }}</p> }
+@if (row.changesNote) { <small class="ph-warning">{{ row.changesNote }}</small> }
+@if (row.filesTotal || row.files?.length || row.reviewAvailable) {
+  <button class="ph-line changes" [attr.data-focus]="'changes-' + row.id" (click)="session.open({kind:'changes', id:row.id})">
+    <ex-icon name="changes" [size]="21" />
+    <span class="ph-info">
+      <strong>{{ row.filesTotal ? row.filesTotal + (row.filesTotal === 1 ? ' file changed' : ' files changed') : 'Review this turn' }}</strong>
+      @if (row.files?.[0]; as first) { <small class="ph-clip" dir="ltr">{{ first.path }}</small> }
+    </span>
+    @if (diff(); as lines) { <span class="add">+{{ lines.add }}</span><span class="del">−{{ lines.del }}</span> }
+    <ex-icon name="chevron-right" />
+  </button>
+}
+@for (returned of row.returnedTo; track returned.itemId) {
+  <button class="ph-link sender" (click)="session.thread(returned.recipient)">
+    Reply sent to {{ title(returned.recipient) }} <ex-icon name="chevron-right" />
+  </button>
+}

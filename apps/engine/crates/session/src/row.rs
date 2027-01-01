@@ -2,6 +2,7 @@
 
 mod edit;
 mod list;
+pub(crate) mod threads;
 
 pub(crate) use edit::{NewRow, insert, rename, reparent, see};
 pub use list::{ListQuery, Outline, Page, View};
@@ -84,6 +85,28 @@ pub enum Status {
     Unseen,
     Done,
     Archived,
+}
+
+/// One priority order for the sidebar and the workspace directory. A detached
+/// command alone leaves the conversation's completion visible.
+impl Status {
+    fn current(
+        self,
+        archived: bool,
+        pulse: Option<&Pulse>,
+        completion: Option<Completion>,
+        queued: bool,
+    ) -> Self {
+        let missed = completion.filter(|completion| !completion.seen);
+        match (pulse.and_then(|pulse| pulse.status), missed.map(|completion| completion.kind)) {
+            _ if archived => Self::Archived,
+            (Some(status), _) => status,
+            (None, Some(CompletionKind::Failed | CompletionKind::Interrupted)) => Self::Failed,
+            _ if queued => Self::Queued,
+            (None, Some(CompletionKind::Done)) => Self::Unseen,
+            (None, None) => self,
+        }
+    }
 }
 
 /// Open conversations nested under one.

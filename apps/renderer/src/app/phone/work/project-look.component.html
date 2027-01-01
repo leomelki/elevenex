@@ -1,0 +1,52 @@
+@let mark = face();
+@let look = appearance();
+<button class="ph-line ph-stack heading" data-focus="appearance" [attr.aria-expanded]="expanded()"
+  (click)="expanded.set(!expanded())">
+  <ex-phone-mark [face]="mark" [size]="38" />
+  <span class="ph-info"><strong>Project appearance</strong><small class="ph-clip">{{ mark.name }}</small></span>
+  <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" />
+</button>
+<ex-fold [open]="expanded()">
+  <div class="ph-group appearance">
+    <strong>Tile color</strong>
+    <div class="swatches" role="group" aria-label="Tile color">
+      @for (hue of hues; track hue) {
+        <button class="ph-press" [attr.aria-label]="hue" [disabled]="blocked()" [attr.data-focus]="'hue-' + hue"
+          [attr.aria-pressed]="mark.hue === hue" (click)="patch({hue})">
+          <span class="hue" [style.background-color]="'var(--project-' + hue + ')'">
+            @if (mark.hue === hue) { <ex-icon name="check" [size]="19" /> }
+          </span>
+        </button>
+      }
+    </div>
+    @if (!look.image) {
+      <div class="ph-row looks" role="group" aria-label="Project mark">
+        <button class="ph-press ph-grow" [disabled]="blocked()" [attr.aria-pressed]="!look.look || look.look === 'letters'"
+          (click)="patch({look:'letters'})">Letters</button>
+        <button class="ph-press ph-grow" [disabled]="blocked()" [attr.aria-pressed]="look.look === 'icon'"
+          (click)="patch({look:'icon', icon:look.icon || icons[0]})">Icon</button>
+        <button class="ph-press ph-grow" [disabled]="blocked()" [attr.aria-pressed]="look.look === 'emoji'"
+          (click)="patch({look:'emoji', emoji:look.emoji || emoji[0]})">Emoji</button>
+      </div>
+      @if (look.look === 'icon' || look.look === 'emoji') {
+        <div class="swatches">
+          @for (choice of look.look === 'icon' ? icons : emoji; track choice) {
+            <button class="ph-press" [attr.aria-label]="choice" [disabled]="blocked()"
+              [attr.aria-pressed]="(look.look === 'icon' ? look.icon : look.emoji) === choice"
+              (click)="patch(look.look === 'icon' ? {icon:choice} : {emoji:choice})">
+              @if (look.look === 'icon') { <ex-icon [name]="choice" [size]="21" /> } @else { {{ choice }} }
+            </button>
+          }
+        </div>
+      }
+    }
+    <input type="file" hidden #file [accept]="accept" [disabled]="blocked()" (change)="choose(file)" />
+    <div class="ph-row">
+      <button class="ph-link ph-grow" [disabled]="blocked()" (click)="file.click()">
+        {{ pending() ? 'Preparing image…' : look.image ? 'Replace image' : 'Choose image' }}
+      </button>
+      @if (look.image) { <button class="ph-link ph-grow" [disabled]="blocked()" (click)="patch({image:null})">Remove image</button> }
+    </div>
+    @if (error()) { <small role="alert" class="ph-error">{{ error() }}</small> }
+  </div>
+</ex-fold>

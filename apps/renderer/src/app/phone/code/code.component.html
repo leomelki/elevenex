@@ -1,0 +1,21 @@
+@let place = route();
+@switch (place.screen) {
+  @case ('git') {
+    @defer (on immediate) {
+      <ex-phone-git [route]="place" />
+    } @placeholder { <div class="ph-empty" role="status">Opening Git…</div> }
+    @error { <div class="ph-empty" role="alert">Couldn’t load Git. Reopen Elevenex.</div> }
+  }
+  @case ('changes') {
+    @defer (on immediate) {
+      <ex-phone-changes [route]="place" />
+    } @placeholder { <div class="ph-empty" role="status">Opening changes…</div> }
+    @error { <div class="ph-empty" role="alert">Couldn’t load Changes. Reopen Elevenex.</div> }
+  }
+  @case ('files') {
+    @defer (on immediate) {
+      <ex-phone-files [route]="place" />
+    } @placeholder { <div class="ph-empty" role="status">Opening files…</div> }
+    @error { <div class="ph-empty" role="alert">Couldn’t load Files. Reopen Elevenex.</div> }
+  }
+}
