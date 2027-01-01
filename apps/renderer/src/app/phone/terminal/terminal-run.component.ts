@@ -118,9 +118,11 @@ export class TerminalRunComponent {
       const { TerminalSurface, prepareTerminalFonts } = await import('../../task-terminal/terminal-surface');
       await prepareTerminalFonts();
       if (!this.current() || !host.isConnected || this.host()?.nativeElement !== host) return;
-      // Use the shared renderer for fonts, Unicode, ANSI, CSP, accessibility and scrollback.
-      // Its stdin stays off. Only our native field and deliberate controls can send input.
-      const surface = this.surface = new TerminalSurface(() => false, size => this.fit(size), () => this.styles.retain());
+      // WebKit can accept a WebGL context and still paint a blank terminal.
+      // Keep xterm read-only. Only the native field and deliberate controls send input.
+      const surface = this.surface = new TerminalSurface(
+        () => false, size => this.fit(size), () => this.styles.retain(), { renderer: 'dom' },
+      );
       surface.localEcho.setEnabled(false);
       const build = this.windowsBuild();
       if (build) surface.terminal.options.windowsPty = { backend: 'conpty', buildNumber: build };
@@ -305,7 +307,7 @@ export class TerminalRunComponent {
     host.addEventListener('click', () => {
       if (this.mayType() && !this.surface?.terminal.hasSelection()) this.keyboard()?.focus();
     }, { signal });
-    // The WebGL canvas has no native text scroller. Preserve pinch zoom and horizontal panning.
+    // xterm renders only the current rows. Scroll its buffer while preserving pinch zoom and horizontal panning.
     host.addEventListener('touchstart', event => {
       const term = this.surface?.terminal, touch = event.touches[0];
       const height = (term?.element?.querySelector('.xterm-screen')?.clientHeight ?? 0) / (term?.rows ?? 1);

@@ -79,8 +79,11 @@ inventory before initiating another action. No mutation is replayed.
 
 `TerminalRunComponent` lazy-loads the existing
 [terminal surface](../../task-terminal/README.md) only for a selected screen.
-It retains the existing nonce handling, fonts, Unicode support, read-only
-xterm input, renderer cleanup and theme observation. No terminal output can
+It selects xterm's DOM renderer on every phone layout, including landscape.
+WebKit can leave the screen blank even when WebGL initializes and the
+screen reader receives output. The DOM path avoids allocating a WebGL
+context and shares the desktop style nonce, fonts, Unicode, ANSI colors,
+theme observation and accessibility support. No terminal output can
 open a URL, drive the clipboard or become a keyboard event. The native field
 and touch controls are the input source. The phone shell accounts for safe
 insets and keyboard height. The surface proposes a new grid after layout
@@ -109,6 +112,9 @@ pnpm desktop:capture scripts/desktop-capture/scenarios/phone-terminal.mjs --url 
 The [capture fixture](../../../../preview/phone/terminal/capture-fixture.mjs)
 runs only inside the disposable preview document. It simulates the engine
 and system clipboard while the real phone components and xterm render and
-receive input. Inspect the new PNGs and require `verified: true` in
+receive input. It starts with a 120 × 40 computer grid and acknowledges
+the phone's resize. The scenario checks for visible text pixels in both
+themes, during typing, after rotation and during scrollback and recovery.
+Inspect the live screen and **Output history** PNGs and require `verified: true` in
 `report.json`. Physical keyboards, OS clipboard prompts, native Back gestures
 and IMEs still need device checks.

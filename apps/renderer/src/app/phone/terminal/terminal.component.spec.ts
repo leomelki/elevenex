@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import type { TaskTerminal, TaskTerminalList } from '@elevenex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PhoneFixture } from '../../../../preview/phone/phone-fixture';
-import { gate, terminalRow } from '../../../../preview/terminal-engine-fixture';
+import { encodeTerminalFrame, gate, terminalRow } from '../../../../preview/terminal-engine-fixture';
 import { PHONE_FETCH } from '../host/phone-gateway';
 import { PhoneComponent } from '../phone.component';
 import { PhoneWorkspace } from '../phone-workspace';
@@ -64,6 +64,42 @@ afterEach(() => {
 });
 
 describe('phone terminal on a scoped workspace', () => {
+  it('renders the computer grid and fitted output in visible rows without requesting WebGL', async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const { network, app, click, wait } = launch();
+    const row = terminalRow(1, { taskId: 11 });
+    network.list = { ...initial, terminals: [row] };
+    await wait('[data-focus=terminal-1]');
+    const hub = app.debugElement.query(el => el.name === 'ex-phone-shell').injector.get(PhoneWorkspace);
+    const sent: unknown[] = [];
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static readonly OPEN = 1;
+      readonly readyState = 1;
+      send(data: string) { sent.push(JSON.parse(data)); }
+    });
+    const socket = new WebSocket('wss://preview.invalid');
+    const viewer = vi.spyOn(hub.connection.engine, 'viewer').mockReturnValue(socket);
+    const frame = (...args: Parameters<typeof encodeTerminalFrame>) =>
+      socket.dispatchEvent(new MessageEvent('message', { data: encodeTerminalFrame(...args).buffer }));
+    await click('[data-focus=terminal-1]');
+    await vi.waitFor(() => expect(viewer).toHaveBeenCalledOnce(), { timeout: 5000 });
+    frame({ type: 'control', writable: true });
+    frame({ type: 'row', row });
+    const encoder = new TextEncoder();
+    const first = encoder.encode('pnpm test\r\n\x1b[32m34 tests passed\x1b[0m\r\n');
+    const prompt = encoder.encode('~/atlas $ été');
+    const output = { type: 'output', commands: [], prompt: null } as const;
+    frame({ ...output, at: 0, size: { cols: 120, rows: 40 } }, first);
+    // The accessible rows mirror the buffer even when no glyphs are painted.
+    const rows = await wait('.xterm-screen .xterm-rows');
+    await vi.waitFor(() => expect(rows.textContent).toContain('34 tests passed'));
+    frame({ ...output, at: first.length, size: { cols: 32, rows: 8 } }, prompt);
+    await vi.waitFor(() => expect(rows.textContent).toContain('~/atlas $ été'));
+    expect(rows.textContent).toContain('34 tests passed');
+    expect(sent).toContainEqual({ type: 'drawn', at: first.length + prompt.length });
+    expect(context.mock.calls.some(([kind]) => kind.startsWith('webgl'))).toBe(false);
+  });
+
   it('never starts a shell automatically and a missing handle never opens a different terminal', async () => {
     const { click, wait, writes, element } = launch(crypto.randomUUID());
     await wait('ex-phone-terminal .ph-empty strong');
