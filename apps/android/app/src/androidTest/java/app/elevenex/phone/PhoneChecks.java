@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -16,6 +17,10 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -41,6 +46,7 @@ public final class PhoneChecks extends Instrumentation {
             check(!new java.io.File(context.getNoBackupFilesDir(), "connect.vault").exists()
                     && !new java.io.File(context.getNoBackupFilesDir(), "mobile").exists(), "Use fresh app data");
             DeviceChecks.run(context);
+            checkWriter(context);
             checkPicker();
             Intent launch = new Intent(context, MainActivity.class)
                     .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -51,6 +57,7 @@ public final class PhoneChecks extends Instrumentation {
             awaitOnboarding(phone);
             onUi(() -> {
                 checkOnboarding(phone);
+                checkSave(phone);
                 new PageChecks(new FrameLayout(phone)).run();
                 checkWebView(phone);
             });
@@ -95,6 +102,66 @@ public final class PhoneChecks extends Instrumentation {
         FutureTask<Void> task = new FutureTask<>(assertions, null);
         runOnMainSync(task);
         task.get();
+    }
+
+    private static void checkWriter(Context context) throws IOException {
+        Path path = Files.createTempFile(context.getCacheDir().toPath(), "save-", ".bin");
+        byte[] binary = {0, 13, 10, -1};
+        SaveDocument document = new SaveDocument(signal -> ParcelFileDescriptor.open(path.toFile(),
+                ParcelFileDescriptor.MODE_WRITE_ONLY | ParcelFileDescriptor.MODE_TRUNCATE), binary.length);
+        try {
+            document.open();
+            document.write(binary, 0, 2);
+            document.write(binary, 2, 2);
+            check(document.complete() && Arrays.equals(Files.readAllBytes(path), binary), "Exact file bytes");
+        } finally {
+            document.abort();
+            Files.deleteIfExists(path);
+        }
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createReliablePipe();
+        try (ParcelFileDescriptor read = pipe[0]; ParcelFileDescriptor write = pipe[1]) {
+            SaveDocument interrupted = new SaveDocument(signal -> write, 1);
+            interrupted.open();
+            interrupted.abort();
+            check(!write.getFileDescriptor().valid(), "Release interrupted descriptor");
+            try {
+                read.checkError();
+                throw new AssertionError("Interrupted pipe closed as successful");
+            } catch (IOException expected) {
+                // closeWithError lets a cooperating provider discard its incomplete data.
+            }
+        }
+    }
+
+    private static void checkSave(Activity activity) {
+        ExportEvent.Offer offer = new ExportEvent.Offer("a".repeat(64), "box", 80,
+                "12345678-9abc-4def-b012-3456789abcde", new ExportEvent.Download(4, "https://example.test"),
+                "../misleading.html", "download-4.bin", "application/octet-stream", 7);
+        Intent request = SaveDocument.request(offer);
+        check(Intent.ACTION_CREATE_DOCUMENT.equals(request.getAction())
+                && request.hasCategory(Intent.CATEGORY_OPENABLE) && request.getData() == null
+                && request.getFlags() == Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                && offer.mime().equals(request.getType())
+                && offer.basename().equals(request.getStringExtra(Intent.EXTRA_TITLE)), "Scoped Files proposal");
+        Intent foreign = new Intent().setData(Uri.parse("file:///private"))
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        check(SaveDocument.selected(activity, foreign, 7) == null, "Reject file paths");
+        Intent multiple = new Intent().setData(Uri.parse("content://example/document/1"))
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        multiple.setClipData(android.content.ClipData.newRawUri("other", Uri.parse("content://example/document/2")));
+        check(SaveDocument.selected(activity, multiple, 7) == null, "Reject ambiguous Files results");
+        boolean[] acted = new boolean[2];
+        FrameLayout root = new FrameLayout(activity);
+        PhonePage page = new PhonePage(root, R.string.save_title,
+                activity.getString(R.string.save_machine, "Build", 4), () -> acted[1] = true, null);
+        View choose = page.save(offer, () -> acted[0] = true, () -> acted[1] = true);
+        page.show(root, 0);
+        check(root.<TextView>findViewById(R.id.save_source).getText().toString().contains("https://example.test")
+                && offer.label().contentEquals(root.<TextView>findViewById(R.id.save_label).getText())
+                && offer.basename().contentEquals(root.<TextView>findViewById(R.id.save_name).getText())
+                && choose.isFocusable() && choose.getFilterTouchesWhenObscured(), "Separate untrusted label");
+        root.findViewWithTag(R.string.cancel).performClick();
+        check(!acted[0] && acted[1], "Cancel never approves");
     }
 
     static void checkPicker() {

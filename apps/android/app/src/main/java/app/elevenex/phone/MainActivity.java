@@ -22,12 +22,18 @@ import static app.elevenex.phone.ConnectState.*;
 
 public final class MainActivity extends Activity implements Workspace.Events, ConnectPages.HostActions {
     private static final String MACHINES = "app.elevenex.phone.MACHINES";
+    private static final String NEXT_PICKER = "nextPicker";
     private enum Screen { CONNECT, PRIVACY, CONNECTING, WORKSPACE, ERROR, UNAVAILABLE }
 
     private PhoneWindow window;
     private DeviceLock deviceLock;
     private SharedPreferences preferences;
     private AttachmentPicker attachments;
+    private SaveFiles files;
+    private boolean exports;
+    // Platform Activity request codes above the attachment picker's 16-bit range.
+    private int nextPicker = 65536;
+    private int saveNotice;
     private NetworkWatch network;
     private Workspace workspace;
     private ConnectPages pages;
@@ -54,8 +60,22 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
         // scrubbed before every new session, including the first after upgrade.
         preferences.edit().remove("machines").remove("webOwner").remove("resume").remove("clearPending").apply();
         attachments = new AttachmentPicker(this);
+        if (saved != null) nextPicker = saved.getInt(NEXT_PICKER, nextPicker);
         network = new NetworkWatch(this, this::networkChanged);
         locked = preferences.getBoolean("lock", false);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        // A callback from a destroyed activity can arrive at its replacement.
+        out.putInt(NEXT_PICKER, nextPicker);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (files == null) return;
+        if (focused) files.transfer.resume();
+        else files.transfer.lostFocus();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -81,6 +101,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     @Override protected void onPause() {
         resumed = false;
         window.conceal();
+        if (files != null) files.transfer.pause();
         if (dialog != null) dialog.dismiss();
         if (workspace != null) workspace.setForeground(false);
         locked = preferences.getBoolean("lock", false);
@@ -105,7 +126,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     @Override public boolean interactive() {
-        return unlocked() && screen == Screen.WORKSPACE && workspace != null;
+        return unlocked() && screen == Screen.WORKSPACE && workspace != null && files == null;
     }
 
     private void reveal() {
@@ -118,7 +139,12 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
         window.reveal();
         updateBack();
         if (workspace != null) {
-            workspace.setForeground(screen == Screen.WORKSPACE || screen == Screen.CONNECTING);
+            workspace.setForeground(files == null && (screen == Screen.WORKSPACE || screen == Screen.CONNECTING));
+        }
+        if (files != null) files.transfer.resume();
+        if (saveNotice != 0) {
+            notice(saveNotice);
+            saveNotice = 0;
         }
         if (interactive()) attachments.deliver();
     }
@@ -207,11 +233,14 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     private void event(ConnectProtocol.Event event) {
-        if (event instanceof ConnectProtocol.State update) {
+        if (event instanceof ConnectProtocol.Export export) {
+            exportEvent(export.value());
+        } else if (event instanceof ConnectProtocol.State update) {
             window.nativePage.removeCallbacks(serviceTimeout);
             ConnectState next = update.snapshot();
             ConnectState before = pages.state();
             pages.update(next, screen == Screen.CONNECT);
+            if (files != null && !next.canOpen(selected)) files.transfer.cancel();
             window.offline(!online || next.phase() == Phase.OFFLINE);
             if (selected == null) return;
             Device current = next.find(selected.id());
@@ -233,6 +262,45 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
             discardWorkspace();
             if (end.error()) failed(Workspace.Failure.NETWORK, 0);
             else chooseMachine();
+        }
+    }
+
+    private boolean liveWorkspace() {
+        return exports && unlocked() && screen == Screen.WORKSPACE && workspace != null
+                && online && pages.state().canOpen(selected) && dialog == null;
+    }
+
+    private void exportEvent(ExportEvent event) {
+        if (event instanceof ExportEvent.Offer offer) {
+            if (files != null || !client.current(offer) || !liveWorkspace() || !hasWindowFocus()
+                    || !offer.matches(selected.id(), workspace.machine) || nextPicker == Integer.MAX_VALUE) {
+                if (files != null) files.transfer.cancel();
+                client.send(SaveTransfer.cancellation(offer));
+                return;
+            }
+            files = new SaveFiles(this, window, client, offer, nextPicker++, this::liveWorkspace, this::saveEnded);
+            workspace.setForeground(false);
+            files.show(selected.name());
+        } else if (files != null) {
+            files.transfer.event(event);
+        }
+    }
+
+    private void saveEnded(SaveTransfer.Result result) {
+        files = null;
+        if (exports && screen == Screen.WORKSPACE && workspace != null) {
+            window.showWorkspace(false);
+            workspace.setForeground(unlocked());
+        }
+        saveNotice = switch (result) {
+            case FAILED -> R.string.save_failed;
+            case UNKNOWN -> R.string.save_unknown;
+            case SAVED -> R.string.save_done;
+            case CANCELLED -> 0;
+        };
+        if (saveNotice != 0 && unlocked()) {
+            notice(saveNotice);
+            saveNotice = 0;
         }
     }
 
@@ -262,8 +330,11 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
                 if (isDestroyed() || isFinishing() || window.currentPage() != page) return;
                 if (!done) failed(Workspace.Failure.CLEAR, 0);
                 else if (!unlocked() || !pages.state().canOpen(device)) chooseMachine();
-                else if (client.send(ConnectProtocol.open(device))) opening = true;
-                else unavailable();
+                else {
+                    exports = SaveDocument.available(this);
+                    if (client.send(ConnectProtocol.open(device, exports))) opening = true;
+                    else unavailable();
+                }
             });
         } catch (RuntimeException unavailable) {
             failed(Workspace.Failure.PROVIDER, 0);
@@ -289,9 +360,10 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
         if (screen != Screen.CONNECTING || workspace == null) return;
         screen = Screen.WORKSPACE;
         back = () -> {
-            if (workspace == null || !workspace.back()) chooseMachine();
+            if (files != null) files.transfer.cancel();
+            else if (workspace == null || !workspace.back()) chooseMachine();
         };
-        window.showWorkspace();
+        window.showWorkspace(true);
         workspace.setForeground(unlocked());
         updateBack();
     }
@@ -302,6 +374,8 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     private void discardWorkspace() {
+        exports = false;
+        if (files != null) files.transfer.cancel();
         window.nativePage.removeCallbacks(openTimeout);
         opening = false;
         if (workspace != null) {
@@ -351,6 +425,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     private void networkChanged(boolean connected) {
         boolean recovered = !online && connected;
         online = connected;
+        if (!online && files != null) files.transfer.cancel();
         window.offline(!online || pages != null && pages.state() != null && pages.state().phase() == Phase.OFFLINE);
         if (recovered) refresh();
     }
@@ -364,6 +439,10 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode >= 65536) {
+            if (files != null) files.result(requestCode, resultCode, data);
+            return;
+        }
         attachments.onResult(requestCode, resultCode, data);
         if (interactive()) attachments.deliver();
     }
@@ -445,7 +524,8 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_ESCAPE && unlocked() && screen != Screen.WORKSPACE && back != null) {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE && unlocked() && (screen != Screen.WORKSPACE || files != null)
+                && back != null) {
             goBack();
             return true;
         }

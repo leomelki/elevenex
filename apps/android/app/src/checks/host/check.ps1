@@ -19,7 +19,7 @@ try {
     if ($LASTEXITCODE) { throw 'JNI linking failed' }
     $classes = "$out;$layout/*"
     $sources = @('NativeMobile', 'LaunchRequest', 'ConnectProtocol', 'ConnectState', 'ConnectClient',
-        'MachineOrigin', 'EncryptedVault') | ForEach-Object { "app/src/main/java/app/elevenex/phone/$_.java" }
+        'MachineOrigin', 'EncryptedVault', 'ExportEvent') | ForEach-Object { "app/src/main/java/app/elevenex/phone/$_.java" }
     & "$jdk/javac.exe" -encoding UTF-8 --release 17 -cp $classes -d $out @sources app/src/checks/host/BindingChecks.java
     if ($LASTEXITCODE) { throw 'Host checks failed to compile' }
     & "$jdk/java.exe" -Xcheck:jni "-Djava.library.path=$out" -cp $classes app.elevenex.phone.BindingChecks

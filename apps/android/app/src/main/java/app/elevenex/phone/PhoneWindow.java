@@ -85,13 +85,13 @@ final class PhoneWindow {
         return current;
     }
 
-    void showWorkspace() {
+    void showWorkspace(boolean entering) {
         current = null;
         nativePage.removeAllViews();
         nativePage.setVisibility(View.GONE);
         workspace.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         workspace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        if (content.isShown() && ValueAnimator.areAnimatorsEnabled()) {
+        if (entering && content.isShown() && ValueAnimator.areAnimatorsEnabled()) {
             workspace.setScaleX(0.975f);
             workspace.setScaleY(0.975f);
             workspace.setAlpha(0.72f);

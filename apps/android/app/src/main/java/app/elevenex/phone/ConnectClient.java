@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
+import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -18,6 +19,7 @@ final class ConnectClient implements Runnable, AutoCloseable {
     private final Runnable unavailable;
     private volatile long handle;
     private volatile boolean closed;
+    private volatile ExportEvent.Offer offered;
 
     ConnectClient(Path profile, EncryptedVault vault, Executor main,
                   Consumer<ConnectProtocol.Event> events, Runnable unavailable) {
@@ -34,10 +36,24 @@ final class ConnectClient implements Runnable, AutoCloseable {
             Files.createDirectories(profile);
             handle = NativeMobile.create(NativeMobile.utf8(profile.toString()), NativeMobile.utf8(vault.read()));
             if (handle == 0) return;
+            ConnectState directory = null;
             while (!closed) {
                 byte[] bytes = NativeMobile.next(handle, 250);
                 if (bytes == null || closed) continue;
                 ConnectProtocol.Event event = ConnectProtocol.parse(bytes);
+                // Invalidate before posting to main. A blocked UI must not leave the provider
+                // worker writing chunks after the serial reader has seen a revocation.
+                if (event instanceof ConnectProtocol.Export export) {
+                    if (export.value() instanceof ExportEvent.Offer offer) offered = offer;
+                    else if (export.value() instanceof ExportEvent.Ended) offered = null;
+                } else if (event instanceof ConnectProtocol.State state) {
+                    ConnectState next = state.snapshot();
+                    if (offered != null && (directory == null || !Objects.equals(directory.account(), next.account())
+                            || !next.canOpen(directory.find(offered.machine())))) offered = null;
+                    directory = next;
+                } else if (event instanceof ConnectProtocol.Closed || event instanceof ConnectProtocol.Launch) {
+                    offered = null;
+                }
                 if (event instanceof ConnectProtocol.Store store) {
                     boolean ok;
                     try {
@@ -56,6 +72,7 @@ final class ConnectClient implements Runnable, AutoCloseable {
         } catch (IOException | JSONException | GeneralSecurityException | RuntimeException | LinkageError failed) {
             // No raw diagnostics: malformed replies and Keystore exceptions can contain private data.
         } finally {
+            offered = null;
             long previous;
             synchronized (this) {
                 previous = handle;
@@ -66,6 +83,10 @@ final class ConnectClient implements Runnable, AutoCloseable {
                 if (!closed) unavailable.run();
             });
         }
+    }
+
+    boolean current(ExportEvent.Offer offer) {
+        return !closed && offered == offer;
     }
 
     synchronized boolean send(String command) {

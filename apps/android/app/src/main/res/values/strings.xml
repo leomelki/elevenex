@@ -86,6 +86,24 @@
     <string name="retry">Try again</string>
     <string name="offline_machines">Offline · Choose a machine</string>
     <string name="picker_unavailable">Can’t open the system file picker.</string>
+    <string name="save_title">Save to Files?</string>
+    <string name="save_machine">%1$s · Task %2$d</string>
+    <string name="save_report">Report %1$s · Revision %2$d</string>
+    <string name="save_site">Original site\n%1$s</string>
+    <string name="save_unknown_site">Original site unknown</string>
+    <string name="save_untrusted">Untrusted label</string>
+    <plurals name="save_details">
+        <item quantity="one">%1$s · %2$d byte</item>
+        <item quantity="other">%1$s · %2$d bytes</item>
+    </plurals>
+    <string name="save_text">Plain text</string>
+    <string name="save_binary">Binary file</string>
+    <string name="save_choose">Choose location</string>
+    <string name="save_wait">Waiting for Files…</string>
+    <string name="saving">Saving…</string>
+    <string name="save_done">Saved to Files</string>
+    <string name="save_failed">Couldn’t save this file.</string>
+    <string name="save_unknown">Save unconfirmed. Check Files for an incomplete copy.</string>
     <string name="invalid_files">Choose readable documents in the system picker. The limit is %1$d.</string>
     <string name="blocked_link">This link can’t open in Elevenex.</string>
 </resources>

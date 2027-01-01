@@ -6,11 +6,15 @@ import java.net.URISyntaxException;
 final class MachineOrigin {
     enum Navigation { WORKSPACE, MACHINES, BLOCK }
     private final String origin;
+    private final int port;
 
     MachineOrigin(int port) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException();
+        this.port = port;
         origin = "http://127.0.0.1" + (port == 80 ? "" : ":" + port);
     }
+
+    int port() { return port; }
 
     String root() {
         return origin + "/phone/";

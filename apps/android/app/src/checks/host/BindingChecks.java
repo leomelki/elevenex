@@ -46,6 +46,7 @@ public final class BindingChecks {
         check(((ConnectProtocol.Store) parse("{\"type\":\"store\",\"id\":0,\"value\":null}")).value() == null,
                 "Explicit tombstone");
         check("github".equals(new JSONObject(ConnectProtocol.signIn(false)).get("provider")), "Provider");
+        exports();
 
         Path directory = Files.createTempDirectory("connect-client");
         Path file = directory.resolve("vault");
@@ -71,6 +72,64 @@ public final class BindingChecks {
         }
         launchRequest();
         System.out.println("Passed JNI, protocol, store acknowledgement, cancellation and loopback checks");
+    }
+
+    private static void exports() throws Exception {
+        var device = new ConnectState.Device("box", "Build", "AAAA-BBBB-CCCC-DDDD",
+                ConnectState.Host.SERVER, false, false, true);
+        check(!new JSONObject(ConnectProtocol.open(device, false)).has("exports")
+                && new JSONObject(ConnectProtocol.open(device, true)).get("exports").equals(true), "Opt in");
+        String header = "{\"type\":\"export\",\"claimId\":\"" + "a".repeat(64) + "\",";
+        String report = header + """
+                "event":"offer","machineId":"box","port":4242,"scopeId":"12345678-9abc-4def-b012-3456789abcde",
+                "source":{"kind":"artefact","taskId":4,"artefactId":"notes","revision":7},
+                "label":"../spoof.pdf","basename":"report-notes-r7.txt","mime":"text/plain","total":524288}""";
+        String download = report.replace("\"artefactId\":\"notes\",\"revision\":7", "\"origin\":null")
+                .replace("artefact", "download").replace("report-notes-r7.txt", "download-4.bin")
+                .replace("text/plain", "application/octet-stream").replace("524288", "33554432");
+        check(((ConnectProtocol.Export) parse(report)).value() instanceof ExportEvent.Offer offer
+                && offer.source() instanceof ExportEvent.Report && offer.basename().equals("report-notes-r7.txt"),
+                "Pinned report");
+        check(((ConnectProtocol.Export) parse(download)).value() instanceof ExportEvent.Offer offer
+                && offer.source() instanceof ExportEvent.Download site && site.origin() == null, "Unknown site");
+        parse(download.replace("null", "\"https://example.test:8080\""));
+        parse(header + "\"event\":\"claimed\",\"total\":1}");
+        parse(header + "\"event\":\"ended\",\"status\":\"expired\"}");
+        String chunk = header + "\"event\":\"chunk\",\"total\":1,\"offset\":0,\"base64\":\"/w==\"}";
+        parse(chunk);
+        parse(chunk.replace("total\":1", "total\":196608").replace("/w==", "A".repeat(262144)));
+        for (String invalid : new String[]{report.replace("4242", "65536"), report.replace("4242", "0"),
+                report.replace("4242", "\"4242\""), report.replace("4242", "4242.0"),
+                report.replace("4242", "4242,\"port\":4242"), report.replace("524288", "524289"),
+                report.replace("524288", "0"), report.replace("aaaa", "AAAA"), report.replace("b012", "0012"),
+                report.replace("notes", "../notes"), report.replace("report-", "other-"),
+                report.replace("text/plain", "text/html"), report.replace("spoof", "\\u202espoof"),
+                report.replace("spoof", "a".repeat(121)), report.replace("source", "Source"),
+                report.replace("taskId", "taskid"), report.replace("revision\":7", "revision\":9007199254740992"),
+                report.replace("notes\",", "notes\",\"extra\":1,"), report + "{}",
+                download.replace("33554432", "33554433"), download.replace("origin", "Origin"),
+                download.replace("null", "false"), download.replace("4.bin", "5.bin"),
+                download.replace("null", "NULL"), report.replace("notes", "\\notes"),
+                report.replace("notes", "\\qotes"), report.replace("spoof", "\\qpoof"),
+                download.replace("origin\":null", "revision\":7"), chunk.replace("0,", "-0,"),
+                chunk.replace("/w==", "/w"), chunk.replace("/w==", "/x=="), chunk.replace("/w==", "_w=="),
+                chunk.replace("total\":1", "total\":2"), chunk.replace("offset\":0", "offset\":1"),
+                chunk.replace("base64", "Base64"), chunk.replace("/w==", "A".repeat(270000))}) {
+            reject(invalid);
+        }
+        for (String origin : new String[]{"https://example.test/", "http://name@site", "file://local",
+                "https://x:080", "https://x:65536", "https://x/path", "https://x?secret", "https://x#part"}) {
+            reject(download.replace("null", "\"" + origin + "\""));
+        }
+    }
+
+    private static void reject(String event) throws Exception {
+        try {
+            parse(event);
+            throw new AssertionError("Invalid export accepted");
+        } catch (JSONException | IOException | IllegalArgumentException | IllegalStateException expected) {
+            // A malformed event terminates this controller without logging its contents.
+        }
     }
 
     private static void launchRequest() throws Exception {

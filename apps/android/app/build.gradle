@@ -91,6 +91,8 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
 def policyClasses = tasks.register('compilePolicyChecks', JavaCompile) {
     source 'src/main/java/app/elevenex/phone/MachineOrigin.java'
     source 'src/main/java/app/elevenex/phone/ConnectState.java'
+    source 'src/main/java/app/elevenex/phone/ExportEvent.java'
+    source 'src/main/java/app/elevenex/phone/SaveTransfer.java'
     source 'src/main/java/app/elevenex/phone/EncryptedVault.java'
     source 'src/checks/java'
     classpath = files()
