@@ -27,7 +27,7 @@ import { ChatTurnComponent } from './chat-turn.component';
 import { ChatWorkComponent } from './chat-work.component';
 
 const titles: Record<ChatPanel['kind'], string> = {
-  incoming: 'Review draft',
+  incoming: 'Review draft', reference: 'Edit reference',
   settings: 'Agent settings', presets: 'Presets', queue: 'Message queue', history: 'History',
   agents: 'Agents and activity', native: 'Agent history', context: 'Add context', decision: 'Needs you',
   stop: 'Stop turn', turn: 'Message actions', work: 'Activity', content: 'Original output',
@@ -54,6 +54,10 @@ export class ChatComponent {
   protected readonly chat = this.session.chat;
   protected readonly titles = titles;
   protected readonly panel = this.session.panel;
+  protected readonly returningToSource = computed(() => {
+    const panel = this.panel();
+    return panel?.kind === 'incoming' && panel.context.kind !== 'browser-image';
+  });
   protected readonly query = linkedSignal({ source: this.panel, computation: () => '' });
   protected readonly history = computed(() => {
     const query = this.query().trim().toLocaleLowerCase();
@@ -85,13 +89,13 @@ export class ChatComponent {
     effect(() => {
       const route = this.route(), panel = this.panel();
       if (panel?.kind === 'incoming') {
-        if (!this.current() || !this.session.matches(panel.target) || this.hub.error()) this.session.close();
+        if (!this.current() || panel.route !== route || !this.session.matches(panel.target) || this.hub.error()) this.session.close();
         return;
       }
       if (!this.current() || !this.session.connected()) return;
       const transfer = this.session.handoff.take(this.hub, route);
       if (transfer && !panel && this.session.matches(transfer.target)) {
-        this.session.open({ kind: 'incoming', target: transfer.target, context: transfer.context });
+        this.session.open({ kind: 'incoming', route, target: transfer.target, context: transfer.context });
       }
     });
     effect(() => {
@@ -114,7 +118,7 @@ export class ChatComponent {
     effect(onCleanup => {
       if (!inDetail() || !view?.CloseWatcher) return;
       const watcher = new view.CloseWatcher();
-      watcher.addEventListener('close', () => this.session.close());
+      watcher.addEventListener('close', () => this.back());
       onCleanup(() => watcher.destroy());
     });
     let wasOpen = false;
@@ -139,7 +143,12 @@ export class ChatComponent {
     if (!this.panel() || event.defaultPrevented || event.isComposing || event.key !== 'Escape') return;
     if (event.target instanceof HTMLElement && event.target.matches('input, textarea, select')) return;
     event.preventDefault();
-    this.session.close();
+    this.back();
+  }
+
+  protected back(): void {
+    if (this.returningToSource()) this.hub.nav.back();
+    else this.session.close();
   }
 
   protected jump(id: string): void {

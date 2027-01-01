@@ -78,7 +78,7 @@
 @if (local) {
   <section class="local">
     <header class="ph-row">
-      <button class="ph-action" aria-label="Back to conversation" (click)="session.close()"><ex-icon name="back" [size]="23" /></button>
+      <button class="ph-action" [attr.aria-label]="returningToSource() ? 'Back to source' : 'Back to conversation'" (click)="back()"><ex-icon name="back" [size]="23" /></button>
       <span class="ph-info"><strong class="ph-clip">{{ titles[local.kind] }}</strong>
         <small class="ph-clip">{{ task?.projectName }} · {{ task?.name }} · {{ conversation?.name }}</small>
       </span>
@@ -91,6 +91,7 @@
       @else {
         @switch (local.kind) {
           @case ('incoming') { <ex-phone-chat-incoming [review]="local" /> }
+          @case ('reference') { <ex-phone-chat-incoming [review]="local" /> }
           @case ('settings') { <ex-phone-chat-settings /> }
           @case ('presets') { <ex-phone-chat-presets /> }
           @case ('queue') { <ex-phone-chat-queue /> }

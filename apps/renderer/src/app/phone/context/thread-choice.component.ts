@@ -22,7 +22,7 @@ export class ThreadChoiceComponent {
   protected readonly list = new ThreadWindow(this.hub.connection.engine, () => this.legacy.set(true));
   private readonly task = computed(() => {
     const task = this.hub.task(), target = this.target();
-    return this.hub.scope() === target.scopeId && task?.id === target.taskId ? task : null;
+    return this.hub.scope() === target.scopeId && task?.id === target.taskId && task.state === 'ready' && !task.archivedAt ? task : null;
   });
   // The directory spans every task. A name narrows the search but never proves membership.
   private readonly search = computed(() => {
@@ -35,7 +35,8 @@ export class ThreadChoiceComponent {
     const rows = this.legacy()
       ? this.hub.store.conversations().get(task.id)?.rows.filter(row =>
         row.name.toLowerCase().includes(this.query().trim().toLowerCase())) ?? []
-      : this.list.items().filter(row => row.task.id === task.id && row.task.projectId === task.projectId).map(row => row.session);
+      : this.list.items().filter(row => row.task.id === task.id && row.task.projectId === task.projectId &&
+        row.task.branchName === task.branchName).map(row => row.session);
     return rows.filter(row => row.taskId === task.id && row.status !== 'archived' && !row.archivedAt);
   });
 

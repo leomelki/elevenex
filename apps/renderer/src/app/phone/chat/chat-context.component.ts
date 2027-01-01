@@ -5,6 +5,7 @@ import { boolean, list, object, required, text } from '../../backend/http/worksp
 import { safeMediaSource, type ConversationMention } from '../../conversation';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { IconComponent } from '../../ui';
+import { safePath, sensitive } from '../code/code-read';
 import { ChatSession, type ChatPanel } from './chat-session';
 
 type Context = Extract<ChatPanel, { kind: 'context' }>;
@@ -21,7 +22,7 @@ export function fileNames(value: unknown): FileNames {
     const path = text(entry, 4097);
     if (!path.startsWith('/') || path.includes('\\') || !isTaskReviewPath(path.slice(1))) throw invalidResponse();
     return path.slice(1);
-  }), limited: boolean(raw['limited']) };
+  }).filter(path => safePath(path) && !sensitive(path)), limited: boolean(raw['limited']) };
 }
 
 @Component({

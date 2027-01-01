@@ -6,7 +6,7 @@
   @if (legacy()) { <small>This engine shows only conversations already loaded for this task.</small> }
   <div class="ph-stack">
     @for (row of rows(); track row.id) {
-      <button class="ph-line" (click)="choose(row)">
+      <button class="ph-line" [attr.data-thread]="row.id" (click)="choose(row)">
         <ex-icon name="chat" [size]="20" />
         <span class="ph-info"><strong>{{ row.name }}</strong><small>{{ row.provider }} · #{{ row.id }}</small></span>
         <ex-icon name="chevron-right" />

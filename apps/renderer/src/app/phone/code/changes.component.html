@@ -6,11 +6,11 @@
 <ex-phone-page [title]="path ? path.split('/').at(-1) || 'Changes' : 'Changes'"
   [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + route().taskId">
   <ng-container phoneAction>
-    @if (path) {
+    @if (path && !references.visit()) {
       <button class="ph-action" data-focus="wrap-diff" [attr.aria-pressed]="wraps()" aria-label="Wrap lines" (click)="wraps.set(!wraps())">
         <ex-icon name="wrap" [size]="21" />
       </button>
-    } @else {
+    } @else if (!path) {
       <button class="ph-link" data-focus="open-git" (click)="hub.nav.open({screen:'git',taskId:route().taskId})">Git</button>
     }
   </ng-container>
@@ -115,7 +115,8 @@
       }
     </section>
   } @else if (page && path) {
-    <section class="ph-group detail">
+    @if (references.visit()) { <ex-phone-reference-choice [owner]="references" /> }
+    <section class="ph-group detail" [style.display]="references.visit() ? 'none' : null">
       <div class="ph-row">
         <span class="ph-info">
           <small>{{ modeTitle() }} · {{ page.description }}</small>
@@ -147,7 +148,7 @@
           <button class="ph-link" (click)="reload()">Refresh review</button>
         </div>
       } @else if (content?.state === 'ready') {
-        <ex-phone-diff [content]="content!" [wrap]="wraps()" (gap)="review.gap($event)" (more)="review.read($event)" />
+        <ex-phone-diff [content]="content!" [shareable]="shareable()" (ask)="ask($event)" [wrap]="wraps()" (gap)="review.gap($event)" (more)="review.read($event)" />
       } @else { <p class="ph-empty" role="status">Loading lines…</p> }
       <div class="ph-row">
         @if (canOpen()) { <button class="ph-link ph-grow" data-focus="open-file" (click)="workingFile()"><ex-icon name="code" [size]="20" />Open file</button> }
@@ -156,7 +157,7 @@
     </section>
   }
   <ng-container phoneFooter>
-    @if (page && path) {
+    @if (page && path && !references.visit()) {
       <div class="ph-row pager">
         <button class="ph-action" aria-label="Previous file" data-focus="previous-file" [disabled]="!backward() || review.loading()" (click)="review.move(false,true)"><ex-icon name="back" [size]="21" /></button>
         <button class="ph-link ph-grow" data-focus="changed-files" (click)="open()">

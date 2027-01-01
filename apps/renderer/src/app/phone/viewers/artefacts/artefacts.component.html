@@ -8,6 +8,8 @@
     <button class="ph-link" (click)="data.reload()">Try again</button>
     <button class="ph-link" (click)="hub.nav.open({screen:'artefacts',taskId:route().taskId})">All artefacts</button>
   </div>
+} @else if (references.visit()) {
+  <ex-phone-reference-choice [owner]="references" />
 } @else if (body(); as doc) {
   @let item = doc.artefact;
   <section class="ph-group title">
@@ -20,6 +22,10 @@
       @if (item.parts.length || doc.pages.length || doc.images.length) {
         <button class="ph-link" data-focus="contents" [attr.aria-expanded]="menu() === 'contents'"
           (click)="toggle('contents')"><ex-icon name="layers" />Contents</button>
+      }
+      @if (!menu() && !picture() && !missingPart() && hub.task()?.state === 'ready') {
+        <button #chat class="ph-link" data-focus="report-chat" (pointerdown)="$event.preventDefault()"
+          (click)="ask(chat)"><ex-icon name="chat" />Add to chat</button>
       }
       <button class="ph-link" data-focus="copy-reference" (click)="copy(reference(),'Link')"><ex-icon name="link" />
         <span aria-live="polite">{{ feedback() === 'Link' ? 'Link copied' : 'Copy link' }}</span>
@@ -114,6 +120,10 @@
     @if (item.format !== 'image' && (item.format !== 'html' || source() || !html()?.readable || html()?.text)) {
       <div class="ph-row copy">
         @if (selection()) {
+          @if (!missingPart() && hub.task()?.state === 'ready') {
+            <button #quote class="ph-link" data-focus="quote-chat" (pointerdown)="$event.preventDefault()"
+              (click)="ask(quote)"><ex-icon name="chat" />Ask about selection</button>
+          }
           <button class="ph-link" (pointerdown)="$event.preventDefault()" (click)="copy(selection(),'Selection')"><ex-icon name="copy" />Copy selection</button>
         } @else {
           <button class="ph-link" (click)="copy(reading().before + reading().selected + reading().after,'Text')">

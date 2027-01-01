@@ -56,6 +56,16 @@ or save the draft under a new name. Keeping a draft still requires **Save**.
 A draft from a replaced checkout stays separate. Copy its text before
 discarding it.
 
+### Ask about a line
+
+Select text in the reader or editor, or place the caret in the editor. Open
+**File actions → Add to chat** and [choose a conversation](../context/README.md).
+Without a selection the reader uses the linked position or line 1, column 1.
+Positions use one-based lines and UTF-16 columns with an exclusive range end.
+Unsaved edits are labeled. Only the reference is proposed by default. Code
+quotes are optional up to 24 lines and 1,200 UTF-16 units. Larger selections
+still work as locations. Private files are excluded even after reveal.
+
 ### Ownership and limits
 
 - `CodeSession` is scoped to the live machine shell. It retains up to 12
@@ -100,6 +110,13 @@ Binary files have no text diff. **Viewed** uses the desktop
 `ReviewViewedFiles` cache for the current lease, task, comparison and
 revision. **Open file** opens the current working copy. A historical
 comparison can differ from that file.
+
+**Ask about hunk** proposes the comparison, exact revision, current and
+previous paths and changed line ranges in the loaded hunk. The optional
+quote includes only changed lines within the code quote limits. The action
+requires listed file metadata and excludes confidential paths on either
+side of a rename. Back from chat resumes one paused patch window, including
+expanded context, on the same lease and revision. Refresh to see later changes.
 
 Use F7 and Shift + F7 to move between changes on the page, Alt + Down or
 Up to move between files and V to toggle Viewed. The footer returns to the

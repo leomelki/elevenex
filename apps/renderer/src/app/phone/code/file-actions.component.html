@@ -12,6 +12,9 @@
         <button class="ph-line" data-focus="new-file" (click)="choose('create')"><ex-icon name="file" [size]="20" />New file</button>
         <button class="ph-line" data-focus="new-folder" (click)="choose('mkdir')"><ex-icon name="folder" [size]="20" />New folder</button>
       } @else {
+        @if (canReference()) {
+          <button #chat class="ph-line" data-focus="file-chat" (click)="reference.emit(chat)"><ex-icon name="chat" [size]="20" />Add to chat</button>
+        }
         @if (!item.readOnly) {
           <button class="ph-line" data-focus="toggle-edit" (click)="preview.emit()"><ex-icon [name]="editing() ? 'eye' : 'pencil'" [size]="20" />{{ editing() ? 'Read file' : 'Edit file' }}</button>
           <button class="ph-line" data-focus="copy-file" (click)="choose('copy')"><ex-icon name="copy" [size]="20" />Save a copy</button>
@@ -27,7 +30,7 @@
       }
     </div>
     @if (blocked()) { <small>Save or recover edits in this location before renaming or deleting it.</small> }
-    @if (item.kind === 'file') { <small>{{ item.readOnly || 'Unsaved code stays in memory on this phone. Save before closing or disconnecting.' }}</small> }
+    @if (item.kind === 'file') { <small>{{ item.readOnly || 'Only Save changes the file on your computer. Connect can restore eligible drafts on this phone. Save before leaving a browser or private file.' }}</small> }
   } @else {
     @if (action === 'delete' || action === 'discard') {
       <p class="ph-warning">{{ action === 'discard' ? 'Remove your unsaved changes on this phone? The file on disk will stay as it is.' :

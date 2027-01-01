@@ -18,7 +18,19 @@ interface Position {
   readonly previous: readonly number[];
 }
 
+// A single paused, revision-pinned diff keeps its paging cursor and expanded
+// context across a chat visit. It must not retain the outgoing page's callbacks.
+class PatchWindow {
+  readonly files: ReviewFileWindows;
+  reveal?: () => void;
+
+  constructor(reader: Pick<ReviewReader, 'file' | 'cancel'>) {
+    this.files = new ReviewFileWindows(reader, () => this.reveal?.());
+  }
+}
+
 export class ReviewHistory {
+  paused?: { page: ReviewPage; path: string; patch: PatchWindow };
   readonly viewed = new ReviewViewedFiles();
   readonly wrap = signal(true);
   private readonly pages = new Map<string, Position>();
@@ -76,26 +88,41 @@ export class ReviewSession {
   });
   readonly selected = computed(() => this.page()?.files.find(file => file.path === this.path()));
   readonly index = computed(() => this.page()?.files.findIndex(file => file.path === this.path()) ?? -1);
-  readonly content = computed(() => this.windows.contents().find(file => file.fileId === this.path() &&
-    file.mode === 'changes' && file.rev === this.page()?.revision));
-  private readonly windows: ReviewFileWindows;
+  readonly content = computed(() => {
+    const page = this.page();
+    return page ? this.windows.contents().find(file => file.fileId === this.path() &&
+      file.mode === 'changes' && file.rev === page.revision) : undefined;
+  });
+  private patch: PatchWindow;
+  private get windows(): ReviewFileWindows { return this.patch.files; }
   private source?: Comparison;
   private request?: string;
   private delayed?: ReturnType<typeof setTimeout>;
   private pin?: string;
 
   constructor(private readonly reader: Pick<ReviewReader, 'list' | 'file' | 'cancel'>, readonly history: ReviewHistory,
-    private readonly open: (path: string, revision: string) => void, reveal: () => void) {
-    this.windows = new ReviewFileWindows(reader, reveal);
+    private readonly open: (path: string, revision: string) => void, private readonly reveal: () => void) {
+    this.patch = new PatchWindow(reader);
+    this.patch.reveal = reveal;
   }
 
-  start(target: PhoneTarget, route: ChangesRoute): void {
+  start(target: PhoneTarget, route: ChangesRoute, returning = false): void {
     this.stop();
     const source: Comparison = { target, comparison: route.comparison ?? 'uncommitted', evidence: 'net' };
     this.source = source;
     this.pin = route.revision;
     this.path.set(route.path ?? '');
     const last = this.history.get(source);
+    const paused = this.history.paused;
+    this.history.paused = undefined;
+    if (returning && paused && last?.page === paused.page && route.path === paused.path &&
+        (!route.revision || route.revision === paused.page.revision)) {
+      this.query.set(last.query);
+      this.patch = paused.patch;
+      this.patch.reveal = this.reveal;
+      this.apply(source, last, true);
+      return;
+    }
     if (route.path && last?.page.revision === route.revision && last?.page.files.some(file => file.path === route.path)) {
       this.query.set(last.query);
       this.apply(source, last);
@@ -106,9 +133,17 @@ export class ReviewSession {
     void this.load(resume?.page.offset ?? 0, resume?.previous ?? [], route.revision ?? (resume?.page.offset ? resume.page.revision : undefined));
   }
 
-  stop(): void {
+  stop(keepPatch = false): void {
     this.cancel();
-    this.windows.reset();
+    const page = this.page(), content = this.content(), file = this.selected();
+    if (keepPatch && page && file && !sensitive(file.path) && !(file.oldPath && sensitive(file.oldPath)) &&
+        content?.state === 'ready' && !content.hunks?.some(hunk => hunk.gap?.pending)) {
+      this.windows.stop();
+      this.patch.reveal = undefined;
+      this.history.paused = { page, path: file.path, patch: this.patch };
+      this.patch = new PatchWindow(this.reader);
+      this.patch.reveal = this.reveal;
+    } else this.windows.reset();
     this.source = undefined;
     this.page.set(null);
     this.error.set('');
@@ -193,14 +228,14 @@ export class ReviewSession {
     if (!exact && !this.path() && !this.pin && page.unsettled && !page.tooMany) this.count();
   }
 
-  private apply(source: Comparison, position: Position): void {
+  private apply(source: Comparison, position: Position, resumed = false): void {
     const { page, previous } = position;
     this.page.set(page);
     this.previous.set(previous);
     const path = this.path();
     this.history.remember(source, position);
     this.viewed.set(this.history.viewed.read(this.history.viewed.key(source, page.revision)));
-    if (!path) return;
+    if (!path || resumed) return;
     // For a direct link beyond this page we don't know the old name after a rename.
     // Wait for Show diff even when the new name looks safe.
     this.windows.open(source, page, id => id === path ? page : undefined);

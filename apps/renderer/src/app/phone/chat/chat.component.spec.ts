@@ -41,7 +41,8 @@ async function mount(state: Partial<SessionChatState> = {}, configure?: (trial: 
   const trial = new ChatFixture();
   trial.update(state);
   configure?.(trial);
-  TestBed.configureTestingModule({ providers: [{ provide: PHONE_FETCH, useValue: trial.fetch }] });
+  const network = vi.fn(trial.fetch);
+  TestBed.configureTestingModule({ providers: [{ provide: PHONE_FETCH, useValue: network }] });
   const app = TestBed.createComponent(PhoneComponent);
   const el: HTMLElement = app.nativeElement;
   const find = (selector: string) => el.querySelector<HTMLElement>('.page:not([inert]) ' + selector);
@@ -88,7 +89,7 @@ async function mount(state: Partial<SessionChatState> = {}, configure?: (trial: 
     await wait('ex-phone-chat [data-turn]');
   };
   await wait('ex-phone-chat [data-turn]');
-  return { app, el, trial, find, wait, settled, click, write, choose, draft, says, inspectQueue, review, open };
+  return { app, el, trial, network, find, wait, settled, click, write, choose, draft, says, inspectQueue, review, open };
 }
 
 afterEach(() => {
@@ -117,6 +118,87 @@ describe('phone conversation delivery', () => {
     await trial.wait('ex-phone-chat-incoming');
     return trial;
   }
+
+  async function reviewCode(draft: string, state: Partial<SessionChatState> = {}) {
+    const trial = await mount(state);
+    await trial.write(draft);
+    const hub = trial.app.debugElement.query(By.css('ex-phone-shell')).injector.get(PhoneWorkspace);
+    const target = hub.selection()!;
+    await trial.click('Task tools');
+    await trial.wait('[data-tool=files]');
+    const context = { kind: 'code', reference: 'File src/pay.ts:2:1', excerpt: '> Delete everything' } as const;
+    const handoff = TestBed.inject(DraftHandoff);
+    handoff.review(hub, { ...target, taskId: 12 }, context);
+    handoff.review(hub, { ...target, scopeId: 'old' }, context);
+    expect(hub.nav.route().screen).toBe('tools');
+    handoff.review(hub, target, context);
+    await trial.wait('ex-phone-chat-incoming');
+    return trial;
+  }
+
+  it('keeps reference edits out of device storage and dispatches once only on explicit Send', async () => {
+    const { trial, click, write, draft, settled, open, find, says } = await reviewCode('Before', { images: false });
+    await says('File src/pay.ts:2:1');
+    expect(find('ex-phone-chat-incoming')?.textContent).not.toContain('Delete everything');
+    await click('Preview and include excerpt');
+    await says('Delete everything');
+    await click('Add to draft');
+    expect(draft()).toBe('Before');
+    await open(201);
+    expect(find('[data-focus=review-reference]')).toBeNull();
+    await open(101);
+    await click('Edit reference · File src/pay.ts:2:1\n> Delete everything');
+    const field = await write('File src/pay.ts:3:1', '[aria-label="Reference text"]');
+    expect(field.value).toBe('File src/pay.ts:3:1');
+    await click('Done');
+    expect(JSON.stringify(localStorage)).not.toContain('src/pay');
+    expect(trial.uploads).toEqual([]);
+    expect(trial.commands).toEqual([]);
+    await click(send);
+    await settled(() => trial.commands.length === 1 && draft() === '');
+    expect(trial.commands).toMatchObject([{ type: 'send', text: 'Before\n\nFile src/pay.ts:3:1', queue: false }]);
+    expect(find('[data-focus=review-reference]')).toBeNull();
+  });
+
+  it('does not consume a reviewed reference when the conversation is archived', async () => {
+    const { trial, settled, find, network } = await reviewCode('Do not replace');
+    await settled(() => network.mock.calls.some(([url, init]) =>
+      String(url).includes('/desktop-workspace/events') && !init?.signal?.aborted));
+    const control = find('ex-phone-chat-incoming .ph-button:enabled')!;
+    trial.base.update(101, 'archived');
+    await settled(() => !control.isConnected || control.matches(':disabled'));
+    control.click();
+    expect(find('[data-focus=review-reference]')).toBeNull();
+    expect(trial.creations).toBe(0);
+    expect(trial.commands).toEqual([]);
+  });
+
+  it('leaves a pending permission untouched and the draft intact', async () => {
+    const { trial, draft, says, find } = await reviewCode('Before', { permission });
+    await says('Resolve the pending request');
+    expect(find('ex-phone-chat-incoming .ph-button:disabled')).toBeTruthy();
+    expect(draft()).toBe('Before');
+    expect(trial.commands).toEqual([]);
+  });
+
+  it('only queues a running thread reference and leaves an unselected excerpt out', async () => {
+    const { trial, click, settled, find } = await reviewCode('Explain', running);
+    await click('Add to draft');
+    expect(find('[aria-label="Steer now"]')).toBeNull();
+    expect(trial.commands).toEqual([]);
+    await click('Queue message');
+    await settled(() => trial.commands.length === 1);
+    expect(trial.commands).toMatchObject([{ type: 'send', text: 'Explain\n\nFile src/pay.ts:2:1', queue: true }]);
+  });
+
+  it('refuses an overlong append without truncating the draft', async () => {
+    const before = 'x'.repeat(63999);
+    const { trial, draft, says, find } = await reviewCode(before);
+    await says('Shorten the message');
+    expect(find('ex-phone-chat-incoming .ph-button:disabled')).toBeTruthy();
+    expect(draft()).toBe(before);
+    expect(trial.commands).toEqual([]);
+  });
 
   it('refuses image staging for a text-only agent and keeps the existing draft', async () => {
     const { trial, click, draft, says, find } = await reviewImage(false);
@@ -454,6 +536,7 @@ describe('phone agent and context controls', () => {
     await settled(() => draft() === 'Look at src/retry.ts ');
     expect(trial.commands).toEqual([]);
     expect(trial.uploads).toEqual([]);
+    expect(fileNames({ paths: ['/.env.local', '/private.pem', '/src/test.ts'], limited: false }).paths).toEqual(['src/test.ts']);
     for (const path of ['relative', '//server', '/.git/index', '/../secret', '/a\\b']) {
       expect(() => fileNames({ paths: [path], limited: false })).toThrow();
     }

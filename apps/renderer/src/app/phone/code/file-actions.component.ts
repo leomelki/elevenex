@@ -9,7 +9,7 @@ export interface FileIntent { readonly action: FileAction; readonly destination:
   selector: 'ex-phone-file-actions',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [IconComponent],
-  host: { '(keydown)': '$event.key === \'Escape\' && escape($event)' },
+  host: { '(keydown)': 'escape($event)' },
   templateUrl: './file-actions.component.html',
   styleUrl: './code.component.css',
 })
@@ -23,6 +23,8 @@ export class FileActionsComponent {
   readonly closed = output<void>();
   readonly discard = output<void>();
   readonly reload = output<void>();
+  readonly reference = output<HTMLButtonElement>();
+  readonly canReference = input(false);
   readonly preview = output<void>();
   readonly editing = input(false);
   readonly copy = input(false);
@@ -53,7 +55,7 @@ export class FileActionsComponent {
   }
 
   protected escape(event: KeyboardEvent): void {
-    if (event.isComposing || this.busy()) return;
+    if (event.key !== 'Escape' || event.isComposing || this.busy()) return;
     event.preventDefault();
     if (this.choice()) this.choose(null);
     else this.closed.emit();

@@ -11,17 +11,18 @@ import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatMedia } from '../../session-chat/session-chat-media';
 import { SessionChatStore, type ChatSelection } from '../../session-chat/session-chat.store';
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
-import { parseRoute, routePath, type PhoneRoute } from '../navigation/phone-route';
+import { parseRoute, routePath, type PhoneRoute, type ThreadRoute } from '../navigation/phone-route';
 import { PhoneWorkspace } from '../phone-workspace';
-import { DraftHandoff, type DraftContext } from '../context/draft-context';
-import { ChatForms } from './chat-writing';
+import { DraftHandoff, sameWorkspace, type DraftDestination, type IncomingContext } from '../context/draft-context';
+import { ChatForms, withReference, type StagedReference } from './chat-writing';
 
 export type ChatDecision =
   | { kind: 'permission'; request: NonNullable<SessionChatState['permission']> }
   | { kind: 'question'; request: NonNullable<SessionChatState['question']> };
 
 export type ChatPanel =
-  | { kind: 'incoming'; context: DraftContext; target: ChatSelection }
+  | { kind: 'incoming'; context: IncomingContext; target: DraftDestination; route: ThreadRoute }
+  | { kind: 'reference'; item: StagedReference }
   | { kind: 'settings'; modes?: boolean }
   | { kind: 'presets' | 'queue' | 'history' | 'agents' }
   | { kind: 'context'; tab?: 'commands' | 'mentions' | 'files'; start: number; end: number; draft: string }
@@ -87,6 +88,8 @@ export class ChatSession {
     const target = this.target();
     return target ? this.forms.for(this.drafts.entry(target)) : null;
   });
+  readonly reference = computed(() => this.writing()?.reference());
+  readonly message = computed(() => withReference(this.chat.draft(), this.reference()?.text));
   readonly connected = computed(() => {
     const row = this.target();
     return row && row.scopeId === this.hub.scope() && !this.chat.offline() && !this.visibility.hidden() ? row : null;
@@ -137,6 +140,14 @@ export class ChatSession {
     const active = this.connected();
     return !this.destroy.destroyed && !!active && active.scopeId === target.scopeId &&
       active.taskId === target.taskId && active.sessionId === target.sessionId;
+  }
+
+  canReference(target: DraftDestination): boolean {
+    const row = this.hub.store.selectedSession();
+    return !this.document.hidden && !this.hub.error() && this.matches(target) && sameWorkspace(this.hub, target) &&
+      row?.taskId === target.taskId && row.id === target.sessionId && row.status !== 'archived' && !row.archivedAt &&
+      this.writable() && !this.blocked() && !this.chat.draftRestoring() && !this.chat.draftError() &&
+      !this.chat.historical() && !this.chat.waitingPending() && !this.hub.connection.device?.issue();
   }
 
   open(panel: ChatPanel): void {

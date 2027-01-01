@@ -1,7 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output } from '@angular/core';
 import { IconComponent } from '../../ui';
-import { MAX_EXPANDED_CONTEXT_LINES, type DiffContextGap, type DiffFileContent, type DiffGapRequest } from '../../views';
+import { MAX_EXPANDED_CONTEXT_LINES, type DiffHunk, type DiffContextGap, type DiffFileContent, type DiffGapRequest } from '../../views';
 
 @Component({
   selector: 'ex-phone-diff',
@@ -12,6 +12,10 @@ import { MAX_EXPANDED_CONTEXT_LINES, type DiffContextGap, type DiffFileContent, 
 })
 export class DiffComponent {
   readonly content = input.required<DiffFileContent>();
+  readonly shareable = input(false);
+  readonly ask = output<{ hunk: DiffHunk; button: HTMLButtonElement }>();
+  protected readonly changes = computed(() => new Set(this.content().hunks?.filter(hunk =>
+    !hunk.gap && hunk.lines.some(line => line.kind !== 'context'))));
   readonly wrap = input(true);
   readonly gap = output<DiffGapRequest>();
   readonly more = output<'more' | 'previous'>();

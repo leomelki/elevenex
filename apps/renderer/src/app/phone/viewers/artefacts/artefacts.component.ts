@@ -4,11 +4,13 @@ import {
   resource, signal, viewChild,
 } from '@angular/core';
 import {
-  markdownArtefactSections, taskArtefactLink, type TaskArtefact, type TaskArtefactAddress,
+  isTaskArtefactPart, markdownArtefactSections, taskArtefactLink, taskArtefactMarkdownLink, type TaskArtefact, type TaskArtefactAddress,
 } from '@elevenex/shared';
 import { readChartPart } from '../../../artefacts';
 import { MarkdownComponent } from '../../../conversation';
 import { IconComponent } from '../../../ui';
+import { ReferenceChoiceComponent, ReferenceVisit } from '../../context/reference-choice.component';
+import { promptText } from '../../context/reference-text';
 import { routePath, type ViewerRoute } from '../../navigation/phone-route';
 import { ViewerMemory, type ViewerPlace } from '../viewer-memory';
 import { ViewerSession } from '../viewer-session';
@@ -25,7 +27,7 @@ type Route = Extract<ViewerRoute, { screen: 'artefacts' }>;
 @Component({
   selector: 'ex-phone-artefacts',
   providers: [ViewerSession],
-  imports: [ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent, ReportReaderComponent],
+  imports: [ReferenceChoiceComponent, ArtefactImageComponent, ArtefactListComponent, PhoneChartComponent, IconComponent, MarkdownComponent, ReportReaderComponent],
   templateUrl: './artefacts.component.html',
   styleUrl: './artefacts.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -50,12 +52,12 @@ export class ArtefactsComponent {
         kind: 'artefacts', id: params.id, revision: params.revision,
       }, value => artefactDocument(value, params), abortSignal, 8 * 1024 * 1024);
       if (reply.ok && this.session.current() && !abortSignal.aborted) {
-        const { format, revision } = reply.value.artefact;
+        const { revision } = reply.value.artefact;
         if (this.place.report && this.place.report.revision !== revision) {
           this.place.report = undefined;
           this.chosen.set(this.place.part = undefined);
         }
-        if (format === 'html') this.place.report ??= { revision, steps: new Map(), disclosures: new Map() };
+        this.place.report ??= { revision, steps: new Map(), disclosures: new Map() };
       }
       return reply;
     },
@@ -64,6 +66,7 @@ export class ArtefactsComponent {
     const reply = this.data.value();
     return reply?.ok ? reply.value : null;
   });
+  protected readonly references = new ReferenceVisit();
   protected readonly menu = signal<Menu>(null);
   protected readonly source = signal(!!this.place.source);
   private readonly chosen = signal<string | null | undefined>(this.place.part);
@@ -200,6 +203,22 @@ export class ArtefactsComponent {
   protected toggleSource(): void {
     this.source.set(this.place.source = !this.source());
     this.reveal.update(n => n + 1);
+  }
+
+  protected ask(button: HTMLButtonElement): void {
+    const body = this.body(), part = this.part() ?? undefined, route = this.route();
+    if (!body || !this.session.current() || this.hub.nav.route() !== route || this.missingPart() ||
+        this.menu() || this.picture() || part !== undefined && !isTaskArtefactPart(part)) return;
+    const { artefact, chart } = body;
+    if (artefact.taskId !== route.taskId || artefact.id !== route.id ||
+        route.revision !== undefined && artefact.revision !== route.revision) return;
+    const point = chart && part && readChartPart(part);
+    const label = artefact.parts.find(item => item.id === part)?.label ??
+      (point && point.label !== null ? chart?.series[point.series]?.label + ' · ' + chart?.labels[point.label] : part);
+    const title = promptText(label ? artefact.title + ' — ' + label : artefact.title);
+    const reference = taskArtefactMarkdownLink({ ...artefact, part, page: route.page }, title);
+    const quote = promptText(this.selection().slice(0, 320).replace(/[\uD800-\uDBFF]$/, '')).replace(/[\p{Cc}\s]+/gu, ' ').trim();
+    this.references.open({ kind: 'report', reference, excerpt: quote ? '> ' + quote : undefined }, button);
   }
 
   protected reference(): string {

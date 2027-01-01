@@ -10,11 +10,31 @@ export interface DraftContext {
   readonly preview: string;
 }
 
+export interface TextReference {
+  readonly kind: 'code' | 'diff' | 'report';
+  readonly reference: string;
+  readonly excerpt?: string;
+}
+
+export type IncomingContext = DraftContext | TextReference;
+
+export interface DraftDestination extends ChatSelection {
+  readonly projectId: number;
+  readonly repoId: number;
+  readonly branchName: string;
+}
+
+export function sameWorkspace(hub: PhoneWorkspace, target: Omit<DraftDestination, 'sessionId'>): boolean {
+  const task = hub.task();
+  return hub.scope() === target.scopeId && task?.id === target.taskId && task.projectId === target.projectId &&
+    task.repoId === target.repoId && task.branchName === target.branchName && task.state === 'ready' && !task.archivedAt;
+}
+
 interface Transfer {
   readonly hub: PhoneWorkspace;
   readonly route: ThreadRoute;
-  readonly target: ChatSelection;
-  readonly context: DraftContext;
+  readonly target: DraftDestination;
+  readonly context: IncomingContext;
 }
 
 /** One visit, not a mailbox. Back, even to the same thread, cannot replay a transfer. */
@@ -32,7 +52,7 @@ export class DraftHandoff {
       const expire = () => {
         if (this.pending() === transfer) this.pending.set(null);
       };
-      if (hub.nav.route() !== route || hub.scope() !== target.scopeId || this.document.hidden || hub.error()) {
+      if (hub.nav.route() !== route || !sameWorkspace(hub, target) || this.document.hidden || hub.error()) {
         expire();
         return;
       }
@@ -45,8 +65,12 @@ export class DraftHandoff {
     });
   }
 
-  review(hub: PhoneWorkspace, target: ChatSelection, context: DraftContext): void {
-    if (hub.scope() !== target.scopeId || hub.task()?.id !== target.taskId || this.document.hidden) return;
+  review(hub: PhoneWorkspace, selection: ChatSelection, context: IncomingContext): void {
+    const task = hub.task();
+    if (!task || this.document.hidden || hub.error()) return;
+    const { projectId, repoId, branchName } = task;
+    const target = { ...selection, projectId, repoId, branchName };
+    if (!sameWorkspace(hub, target)) return;
     const route: ThreadRoute = { screen: 'thread', taskId: target.taskId, sessionId: target.sessionId };
     hub.nav.open(route);
     if (hub.nav.route() === route) this.pending.set({ hub, target, route, context });
@@ -55,7 +79,7 @@ export class DraftHandoff {
   take(hub: PhoneWorkspace, route: ThreadRoute): Transfer | null {
     const transfer = this.pending();
     if (!transfer || transfer.hub !== hub || transfer.route !== route || hub.nav.route() !== route ||
-        this.document.hidden || hub.scope() !== transfer.target.scopeId) return null;
+        this.document.hidden || !sameWorkspace(hub, transfer.target) || hub.error()) return null;
     this.pending.set(null);
     return transfer;
   }
