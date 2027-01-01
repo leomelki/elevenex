@@ -33,6 +33,20 @@ async function newTask(browser, { first, second }) {
   return { task, session, prompt: second.prompt };
 }
 
+async function threadStatuses(browser, targets) {
+  const ids = targets.map(target => target.session).join('.');
+  const page = await scopedJson(browser, '/api/desktop-workspace/threads?view=all&ids=' + ids);
+  assert.equal(page.nextCursor, null);
+  assert.equal(page.items.length, targets.length);
+  return page.items.map(({ task, session }, index) => {
+    const expected = targets[index];
+    assert.equal(session.id, expected.session);
+    assert.equal(session.taskId, expected.task);
+    assert.equal(task.id, expected.task);
+    return session.status;
+  });
+}
+
 async function runningThreads(browser, targets) {
   // Echo is paused in both tasks. Query the global directory through Angular's
   // existing lease independently of how the current Threads page fills its rows.
@@ -45,7 +59,11 @@ async function runningThreads(browser, targets) {
     assert.equal(item.session.taskId, task);
     assert.equal(item.session.status, 'running');
   }
-  console.log('The scoped global Threads service returned both running Echo sessions and their tasks.');
+  // One of the two orders must oppose the directory's latest-update order.
+  for (const order of [targets, targets.toReversed()]) {
+    assert.deepEqual(await threadStatuses(browser, order), ['running', 'running']);
+  }
+  console.log('The scoped Threads directory and both ID orders returned the two running Echo sessions and their tasks.');
 }
 
 async function conversations(browser, work) {
@@ -81,7 +99,7 @@ async function conversations(browser, work) {
     await wait(row(target), next);
   };
   const completed = async (target, next) => {
-    await wait(screen('thread') + 'ex-markdown', target.prompt);
+    await wait(screen('thread') + 'ex-markdown', 'Echo: ' + target.prompt);
     await wait(send + ':enabled');
     await draft(next);
   };
@@ -122,6 +140,14 @@ async function conversations(browser, work) {
   await directory();
   await open(first, firstDraft);
   await completed(first, firstDraft);
+  if (traffic.proof) {
+    await until('both Echo completions in Threads', async () => {
+      const statuses = await threadStatuses(browser, [first, second]);
+      // The read receipt can arrive on either side of the lookup.
+      return statuses.every(status => status === 'review' || status === 'done');
+    });
+    console.log('The same two thread IDs showed completed Echo turns.');
+  }
   assert.deepEqual(traffic.sends, [chat(second), chat(first), chat(second)]);
   console.log('Each explicit send streamed into its own thread and left its follow-up intact.');
   return { terminal, drafts: [{ ...first, draft: firstDraft }, { ...second, draft: secondDraft }] };

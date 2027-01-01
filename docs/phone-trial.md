@@ -74,8 +74,10 @@ The runner removes its disposable home on exit.
   save and conflict, Git status, terminal input and output, the scripted
   app, blank browser tab and saved artefact. The WebSocket handshake must
   carry and echo the document proof. While Echo holds both replies open,
-  the trial queries the global Threads service through the same lease and
-  checks both running sessions against their task IDs. It counts outbound
+  the trial checks the running directory and requests both session IDs in
+  each order through the same lease. It expects exactly those two running
+  sessions with their matching tasks and no cursor. After both Echo replies,
+  the same lookup must show both turns complete. The trial counts outbound
   sends and file writes and checks the exact prompt list in Rust.
 - The phone leaves a multiline edit to `src/main.rs` unsaved in the second
   checkout, then switches back to the first chat. After re-entry it opens

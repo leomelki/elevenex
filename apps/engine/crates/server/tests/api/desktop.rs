@@ -129,14 +129,14 @@ async fn paired_phone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "node scripts/phone-client-test.mjs builds the production phone and isolates Electron"]
 async fn paired_phone_client() {
-    phone_client(None).await;
+    Box::pin(phone_client(None)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "node scripts/phone-connect-test.mjs builds and isolates the mobile and desktop peers"]
 async fn connect_phone_client() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    phone_client(Some(listener)).await;
+    Box::pin(phone_client(Some(listener))).await;
 }
 
 async fn phone_client(connect: Option<tokio::net::TcpListener>) {
