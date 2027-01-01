@@ -191,7 +191,11 @@ export class TerminalWorkspaceComponent implements OnInit {
       if (!reply.ok) {
         if (reply.error.code === 'outcome-unknown' || reply.error.code === 'transport' ||
             reply.error.code === 'timeout' || reply.error.code === 'stale-scope') notes.action.set('unknown');
-        else this.problem.set(reply.error.message);
+        else if (request.type === 'close' && reply.error.reason === 'stale-terminal') {
+          this.problem.set('The terminal restarted. Open All terminals to review the new run.');
+        } else if (request.type === 'close' && (reply.error.status === 400 || reply.error.status === 405)) {
+          this.problem.set('Update Elevenex on the computer to close this run safely from your phone.');
+        } else this.problem.set(reply.error.message);
         return;
       }
       if (request.type === 'act') this.viewer()?.completed(request.operation.type);

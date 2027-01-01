@@ -100,7 +100,7 @@ function terminals(task: number, id: string | undefined, action: string | undefi
       size: body['size'] === undefined ? undefined : size(body['size']),
     } };
   }
-  const act = operation(body);
+  const act = body['type'] === 'close' ? { type: 'close' } : operation(body);
   keys(body, ['generation', ...Object.keys(act)]);
   return { path, method, body: { ...act, generation: uuid(body['generation']) },
     parse: act.type === 'rerun' ? row : act.type === 'share' ? value => ({ handle: uuid(object(value)['handle']) }) : accepted };

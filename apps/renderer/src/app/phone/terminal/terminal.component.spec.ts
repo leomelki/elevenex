@@ -124,7 +124,7 @@ describe('phone terminal on a scoped workspace', () => {
     }]));
   });
 
-  it('checks again before an ID-only close and refuses a program swapped under a confirmation', async () => {
+  it('checks again before closing and refuses a program swapped under a confirmation', async () => {
     const { click, wait, network, writes } = launch(asking.generation);
     await click('button[aria-label="Terminal controls"]');
     await click('.scroll button.close');
@@ -133,6 +133,50 @@ describe('phone terminal on a scoped workspace', () => {
     await wait('.message[role=alert]');
     expect(writes).toEqual([]);
     expect((await wait('ex-phone-terminal .ph-empty strong')).textContent).toContain('no longer available');
+  });
+
+  it('closes the reviewed generation once, even when opened by agent handle', async () => {
+    const { click, wait, writes, network } = launch(agent.handle);
+    await click('button[aria-label="Terminal controls"]');
+    await click('.scroll button.close');
+    const confirm = await wait('.confirm button:last-child');
+    expect(writes).toEqual([]);
+    network.write.mockImplementationOnce(async () => {
+      network.list = { ...initial, terminals: [] };
+      return Response.json({ accepted: true });
+    });
+    confirm.click(); confirm.click();
+    await wait('[data-focus=new-shell]');
+    expect(location.search).toBe('');
+    expect(writes).toEqual([{
+      url: base + '/52', method: 'POST', body: { type: 'close', generation: asking.generation },
+    }]);
+  });
+
+  it.each([
+    [409, 'stale-terminal', 'review the new run'],
+    [400, 'refused', 'Update Elevenex'],
+    [503, 'unavailable', 'wasn’t confirmed'],
+  ] as const)('never retries a close or falls back to DELETE on %s', async (status, code, message) => {
+    const { click, network, wait, writes, element, app } = launch(asking.generation);
+    await click('button[aria-label="Terminal controls"]');
+    await click('.scroll button.close');
+    network.write.mockImplementationOnce(async () => {
+      // The rerun wins after the final list read.
+      if (status === 409) network.list = { ...initial, terminals: [{ ...asking, generation: crypto.randomUUID() }] };
+      return Response.json({ code, message: 'Request refused.' }, { status });
+    });
+    await click('.confirm button:last-child');
+    expect((await wait('.message[role=alert]')).textContent).toContain(message);
+    if (status === 409) await wait('ex-phone-terminal .ph-empty strong');
+    await click('.message .ph-link:enabled');
+    await vi.waitFor(() => {
+      app.detectChanges();
+      expect(element.querySelector('.message[role=alert]')).toBeNull();
+    });
+    expect(writes).toEqual([{
+      url: base + '/52', method: 'POST', body: { type: 'close', generation: asking.generation },
+    }]);
   });
 
   it('does not deliver pending approval to another task after leaving during preflight', async () => {

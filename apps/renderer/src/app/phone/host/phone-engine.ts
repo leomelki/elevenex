@@ -18,8 +18,7 @@ export type PhoneViewer =
 
 type TerminalResource = { readonly kind: 'terminals' } & (
   | { readonly terminalId?: never; readonly body?: Omit<TaskTerminalCreate, 'taskId'> }
-  | { readonly terminalId: number; readonly body: TaskTerminalOperation & { readonly generation: string } }
-  | { readonly terminalId: number; readonly close: true }
+  | { readonly terminalId: number; readonly body: (TaskTerminalOperation | { readonly type: 'close' }) & { readonly generation: string } }
   | { readonly terminalId: number; readonly part: 'context' | 'commands'; readonly generation: string; readonly after?: number }
   | { readonly terminalId: number; readonly part: 'service'; readonly port: number }
 );
@@ -140,14 +139,14 @@ export class PhoneEngine {
     const { scopeId, taskId } = target;
     const path = resourcePath(taskId, resource);
     const body = 'body' in resource ? resource.body : undefined;
-    const method = resource.kind === 'terminals' && 'close' in resource && resource.close ? 'DELETE' : body ? 'POST' : 'GET';
+    const method = body ? 'POST' : 'GET';
     const writes = method !== 'GET' && (resource.kind !== 'code' || resource.operation === 'write' ||
       resource.operation === 'mkdir' || resource.operation === 'rename' || resource.operation === 'delete' ||
       resource.operation === 'search-cancel');
     return this.execute(scopeId, path, method, body, writes, decode, options);
   }
 
-  private execute<T>(scopeId: string, path: string, method: 'GET' | 'POST' | 'DELETE', body: unknown,
+  private execute<T>(scopeId: string, path: string, method: 'GET' | 'POST', body: unknown,
     writes: boolean, decode: (value: unknown) => T, options: { readonly limit?: number; readonly signal?: AbortSignal }): Promise<BackendResult<T>> {
     const limit = Math.min(id(options.limit ?? 1024 * 1024), 16 * 1024 * 1024);
     const key = options.signal || writes ? crypto.randomUUID() : JSON.stringify([path, body, limit]);

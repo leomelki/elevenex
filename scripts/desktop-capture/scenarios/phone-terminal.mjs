@@ -382,9 +382,38 @@ export default async function* phoneTerminal(capture) {
   await click(run(3));
   await settle('.banner');
   yield await frame('failed-script');
+  await sizing(320, 650);
+  await click(controls);
+  await preview(() => { window.terminalPreview.closeFailure = 'unsupported'; });
+  await action('Close terminal');
+  await settle(confirm);
+  await capture.press('Tab');
+  await capture.press('Tab');
+  assert.ok(await preview(css => document.activeElement.matches(css), confirm));
+  yield await frame('close-keyboard');
+  await capture.press('Enter');
+  await settle('.message[role=alert]');
+  assert.match(await preview(() => document.querySelector('.message').textContent), /Update Elevenex/);
+  yield await frame('close-unsupported');
+  await click('.message .ph-link:enabled');
+  await capture.theme('light');
+  await preview(() => { window.terminalPreview.closeFailure = 'restart'; });
+  await agreed('Close terminal');
+  await settle('.ph-empty strong');
+  assert.match(await preview(() => document.querySelector('.message').textContent), /review the new run/);
+  yield await frame('close-restarted');
+  await action('All terminals');
+  await settle(run(3));
+  await click(run(3));
+  await settle('.banner');
+  const replacement = await preview(() => location.search);
+  assert.ok(!replacement.endsWith('000000000003'));
+  await preview(() => { window.terminalPreview.closeFailure = null; });
+  await sizing(390, 844);
+  await capture.theme('dark');
   await agreed('Run again');
   await settle(key);
-  assert.ok(!(await preview(() => location.search)).endsWith('000000000003'));
+  assert.notEqual(await preview(() => location.search), replacement);
   await click(controls);
   await agreed('Close terminal');
   await settle(run(1));
@@ -402,9 +431,10 @@ export default async function* phoneTerminal(capture) {
   await click(controls);
   await agreed('Interrupt');
   await settle(key);
-  assert.deepEqual(await preview(() => window.terminalPreview.writes.map(resource => resource.close ? 'close' :
+  assert.deepEqual(await preview(() => window.terminalPreview.writes.map(resource =>
     resource.body.type ?? resource.body.script ?? 'shell')), [
-    'decide', 'take-keyboard', 'hand-back', 'share', 'unshare', 'rerun', 'close', 'test', 'shell', 'interrupt',
+    'decide', 'take-keyboard', 'hand-back', 'share', 'unshare', 'close', 'close',
+    'rerun', 'close', 'test', 'shell', 'interrupt',
   ]);
   await action('Paste');
   await settle('ex-phone-terminal-text textarea');

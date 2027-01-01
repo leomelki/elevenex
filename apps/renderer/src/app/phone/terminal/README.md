@@ -13,6 +13,10 @@ revocation or a machine change ends shells created by the pairing.
   handing back and answering an agent request each require a deliberate
   confirmation. A changed target or an interruption during the last check
   cancels that attempt.
+- **Close terminal** applies only to the run you reviewed. If a script
+  restarts, open **All terminals** and review the new run before closing it.
+  If the computer rejects guarded close, update Elevenex on that machine.
+  The phone never retries a close using just the terminal number.
 - The current terminal name switches back to the list. Back returns to the
   previous place. **Terminal controls** shows the directory, command, status,
   reported ports, agent access and links to this task’s other tools.
@@ -61,10 +65,17 @@ never falls back to a different shell.
 confirmation flow. `terminal-actions.ts` validates replies and checks the
 reviewed operation against the current row and a fresh list. The only
 transport is [PhoneEngine](../host/phone-engine.ts) through the approved
-list, context, create, action, close and viewer routes. POST actions include
-the generation. DELETE accepts only the terminal ID, so a replacement racing
-the final list read and DELETE cannot be excluded atomically by this API.
-After an unknown mutation, check the task before initiating another action.
+list, context, create, action and viewer routes. Both Connect and the browser
+gateway forward `POST /api/desktop-workspace/tasks/{task}/terminals/{id}`
+with `{"type":"close","generation":"<reviewed UUID>"}`. Even for a link
+opened by agent handle, the generation comes from the reviewed row.
+
+The engine selects the task's exact terminal instance and keeps it through
+stop and removal. A replacement already in the tab yields HTTP 409
+(`stale-terminal`). A later replacement cannot be removed by the old close.
+Success returns `{"accepted":true}`. The ID-only DELETE remains available to
+legacy clients. After an unknown outcome, use **Check now** to refresh the
+inventory before initiating another action. No mutation is replayed.
 
 `TerminalRunComponent` lazy-loads the existing
 [terminal surface](../../task-terminal/README.md) only for a selected screen.

@@ -415,10 +415,14 @@ async fn a_script_that_failed_runs_again_in_the_same_tab() {
     assert!(again.id == row.id && again.generation != row.generation);
     let stale = desk.terminals.rerun(task(), row.id, &row.generation).await.unwrap_err();
     assert!(stale.has_code("stale-terminal"));
+    let stale = desk.terminals.close_generation(task(), row.id, &row.generation).await.unwrap_err();
+    assert!(stale.has_code("stale-terminal"));
     soon("the last frame", async { while window.viewer.next().await != Frame::Closed {} }).await;
     let mut window = Window::on(&desk, row.id).await;
     window.until("the end", |window| !window.row().alive).await;
     let count = std::fs::read_to_string(desk.root().join("count")).unwrap();
     assert_eq!(count.matches("ran").count(), 2);
+    desk.terminals.close_generation(task(), row.id, &again.generation).await.unwrap();
+    assert!(desk.terminals.list(task()).await.terminals.is_empty());
     desk.close().await;
 }
