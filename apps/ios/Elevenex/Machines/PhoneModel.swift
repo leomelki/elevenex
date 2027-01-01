@@ -4,35 +4,42 @@ import LocalAuthentication
 
 @MainActor
 final class PhoneModel: ObservableObject {
-    @Published private(set) var directory = MachineDirectory()
+    @Published private(set) var flow = ConnectFlow()
     @Published private(set) var protection = ProtectionState(requiresUnlock: true)
+    @Published private(set) var requiresUnlock = false
     @Published private(set) var workspace: Workspace?
-    @Published private(set) var showingMachines = true
-    @Published private(set) var clearing: UUID?
+    @Published private(set) var opening: Device?
     @Published private(set) var readFailed = false
     @Published private(set) var authenticationMessage: String?
-    @Published var message: String?
 
     private let file: DirectoryFile
+    private let client: any ConnectClient
+    private let openBrowser: (URL) async -> Bool
     private var context: LAContext?
-    private var pendingResume = true
+    private var generation: UUID?
+    private var closingID: String?
+    private var deadline: Task<Void, Never>?
     private var disconnected = false
     var setCover: ((Bool) -> Void)?
+    var showingMachines: Bool { workspace == nil }
+    private var available: Bool { generation != nil && !protection.covered && !readFailed && !disconnected }
 
-    init(file: DirectoryFile, openMachines: Bool = false) {
+    init(file: DirectoryFile, client: any ConnectClient, openBrowser: @escaping (URL) async -> Bool) {
         self.file = file
-        pendingResume = !openMachines
+        self.client = client
+        self.openBrowser = openBrowser
         readDirectory()
     }
 
     func readDirectory() {
+        guard generation == nil, !disconnected else { return }
         let active = protection.active
         do {
-            directory = try file.read()
+            requiresUnlock = try file.requiresUnlock()
             readFailed = false
-            protection = ProtectionState(requiresUnlock: directory.requiresUnlock)
+            protection = ProtectionState(requiresUnlock: requiresUnlock)
         } catch {
-            // Don't open any profile with an unknown protection setting.
+            // Only the retry surface is accessible if the lock setting is unknown.
             readFailed = true
             protection = ProtectionState(requiresUnlock: false)
         }
@@ -40,6 +47,7 @@ final class PhoneModel: ObservableObject {
     }
 
     func becameActive() {
+        guard !disconnected else { return }
         protection.becameActive()
         refreshVisibility()
     }
@@ -52,40 +60,70 @@ final class PhoneModel: ObservableObject {
 
     func background() {
         resign()
-        protection.enteredBackground(requiresUnlock: directory.requiresUnlock)
+        protection.enteredBackground(requiresUnlock: requiresUnlock && !readFailed)
         context?.invalidate()
         context = nil
         workspace?.dismissPrompts()
+        if case .review = flow.page { flow.account() }
+        if flow.page == .signOut { flow.home() }
     }
 
     func disconnect() {
         disconnected = true
         background()
-        workspace?.close()
-        workspace = nil
+        stop()
         setCover = nil
+    }
+
+    private func stop() {
+        generation = nil
+        closingID = nil
+        cancelDeadline()
+        closeWorkspace()
+        client.close()
+        flow = ConnectFlow()
+    }
+
+    private func fail() {
+        stop()
+        readFailed = true
+        // A vault failure can arrive while locked. Expose only Retry. Reading
+        // the lock setting again must precede any new runtime or account data.
+        if protection.locked {
+            let active = protection.active
+            protection = ProtectionState(requiresUnlock: false)
+            if active { protection.becameActive() }
+            setCover?(protection.covered)
+        }
     }
 
     private func refreshVisibility() {
         guard !disconnected else { return }
         if !protection.covered && !readFailed {
-            if pendingResume {
-                pendingResume = false
-                if let machine = directory.resumable { open(machine) }
-            } else if showingMachines {
-                // A Home Screen shortcut can arrive before the first unlock.
-                // Record the return to Machines only after protection lifts.
-                remember(nil)
+            if generation == nil {
+                do { try file.prepare() } catch {
+                    fail()
+                    setCover?(false)
+                    return
+                }
+                let session = UUID()
+                generation = session
+                setDeadline()
+                client.start { [weak self] event in
+                    guard let self, self.generation == session else { return }
+                    self.receive(event)
+                }
+            } else if flow.state != nil {
+                send(.refresh)
             }
         }
-        workspace?.setVisible(!showingMachines && !protection.covered)
+        workspace?.setVisible(available)
         setCover?(protection.covered)
     }
 
     /// Enabling, disabling and unlocking all require a new device-owner check.
     func authenticate(setting: Bool? = nil) {
-        guard !readFailed, !disconnected, clearing == nil,
-            protection.locked == (setting == nil),
+        guard !readFailed, !disconnected, protection.locked == (setting == nil),
             let request = protection.beginAuthentication()
         else { return }
         let check = LAContext()
@@ -106,9 +144,10 @@ final class PhoneModel: ObservableObject {
                 return
             }
             if let setting {
-                var next = self.directory
-                next.requiresUnlock = setting
-                do { try self.commit(next) } catch {
+                do {
+                    try self.file.save(requiresUnlock: setting)
+                    self.requiresUnlock = setting
+                } catch {
                     self.authenticationMessage = "Couldn’t save the lock setting. Try again."
                 }
             }
@@ -116,93 +155,184 @@ final class PhoneModel: ObservableObject {
         }
     }
 
-    func save(address: String, name: String, editing machine: Machine?) throws {
-        guard !readFailed, !protection.covered, clearing == nil else { throw MachineDirectory.Invalid.missing }
-        var next = directory
-        if let machine {
-            try next.rename(machine.id, to: name)
-            try commit(next)
-        } else {
-            let newMachine = try next.add(origin: MachineOrigin(address), name: name)
-            try commit(next)
-            open(newMachine)
+    func signIn(_ provider: Provider, name: String) {
+        guard available else { return }
+        send(flow.signIn(provider, name: name))
+    }
+
+    func browse(code: String) {
+        guard available, let url = flow.takeBrowserURL(code: code) else { return }
+        let session = generation
+        Task { [weak self] in
+            guard let self, self.available, self.generation == session, self.flow.browserOpened,
+                self.flow.state?.code == code, self.flow.state?.phase == .signingIn
+            else { return }
+            let opened = await self.openBrowser(url)
+            if !opened, self.generation == session, self.flow.state?.code == code, self.flow.browserOpened {
+                self.flow.message = "Couldn’t open the browser. Cancel and try signing in again."
+            }
         }
     }
 
-    func open(_ machine: Machine, reload: Bool = false) {
-        guard !disconnected, !readFailed, !protection.covered, clearing == nil,
-            directory.machines.contains(machine)
+    func confirm(code: String) {
+        guard available else { return }
+        send(flow.confirm(code))
+    }
+
+    func account() {
+        guard available, opening == nil, workspace == nil else { return }
+        flow.account()
+    }
+
+    func review(_ device: Device) {
+        guard available else { return }
+        flow.review(device)
+    }
+
+    func decide(_ decision: ConnectFlow.Decision, review: DeviceReview) {
+        guard available else { return }
+        send(flow.decide(decision, review: review))
+    }
+
+    func reviewSignOut() {
+        guard available else { return }
+        flow.reviewSignOut()
+    }
+
+    func signOut() {
+        guard available, let command = flow.signOut() else { return }
+        closeWorkspace()
+        send(command)
+    }
+
+    func refresh() {
+        guard available, flow.state != nil else { return }
+        flow.message = nil
+        send(.refresh)
+    }
+
+    func dismissMessage() { flow.message = nil }
+
+    func open(_ device: Device) {
+        guard available, flow.page == .machines, flow.waiting == nil,
+            flow.state?.canOpen(device) == true, opening == nil, workspace == nil
         else { return }
-        pendingResume = false
-        if reload || workspace?.machineID != machine.id {
-            remember(nil)
-            workspace?.close()
-            let next = Workspace(machine: machine)
+        flow.message = nil
+        opening = device
+        send(.open(id: device.id))
+    }
+
+    func showMachines() {
+        let cancelledOpen = opening != nil
+        let hadSession = cancelledOpen || workspace != nil
+        if let workspace { closingID = workspace.machineID }
+        closeWorkspace()
+        flow.home()
+        if hadSession { send(.disconnect) }
+        if cancelledOpen && generation != nil {
+            // Workspace events have a device ID but no request ID. Retire a
+            // cancelled dial before the same machine can be selected again.
+            stop()
+            refreshVisibility()
+        }
+    }
+
+    private func closeWorkspace() {
+        if opening != nil { cancelDeadline() }
+        opening = nil
+        workspace?.close()
+        workspace = nil
+    }
+
+    private func reopen(_ current: Workspace) {
+        guard available, workspace === current else { return }
+        let device = flow.state?.machines.first { $0.id == current.machineID }
+        showMachines()
+        guard available, let device, flow.state?.canOpen(device) == true else {
+            flow.message = "This machine is offline. Refresh when it’s available again."
+            return
+        }
+        open(device)
+    }
+
+    private func send(_ command: ConnectCommand?) {
+        guard let command, generation != nil else { return }
+        guard client.send(command) else {
+            fail()
+            return
+        }
+        if command != .refresh && command != .disconnect { setDeadline() }
+    }
+
+    private func setDeadline() {
+        cancelDeadline()
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard let self else { return }
+            if self.opening != nil {
+                self.showMachines()
+                self.flow.message = "This machine didn’t respond. Check sharing and try again."
+            } else if self.flow.state == nil || self.flow.waiting != nil {
+                // A missing result is ambiguous. Never replay a mutation.
+                self.fail()
+            }
+        }
+    }
+
+    private func cancelDeadline() {
+        deadline?.cancel()
+        deadline = nil
+    }
+
+    private func receive(_ event: ConnectEvent?) {
+        switch event {
+        case .state(let state):
+            let changedAccount = flow.state?.account != state.account
+            flow.update(state)
+            if opening == nil && flow.waiting == nil { cancelDeadline() }
+            if let id = opening?.id ?? workspace?.machineID {
+                if changedAccount || !state.enrolled
+                    || (state.phase == .online && !state.machines.contains(where: { $0.id == id }))
+                    || (opening != nil && (state.error != nil || state.phase != .online))
+                {
+                    showMachines()
+                    flow.message = "Connection ended. Check your account and machine sharing."
+                }
+            }
+        case .browser(let url):
+            flow.offer(url)
+        case .workspace(let launch):
+            guard let target = opening, target.id == launch.id, workspace == nil,
+                flow.state?.canOpen(target) == true
+            else { return }
+            cancelDeadline()
+            closingID = nil
+            opening = nil
+            let next = Workspace(launch: launch)
             next.showMachines = { [weak self, weak next] in
                 guard let self, let next, self.workspace === next else { return }
                 self.showMachines()
             }
-            next.didOpen = { [weak self, weak next] in
-                guard let self, let next, self.workspace === next, !self.showingMachines,
-                    !self.protection.covered
-                else { return }
-                self.remember(next.machineID)
+            next.reopen = { [weak self, weak next] in
+                guard let self, let next else { return }
+                self.reopen(next)
             }
             workspace = next
             next.start()
-        } else if workspace?.connection.phase == .ready {
-            remember(machine.id)
+            next.setVisible(available)
+        case .closed(let id, let failed):
+            // A normal close from disconnect can arrive while a replacement
+            // for that same device is still being opened.
+            if closingID == id && !failed {
+                closingID = nil
+                return
+            }
+            guard id == opening?.id || id == workspace?.machineID else { return }
+            closeWorkspace()
+            flow.message = failed ? "Connection lost. Check sharing and open the machine again." : "Workspace closed."
+        case .store, nil:
+            // Store events must have been acknowledged inside the native binding.
+            fail()
         }
-        showingMachines = false
-        workspace?.setVisible(true)
-        if let workspace, case .failed = workspace.connection.phase { workspace.retry() }
-    }
-
-    func showMachines() {
-        pendingResume = false
-        workspace?.setVisible(false)
-        workspace?.dismissPrompts()
-        showingMachines = true
-        if !readFailed && !protection.covered { remember(nil) }
-    }
-
-    func clear(_ machine: Machine, removing: Bool) async {
-        guard showingMachines, !protection.covered, clearing == nil, !readFailed,
-            directory.machines.contains(machine)
-        else { return }
-        clearing = machine.id
-        defer { clearing = nil }
-        if workspace?.machineID == machine.id {
-            workspace?.close()
-            workspace = nil
-        }
-        do {
-            // Never forget the profile identifier before WebKit confirms deletion.
-            try await WebsiteProfile.erase(machine.id)
-            guard !disconnected else { return }
-            var next = directory
-            if next.resumeID == machine.id { try next.remember(nil) }
-            if removing { next.remove(machine.id) }
-            try commit(next)
-            message = removing ? "Machine removed from this device." : "Local data cleared. Pair again to reconnect."
-        } catch {
-            message = "Couldn’t finish clearing this machine. Close Elevenex and try again."
-        }
-    }
-
-    private func remember(_ id: UUID?) {
-        guard id != directory.resumeID else { return }
-        var next = directory
-        do {
-            try next.remember(id)
-            try commit(next)
-        } catch {
-            message = "Couldn’t save your place for next time."
-        }
-    }
-
-    private func commit(_ next: MachineDirectory) throws {
-        try file.save(next)
-        directory = next
     }
 }

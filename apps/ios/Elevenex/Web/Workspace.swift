@@ -3,21 +3,22 @@ import Network
 import UIKit
 import WebKit
 
-/// One live document and history, bound to an immutable origin and profile.
-/// Going to Machines retains it. Opening a different machine closes it.
+/// One launch owns one WebKit document, rule list, network observer and picker.
 @MainActor
 final class Workspace: NSObject, ObservableObject {
     @Published private(set) var connection = ConnectionState()
     @Published var warning: String?
     var showMachines: (() -> Void)?
-    var didOpen: (() -> Void)?
+    var reopen: (() -> Void)?
 
     let policy: NavigationPolicy
     let picker = AttachmentPicker()
-    weak var externalPrompt: UIAlertController?
     private(set) var webView: WKWebView?
     private(set) var visible = false
-    private let machine: Machine
+    let machineID: String
+    let name: String
+    private var request: WorkspaceRequest
+    private var awaitingInitialAction = true
     private weak var container: UIView?
     private let path = NWPathMonitor()
     private var preparation: Task<Void, Never>?
@@ -25,11 +26,12 @@ final class Workspace: NSObject, ObservableObject {
     private var navigation: WKNavigation?
     private var closed = false
 
-    var machineID: UUID { machine.id }
-
-    init(machine: Machine) {
-        self.machine = machine
-        policy = NavigationPolicy(origin: machine.origin)
+    init(launch: WorkspaceLaunch) {
+        machineID = launch.id
+        name = launch.name
+        let request = WorkspaceRequest(launch)
+        self.request = request
+        policy = request.policy
         super.init()
     }
 
@@ -49,9 +51,9 @@ final class Workspace: NSObject, ObservableObject {
     private func prepare() {
         guard preparation == nil, !closed else { return }
         connection = ConnectionState()
-        preparation = Task { [weak self, machine] in
+        preparation = Task { [weak self, policy] in
             do {
-                let configuration = try await WebsiteProfile.configuration(for: machine)
+                let configuration = try await WebsiteProfile.configuration(for: policy)
                 guard let self, !self.closed, !Task.isCancelled else { return }
                 self.preparation = nil
                 let view = WKWebView(frame: .zero, configuration: configuration)
@@ -66,7 +68,7 @@ final class Workspace: NSObject, ObservableObject {
                 self.addMachineActions(to: view)
                 self.webView = view
                 if let container = self.container { self.attach(to: container) }
-                if self.visible { self.retry() }
+                if self.visible { self.loadOnce() }
             } catch {
                 guard let self, !self.closed else { return }
                 self.preparation = nil
@@ -91,8 +93,7 @@ final class Workspace: NSObject, ObservableObject {
             webView?.pauseAllMediaPlayback(completionHandler: nil)
             return
         }
-        if webView != nil && connection.phase == .preparing { retry() }
-        if connection.phase == .ready { didOpen?() }
+        if webView != nil && connection.phase == .preparing { loadOnce() }
         recoverIfNeeded()
     }
 
@@ -105,19 +106,9 @@ final class Workspace: NSObject, ObservableObject {
         }
     }
 
-    func retry() {
-        guard !closed, visible else { return }
-        guard let webView else {
-            prepare()
-            return
-        }
-        // A retry is always a new, idempotent request to the saved origin.
-        // Never reload an arbitrary URL or resubmit a form.
-        navigation = nil
-        webView.stopLoading()
-        let request = URLRequest(
-            url: policy.origin.root, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        guard let attempt = webView.load(request) else {
+    private func loadOnce() {
+        guard !closed, visible, let webView, let initial = request.take() else { return }
+        guard let attempt = webView.load(initial) else {
             fail(.unreachable)
             return
         }
@@ -143,7 +134,7 @@ final class Workspace: NSObject, ObservableObject {
         webView = nil
         container = nil
         showMachines = nil
-        didOpen = nil
+        reopen = nil
     }
 
     private func began(_ attempt: WKNavigation) {
@@ -163,7 +154,7 @@ final class Workspace: NSObject, ObservableObject {
     }
 
     private func recoverIfNeeded() {
-        if connection.shouldReconnect(visible: visible) { retry() }
+        if connection.shouldReconnect(visible: visible) { reopen?() }
     }
 
     private func fail(_ issue: ConnectionIssue) {
@@ -175,7 +166,7 @@ final class Workspace: NSObject, ObservableObject {
     }
 
     private func refused(_ issue: ConnectionIssue, notify: Bool = true) {
-        guard connection.hasPage, let webView, webView.hasOnlySecureContent,
+        guard connection.hasPage, let webView,
             policy.permitsResponse(webView.url)
         else {
             fail(issue)
@@ -195,21 +186,21 @@ extension Workspace: WKNavigationDelegate {
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard view === webView else { return .cancel }
         let target: NavigationPolicy.Target = action.targetFrame.map { $0.isMainFrame ? .main : .child } ?? .newWindow
-        // A redirect during a provisional load must never inherit the initial
-        // tap's ability to leave the workspace or open a system app.
-        let canHandOff = navigation == nil && connection.phase == .ready && trustedMainFrame(action.sourceFrame)
+        let trusted = navigation == nil && connection.phase == .ready && trustedMainFrame(action.sourceFrame)
         let decision = policy.decide(
-            action.request.url, target: target, fromTrustedMainFrame: canHandOff,
-            activatedLink: action.navigationType == .linkActivated, method: action.request.httpMethod,
-            download: action.shouldPerformDownload
+            action.request.url, target: target, fromTrustedMainFrame: trusted, initial: awaitingInitialAction,
+            reload: action.navigationType == .reload,
+            carriesLaunch: action.request.value(forHTTPHeaderField: "X-Elevenex-Launch") != nil,
+            method: action.request.httpMethod, download: action.shouldPerformDownload
         )
+        awaitingInitialAction = false
         switch decision {
         case .allow:
             return .allow
         case .machines:
             if visible { showMachines?() }
-        case .confirmExternal:
-            if visible, let url = action.request.url { confirmExternal(url) }
+        case .reload:
+            if visible { reopen?() }
         case .block:
             if target == .main { refused(.blocked) }
         }
@@ -237,10 +228,10 @@ extension Workspace: WKNavigationDelegate {
 
     func webView(_ view: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard view === webView, navigation === self.navigation else { return }
-        if let url = view.url, !policy.permitsResponse(url) {
-            refused(.blocked)
-            view.stopLoading()
-        }
+        // The gateway serves the entry document directly. Never follow a
+        // redirect with a capability-bearing request, even within this origin.
+        refused(.blocked)
+        view.stopLoading()
     }
 
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
@@ -255,7 +246,7 @@ extension Workspace: WKNavigationDelegate {
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         guard view === webView, let navigation, navigation === self.navigation else { return }
-        guard policy.permitsResponse(view.url), view.hasOnlySecureContent else {
+        guard policy.permitsResponse(view.url) else {
             fail(.blocked)
             return
         }
@@ -263,7 +254,6 @@ extension Workspace: WKNavigationDelegate {
         timeout = nil
         self.navigation = nil
         connection.completed()
-        if visible { didOpen?() }
     }
 
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -285,19 +275,6 @@ extension Workspace: WKNavigationDelegate {
     func webView(
         _ view: WKWebView, respondTo challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard view === webView,
-            challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
-        else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
-        // iOS performs certificate, host and chain verification. No bypass UI.
-        return (.performDefaultHandling, nil)
-    }
-
-    func webView(
-        _ view: WKWebView, authenticationChallenge: URLAuthenticationChallenge,
-        shouldAllowDeprecatedTLS decisionHandler: @escaping @MainActor @Sendable (Bool) -> Void
-    ) {
-        decisionHandler(false)
+        (.cancelAuthenticationChallenge, nil)
     }
 }

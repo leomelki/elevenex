@@ -20,7 +20,7 @@ enum Theme {
     static let body = Font.custom("InstrumentSans-Regular", size: 16, relativeTo: .body)
     static let note = Font.custom("InstrumentSans-Regular", size: 14, relativeTo: .subheadline)
     static let label = Font.custom("InstrumentSans-SemiBold", size: 14, relativeTo: .subheadline)
-    static let address = Font.custom("GeistMono-Regular", size: 14, relativeTo: .subheadline)
+    static let code = Font.custom("GeistMono-Regular", size: 19, relativeTo: .title3)
     static let enter = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.28)
     static let leave = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.2)
 
