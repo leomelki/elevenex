@@ -71,6 +71,9 @@ impl Coordination {
         let mut view = json!({"task":goal.task,"session":goal.session,"revision":goal.revision,
             "candidate":goal.candidate,"paused":goal.paused,"criteria":goal.criteria});
         if caller == goal.session {
+            if !goal.repos.is_empty() {
+                view["repos"] = json!(goal.repos);
+            }
             view["summary"] = json!(goal.summary);
             view["next"] = json!(goal.next);
             view["limits"] = json!(goal.limits);
@@ -80,9 +83,11 @@ impl Coordination {
             view["workers"] = Value::Array(goal.workers.iter().map(|w| json!({
                 "task":w.task,"session":w.session,"name":w.name,"role":w.role,"state":w.state,
                 "scope":w.scope,"after":w.after,"tip":w.tip,"base":w.base,"replaces":w.replaces,
+                "repo":w.repo,"harness":w.harness,"model":w.model,"effort":w.effort,
                 "note":base::clip(&w.note, 240).text
             })).collect());
         } else {
+            view["candidate"] = candidate_of(goal, caller).into();
             // No tickets or reports of peers, even on an explicit refresh.
             view["workers"] = Value::Array(goal.workers.iter().filter(|w| w.session == caller)
                 .map(|w| json!({"task":w.task,"role":w.role,"state":w.state,"brief":w.brief,
@@ -91,6 +96,12 @@ impl Coordination {
         }
         json!({"goal":view})
     }
+}
+
+/// Of the repository this conversation works in.
+fn candidate_of(goal: &Goal, caller: SessionId) -> String {
+    let repo = goal.workers.iter().find(|w| w.session == caller).and_then(|w| w.repo);
+    goal.root(repo).map_or_else(|_| goal.candidate.clone(), |root| root.candidate)
 }
 
 impl Request {
@@ -104,7 +115,8 @@ impl Request {
             // The assigned session, single-use ticket, role and state are checked
             // in report(). Keep the direct steering fence for old clients.
             Command::Report { .. } => revision == 0 || revision >= goal.direction,
-            Command::Add { .. } if caller.is_some() => true,
+            // A commit names the candidate it starts from.
+            Command::Add { .. } | Command::Commit { .. } if caller.is_some() => true,
             Command::Dispatch { child, .. } | Command::Hold { child, .. } => {
                 revision == 0 || goal.worker(*child).is_ok_and(|w| w.changed <= revision)
             }
@@ -125,7 +137,15 @@ impl Goal {
             .filter(|w| if lead { w.changed > since } else { w.session == caller })
             .map(|w| json!({"task":w.task,"session":w.session,"state":w.state,"tip":w.tip}))
             .collect();
-        let mut updates = json!({"candidate":self.candidate,"workers":workers});
+        let mut updates = json!({"candidate":candidate_of(self, caller),"workers":workers});
+        if lead && !self.repos.is_empty() {
+            updates["repos"] = Value::Array(
+                self.repos
+                    .iter()
+                    .map(|r| json!({"repo":r.repo,"name":r.name,"candidate":r.candidate}))
+                    .collect(),
+            );
+        }
         if lead {
             updates["changes"] = Value::Array(
                 self.moments

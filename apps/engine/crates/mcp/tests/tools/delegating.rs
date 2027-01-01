@@ -370,6 +370,63 @@ async fn nobody_gains_freedom_through_another_agent() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_lead_chooses_among_agents_without_gaining_freedom() {
+    let world = World::new().await;
+    let sessions = &world.sessions;
+    let text = |text: &str| Some(text.to_owned());
+    // One that never asks is not offered to a lead that has to.
+    let roster = sessions.roster(world.me).await;
+    assert_eq!(
+        roster.lines().collect::<Vec<_>>(),
+        ["- fake: big (low high), small (low high)", "- other: big (low high), small (low high)"]
+    );
+    let refused = sessions.choose_agent(world.me, text("free"), None, None).await.unwrap_err();
+    assert!(refused.has_code("more-access"), "{refused:?}");
+    let refused = sessions.choose_agent(world.me, text("cursor"), None, None).await.unwrap_err();
+    assert!(refused.message().ends_with("Choose one of fake, other, free."), "{refused:?}");
+
+    // The person let the other agent do anything. Its workers still ask, like their lead.
+    let new = |harness: Option<String>| New {
+        task: world.task,
+        name: None,
+        harness,
+        selection: None,
+        parent: None,
+    };
+    let anything =
+        SettingsChange { permission_mode: text("bypassPermissions"), ..Default::default() };
+    let trusted = sessions.create(new(text("other"))).await.unwrap().id;
+    sessions.configure(trusted, anything.clone(), None).await.unwrap();
+    world.person_says(trusted, "Do as you like").await;
+    let (harness, selection) =
+        sessions.choose_agent(world.me, text("other"), text("small"), text("low")).await.unwrap();
+    let worker = sessions.create(new(text("fake"))).await.unwrap().id;
+    sessions.staff(world.me, worker, &harness, selection).await.unwrap();
+    let now = sessions.snapshot(worker).await.unwrap();
+    let chosen = &now.settings.selection;
+    assert_eq!(
+        (&*now.harness, chosen.model.as_deref(), chosen.effort.as_deref()),
+        ("other", Some("small"), Some("low"))
+    );
+    assert_eq!(now.settings.permission_mode, None);
+    sessions.check_worker(world.me, worker).await.unwrap();
+
+    // Nobody waits for an agent that does not say what it has.
+    world.fake.silent.store(true, std::sync::atomic::Ordering::SeqCst);
+    let began = std::time::Instant::now();
+    let roster = sessions.roster(world.me).await;
+    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    assert!(roster.starts_with("- fake: models not listed yet"), "{roster}");
+    assert!(roster.contains("- other: big"), "{roster}");
+    world.fake.silent.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    // A lead without limits may use them all.
+    sessions.configure(world.me, anything, None).await.unwrap();
+    assert!(sessions.roster(world.me).await.contains("- free: "));
+    sessions.choose_agent(world.me, text("free"), None, None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_same_request_twice_at_once_is_one() {
     let world = World::new().await;
     let alone = json!({ "requestId": "a", "standalone": true, "prompt": "Look", "name": "One" });

@@ -167,8 +167,8 @@ impl Goal {
                 proof.and_then(|p| p.checks.get(index)).map_or(json!("open"), |c| json!(c.verdict))
             })
             .collect();
-        let card = json!({"task":self.task,"session":self.session,"project":self.project,
-            "closed":self.closed.as_ref().map(|c|c.at),"published":self.closed.as_ref().is_some_and(|c|c.remote.is_some()),
+        let mut card = json!({"task":self.task,"session":self.session,"project":self.project,
+            "closed":self.closed.as_ref().map(|c|c.at),"published":self.closed.as_ref().is_some_and(Closure::published),
             "review":self.closed.is_some() || !self.paused && self.question.is_none()
                 && self.proof.as_ref().is_some_and(|p| !p.accepted || p.stale),
             "stale":self.proof.as_ref().is_some_and(|p| p.stale),
@@ -177,6 +177,9 @@ impl Goal {
             "checking":self.workers.iter().any(|w| w.state==State::Assigned && w.role==Role::Verifier),
             "next":self.next,"paused":self.paused,"children":children,"question":question,
             "done":self.workers.iter().filter(|w|w.finished()).count()});
+        if !self.repos.is_empty() {
+            card["repos"] = self.repos.iter().map(|repo| repo.name.as_str()).collect();
+        }
         (card, priority, asked)
     }
 }

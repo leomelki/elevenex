@@ -136,6 +136,9 @@ impl Leads {
                  card=excluded.card, priority=excluded.priority, asked_at=excluded.asked_at",
                 params![id,goal.revision,plan,card.to_string(),priority,asked])?;
             bind(db,id,goal.task,goal.session,goal.paused)?;
+            for repo in goal.others() {
+                reserve(db,id,repo.task)?;
+            }
             if let Some(task) = added {
                 db.execute(
                     "UPDATE lead_reply SET tasks=json_insert(tasks,'$[#]',?2)
@@ -145,6 +148,9 @@ impl Leads {
             for w in &goal.workers {
                 if w.changed==goal.revision || goal.paused {
                     bind(db,id,w.task,w.session,goal.paused || w.state!=State::Assigned)?;
+                    for task in w.pins.iter().filter_map(|pin| pin.task) {
+                        reserve(db,id,task)?;
+                    }
                 }
             }
             db.execute("UPDATE lead_action SET plan=?2 WHERE request=?1",params![key,plan])?;
@@ -172,13 +178,17 @@ impl Leads {
         Ok(())
     }
 
-    /// The conversations of the goal that this task belongs to, its lead included.
+    /// The conversations of the goal that this task belongs to, its lead included. Not those
+    /// that only came with a checkout of another repository.
     pub async fn team(&self, task: TaskId) -> Result<Vec<SessionId>> {
         self.store
             .read(move |db| {
                 let mut query = db.prepare_cached(
-                    "SELECT session_id FROM lead_member
-                     WHERE lead_id=(SELECT lead_id FROM lead_member WHERE task_id=?1) LIMIT 65",
+                    "WITH plan AS (SELECT plan FROM lead
+                       WHERE task_id=(SELECT lead_id FROM lead_member WHERE task_id=?1))
+                     SELECT json_extract(plan,'$.session') FROM plan UNION ALL
+                     SELECT json_extract(w.value,'$.session') FROM plan, json_each(plan,'$.workers') w
+                     LIMIT 65",
                 )?;
                 let rows = query.query_map([task.get()], |r| r.get(0).map(SessionId::from_row))?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -210,19 +220,19 @@ impl Leads {
                    "doing":r.activity.as_ref().map(|a| &a.detail)})
             })
             .collect();
-        let mut remote = None;
-        if let Some(proof) = &mut goal.proof {
-            proof.stale |=
-                !self.clean(task, &goal.branch).await.is_ok_and(|tip| tip == proof.candidate);
-            if proof.accepted
-                && !proof.stale
-                && goal.closed.is_none()
-                && goal.published.as_ref().is_none_or(|p| p.candidate != proof.candidate)
-                && let Ok(tree) = self.tree(task).await
-            {
-                remote = tree.candidate_remote(&goal.branch).await.ok();
+        let current = match &goal.proof {
+            Some(proof) => {
+                goal.is_proven_by(proof) && self.standing(&goal).await.is_ok_and(|same| same)
             }
+            None => false,
+        };
+        if let Some(proof) = &mut goal.proof {
+            proof.stale = !current;
         }
+        let publishing = current
+            && goal.closed.is_none()
+            && goal.proof.as_ref().is_some_and(|proof| proof.accepted);
+        let remotes = self.destinations(&goal, publishing).await;
         let (problem, talks, started) =
             self.store
                 .read(move |db| {
@@ -239,10 +249,35 @@ impl Leads {
                     ))
                 })
                 .await?;
-        Ok(
-            json!({"goal":goal,"live":live,"problem":problem,"talks":talks,"started":started,"remote":remote}),
-        )
+        let mut detail = json!({"live":live,"problem":problem,"talks":talks,"started":started,
+            "remote":remotes.first().and_then(|(_, remote)| remote.as_ref())});
+        if !goal.repos.is_empty() {
+            detail["remotes"] = remotes
+                .iter()
+                .skip(1)
+                .map(|(root, remote)| json!({"repo":root.repo,"remote":remote}))
+                .collect();
+        }
+        detail["goal"] = json!(goal);
+        Ok(detail)
     }
+}
+
+/// A checkout nobody writes to but the engine. It is fenced by the conversation that came
+/// with it, which is never used.
+fn reserve(db: &Transaction<'_>, lead: i64, task: TaskId) -> store::Outcome<()> {
+    db.prepare_cached(
+        "INSERT INTO lead_member(task_id,lead_id,session_id,held)
+         SELECT ?1,?2,id,1 FROM session WHERE task_id=?1 ORDER BY id LIMIT 1
+         ON CONFLICT(task_id) DO NOTHING",
+    )?
+    .execute([task.get(), lead])?;
+    let ours: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lead_member WHERE task_id=?1 AND lead_id=?2)",
+        [task.get(), lead],
+        |row| row.get(0),
+    )?;
+    if ours { Ok(()) } else { Err(stale().into()) }
 }
 
 fn bind(

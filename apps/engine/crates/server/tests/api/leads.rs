@@ -1,6 +1,8 @@
 use crate::{browser::Agent, world::World};
 use serde_json::{Value, json};
+mod agents;
 mod desk;
+mod repos;
 const API: &str = "/api/desktop-workspace/leads";
 
 async fn start(w: &World) -> (i64, Agent) {

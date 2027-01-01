@@ -1,4 +1,4 @@
-use super::{Leads, Request};
+use super::{Leads, Request, repos::Search};
 use base::{Error, Result, SessionId};
 use harness::Later;
 use mcp::{Answer, Effect, Info, ToolSet};
@@ -13,12 +13,12 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_task",
         "add",
-        "Create a task in an isolated checkout, then dispatch separately. Name the outcome (40 characters), group by area (32). Give relative path boundaries and prerequisite IDs. A verifier gets a pinned snapshot. Use replaces for a failed verifier task.",
+        "Create a task in an isolated checkout, then dispatch separately. Name the outcome (40 characters), group by area (32). Give relative path boundaries and prerequisite IDs. repo is an id or absolute folder of another repository, which joins the goal. A verifier gets a pinned snapshot of its repository and the others the goal changed. Use replaces for a failed verifier task. harness, model and effort choose the agent, why says it in a few words (60).",
     ),
     (
         "lead_dispatch",
         "dispatch",
-        "Dispatch a ready child or steer its owner. After a failed check, dispatch the original builder for corrections. Its workspace is restored automatically. The final reply wakes this lead.",
+        "Dispatch a ready child or steer its owner. After a failed check, dispatch the original builder for corrections, with a stronger model or effort if needed. Its workspace is restored automatically. The final reply wakes this lead.",
     ),
     (
         "lead_hold",
@@ -28,12 +28,17 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_integrate",
         "integrate",
-        "Combine the exact returned builder tip into this lead's clean private candidate. Never pushes or merges to main. Follow with independent verification.",
+        "Combine the exact returned builder tip into the lead's clean private branch of that repository, from its current candidate. Never pushes or merges to main. Follow with independent verification.",
+    ),
+    (
+        "lead_commit",
+        "commit",
+        "Commit a small change you made yourself in your own checkout: your folder, or with repo the one lead_task answered as checkout. Name every file you changed and the candidate you started from. The engine commits exactly those and moves the candidate. Follow with independent verification.",
     ),
     (
         "lead_result",
         "result",
-        "Attach an existing artefact from this lead session to the independently checked candidate. Use its saved id and exact version (the returned revision). Never substitute a later file.",
+        "Attach an existing artefact from this lead session to the independently checked home candidate. Use its saved id and exact version (the returned revision). Never substitute a later file.",
     ),
     (
         "lead_question",
@@ -46,6 +51,11 @@ const TOOLS: &[(&str, &str, &str)] = &[
         "Report against your ticket. No revision needed. Builders submit exact files for ready. Verifiers submit checked with the pinned candidate, one observation (120 characters) per criterion in order. Optional proof uses saved screenshots, a measurement or count. Return after a final report.",
     ),
 ];
+
+/// Whether something else than the revision of the plan says what an action is about.
+fn is_ordered(action: &str) -> bool {
+    matches!(action, "report" | "add" | "dispatch" | "hold" | "commit")
+}
 
 fn object(properties: Value, required: &[&str]) -> Value {
     json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
@@ -76,14 +86,17 @@ fn schema(action: &str) -> Value {
         json!({"criterion":s,"verdict":{"type":"string","enum":["passed","failed","untested"]},"observation":short(120),"proof":proof}),
         &["criterion", "verdict", "observation"],
     );
+    let repo = json!({"anyOf":[n,s]});
     let mut fields = match action {
         "plan" => {
             json!({"summary":short(60),"next":short(60),"criteria":{"type":"array","minItems":1,"maxItems":8,"items":short(40)}})
         }
         "add" => {
-            json!({"name":short(40),"group":short(32),"brief":s,"scope":array(&s),"after":array(&n),"replaces":n,"role":{"type":"string","enum":["builder","investigator","verifier"]}})
+            json!({"name":short(40),"group":short(32),"brief":s,"scope":array(&s),"after":array(&n),"replaces":n,"role":{"type":"string","enum":["builder","investigator","verifier"]},
+            "repo":repo,"harness":s,"model":s,"effort":s,"why":short(60)})
         }
-        "dispatch" => json!({"child":n,"instruction":s}),
+        "dispatch" => json!({"child":n,"instruction":s,"model":s,"effort":s}),
+        "commit" => json!({"files":array(&s),"message":s,"repo":repo,"candidate":s}),
         "hold" => json!({"child":n,"reason":s}),
         "integrate" => json!({"child":n,"tip":s,"candidate":s}),
         "result" => json!({"candidate":s,"id":s,"version":n}),
@@ -105,8 +118,9 @@ fn schema(action: &str) -> Value {
         .flat_map(|m| m.keys())
         .map(String::as_str)
         .filter(|k| {
-            !matches!(*k, "evidence" | "files" | "replaces")
-                && (*k != "revision" || !matches!(action, "add" | "dispatch" | "hold"))
+            !matches!(*k, "evidence" | "replaces" | "repo" | "harness" | "model" | "effort" | "why")
+                && (*k != "files" || action == "commit")
+                && (*k != "revision" || !is_ordered(action))
         })
         .collect::<Vec<_>>();
     object(fields.clone(), &required)
@@ -114,12 +128,20 @@ fn schema(action: &str) -> Value {
 
 impl ToolSet for Leads {
     fn list(&self) -> Vec<Info> {
-        let mut tools = vec![Info {
-            name: "lead_brief",
-            effect: Effect::Reads,
-            about: "Recover after stale-plan or lost context only. Assignments, receipts and updates already include what to do next. Repeated reads return unchanged. Use full only for lost context.",
-            schema: object(json!({"full":{"type":"boolean"}}), &[]),
-        }];
+        let mut tools = vec![
+            Info {
+                name: "lead_brief",
+                effect: Effect::Reads,
+                about: "Recover after stale-plan or lost context only. Assignments, receipts and updates already include what to do next. Repeated reads return unchanged. Use full only for lost context.",
+                schema: object(json!({"full":{"type":"boolean"}}), &[]),
+            },
+            Info {
+                name: "lead_repos",
+                effect: Effect::Reads,
+                about: "Repositories this goal can use, those of its project first. query is part of a name, folder or project. Pass next as after for more. Give lead_task the id, or the path if there is none.",
+                schema: object(json!({"query":{"type":"string"},"after":{"type":"integer"}}), &[]),
+            },
+        ];
         tools.extend(TOOLS.iter().map(|(name, action, about)| Info {
             name,
             about,
@@ -143,13 +165,20 @@ impl ToolSet for Leads {
                     .brief(&goal, caller, args.get("full") == Some(&Value::Bool(true)))
                     .into());
             }
+            if name == "lead_repos" {
+                let goal = self.read(task).await?;
+                if goal.session != caller {
+                    return Err(Error::forbidden("This action requires a different owner."));
+                }
+                let search: Search = serde_json::from_value(Value::Object(args))
+                    .map_err(|e| Error::invalid(format!("Check the tool arguments: {e}")))?;
+                return self.repos(&goal, search).await.map(Answer::from);
+            }
             let (_, action, _) = TOOLS
                 .iter()
                 .find(|t| t.0 == name)
                 .ok_or_else(|| Error::invalid("Unknown goal tool."))?;
-            let revision = args.remove("revision").or_else(|| {
-                matches!(*action, "report" | "add" | "dispatch" | "hold").then(|| json!(0))
-            });
+            let revision = args.remove("revision").or_else(|| is_ordered(action).then(|| json!(0)));
             let id = args.remove("requestId");
             args.insert("action".into(), json!(action));
             let request: Request = serde_json::from_value(

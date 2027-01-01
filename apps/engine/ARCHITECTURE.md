@@ -178,7 +178,8 @@ A goal uses one ordinary task, its private integration branch and a single lead
 conversation. `server/src/leads` composes the work, session, Git and document
 services. `model.rs` defines the persisted plan and commands, `journal.rs` owns
 claims, projections and restart recovery, `team.rs` owns assignments and
-candidate checks, and `choice.rs` owns preference changes. The HTTP routes and
+candidate checks, `repos.rs` owns the repositories of a goal and the lead's own
+commits, and `choice.rs` owns preference changes. The HTTP routes and
 MCP tool set call this same service. Role instructions live in `prompts.rs`.
 Changing a role also requires reviewing the tool allowlist and the server-side
 command checks. A prompt alone cannot grant access.
@@ -196,6 +197,33 @@ command checks. A prompt alone cannot grant access.
   `run_terminal` for cases where the person benefits from typing or taking
   over, such as an interactive setup wizard. Both MCP initialization and
   managed prompts carry the same guidance from `mcp/src/instructions.rs`.
+- A goal starts in one repository, its home. `lead_task` with the id or folder of
+  another one adds that to the goal: one ordinary task there, made once per goal
+  and repository, holds its private branch. That checkout is fenced like the
+  home's and only the engine writes its history. A Git folder that no open project
+  has is linked to the goal's project first. `Goal::repos` lists home first and is
+  empty while there is only home, so such plans read as before. Home's task,
+  branch and candidate also stay in the goal. Only `Goal::advance` and
+  `Goal::publish` change them.
+- Bases, overlapping scopes, integration, corrections and clean checks count within
+  one repository. Two names of the same Git directory are one repository.
+  Prerequisites and budgets count across all. A goal has at most 20 repositories,
+  and 64 tasks and other repositories together.
+- `lead_repos` lists linked repositories. `Leads::elsewhere` is where a search of
+  the machine joins in.
+- A verifier gets a snapshot of one repository and a copy of each other one the
+  goal has changed, at its candidate (`Worker::pins`). The copies are released with
+  its checkout. Its proof names the candidate of every repository. A change in any
+  of them, or a repository that joins later, makes it stale.
+- `lead_commit` commits exactly the files the lead names in one of its checkouts.
+  It refuses if anything else changed there, if a builder owns one of them or if
+  the candidate moved. The result needs the same independent check.
+- A lead may choose harness, model and effort for a worker, and raise model and
+  effort when it dispatches again. `Sessions::choose_agent` checks the catalog before
+  anything is made. A preset the person set for the role wins. A chosen agent gets
+  the permissions the person uses with it, and never more than the lead has. The
+  start prompt lists the installed agents. It waits at most 300 ms for their models.
+- The first message is delivered whole. The plan keeps its first 8,000 characters.
 - The display revision advances with each update. Progress notes leave the
   decision revision and ticket intact. Plans, integration, questions and
   results require a current decision revision. Dispatch and hold check the
@@ -257,15 +285,18 @@ command checks. A prompt alone cannot grant access.
   counts and pinned image artefacts. A short observation accompanies each
   check. Only results on the current candidate count. A new verifier may name
   a failed task it replaces. The timeline keeps the failure and the fix.
-- Only a clean, named lead checkout may receive a matching returned commit.
+- Only the clean, named checkout that holds a repository's candidate may receive
+  a matching returned commit.
   Integration is local. Conflicts use the Git service's recovery path.
   An independent verifier works in a detached snapshot. Evidence must cover the
   current criteria in order and name the exact candidate. A changed candidate
   makes earlier proof stale. A trial references an explicit revision of a
   document saved by the lead. Local acceptance records a judgement only.
   Only an explicit workspace command can close a goal. `lifecycle.rs` verifies
-  the candidate and the confirmed team. An optional push pins the accepted
-  object ID and requires the named remote and same-named branch. The engine
+  the candidate and the confirmed team. An optional push of each repository pins
+  the accepted object ID and requires the named remote and same-named branch. Each
+  push is recorded at once. If one fails the goal stays open, and the error names
+  what was pushed and what was not. The engine
   records the team, including automatically released tasks, before closing
   remaining workers and finally the goal.
   Reopening restores that set locally. An interrupted close can continue
