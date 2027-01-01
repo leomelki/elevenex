@@ -221,6 +221,22 @@ command checks. A prompt alone cannot grant access.
   proceed while a terminal or app is active. The lead can hold work, but only
   the person can hand back a checkout. Stopping retains queued prompts. The
   handback checkpoint precedes the retained queue.
+- Repositories have no default checkout count limit. A new task first tries
+  the clean, unowned worktrees for the same Git common directory. Git switches
+  a reusable worktree to the requested revision and refuses to overwrite
+  conflicting ignored files. Other ignored files, such as build caches, can
+  remain. When no checkout can be reused, each new one costs disk space.
+  An explicitly configured engine threshold still supports the existing
+  one-task recovery.
+- `workspaces.rs` returns lead-created temporary checkouts after integration
+  for builders, or after a final investigation or verification report. It waits
+  for the agent to finish its turn and checks ownership, revision and activity.
+  Changes, unsent work, a takeover or **Keep open** prevent automatic release.
+  The task moves to finished history. Its branch or pinned commit, conversation
+  and evidence survive. Dispatching a correction restores the original task
+  and session in an available checkout, which may have a different path.
+  Outside a lead, creators can repeat `finish_task` and `reopen_task` on their
+  own temporary tasks. An explicit close or reopen by a person ends that cycle.
 - A person can take back their last answer while no task that it affected is
   finished or held and no other question is open. The lead acting on the answer does
   not end this. The next command of a person does.
@@ -250,7 +266,8 @@ command checks. A prompt alone cannot grant access.
   Only an explicit workspace command can close a goal. `lifecycle.rs` verifies
   the candidate and the confirmed team. An optional push pins the accepted
   object ID and requires the named remote and same-named branch. The engine
-  records the set of open tasks before closing workers and finally the goal.
+  records the team, including automatically released tasks, before closing
+  remaining workers and finally the goal.
   Reopening restores that set locally. An interrupted close can continue
   without repeating a push. Agents have no publish, close or reopen tool.
 

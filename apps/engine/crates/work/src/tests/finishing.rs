@@ -295,6 +295,9 @@ async fn a_temporary_task_belongs_to_its_creator_until_a_person_keeps_it() {
     world.play.run(task.id, 1);
     assert!(close(task.id, creator).await.unwrap_err().has_code("running-work"));
     world.play.running.lock().clear();
+    world.work.save_draft(task.id, "Still writing").await.unwrap();
+    assert!(close(task.id, creator).await.unwrap_err().has_code("running-work"));
+    world.work.save_draft(task.id, "").await.unwrap();
     let folder = world.root(task.id).await;
     write(&folder, "result.txt", "look at this");
     assert!(close(task.id, creator).await.unwrap_err().has_code("local-changes"));
@@ -305,6 +308,26 @@ async fn a_temporary_task_belongs_to_its_creator_until_a_person_keeps_it() {
     let kept = create("Kept").await;
     assert!(!world.work.keep_open(kept.id).await.unwrap().temporary);
     assert!(close(kept.id, creator).await.unwrap_err().has_code("finish-needs-person"));
+}
+
+#[tokio::test]
+async fn only_the_creator_can_resume_a_released_task_as_temporary() {
+    let mut world = World::new().await;
+    let (repo, _) = world.repo().await;
+    let creator = SessionId::from_row(7);
+    let new = NewTask { creator: Some(creator), temporary: true, ..new_task(repo, "Review") };
+    let id = world.work.create_task(new).await.unwrap().id;
+    world.ready(id).await;
+    world.work.finish_temporary(id, creator).await.unwrap();
+    assert_eq!(world.settled(id).await.state, State::Finished);
+    world.restart().await;
+    assert!(world.work.reopen_temporary(id, SessionId::from_row(8)).await.is_err());
+    world.work.reopen_temporary(id, creator).await.unwrap();
+    assert!(world.ready(id).await.temporary);
+    world.finish(id).await;
+    assert!(world.work.reopen_temporary(id, creator).await.is_err());
+    world.work.reopen_task(id).await.unwrap();
+    assert!(!world.ready(id).await.temporary);
 }
 
 #[tokio::test]

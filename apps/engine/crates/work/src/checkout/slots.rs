@@ -8,6 +8,7 @@ use crate::{
 };
 use base::{Error, Millis, Result, WorktreeId, digest_hex};
 use git::{Exclusive, Oid, Registered, Repository, Status, Target, Worktree};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use store::params;
 
@@ -56,8 +57,13 @@ impl Work {
     ) -> Result<Vec<Slot>> {
         let common = row.common_dir.clone();
         let mut free = Vec::new();
-        for slot in self.0.store.read(move |db| pool::unowned(db, &common)).await? {
-            let real = listed.iter().find(|entry| entry.root == slot.path);
+        let slots = self.0.store.read(move |db| pool::unowned(db, &common)).await?;
+        if slots.is_empty() {
+            return Ok(free);
+        }
+        let registered: FxHashMap<_, _> = listed.iter().map(|entry| (&entry.root, entry)).collect();
+        for slot in slots {
+            let real = registered.get(&slot.path).copied();
             let as_left = |entry: &Registered| {
                 entry.head.branch.is_none()
                     && entry.head.commit == slot.rest
@@ -162,15 +168,18 @@ impl Work {
         listed: &[Registered],
     ) -> Result<Slot> {
         let (home, name) = self.home(row, repository).await?;
+        let registered: FxHashSet<_> = listed.iter().map(|entry| &entry.root).collect();
         for number in 1u32.. {
             let path = home.join(format!("{name}-{number}"));
-            let registered = listed.iter().any(|entry| entry.root == path);
+            if registered.contains(&path) {
+                continue;
+            }
             // Anything there, even an unreadable link, is somebody else's.
             let exists = !matches!(
                 tokio::fs::symlink_metadata(&path).await,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             );
-            if registered || exists {
+            if exists {
                 continue;
             }
             let (common, text) = (row.common_dir.clone(), path_text(&path)?);

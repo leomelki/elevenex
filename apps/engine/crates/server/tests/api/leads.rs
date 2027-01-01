@@ -64,6 +64,130 @@ async fn direct_steering_advances_the_plan_and_fences_old_reports() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_completes_with_32_occupied_workspaces() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let repo = w.get(format!("{tasks}/{task}")).await.ok()["repoId"].as_i64().unwrap();
+    // The lead owns the first checkout. The other 31 belong to unrelated tasks.
+    for i in 1..32 {
+        w.task(repo, &format!("Other work {i}")).await;
+    }
+    let detail = format!("{API}/{task}");
+    let candidate = w.get(&detail).await.ok()["goal"]["candidate"].clone();
+    let verifier = add(&w, &lead, 2, "verifier").await;
+    let active = w.get(format!("{tasks}?state=active&limit=50")).await.ok();
+    let rows = active["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 33);
+    assert!(rows.iter().all(|row| row["state"] == "ready"));
+    w.task(repo, "Ordinary task above 32").await;
+    let (checker, ticket) = dispatch(&w, &lead, 3, verifier).await;
+    checker.call(&w, "worker_report", json!({
+        "requestId":"checked","status":"checked","ticket":ticket,"note":"Verified",
+        "evidence":{"candidate":candidate,"checks":[
+            {"criterion":"Build passes","observation":"Compiled the example","verdict":"passed"}
+        ]}
+    })).await.unwrap();
+    let result = w.get(&detail).await.ok();
+    assert_eq!(result["goal"]["proof"]["candidate"], candidate);
+    assert_eq!(result["goal"]["proof"]["checks"][0]["verdict"], "passed");
+    w.until(verifier, "finished").await;
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn release_waits_for_the_final_reply_and_respects_keep_open() {
+    let mut w = World::new().await;
+    let (_, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let child = add(&w, &lead, 2, "investigator").await;
+    lead.call(
+        &w,
+        "lead_dispatch",
+        json!({"revision":3,"requestId":"start-review",
+        "child":child,"instruction":"Review and wait"}),
+    )
+    .await
+    .unwrap();
+    let worker = Agent::launched(&w, 2).await;
+    let brief = worker.call(&w, "lead_brief", json!({})).await.unwrap();
+    let ticket = &brief["goal"]["workers"][0]["ticket"];
+    let report = |ticket: &Value| {
+        json!({"requestId":"reviewed","ticket":ticket,
+        "status":"ready","note":"Reviewed"})
+    };
+    worker.call(&w, "worker_report", report(ticket)).await.unwrap();
+    assert_eq!(w.get(format!("{tasks}/{child}")).await.ok()["state"], "ready");
+    w.agent.go_on();
+    tokio::time::timeout(std::time::Duration::from_secs(15), w.until(child, "finished"))
+        .await
+        .expect("the investigation was released after its reply");
+    let kept = add(&w, &lead, 5, "investigator").await;
+    w.post(format!("{tasks}/{kept}/keep-open"), json!({})).await.ok();
+    let (reviewer, ticket) = dispatch(&w, &lead, 6, kept).await;
+    reviewer.call(&w, "worker_report", report(&ticket)).await.unwrap();
+    assert_eq!(w.get(format!("{tasks}/{kept}")).await.ok()["state"], "ready");
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn integrated_builder_resumes_in_a_new_checkout_for_a_failed_check() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let detail = format!("{API}/{task}");
+    let repo = w.get(format!("{tasks}/{task}")).await.ok()["repoId"].as_i64().unwrap();
+    let candidate = w.get(&detail).await.ok()["goal"]["candidate"].clone();
+    let builder = add(&w, &lead, 2, "builder").await;
+    let original = w.checkout(builder).await;
+    let session = w.session(builder).await;
+    let (worker, ticket) = dispatch(&w, &lead, 3, builder).await;
+    std::fs::write(original.join("src/main.rs"), "first version").unwrap();
+    let report = json!({"requestId":"submit","ticket":ticket,"status":"ready",
+        "note":"First attempt","files":["src/main.rs"]});
+    let result = worker.call(&w, "worker_report", report).await.unwrap();
+    let tip = &result["updates"]["workers"][0]["tip"];
+    assert_eq!(w.get(format!("{tasks}/{builder}")).await.ok()["state"], "ready");
+    lead.call(
+        &w,
+        "lead_integrate",
+        json!({"requestId":"integrate","revision":5,
+        "candidate":candidate,"child":builder,"tip":tip}),
+    )
+    .await
+    .unwrap();
+    w.until(builder, "finished").await;
+
+    let other = w.task(repo, "Independent work").await;
+    assert_eq!(w.checkout(other).await, original);
+    assert_ne!(std::fs::read_to_string(original.join("src/main.rs")).unwrap(), "first version");
+    std::fs::write(original.join("notes"), "keep this").unwrap();
+    let verifier = add(&w, &lead, 6, "verifier").await;
+    let (checker, check) = dispatch(&w, &lead, 7, verifier).await;
+    checker
+        .call(
+            &w,
+            "worker_report",
+            json!({"requestId":"failure","ticket":check,
+            "status":"checked","note":"Needs changes","evidence":{"candidate":tip,"checks":[
+                {"criterion":"Build passes","observation":"Syntax error","verdict":"failed"}
+            ]}}),
+        )
+        .await
+        .unwrap();
+    w.until(verifier, "finished").await;
+    let (_, next) = dispatch(&w, &lead, 9, builder).await;
+    assert_ne!(ticket, next);
+    let restored = w.checkout(builder).await;
+    assert_ne!(restored, original);
+    assert_eq!(w.session(builder).await, session);
+    assert_eq!(w.agent.launches().last().unwrap().cwd, restored);
+    assert_eq!(std::fs::read_to_string(restored.join("src/main.rs")).unwrap(), "first version");
+    assert_eq!(std::fs::read_to_string(original.join("notes")).unwrap(), "keep this");
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dependencies_overlap_and_role_limits_are_enforced_by_the_engine() {
     let mut w = World::new().await;
     let (task, lead) = start(&w).await;

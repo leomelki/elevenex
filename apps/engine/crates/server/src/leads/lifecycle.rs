@@ -1,5 +1,5 @@
 use super::{Leads, model::*};
-use base::{Error, Millis, Result, TaskResource};
+use base::{Error, Millis, Result};
 use serde_json::{Value, json};
 use std::time::Duration;
 use work::State as TaskState;
@@ -28,15 +28,14 @@ impl Leads {
         let id = goal.task;
         let mut tasks = Vec::new();
         for task in goal.workers.iter().map(|w| w.task).chain([id]) {
-            if self.sessions.running(task) + self.terminals.running(task) + self.apps.running(task)
-                > 0
-            {
+            if self.workspace_busy(task) {
                 return Err(Error::conflict(
                     "Let the team finish and stop running apps and terminals before closing.",
                 )
                 .code("running-work"));
             }
-            if self.work.task(task).await?.state != TaskState::Finished {
+            let facts = self.work.task_facts(task).await?;
+            if facts.task.state != TaskState::Finished || facts.released_by == Some(goal.session) {
                 tasks.push(task);
             }
         }

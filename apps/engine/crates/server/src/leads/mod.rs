@@ -11,6 +11,7 @@ mod prompts;
 mod replies;
 mod team;
 mod tools;
+mod workspaces;
 
 use base::{Bus, Error, Life, Result, SessionId, TaskId, digest_hex};
 pub use model::Request;
@@ -279,7 +280,7 @@ impl Leads {
                     }
                 }
                 Command::Add { .. } => {
-                    let id = self.add(&mut goal, command, key).await?;
+                    let id = self.add(&mut goal, command, key, caller.is_some()).await?;
                     child = Some(id);
                     if caller.is_none() && goal.worker(id)?.state != State::Held {
                         send = Delivery::User(
@@ -302,13 +303,16 @@ impl Leads {
                     w.note = reason;
                 }
                 Command::Take { child } => {
+                    let owner = goal.session;
                     let w = goal.change(child)?;
                     if w.state == State::Held || w.role != Role::Builder {
                         return Err(Error::conflict(
                             "Only active builder checkouts can be handed over.",
                         ));
                     }
+                    self.restore_worker(owner, child).await?;
                     self.stop(child).await?;
+                    self.work.keep_open(child).await?;
                     w.state = State::Held;
                     w.tip = None;
                     w.note = "Yours · dispatch stopped".into();
@@ -432,6 +436,11 @@ impl Leads {
             goal.workers.iter().find(|w| Some(w.session) == caller && w.state != State::Assigned)
         {
             self.sessions.hold_after_report(worker.task);
+        }
+        for worker in goal.workers.iter().filter(|w| w.changed == goal.revision) {
+            if worker.finished() || worker.state == State::Failed {
+                self.release_after_turn(&goal, worker).await;
+            }
         }
         if !goal.paused && goal.closed.is_none() {
             self.sessions.reserve_checkout(task, Some(goal.session)).await?;

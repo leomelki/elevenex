@@ -18,7 +18,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_dispatch",
         "dispatch",
-        "Dispatch a ready child or steer its owner, using the configured role and available capacity. Delivery is receipted and the final reply wakes this lead.",
+        "Dispatch a ready child or steer its owner. After a failed check, dispatch the original builder for corrections. Its workspace is restored automatically. The final reply wakes this lead.",
     ),
     (
         "lead_hold",

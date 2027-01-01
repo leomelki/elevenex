@@ -57,7 +57,13 @@ impl Leads {
         Ok(())
     }
 
-    pub async fn add(&self, goal: &mut Goal, command: Command, key: &str) -> Result<TaskId> {
+    pub async fn add(
+        &self,
+        goal: &mut Goal,
+        command: Command,
+        key: &str,
+        by_lead: bool,
+    ) -> Result<TaskId> {
         let Command::Add { name, group, role, brief, scope, after, replaces, mine } = command
         else {
             return Err(stale());
@@ -99,14 +105,18 @@ impl Leads {
             start,
             request_id: format!("lead-{key}"),
             creator: Some(goal.session),
-            temporary: false,
+            temporary: by_lead && !mine,
             draft: String::new(),
         };
         let child = self.work.create_task(new).await?;
         let task = self.work.settled(child.id, Duration::from_secs(90)).await?;
         if task.state != work::State::Ready {
+            let reason = task
+                .setup_issue
+                .as_ref()
+                .map_or("Checkout setup is incomplete.", |issue| issue.message.as_str());
             return Err(Error::conflict(format!(
-                "Open task {} to resolve checkout setup. Nothing was dispatched.",
+                "Task {} could not be linked to the lead. {reason} Nothing was dispatched.",
                 task.id
             )));
         }
@@ -156,7 +166,6 @@ impl Leads {
     ) -> Result<Delivery> {
         check(&instruction, 4000)?;
         let w = goal.worker(child)?.clone();
-        self.sessions.check_worker(goal.session, w.session).await?;
         let correction = w.role == Role::Builder
             && w.state == State::Integrated
             && goal
@@ -205,6 +214,8 @@ impl Leads {
                 "An owner already has overlapping files. Integrate their result or pause their work first.",
             ));
         }
+        self.restore_worker(goal.session, child).await?;
+        self.sessions.check_worker(goal.session, w.session).await?;
         let status = self.tree(child).await?.status().await?;
         if status.operation.is_some()
             || status.head.branch.as_deref().unwrap_or_default() != w.branch
@@ -212,6 +223,9 @@ impl Leads {
             return Err(stale());
         }
         let tip = status.head.commit.ok_or_else(stale)?;
+        if correction && (!status.is_clean() || w.tip.as_deref() != Some(&tip.to_string())) {
+            return Err(stale());
+        }
         let mut base = w.base.clone();
         if w.role == Role::Verifier
             && (goal.candidate != base
