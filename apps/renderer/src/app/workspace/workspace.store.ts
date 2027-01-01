@@ -63,6 +63,23 @@ export class WorkspaceStore {
   readonly terminalChanges = this.terminalNews.asObservable();
   private readonly appNews = new Subject<number>();
   readonly appChanges = this.appNews.asObservable();
+  private readonly leadNews = new Subject<WorkspaceChange>();
+  readonly leadChanges = this.leadNews.asObservable();
+  readonly deskQuestion = signal<string | null>(null);
+  private readonly rememberedDesks = new Set<string>();
+
+  showDesk(question: string | null = this.deskQuestion()): void {
+    this.leaveResume();
+    this.linkedSessionRequest++;
+    this.closeNativeAgent();
+    this.localSessionId.set(null);
+    this.pendingTaskId.set(null);
+    this.chosen.set(null);
+    this.deskQuestion.set(question);
+    this.rememberedDesks.add(this.activeProject());
+    this.setPanelOpen(false);
+  }
+
   private readonly taskNews = new Subject<WorkspaceTask>();
   /** Tasks as they are now, also those outside the page. */
   readonly taskChanges = this.taskNews.asObservable();
@@ -340,6 +357,7 @@ export class WorkspaceStore {
     if (change.reset || change.projects) this.reads.invalidate();
     if (change.activity) { this.activityRevision++; this.activity.set(change.activity); }
     this.outline.apply(change);
+    this.leadNews.next(change);
     this.keepSelection(change);
     if (change.git || change.gitFailed) this.shownGit.set({ summary: change.git ?? null });
     for (const task of change.tasks) this.taskNews.next(task);
@@ -599,7 +617,9 @@ export class WorkspaceStore {
 
   async selectProject(id: string, options: { restoreSession?: boolean } = {}): Promise<void> {
     if (id !== 'all' && !this.projects().some(project => project.id === id)) return;
-    const remembered = options.restoreSession === false ? undefined : this.rememberedSession(id);
+    const desk = this.rememberedDesks.has(id);
+    const remembered = options.restoreSession === false || desk ? undefined : this.rememberedSession(id);
+    if (desk) this.chosen.set(null);
     this.localSessionId.set(null);
     this.leaveResume();
     const scope = this.scopeId();
@@ -705,6 +725,7 @@ export class WorkspaceStore {
   }
 
   private chooseSession(selection: WorkspaceSelection): void {
+    this.rememberedDesks.delete(this.activeProject());
     this.chosen.set(selection);
     if (this.closed()) return;
     const projectId = this.activeProjectId();
@@ -1310,6 +1331,8 @@ export class WorkspaceStore {
   }
   private valid(scope: string): boolean { return !this.disposed && this.scopeId() === scope && this.backend.state().scope?.id === scope; }
   private reset(scope: string | null): void {
+    this.rememberedDesks.clear();
+    this.deskQuestion.set(null);
     this.navigationEpoch.update(epoch => epoch + 1);
     this.reads.reset();
     this.follower.close();

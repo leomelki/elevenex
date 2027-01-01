@@ -139,6 +139,17 @@ impl Sessions {
         pulses.filter_map(|(id, pulse)| Some((id, pulse.task, pulse.status?))).collect()
     }
 
+    /// What each of these is doing, in a few words. Reads memory only, so a
+    /// window may look again while it shows them.
+    pub fn doing(&self, ids: &[SessionId]) -> Vec<(SessionId, String)> {
+        let pulses = self.0.pulses(None);
+        let said = |id: &SessionId| {
+            let pulse = pulses.get(id).filter(|pulse| pulse.status == Some(Status::Running))?;
+            Some((*id, pulse.activity.detail.clone()))
+        };
+        ids.iter().filter_map(said).filter(|(_, detail)| !detail.is_empty()).collect()
+    }
+
     /// Conversations that have something left to do, including detached commands.
     pub fn busy(&self) -> Vec<SessionId> {
         self.0.pulses(None).into_keys().collect()
@@ -277,6 +288,13 @@ impl Sessions {
     /// it is sent at most once, and shown until it is delivered or withdrawn.
     /// Repeating a call with the same id returns the receipt as it is now.
     pub async fn send(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
+        let mut new = self.prepare(id, draft).await?;
+        new.direction = true;
+        self.submit(id, new).await
+    }
+
+    /// The goal journal already recorded this human instruction before dispatch.
+    pub async fn send_recorded(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
         let new = self.prepare(id, draft).await?;
         self.submit(id, new).await
     }

@@ -16,6 +16,7 @@
           [decorative]="true"
         />
       }
+      <ng-content select="[taskPath]" />
       <h1 [title]="title()">{{ title() }}</h1>
       @if (repo() || branch()) {
         <span class="breadcrumb-divider" aria-hidden="true">/</span>
@@ -48,6 +49,11 @@
             @if (!closed()) {
               @if (branch()) {
                 <div class="menu-divider" role="separator"></div>
+              }
+              @if (canGive()) {
+                <button exDropdownItem [disabled]="disabled()" (triggered)="giveRequested.emit()">
+                  <ex-icon name="target" [size]="14" />Give to a lead
+                </button>
               }
               @if (canKeepOpen()) {
                 <button exDropdownItem [disabled]="disabled()" (triggered)="keepOpenRequested.emit()">

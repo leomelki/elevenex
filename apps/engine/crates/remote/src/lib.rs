@@ -17,8 +17,8 @@
 //! - each brings its own version, and they lie beside each other ([`home`]);
 //! - one engine runs, because there is one database. It never makes place for an
 //!   older one;
-//! - whoever speaks its [`PROTOCOL`] uses it as it is, and a newer version takes
-//!   over when nobody uses it;
+//! - a desktop that speaks its [`PROTOCOL`] and finds the capabilities it needs
+//!   in [`About`] uses it as it is, and a newer version takes over when idle;
 //! - whoever does not is told what it is waiting for, and a person can decide
 //!   not to wait.
 
@@ -44,7 +44,7 @@ pub use key::{Key, is_hex, is_token, receive};
 pub use reach::{About, Io, Place, Stream, UPGRADE, Usage};
 pub use remove::remove;
 
-/// What desktops and engines say to each other. Add one whenever a desktop of
-/// the version before could not work with this engine any more, or the other way
-/// round. `ENGINE_PROTOCOL` in `apps/desktop/src/remote/release.ts` is the same.
+/// What desktops and engines say to each other. Advertise additive workspace
+/// features in [`About`]. For incompatible changes raise this number together
+/// with `ENGINE_PROTOCOL` in `apps/desktop/src/remote/release.ts`.
 pub const PROTOCOL: u32 = 1;

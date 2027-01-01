@@ -1,0 +1,46 @@
+@let q = choice();
+@if (compact()) { <h1>{{ q.title }}</h1> } @else { <h1 exArrive class="ex-text-display">{{ q.title }}</h1> }
+<p class="why">{{ q.reason }}</p>
+<div class="options" role="radiogroup" aria-label="Options" [style.--count]="q.options.length" [style.--rows]="q.measures.length + 1">
+  <div class="labels" aria-hidden="true">
+    <span class="top"></span>
+    @for (measure of q.measures; track $index) { <span>{{ measure }}</span> }
+    <span>Risk</span>
+  </div>
+  @for (option of q.options; track option.title; let i = $index) {
+    <button class="option" type="button" role="radio" [attr.aria-checked]="leads.pick() === i" [attr.tabindex]="leads.pick() === i ? 0 : -1"
+      [class.ranked]="ranked()" (pointerenter)="$event.pointerType !== 'touch' && point(option)" (pointerleave)="point(null)" (click)="take(i)" (keydown)="move($event)">
+      <span class="top">
+        <i class="radio" aria-hidden="true"></i>
+        <span class="name"><strong>{{ option.title }}</strong>@if (q.recommend === i) { <em>Recommended</em> }</span>
+        <ex-kbd aria-hidden="true">{{ i + 1 }}</ex-kbd>
+      </span>
+      @for (value of option.values; track $index) { <span class="cell" [class.win]="wins($index, i)"><small>{{ q.measures[$index] }}</small>{{ value }}</span> }
+      <span class="cell risk"><small>Risk</small>{{ option.risk }}</span>
+    </button>
+  }
+</div>
+<dl class="waiting">
+  <div><dt><ex-icon name="clock" [size]="13" />Waiting on you</dt><dd>{{ q.waiting }}</dd></div>
+  <div><dt><ex-icon name="play" [size]="13" />Carries on</dt><dd>{{ q.continues }}</dd></div>
+</dl>
+<div class="more">
+  <button type="button" class="disclose" [attr.aria-expanded]="evidence()" (click)="evidence.set(!evidence())">
+    <ex-icon name="chevron-right" [size]="13" />How we know<ex-kbd>E</ex-kbd>
+  </button>
+  @if (!compact() && picked()?.impacts?.length) {
+    <button type="button" class="disclose" [attr.aria-expanded]="changes()" (click)="changes.set(!changes())">
+      <ex-icon name="chevron-right" [size]="13" />What changes · {{ picked()!.impacts.length }} {{ picked()!.impacts.length === 1 ? 'task' : 'tasks' }}
+    </button>
+  }
+</div>
+<ex-fold [open]="evidence()"><p class="evidence">{{ q.evidence }}</p></ex-fold>
+<ex-fold [open]="changes() && !compact()">
+  <ul class="changes">
+    @for (change of picked()?.impacts; track change.task) { <li><strong>{{ nameOf(change.task) }}</strong><span>{{ change.brief }}</span></li> }
+  </ul>
+</ex-fold>
+@if (!compact() && asked(); as said) {
+  <ex-lead-reply class="asked" animate.enter="arrive" [text]="said.text" [reply]="said.reply" [harness]="leads.live().get(said.session)?.harness"
+    [doing]="leads.live().get(said.session)?.doing ?? ''" (opened)="leads.open(said)" (dismissed)="leads.dismissAsked(said.question)" />
+}

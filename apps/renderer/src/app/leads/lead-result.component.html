@@ -1,0 +1,50 @@
+@let g = goal();
+@if (g.proof; as proof) {
+  <div class="top">
+    <div class="says">
+      <h1>{{ headline() }}</h1>
+      <p>{{ proof.stale ? 'These are the findings from before. Ask the lead for a new check when the work settles.' : 'Checked at' }} @if (!proof.stale) { <code>{{ proof.candidate.slice(0, 10) }}</code> by an agent that built none of it. }</p>
+    </div>
+    <div class="ways">
+      @if (proof.result; as result) {
+        <button exButton (click)="trial.emit({ taskId: g.task, id: result.id, revision: result.version })"><ex-icon name="play" [size]="13" /><span>{{ result.title }}</span></button>
+      }
+      <button exButton variant="ghost" (click)="changes.emit()"><ex-icon name="changes" [size]="14" />Changes</button>
+      <button exButton variant="ghost" (click)="browser.emit()"><ex-icon name="globe" [size]="14" />Browser</button>
+    </div>
+  </div>
+  <ul class="checks" [class.stale]="proof.stale">
+    @for (check of proof.checks; track check.criterion) {
+      <li [attr.data-verdict]="check.verdict">
+        <ex-status-glyph [status]="check.verdict === 'passed' ? 'done' : check.verdict === 'failed' ? 'failed' : 'queued'" [size]="15" />
+        <div><strong>{{ check.criterion }}</strong><p>{{ check.observation }}</p></div>
+        <span>{{ check.verdict === 'passed' ? 'Passed' : check.verdict === 'failed' ? 'Failed' : 'Not tested' }}</span>
+      </li>
+    }
+  </ul>
+  <dl>
+    <div><dt>Checked by</dt><dd><button type="button" class="link" (click)="leads.open(proof)">{{ proof.checker }}</button></dd></div>
+    <div><dt>Not checked</dt><dd>{{ proof.gaps }}</dd></div>
+    <div><dt>Could break</dt><dd>{{ proof.risk }}</dd></div>
+    <div><dt>To undo</dt><dd>{{ proof.undo }}</dd></div>
+  </dl>
+} @else {
+  <div class="first">
+    <p>First thing to try</p>
+    <h1 class="ex-text-display">{{ g.next }}</h1>
+    <p class="brief">{{ g.brief }}</p>
+    @if (doing(); as lead) {
+      @if (lead.status === 'running') { <p class="now" role="status"><ex-status-glyph status="running" [size]="13" /><span>{{ lead.doing || 'The lead is working on it' }}</span></p> }
+    }
+    <div class="ways">
+      <button exButton (click)="changes.emit()"><ex-icon name="changes" [size]="14" />See the work so far</button>
+      <button exButton variant="ghost" (click)="browser.emit()"><ex-icon name="globe" [size]="14" />Open browser</button>
+    </div>
+  </div>
+}
+@if (recent().length) {
+  <section class="recent">
+    <h2>What changed</h2>
+    <ul>@for (line of recent(); track $index) { <li><span>{{ line.text }}</span>@if (line.when) { <time>{{ line.when }}</time> }</li> }</ul>
+  </section>
+}

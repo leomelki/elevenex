@@ -12,6 +12,7 @@ mod code;
 mod commits;
 mod events;
 mod info;
+mod leads;
 mod mcp;
 mod projects;
 mod server;
@@ -30,6 +31,7 @@ pub fn table() -> Table {
         projects::routes(),
         branches::routes(),
         tasks::routes(),
+        leads::routes(),
         commits::routes(),
         sessions::routes(),
         chat::routes(),

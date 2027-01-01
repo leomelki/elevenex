@@ -58,7 +58,14 @@ impl sse::Source for Follow {
         self.told = Some(usage);
         let App { version, engine, background, .. } = &*self.app;
         let (version, engine) = (version.clone(), engine.clone());
-        let about = About { version, protocol: PROTOCOL, engine, background: *background, usage };
+        let about = About {
+            version,
+            protocol: PROTOCOL,
+            leads: true,
+            engine,
+            background: *background,
+            usage,
+        };
         sse::Event::new("", "about", &about)
     }
 }

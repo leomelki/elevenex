@@ -1,8 +1,8 @@
 <div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
-  <ex-app-shell #shell [titleBar]="false" [toolRail]="true" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
+  <ex-app-shell #shell [titleBar]="false" [splitMain]="splitMain()" [toolRail]="true" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
     <ex-workspace-project-rail shellRail />
     <ex-workspace-navigation shellSidebar [toolSearch]="true" (searchRequested)="palette.set('all')" />
-    <div shellMain class="main-content">
+    <div shellMain class="main-content" [class.split]="splitMain()">
       @if (writingJournal.error()) { <div class="waiting-task" role="alert">{{ writingJournal.error() }}<button exButton size="sm" (click)="writingJournal.retry()">Try again</button></div> }
       <ex-fold class="waiting-region" [open]="store.waitingSessions().length + store.waitingTasks().length > 0"><div class="waiting-creations"><div exAutoHeight><div>
       @for (item of store.waitingSessions(); track item.id) {
@@ -13,8 +13,26 @@
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
-      @if (store.chatOpen()) {
-        <ex-workspace-task-header [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
+      @if (leads.error() || leads.problem() || leads.notice()) {
+        <div class="workspace-recovery" [class.attention]="leads.error() || leads.problem()" role="status">
+          <span>{{ leads.error() || leads.problem() || leads.notice() }}</span>
+          @if (leads.error() || leads.notice()) { <button exButton size="sm" variant="ghost" (click)="leads.error.set(''); leads.notice.set('')">Dismiss</button> }
+        </div>
+      }
+      @if (leads.creating()) {
+        <ex-lead-form class="new-work" form="new" />
+      } @else if (leads.desk() && store.scopeId() && store.projects().length) {
+        <ex-desk />
+      } @else if (store.chatOpen()) {
+        <ex-lead-place [presets]="chatPresets()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (splitChange)="placeSplit.set($event)" (trial)="openLeadTrial($event)" (changes)="reviewWorkingTree()" (browser)="railTool('browser')">
+        <!-- A lead has a title of its own. Its branch and task actions open under it. -->
+        @if (!leads.lead()) {
+          <ex-workspace-task-header taskBar [branchLocked]="!!leads.current()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
+        } @else {
+          <ex-fold taskBar class="task-bar" [open]="leads.showBranch()">
+            @if (branchBar()) { <ex-workspace-task-header [branchLocked]="true" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" /> }
+          </ex-fold>
+        }
         @if (workspaceNotice(); as notice) {
           <div class="workspace-recovery" [class.attention]="notice.tone === 'attention'" role="status">
             @if (notice.tone === 'working') { <ex-status-glyph status="running" [size]="14" /> } @else { <ex-icon name="workspace" [size]="16" /> }
@@ -24,13 +42,14 @@
             }
           </div>
         }
-        <ex-session-chat [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
+        <ex-session-chat [composerOnly]="leads.composerOnly()" [class.composer-only]="leads.composerOnly()" [destination]="destination()" [reserved]="leads.reserved()" [composerHidden]="leads.worker()?.state === 'held'" (conversationRequested)="leads.tab.set('Conversation')" [leadContext]="leads.context()" [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
           [sessionTitle]="store.selectedSession()?.name ?? ''" [agentFocus]="agentFocus()"
           (artefactRequested)="openChatArtefact($event)"
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
           [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)" />
+        </ex-lead-place>
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {
           <ex-workspace-task-header #closeRecovery [closeRecovery]="task" />

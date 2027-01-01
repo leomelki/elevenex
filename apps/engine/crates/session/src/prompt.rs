@@ -167,6 +167,8 @@ pub(crate) struct NewPrompt {
     body: String,
     /// Recorded with it when its result is to be reported back.
     pub assignment: Option<Request>,
+    /// A direct chat send may supersede a plan. Goal operations already version their instructions.
+    pub direction: bool,
 }
 
 /// A conversation asks for work under an id of its own choosing.
@@ -216,6 +218,7 @@ impl NewPrompt {
             },
             digest,
             body: serde_json::to_string(&body)?,
+            direction: false,
             assignment: None,
         })
     }
@@ -238,6 +241,7 @@ impl NewPrompt {
             digest,
             body: serde_json::to_string(&body)?,
             assignment: None,
+            direction: false,
         })
     }
 

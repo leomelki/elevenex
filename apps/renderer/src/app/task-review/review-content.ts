@@ -1,6 +1,21 @@
 import type { SessionChatChangeLine, TaskReviewGap } from '@elevenex/shared';
-import { codeTokens } from '../conversation';
-import type { CodeSpan, DiffHunk, DiffLine } from '../views';
+import type { DiffHunk, DiffLine } from '../views';
+import type { ReviewTokenizer } from './review-syntax';
+
+const WINDOW_SPANS = 1600;
+
+/** Expanded context shares the same total as the original page. Hidden lines release their budget. */
+export function remainingSpans(hunks: readonly DiffHunk[]): number {
+  let remaining = WINDOW_SPANS;
+  for (const { lines, gap } of hunks) {
+    for (const line of lines) remaining -= line.spans?.length ?? 0;
+    if (gap) {
+      for (const line of gap.start) remaining -= line.spans?.length ?? 0;
+      for (const line of gap.end) remaining -= line.spans?.length ?? 0;
+    }
+  }
+  return remaining;
+}
 
 /** Diff checks apply to added text in this revision, including a recorded turn. */
 function lintAddition(text: string, markdown: boolean): string | undefined {
@@ -10,11 +25,10 @@ function lintAddition(text: string, markdown: boolean): string | undefined {
   return undefined;
 }
 
-export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[], fallback: string, gaps: readonly TaskReviewGap[] = []): readonly DiffHunk[] {
-  const language = /\.([a-z]+)$/i.exec(path)?.[1] ?? '';
-  const markdown = /^(?:md|mdx|markdown)$/i.test(language);
+export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[], fallback: string,
+  tokenize: ReviewTokenizer | undefined, gaps: readonly TaskReviewGap[] = [], spanBudget = WINDOW_SPANS): readonly DiffHunk[] {
+  const markdown = /\.(?:md|mdx|markdown)$/i.test(path);
   const hunks: Array<DiffHunk & { lines: DiffLine[] }> = [];
-  let spanBudget = 1600;
   let previousGroup: string | undefined;
   let cursor = 0;
   const insertGap = ({ row, count, placement }: TaskReviewGap) => {
@@ -32,14 +46,10 @@ export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[
       hunks.push(hunk);
     }
     previousGroup = group;
-    let spans: CodeSpan[] | undefined;
-    if (language && spanBudget > 0 && line.text.length <= 512) {
-      const tokens = codeTokens(line.text, language);
-      if (tokens.length <= spanBudget && tokens.some(token => token.kind !== 'plain')) {
-        spans = tokens.map(({ text, kind }) => kind === 'plain' ? { text } : { text, token: kind });
-        spanBudget -= tokens.length;
-      }
-    }
+    const tokens = spanBudget > 0 ? tokenize?.(line.text) : undefined;
+    const spans = tokens && tokens.length <= spanBudget ? tokens : undefined;
+    // Charge the first rejected row too, or a small remainder keeps lexing every dense row.
+    if (tokens) spanBudget -= tokens.length;
     // A clipped preview cannot establish the true end of a long line.
     const lint = line.kind === 'add' && line.text.length < 4000 ? lintAddition(line.text.replace(/\r$/, ''), markdown) : undefined;
     hunk.lines.push({ ...line, ...(lint ? { lint } : {}), ...(spans ? { spans } : {}) });

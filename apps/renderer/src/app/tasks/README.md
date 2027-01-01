@@ -53,7 +53,7 @@ omitted. A native row can appear one level below an already nested delegate.
 | `StageGlyph` | `stage`, `size` | None |
 | `TaskStage` | `stage` | `stageChange(stage)` |
 | `LinkChip` | `kind`, `label`, `state`, `href`, `compact` | `activated()` |
-| `TaskHeader` | `title`, `repo`, `parent`, `branch`, `links`, `meta`, `project`, `git`, `closeSuggested`, `canKeepOpen`, `panelOpen`, `branchCopied` | `closeRequested`, `keepOpenRequested`, `panelToggle`, `branchRename`, `branchCopy`, `linkRequested`, `linkActivated(link)`, `gitAction`, `gitActionIntent`, `changesRequested`, `parentRequested(TaskParentContext)` |
+| `TaskHeader` | `[taskPath]` slot before the title, `canGive` (adds **Give to a lead**), `title`, `repo`, `parent`, `branch`, `links`, `meta`, `project`, `git`, `closeSuggested`, `canKeepOpen`, `panelOpen`, `branchCopied` | `closeRequested`, `giveRequested`, `keepOpenRequested`, `panelToggle`, `branchRename`, `branchCopy`, `linkRequested`, `linkActivated(link)`, `gitAction`, `gitActionIntent`, `changesRequested`, `parentRequested(TaskParentContext)` |
 | `CloseTask` | `title`, `sessions`, `running`, `apps`, `actions`, `terminals`, `unpushed`, `uncommitted`, `ticket` | `confirmed({push, moveTicket})`, `cancelled()` |
 | `RepoTag` | `repo: Repo or string`, `size` | None; hover exposes name/path |
 | `SubtaskGlyph` | `depth` | None; a fixed-width stair mark capped at three levels |

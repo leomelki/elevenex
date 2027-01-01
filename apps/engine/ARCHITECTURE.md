@@ -100,6 +100,11 @@ write connection, so `SQLITE_BUSY` cannot happen inside the engine and writes
 queued together share one commit. A small pool serves reads. Times are integer
 milliseconds in UTC and become ISO strings at the HTTP edge.
 
+Inbox and Desk builds both used schema version 3. When a version 3 database has
+Inbox tables and no Desk tables, the engine adds the Desk tables in one transaction
+and keeps the Inbox data in place. If only some Desk tables exist, startup stops
+because rebuilding an empty action journal could allow a request to run twice.
+
 At its first start on a machine that has the `elevenex.db` of the earlier version, the engine takes
 over what it holds, before anything else reads the new database. It only reads the old files, waits
 for an earlier engine that is still closing and refuses to start beside one that goes on. `/api/info`
@@ -161,6 +166,56 @@ or the agent died in between. Unconfirmed prompts are never resent by us.
 `chat` merges saved history with the actor's live tail, by id, in one order,
 and serves windows of it. A stream cursor names a feed, a history revision and
 a position; if any of them is gone the client gets a fresh bounded snapshot.
+
+## Leads and linked work
+
+A goal uses one ordinary task, its private integration branch and a single lead
+conversation. `server/src/leads` composes the work, session, Git and document
+services. `model.rs` defines the persisted plan and commands, `journal.rs` owns
+claims, projections and restart recovery, `team.rs` owns assignments and
+candidate checks, and `choice.rs` owns preference changes. The HTTP routes and
+MCP tool set call this same service. Role instructions live in `prompts.rs`.
+Changing a role also requires reviewing the tool allowlist and the server-side
+command checks. A prompt alone cannot grant access.
+
+- A plan revision guards mutations. A direct chat send advances it in the prompt
+  transaction. Each assignment also has a ticket, so later reports from the
+  previous assignment cannot settle a new one. The compact Desk projection
+  and membership records are updated with the plan. Decisions have their own
+  index so a recent page of tasks cannot hide an older urgent question.
+- A claim reserves one change per goal. Repeating a completed request with the
+  same arguments returns its receipt. A lost claim is marked unconfirmed on
+  restart. Git, checkout creation and provider delivery can each outlive an HTTP
+  connection. Inspect the saved state and checkout before issuing a new command.
+- Each worker gets its own normal task and session. The actor registry fences
+  every other writer. A takeover waits for the agents to exit and refuses to
+  proceed while a terminal or app is active. The lead can hold work, but only
+  the person can hand back a checkout. Stopping retains queued prompts. The
+  handback checkpoint precedes the retained queue.
+- A person can take back their last answer while no task that it affected is
+  finished or held and no other question is open. The lead acting on the answer does
+  not end this. The next command of a person does.
+- A window that shows a plan sees what its agents do. `routes/events.rs` looks at
+  the pulses in memory every 1.5 seconds for that stream only, reads the members
+  once per plan change, and sends what reads differently. Nothing is written and
+  no other window is told.
+- `Sessions::assign_linked` opens the same delegation ledger as an assignment
+  within one task. Turn completion, failure and provider decisions wake the
+  caller without a window. The lead schedules the next tool call. It can reuse
+  owners for corrections. A report, a preference answer and a provider approval
+  have separate authority. Provider approvals stay in the original conversation.
+- The engine caps a goal at 64 linked tasks, 16 prerequisites per task, a
+  240,000-byte plan and a configurable assignment count. The parallel limit
+  includes a checking slot when there is room. Overlapping builder scopes wait.
+  These limits govern Elevenex dispatch. The provider controls its native tool
+  sandbox and accounting. Assignment limits do not measure money or tokens.
+- Only a clean, named lead checkout may receive a matching returned commit.
+  Integration is local. Conflicts use the Git service's recovery path.
+  An independent verifier works in a detached snapshot. Evidence must cover the
+  current criteria in order and name the exact candidate. A changed candidate
+  makes earlier proof stale. A trial references an explicit revision of a
+  document saved by the lead. Local acceptance records a judgement only.
+  No tool here pushes, opens pull requests, lands on main or deletes a checkout.
 
 ## Git
 
@@ -294,9 +349,12 @@ crash could leave wrong.
 
 **What every version keeps.** Desktops and engines of different versions meet here, so
 these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
-`GET /api/server` with who uses the engine, and `POST /api/server/stop`. `PROTOCOL` in
-`remote/src/lib.rs` goes up when an older desktop could not work with a newer engine, or
-the other way round. It is the same number as `ENGINE_PROTOCOL` in the desktop.
+`GET /api/server` with who uses the engine, and `POST /api/server/stop`. New capabilities
+can be advertised as optional fields in the server event. For example, the SSH bridge
+requires `leads: true` because Desk reads the leads API on workspace open. An omitted
+field means the capability is unavailable. Older bridges ignore fields they do not
+need. Incompatible protocol changes raise `PROTOCOL` in `remote/src/lib.rs` and
+`ENGINE_PROTOCOL` in the desktop together.
 
 What a server lacks is brought when it is needed: the browser host is fetched when an agent
 first wants a browser (`browser/src/delivery.rs`), and the app helper for Linux is part of

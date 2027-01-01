@@ -567,7 +567,9 @@ export class SessionChatStore {
     if (this.selection && state && !this.historical() && !this.next() && !this.turnHistoryError())
       this.historyCache.remember(this.selection, { items: this.items(), leadingPrompt: this.leadingPrompt(), state, before: this.before(), cacheVersion: this.cacheVersion });
   }
-  setDraft(value: string): void {
+  readonly leadContext = computed(() => this.activeEntry().leadContext());
+  setDraft(value: string, context = ''): void {
+    if (value && !this.entry.text()) this.entry.leadContext.set(context);
     this.entry.setText(value);
   }
   private stopRead(): void {

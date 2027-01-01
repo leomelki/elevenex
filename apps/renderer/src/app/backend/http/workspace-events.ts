@@ -1,8 +1,8 @@
-import type { BackendApi, WorkspaceChange, WorkspaceOpenedTerminal } from '@elevenex/shared';
+import type { BackendApi, WorkspaceChange, WorkspaceDoing, WorkspaceOpenedTerminal } from '@elevenex/shared';
 import type { HttpClient } from './client';
 import { followEvents } from './event-stream';
 import { invalidResponse } from './transport';
-import { activity, gitSummary, id, list, object, optional, parseWorkspaceTask, session, uuid, workspacePosition } from './workspace-values';
+import { activity, gitSummary, id, list, object, optional, parseWorkspaceTask, session, text, uuid, workspacePosition } from './workspace-values';
 
 /** A few hundred rows of the largest size. The engine sends `reset` before that. */
 const largestChange = 2 * 1024 * 1024;
@@ -11,6 +11,11 @@ function opened(value: unknown): WorkspaceOpenedTerminal {
   const raw = object(value);
   return { runId: uuid(raw['runId']), taskId: id(raw['taskId']), sessionId: id(raw['sessionId']) };
 }
+
+const doing = (value: unknown): readonly WorkspaceDoing[] => list(value, 65, item => {
+  const raw = object(item);
+  return { session: id(raw['session']), detail: text(raw['detail'], 1200) };
+});
 
 export function parseWorkspaceChange(at: string, value: unknown): WorkspaceChange {
   const raw = object(value);
@@ -22,6 +27,7 @@ export function parseWorkspaceChange(at: string, value: unknown): WorkspaceChang
     tasks: some('tasks', parseWorkspaceTask),
     sessions: some('sessions', session),
     gone: some('gone', id),
+    ...(raw['leads'] === undefined ? {} : { leads: some('leads', id) }),
     terminals: some('terminals', id),
     apps: some('apps', id),
     artefacts: some('artefacts', id),
@@ -29,6 +35,7 @@ export function parseWorkspaceChange(at: string, value: unknown): WorkspaceChang
     gitFailed: raw['gitFailed'] === true,
     ...optional(raw, 'activity', activity),
     ...optional(raw, 'git', gitSummary),
+    ...optional(raw, 'doing', doing),
   };
 }
 

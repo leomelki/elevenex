@@ -500,6 +500,19 @@ height and the swap crossfades. Fold and AutoHeight own reversible height
 transitions and reduced-motion behavior.
 
 
+## Lead pages
+
+`Chat.composerOnly` leaves the existing conversation mounted and hides the
+transcript while the lead's Question or Result is visible. `Chat.taskId`
+identifies assignments from a different checkout. The connected adapter passes
+the visible destination and `reserved`, the reason why nothing can be sent there
+now, which replaces the destination line and disables submission. It captures the
+exact candidate or question with the first edit. Switching tabs does not retarget
+a draft. The destination session owns attachments and sends. `composerHidden`
+removes the composer without losing its draft while a person works in a task
+themselves. With `composerOnly` the composer is `slim`, one row without mode, model
+and permission controls, and the latest exchange appears as a card above it.
+
 ## Connected composer controls
 
 `Composer` keeps one toolbar row at narrow widths using its named `composer`

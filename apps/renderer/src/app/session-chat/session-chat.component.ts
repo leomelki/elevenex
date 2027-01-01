@@ -1,6 +1,8 @@
 import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
 import type { SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
+import { LeadReplyComponent } from '../leads/lead-reply.component';
+import { withoutContext } from '../leads/lead-view';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -100,6 +102,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
   selector: "ex-session-chat",
   providers: [SessionChatStore, SessionChatMedia, SessionChatAttachments],
   imports: [
+    LeadReplyComponent,
     OpensWhenBackComponent,
     SessionChatContentComponent,
     SessionPromptEditorComponent,
@@ -165,6 +168,13 @@ export class SessionChatComponent {
   readonly reconnectRequested = output<void>();
   readonly mentionItems = input<readonly ConversationMention[]>([]);
   readonly sessionTitle = input('');
+  readonly composerOnly = input(false);
+  readonly destination = input('');
+  readonly leadContext = input('');
+  /** Why this conversation takes no messages now. Empty when it does. */
+  readonly reserved = input('');
+  /** Somebody else's field takes the composer's place. The draft stays. */
+  readonly composerHidden = input(false);
   readonly agentFocus = input<AgentChatFocus | null>(null);
   readonly agentNavigationBusy = input(false);
   readonly agentNavigationError = input('');
@@ -186,6 +196,21 @@ export class SessionChatComponent {
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
+  readonly context = computed(() => this.store.draft() ? this.store.leadContext() : this.leadContext());
+  readonly contextLabel = computed(() => {
+    const context = this.context();
+    return !context ? '' : context.startsWith('About the result') ? 'About this result' : 'About this question';
+  });
+  /** The latest words of a page that shows something else, until they are put away. */
+  private readonly dismissedReply = signal('');
+  protected readonly withoutContext = withoutContext;
+  protected readonly recentExchange = computed(() => {
+    const last = this.composerOnly() ? this.exchanges().at(-1) : undefined;
+    return last && !last.sender && last.prompt && last.id !== this.dismissedReply() && (last.status === 'live' || last.isNew) ? last : null;
+  });
+  protected readonly mac = /Mac/i.test(navigator.userAgent);
+  protected dismissReply(id: string): void { this.dismissedReply.set(id); }
+  readonly conversationRequested = output<void>();
   readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy());
 
@@ -461,7 +486,7 @@ export class SessionChatComponent {
   }, { equal: equalViewData });
   readonly showWelcome = computed(
     () =>
-      !this.archived() &&
+      !this.archived() && !this.destination() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&
@@ -968,8 +993,9 @@ export class SessionChatComponent {
     this.focusComposer();
   }
   submit(submission: ComposerSubmission): void {
-    if (this.presetEditing()) return;
-    void this.store.submit(submission, text => this.composer()?.writeDraft(text));
+    if (this.presetEditing() || this.reserved()) return;
+    const context = this.context();
+    void this.store.submit(context ? { ...submission, text: context + '\n\n' + submission.text } : submission, text => this.composer()?.writeDraft(text));
   }
   queueAction(type: "steer-queued" | "cancel-queued", id: string): void {
     this.focusComposer();

@@ -41,6 +41,33 @@ request was under way once more after its answer; use it for every request that 
 rows. A quiet read keeps the objects that did not change, and lists that somebody opened further
 stay until they have been read again, so nothing blinks.
 
+## Desk and lead requests
+
+The ordinary workspace scope can read `GET …/leads` and `GET …/leads/{task}`.
+A Desk page holds up to 32 leads before a task ID. The first page also pins the
+top 32 open questions and an optional selected task's owner. Provider requests
+include only the destination and labels. The original conversation still
+renders and answers them. Workspace changes name the affected lead IDs in
+`leads`. The workspace-scoped `LeadStore` coalesces these with changed session
+rows and fetches the visible plan. Its HTTP parsers check response identities
+and bounds.
+
+A page also names the conversations that are `running`. From then on the store
+counts by session rows. What an agent does changes too often for that, so
+rows do not announce it. Only a stream that watches a task of a goal
+(`events?task=`) gets `doing`: one line for each agent of that goal that is at
+work, sent when a line reads differently, at most every 1.5 seconds. It is
+complete, so an agent that it does not name has stopped. `running`, `doing`,
+`harness`, `better`, `dated` and `chosen` are optional. Without them the plan
+shows the saved notes, no winner per measure and no times.
+
+`POST …/leads` takes a task ID, expected plan revision, request ID and typed
+command. The response identifies the owning session, new revision and any child
+or prompt created. An uncertain reply triggers a read. Never send the operation
+under a fresh ID on reconnect. A Desk question has its own ID and optional
+free-text answer, separate from a message asking for more information.
+Task conversations use the normal chat endpoints and outbox.
+
 ## The selected conversation
 
 `GET …/chat/events` begins with a page and goes on with what changes. The page has the newest
