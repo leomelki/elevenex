@@ -1,5 +1,8 @@
 <div class="notices">
   @if (host.device; as device) {
+    @if (hub.writing?.warning(); as warning) {
+      <div class="notice" role="status">{{ warning }}</div>
+    }
     @if (device.issue(); as issue) {
       <div class="notice" role="alert">
         <span class="ph-grow">{{ issue }}</span>

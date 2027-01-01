@@ -27,7 +27,7 @@
               </button>
             }
           </div>
-          <small>Saved here until you reload or disconnect this phone.</small>
+          <small>{{ hub.writing ? 'On this phone until you send or discard.' : 'Saved here until you reload or disconnect this phone.' }}</small>
         </section>
       }
       @if (recent().length && directory.rows().length) {

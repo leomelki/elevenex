@@ -32,6 +32,8 @@
         <div class="ph-row">
           @if (aligned() && !file.base().readOnly) {
             <button class="ph-link" [disabled]="writes().blocked()" (click)="manage(true)">Save a copy</button>
+          } @else if (file.unsaved() && !revealed()) {
+            <button class="ph-link" (click)="copyDraft(file)">Copy text</button>
           }
           @if (file.unsaved()) { <button class="ph-link" (click)="panel.set('discard')">Discard draft</button> }
         </div>
@@ -99,7 +101,7 @@
         <strong>{{ path() }}</strong>
         <p>{{ item.message }}</p>
         @if (item.kind === 'sensitive') {
-          <button class="ph-link" (click)="revealed.set(true)">Show file</button>
+          <button class="ph-link" (click)="revealed.set(checkout)">Show file</button>
         }
         <button class="ph-link" (click)="open(parent(path()))">Open folder</button>
       </section>

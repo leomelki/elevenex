@@ -8,6 +8,7 @@ import { id, object, text } from '../../backend/http/workspace-values';
 import type { DraftDevice } from '../../session-chat/session-chat-drafts';
 import type { PhoneLease } from './phone-gateway';
 import { ConnectDevice } from './connect-device';
+import { NativeWriting } from './native-writing';
 
 const limit = 48;
 const maxLength = 512 * 1024;
@@ -47,13 +48,16 @@ export class PhoneDevice implements DraftDevice {
   private readonly entries = signal<readonly Entry[]>([]);
   readonly drafts = this.entries.asReadonly();
   readonly storageError = signal('');
+  readonly writing?: NativeWriting;
   private erased = false;
   private previous: string | null = null;
 
   constructor(private readonly lease: PhoneLease, private readonly storage: () => Storage | ConnectDevice) {
     this.prefix = 'elevenex.phone.v1.' + encodeURIComponent(lease.machineId) + '.';
     try {
-      this.previous = this.storage().getItem(this.prefix + 'drafts');
+      const store = this.storage();
+      if (store instanceof ConnectDevice) this.writing = new NativeWriting(store, this.prefix + 'w.');
+      this.previous = store.getItem(this.prefix + 'drafts');
       this.entries.set(this.parse(this.previous));
     } catch { this.storageError.set('Can’t read saved drafts on this phone.'); }
   }
@@ -128,7 +132,12 @@ export class PhoneDevice implements DraftDevice {
     this.entries.set([]);
     try {
       const storage = this.storage();
-      if (storage instanceof ConnectDevice) return false;
+      if (storage instanceof ConnectDevice) {
+        this.writing?.erase();
+        storage.setItem(this.prefix + 'drafts', '[]');
+        storage.setItem(this.prefix + 'navigation', 'null');
+        return false; // Native owns final removal and revocation.
+      }
       storage.removeItem(this.prefix + 'drafts');
       storage.removeItem(this.prefix + 'navigation');
       return true;

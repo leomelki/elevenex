@@ -53,7 +53,7 @@ Sign in and choose an approved machine in the native **Machines** screen.
 The WebView goes directly to your last place on that machine, starting on
 Desk for a new workspace. Tap the machine name on Desk to return to
 Machines or disconnect this workspace. Both leave the account signed in.
-Sign-out belongs to the native app. Save file edits before leaving.
+Sign-out belongs to the native app. Check for storage warnings before leaving.
 
 The private host and the Angular entry share this contract.
 
@@ -88,6 +88,34 @@ The private host and the Angular entry share this contract.
   to Machines. `POST /phone/logout` disconnects only this workspace.
   A successful disconnect retains drafts and recent places.
 
+### Resume writing in Connect
+
+Open the same enrollment and machine. A device save keeps writing on this
+phone. Only an explicit Save, Start or Send passes work to the computer.
+Check the file, task or conversation after an interruption. Reopening or
+retrying device storage never repeats an action.
+
+| Where to resume | Private snapshot limit | Recovery |
+| --- | --- | --- |
+| Tools → Files in the original task | 12 edits, 832 KiB total | Open the file or its draft in the root folder. Review changed text in Compare. Keep editing, use disk or save a copy. A changed checkout or branch blocks overwrite. |
+| New work, or Projects → Unfinished briefs for a brief put aside | 12 briefs, 128 KiB total | Review the project, repository, branch and any existing task. Choose agent and team settings again. Restored briefs start with review before sending. |
+| Desk → lead → Replies, the original follow-up, My answer or Ask lead | 48 replies, 96 KiB total | Return to the same field on that lead. Check chat before sending if a prior delivery was interrupted. |
+
+`host/native-writing.ts` counts UTF-8 bytes including JSON escaping and
+reserves space for chat and navigation. Each record occupies its own slot.
+Oversized edits stay in memory with a warning. Copy the text before leaving,
+or shorten or clear a draft of the same kind. The last version that fit can
+return after a restart. Wait for a device receipt before testing a restart.
+An abrupt kill can lose edits awaiting a receipt.
+
+Only the edited buffer and its baseline metadata are kept for a file.
+Paths flagged by `sensitive()` require a deliberate reveal and stay in memory.
+This path check cannot detect secrets typed into ordinary text. The writing
+records exclude attachments, terminal content, transcripts, choices, permissions,
+credentials, request bodies and agent settings. Native local erase and enrollment
+revocation must delete the private snapshot and invalidate its document access.
+Switching machines and disconnecting a workspace retain it.
+
 ### Try the bundled Connect entry locally
 
 Run `pnpm phone:build`, then `pnpm desktop:preview`. From another terminal
@@ -95,6 +123,7 @@ at the root, run the following with a fresh output directory.
 
 ```sh
 pnpm desktop:capture scripts/desktop-capture/scenarios/phone-connect.mjs --url http://127.0.0.1:4310 --width 390 --height 844 --out artifacts/phone-connect
+pnpm desktop:capture scripts/desktop-capture/scenarios/phone-recovery.mjs --url http://127.0.0.1:4310 --width 390 --height 844 --out artifacts/phone-recovery
 ```
 
 The scenario takes sample data from the gallery. It loads the release
@@ -104,7 +133,9 @@ It exercises the initial snapshot, retry, keyboard, Back and Forward,
 offline recovery, a second launch with a saved draft, a missing save receipt,
 terminal frames, machine navigation and disconnect. It checks both themes,
 reduced motion, landscape and 32px root text at 320px and 390px widths.
-Check the PNGs and `verified` in `report.json`. This trial simulates the handset.
+The recovery scenario writes a brief, a lead reply and an edit, withholds a
+device receipt, reloads after an external edit and checks the explicit Save.
+Check the PNGs and `verified` in `report.json`. These trials simulate the handset.
 Test native authentication, private file storage, clipboard permissions,
 WebCodecs and system keyboards on devices.
 
@@ -222,9 +253,9 @@ providers keep their original defaults.
 ### Device and workspace limits
 
 The host runs the tools. Without a connection you cannot run commands or
-save changes. Save files and send or copy important briefs before reloading
-or changing machines. Unsaved file edits, attachments and open forms can be
-lost if the system discards the document.
+save changes. In a browser, save files and copy important briefs and replies
+before reloading or changing machines. In both clients a discarded document
+can lose attachments, private file edits and open forms.
 
 The browser can fall back to JPEG. Live app pictures require H.264 support
 through WebCodecs. Output and app controls remain available without video.

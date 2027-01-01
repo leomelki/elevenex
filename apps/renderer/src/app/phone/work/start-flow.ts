@@ -27,7 +27,12 @@ export class StartFlow {
       this.ready.set(false);
       onCleanup(() => this.controller?.abort());
     });
-    this.destroy.onDestroy(() => this.controller?.abort());
+    const pause = () => { if (document.hidden) this.controller?.abort(); };
+    if (this.hub.writing) document.addEventListener('visibilitychange', pause);
+    this.destroy.onDestroy(() => {
+      document.removeEventListener('visibilitychange', pause);
+      this.controller?.abort();
+    });
   }
 
   private here(scope: string): boolean {
@@ -40,7 +45,7 @@ export class StartFlow {
 
   async submit(request: StartRequest | null, limits: LeadLimits): Promise<void> {
     const scope = this.hub.scope(), draft = this.draft, pending = draft.pending();
-    if (!scope || !this.here(scope) || draft.busy() || !pending && !request) return;
+    if (!scope || !this.here(scope) || draft.busy() || draft.review() || !pending && !request || this.hub.writing && document.hidden) return;
     this.controller = new AbortController();
     draft.error.set('');
     this.message.set('');
@@ -53,12 +58,13 @@ export class StartFlow {
       if (pending && !pending.taskId) {
         draft.busy.set('Checking task');
         const { repoId, requestId } = pending.input;
+        if (!requestId) throw new Error('Review your tasks in Projects before continuing.');
         const { task } = checked(await this.api.workspaceTaskRequest(scope, { repoId, requestId }));
         this.current(scope);
         if (!task || !matchesStart(pending, task)) {
           throw new Error('Creation is still unconfirmed. Check again or look in Projects. No second task was requested.');
         }
-        draft.pending.set({ ...pending, taskId: task.id });
+        draft.pending.set({ ...pending, taskId: task.id, taskBranch: task.state === 'ready' ? task.branchName : undefined });
         this.task.set(task);
         this.message.set('Found your task. Check setup before continuing.');
         return;
@@ -72,7 +78,8 @@ export class StartFlow {
         task = checked(await this.api.workspaceTask(scope, start.taskId));
         this.current(scope);
         if (!matchesStart(start, task)) throw new Error('This task changed. Open it to review the workspace.');
-        if (sendNow && this.task()?.branchName !== task.branchName) {
+        if (draft.recovered() && start.taskBranch !== undefined && start.taskBranch !== task.branchName ||
+            sendNow && this.task()?.branchName !== task.branchName) {
           this.task.set(task);
           throw new Error('The task branch changed. Review it and check setup again.');
         }
@@ -97,7 +104,7 @@ export class StartFlow {
         if (this.hub.scope() !== scope) return;
         if (!matchesStart(request, result.value)) throw new Error('The task receipt didn’t match this project. Check the original request.');
         task = result.value;
-        start = { ...request, taskId: task.id };
+        start = { ...request, taskId: task.id, taskBranch: task.state === 'ready' ? task.branchName : undefined };
         draft.pending.set(start);
         this.current(scope);
       }
@@ -118,6 +125,10 @@ export class StartFlow {
           'This task isn’t ready. Open it to check the workspace.');
       }
       draft.busy.set('Checking conversation');
+      if (start.taskBranch === undefined) {
+        start = { ...start, taskBranch: task.branchName };
+        draft.pending.set(start);
+      }
       if (!start.sessionId) {
         const roots = checked(await this.api.workspaceSessions(scope, { taskId: task.id, view: 'roots', limit: 2 }));
         this.current(scope);
@@ -179,6 +190,11 @@ export class StartFlow {
         if (this.hub.scope() === scope && (result.ok || result.error.code === 'http')) draft.pending.set(start);
         checked(result);
         this.current(scope);
+        if (this.hub.writing) {
+          this.ready.set(true);
+          this.message.set('Agent changed. Review the brief before sending.');
+          return;
+        }
       }
       await this.deliver(scope, start, target, text, limits);
     } catch (issue) {

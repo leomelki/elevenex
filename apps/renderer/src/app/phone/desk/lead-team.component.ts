@@ -46,6 +46,7 @@ export class LeadTeamComponent {
     return worker ? leadKey(this.goal()) + '/handback/' + leadKey(worker) : '';
   });
   protected readonly note = computed(() => this.plan().desk.draft(this.field()));
+  protected readonly full = computed(() => this.plan().desk.full(this.field()));
   protected readonly invalid = computed(() => !!this.note().trim() && !fits(this.note(), 4000));
   protected readonly composing = signal(false);
 

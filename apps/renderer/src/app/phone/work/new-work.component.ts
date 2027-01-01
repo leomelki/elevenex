@@ -55,7 +55,8 @@ export class NewWorkComponent {
   });
   protected readonly loading = signal(false);
   protected readonly error = signal('');
-  protected readonly limits = computed(() => this.draft.limits() ?? this.leads.limitRules().defaults);
+  protected readonly limits = computed(() => this.draft.limits() ?? (this.draft.recovered() ?
+    { ...this.leads.limitRules().defaults, integrate: false } : this.leads.limitRules().defaults));
   protected readonly limitSummary = computed(() => {
     const limits = this.limits();
     if (!this.leads.validLimits(limits)) return 'Check limits';
@@ -75,10 +76,11 @@ export class NewWorkComponent {
   });
   protected readonly checking = computed(() => !!this.pending()?.delivery || !!this.pending()?.leadRequest);
   protected readonly busy = this.draft.busy;
+  protected readonly discarding = signal(false);
   protected readonly locked = computed(() => !!this.busy() || this.checking() || !!this.pending()?.applying);
   protected readonly status = workspaceTaskSignal;
   protected readonly enabled = computed(() => {
-    if (!this.hub.scope() || this.busy()) return false;
+    if (!this.hub.scope() || this.busy() || this.draft.review() || this.discarding()) return false;
     if (this.pending() && !this.flow.ready()) return true;
     if (!this.draft.text().trim() && !this.planning() && !(this.draft.manual() && !this.pending())) return false;
     if (this.lead() && (!this.leads.known() || !this.leads.validLimits(this.limits()) || this.draft.existing())) return false;

@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { vi } from 'vitest';
 import { WorkFixture } from './work-fixture';
 import { PHONE_FETCH } from '../../../src/app/phone/host/phone-gateway';
+import { PHONE_DOCUMENT, type PhoneDocument } from '../../../src/app/phone/host/connect-document';
 import { PhoneComponent } from '../../../src/app/phone/phone.component';
 
 export function deferredReply() {
@@ -10,13 +11,16 @@ export function deferredReply() {
   return { promise, resolve };
 }
 
-export function launch(path: string, host = new WorkFixture()) {
+export function launch(path: string, host = new WorkFixture(), connect?: { launch: PhoneDocument; request: typeof fetch }) {
   history.replaceState(null, '', path);
   vi.stubGlobal('matchMedia', (media: string) => Object.assign(new EventTarget(), {
     media, matches: media.includes('reduced-motion'), addListener: vi.fn(), removeListener: vi.fn(),
   }));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  TestBed.configureTestingModule({ providers: [{ provide: PHONE_FETCH, useValue: host.fetch }] });
+  TestBed.configureTestingModule({ providers: [
+    { provide: PHONE_FETCH, useValue: connect?.request ?? host.fetch },
+    { provide: PHONE_DOCUMENT, useValue: connect?.launch ?? { kind: 'browser' } },
+  ] });
   const app = TestBed.createComponent(PhoneComponent);
   app.detectChanges();
   const element: HTMLElement = app.nativeElement;

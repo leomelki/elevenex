@@ -4,6 +4,7 @@ import { FittedHighlightDirective, IconComponent, StatusGlyphComponent } from '.
 import { fits, leadKey, permitted } from './desk-model';
 import type { DeskPlan } from './desk-plan';
 import type { DecisionDraft } from './desk-session';
+import { replyKey } from './reply-writing';
 
 @Component({
   selector: 'ex-phone-decision',
@@ -28,9 +29,11 @@ export class DecisionComponent {
   protected readonly option = computed(() => this.choice().options[this.selected().pick]);
   private readonly field = computed(() => {
     const { mode, pick } = this.selected();
+    if (mode === 'Ask lead' || mode === 'My answer') return replyKey(this.goal(), mode, this.question().id);
     return this.key() + '/' + mode + (mode === 'Note' ? '/' + pick : '');
   });
   protected readonly text = computed(() => this.plan().desk.draft(this.field()));
+  protected readonly full = computed(() => this.plan().desk.full(this.field()));
   protected readonly invalid = computed(() => !!this.text().trim() && !fits(this.text(), 4000));
   readonly label = computed(() => {
     switch (this.selected().mode) {
@@ -68,7 +71,8 @@ export class DecisionComponent {
     if (drafts.size > 96) drafts.delete(drafts.keys().next().value!);
   }
   protected write(value: string): void {
-    this.plan().desk.write(this.field(), value);
+    const mode = this.selected().mode;
+    this.plan().desk.write(this.field(), value, mode === 'My answer' || mode === 'Ask lead');
   }
   protected affected(task: number) { return this.goal().workers.find(row => row.task === task); }
 

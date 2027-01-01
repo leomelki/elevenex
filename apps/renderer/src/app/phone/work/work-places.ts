@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, effect, inject, signal } from '@angular/core';
 import type {
   BackendResult, WorkspaceAppearance, WorkspaceProject, WorkspaceRepositorySetup, WorkspaceStage, WorkspaceUpdateProject,
 } from '@elevenex/shared';
@@ -6,6 +6,8 @@ import { sameBackendData } from '../../backend/same-backend-data';
 import { PhoneNavigation } from '../navigation/phone-navigation';
 import { parseRoute, type WorkRoute } from '../navigation/phone-route';
 import { StartDraft } from './start-draft';
+import { PhoneDevice } from '../host/phone-device';
+import { BriefWriting } from './brief-writing';
 
 /** A write belongs to one machine and resource, even while the screen is away.
  * An interrupted request stays blocked until that resource has been read again. */
@@ -121,9 +123,27 @@ export class WorkPlaces {
   private readonly briefs = new Map<string, StartDraft>();
   private readonly settings = new Map<number, ProjectDraft>();
   private readonly tasks = new Map<number, TaskDraft>();
+  private readonly visits = signal(0);
+
+  constructor() {
+    const writing = inject(PhoneDevice).writing;
+    if (!writing) return;
+    const briefs = new BriefWriting(writing);
+    for (const { path, draft, saved } of briefs.restore()) {
+      if (saved || this.briefs.has(path)) this.saved.update(items => [...items, { path, draft }]);
+      else this.briefs.set(path, draft);
+    }
+    effect(() => {
+      this.visits();
+      for (const [path, draft] of this.briefs) briefs.record({ path, draft }, false);
+      for (const brief of this.saved()) briefs.record(brief, true);
+    });
+  }
 
   brief(path: string): StartDraft {
-    return this.remember(this.briefs, path, () => new StartDraft());
+    const draft = this.remember(this.briefs, path, () => new StartDraft());
+    this.visits.update(n => n + 1);
+    return draft;
   }
 
   briefFor(taskId: number): SavedBrief | undefined {

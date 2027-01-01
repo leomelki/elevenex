@@ -61,8 +61,10 @@ discarding it.
 - `CodeSession` is scoped to the live machine shell. It retains up to 12
   documents by task, checkout and file, with dirty documents pinned. It keeps
   selections, scroll offsets, wrap preferences and bounded undo history in
-  memory through tab changes and lease renewal. **Save before reloading,
-  signing out, switching machines or closing the app.** The feature writes
+  memory through tab changes and lease renewal. Connect keeps eligible edits
+  in its [private snapshot](../../../../../../docs/phone.md#resume-writing-in-connect).
+  A fresh checkout and disk read gate recovery. Save before leaving a browser
+  or a file requiring explicit reveal. The feature writes
   no file contents, search terms or commit messages to browser storage. The
   shell can remember routes, paths, focus and selection offsets.
 - `code-read.ts` checks the checkout and path before accepting complete
