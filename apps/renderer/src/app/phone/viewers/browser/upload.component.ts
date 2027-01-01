@@ -44,7 +44,9 @@ export class UploadComponent {
         this.browser.notice.set('Sharing stopped because the request changed.');
       }
     });
-    void this.prepare();
+    this.browser.onPanelVisible(() => {
+      if (this.phase() === 'checking') void this.prepare();
+    });
   }
 
   private current(): boolean {

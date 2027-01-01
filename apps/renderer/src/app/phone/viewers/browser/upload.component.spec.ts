@@ -139,6 +139,31 @@ describe('phone file review', () => {
     expect(JSON.stringify(socket.sent)).not.toContain('secret.txt');
   });
 
+  it('checks a replacement chooser once on return and discards the old picker selection', async () => {
+    const { input, select, socket, viewer, settle, wait, root } = await prepare();
+    input.click();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await select(new File(['private'], 'old.txt'));
+    const next = { ...request, id: crypto.randomUUID() };
+    socket.show({ event: 'state', state: { ...snapshot, revision: 2, tabs: [{ ...selected, generation: 2, workflows: [next] }] } });
+    await settle();
+    expect(input.isConnected).toBe(false);
+    expect(socket.sent).toHaveLength(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    expect(socket.sent.slice(1)).toEqual([{ method: 'chooser', id: 2, body: {
+      ...target, generation: 2, requestId: next.id, part: { kind: 'check' },
+    } }]);
+    socket.show({ id: 2, result: { kind: 'check', token: crypto.randomUUID() } });
+    await wait(picker + ':enabled');
+    expect(root.textContent).not.toContain('old.txt');
+    expect(root.querySelector(share + ':enabled')).toBeNull();
+    expect(socket.sent).toHaveLength(2);
+    expect(viewer).toHaveBeenCalledOnce();
+  });
+
   it.each(['takeover', 'navigation', 'replacement'])('reports an unknown outcome after %s at finish', async reason => {
     const { select, socket, wait, ack, settle, root } = await prepare();
     await select(new File([], 'empty'));

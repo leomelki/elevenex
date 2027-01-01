@@ -1,5 +1,8 @@
+import { By } from '@angular/platform-browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, jpeg, launch, state, tab, tabId, touch } from '../../../../../preview/phone/viewers/viewer-trial';
+import { PhoneConnection } from '../../host/phone-connection';
+import { BrowserSession } from './browser-session';
 
 const tabButton = '[data-focus="viewer-tab-' + tabId + '"]';
 
@@ -34,6 +37,52 @@ async function present() {
 
 describe('phone browser interaction', () => {
   afterEach(cleanup);
+
+  it.each(['current', 'replaced', 'control lost'])('checks the live download after a hidden layout receipt (%s)', async outcome => {
+    const request = { id: crypto.randomUUID(), kind: 'download', name: 'first.bin', status: 'ready' };
+    const active = { ...tab, workflows: [request] };
+    const snapshot = { ...state, phoneDownload: 1, tabs: [active] };
+    const trial = launch('browser?tabId=' + tabId, () => Response.json(snapshot));
+    vi.spyOn(trial.app.debugElement.injector.get(PhoneConnection), 'canSave').mockReturnValue(true);
+    (await trial.wait(tabButton)).click();
+    const socket = trial.sockets[0]!;
+    socket.show({ event: 'state', state: snapshot });
+    await trial.settle();
+    expect(socket.sent).toEqual([expect.objectContaining({ method: 'layout', id: 1 })]);
+    const browser = trial.app.debugElement.query(By.css('ex-phone-browser')).injector.get(BrowserSession);
+    const link = browser.link()!;
+    link.choosing(true, true);
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    if (outcome !== 'current') {
+      const next = { ...active, generation: 2, workflows: [{ ...request, id: crypto.randomUUID(), name: 'next.bin' }] };
+      socket.show({ event: 'state', state: { ...snapshot, revision: 2, tabs: [next] } });
+      await trial.settle();
+      link.choosing(false);
+      if (outcome === 'control lost') {
+        socket.show({ event: 'state', state: { ...snapshot, revision: 3, tabs: [{ ...next, driver: 'agent' }] } });
+      }
+    }
+    socket.show({ id: 1, result: snapshot });
+    // Let the layout promise and its continuations finish in this hidden turn.
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await trial.settle();
+    const review = '[data-focus=review-download]:enabled';
+    expect(trial.root.querySelector(review)).toBeNull();
+    expect(socket.sent).toHaveLength(1);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await trial.settle();
+    if (outcome === 'control lost') {
+      expect(trial.root.querySelector('ex-phone-download')).toBeNull();
+      expect(trial.root.textContent).toContain('The agent controls');
+    } else {
+      await trial.wait(review);
+      expect(trial.root.querySelector('ex-phone-download')?.textContent).toContain(outcome === 'current' ? 'first.bin' : 'next.bin');
+    }
+    expect(socket.sent).toHaveLength(1);
+    expect(trial.viewer).toHaveBeenCalledOnce();
+  });
 
   it.each([undefined, 1])('keeps downloads passive outside Connect even with capability %s', async phoneDownload => {
     const file = { id: crypto.randomUUID(), kind: 'download', name: 'test.bin', status: 'ready' };

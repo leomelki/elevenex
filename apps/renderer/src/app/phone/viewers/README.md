@@ -25,6 +25,8 @@ The browser also requires live `phoneDownload: 1`. **Review download** fetches j
 
 A pending or claimed operation still requires a provider receipt. Check status after interruption, then check Files if unconfirmed. Every new attempt requires a new gesture.
 
+If the tab generation changes under Files, the old review ends. The same viewer continues to receive invalidations until return or the original deadline. A replacement panel waits for visibility before its first check. **Review download** becomes available only for the current, ready tab under your control. Reviewing again keeps the interruption warning until you explicitly start a new save. A replacement upload request always starts with an empty selection.
+
 `browser-link.ts` correlates increasing request IDs, bounds pending calls and cancels outstanding JPEG waits. Panel layouts deliberately omit a detached tab ID. `browser-display.ts` checks logical dimensions and display epochs, acknowledges H.264 frames after painting, and falls back to one JPEG at a time. Input goes through the shared browser input lane with the painted generation. A text draft clears only on a matching receipt if it has remained unchanged. Replacing the page or changing control retires old decoders, frames and gestures.
 
 ## Apps

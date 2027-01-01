@@ -27,7 +27,9 @@ export class DownloadComponent {
   protected readonly checking = signal(false);
   protected readonly discard = signal(false);
   protected readonly error = signal('');
-  protected readonly presented = signal(false);
+  private readonly acknowledged = signal(false);
+  protected readonly presented = computed(() => this.acknowledged() && this.item.tab.ready &&
+    this.current() && this.browser.matches(this.item.tab));
   protected readonly current = () => !this.owner.destroyed && this.browser.session.current() &&
     this.browser.downloadEpoch() === this.epoch && this.browser.link() === this.link &&
     this.browser.session.hub.task()?.state === 'ready' && this.browser.download()?.request.id === this.item.request.id;
@@ -52,9 +54,15 @@ export class DownloadComponent {
     if (!supported || picking || tab.loading || tab.error || request.status !== 'ready' || !this.current()) return;
     // A viewer opened directly into a workflow has no canvas to publish
     // its initial panel layout. Wait for the acknowledged generation.
-    void this.link.presentPanel(inject(ThemeService).theme()).then(() => {
-      if (this.current() && this.browser.matches(tab) && tab.ready) this.presented.set(true);
-    }).catch(() => { if (this.current()) this.error.set('Couldn’t show this tab. Reopen it to try again.'); });
+    const theme = inject(ThemeService);
+    this.browser.onPanelVisible(() => {
+      if (!this.current() || !this.browser.matches(tab)) return;
+      void this.link.presentPanel(theme.theme()).then(() => {
+        // Visibility can change during the acknowledgement. It gates the
+        // control independently of the layout receipt for this panel.
+        if (this.current()) this.acknowledged.set(true);
+      }).catch(() => { if (this.current()) this.error.set('Couldn’t show this tab. Reopen it to try again.'); });
+    });
   }
 
   protected async inspect(event: Event): Promise<void> {

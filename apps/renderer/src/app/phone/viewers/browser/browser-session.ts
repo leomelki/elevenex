@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import type { TaskBrowserCommand } from '@elevenex/shared';
 import { ViewerSession } from '../viewer-session';
 import type { Interruption } from '../viewer-socket';
@@ -49,6 +49,17 @@ export class BrowserSession {
   });
   readonly downloadEpoch = signal(0);
   readonly otherDownload = computed(() => this.tab()?.workflows?.find(w => w.kind === 'download' && w.id !== this.download()?.request.id));
+
+  // A new workflow can mount under native Files. Run its initial check once
+  // in the panel's injection context, never replay it on later returns.
+  onPanelVisible(prepare: () => void): void {
+    let started = false;
+    effect(() => {
+      if (started || !this.session.visible() || document.hidden) return;
+      started = true;
+      untracked(prepare);
+    });
+  }
 
   switchDownload(): void {
     const next = this.otherDownload();

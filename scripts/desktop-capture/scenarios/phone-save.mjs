@@ -160,29 +160,50 @@ export default async function* phoneSave(c) {
   await hidden(false);
   await settle(key('cancel-save'));
   assert.equal(await c.component('ex-phone', phone => phone.trial.sockets.length), 1);
-  // Hold the retired operation's cancellation through the new receipt.
+  // Retire one operation after returning, then another while still hidden.
+  // Hold each cancellation through the replacement's confirmed receipt.
   await set({ holdCancel: true });
-  await changeGeneration();
-  await settle(review + ':enabled');
-  assert.equal(await interrupted(), true);
-  yield await frame('interrupted');
-  await click('review-download');
-  await settle(save);
-  assert.equal(await interrupted(), true);
-  assert.equal((await trial()).actions.filter(a => a === 'saveDownload').length, 1);
-  assert.equal((await trial()).operations.length, 4);
-  await click('save-files');
-  await settle(key('cancel-save'));
-  assert.equal(await interrupted(), false);
-  await set({ status: 'saved' });
-  await receipt('Saved to Files');
-  await c.component('ex-phone', phone => phone.trial.releaseCancel());
-  await settle(key('leave-review'));
-  assert.equal(await interrupted(), false);
-  assert.equal(await c.evaluate(() => document.querySelector('ex-phone-save')?.innerText.trim()), 'Saved to Files.');
-  yield await frame('saved');
-  await click('leave-review');
-  await c.waitFor(css => document.activeElement.matches(css), review);
+  for (const whileHidden of [false, true]) {
+    if (whileHidden) {
+      await set({ status: 'claimed' });
+      await click('review-download');
+      await click('save-files');
+      await receipt('Waiting for Files');
+      await hidden(true);
+    }
+    const before = (await trial()).actions.length;
+    await changeGeneration();
+    if (whileHidden) {
+      // Let the replacement finish mounting under Files before showing it.
+      await settle('ex-phone-download [role=status]');
+      assert.equal(await interrupted(), true);
+      assert.equal(await c.evaluate(() => !!document.querySelector('ex-phone-save, [data-focus=review-download]')), false);
+      await hidden(false);
+    }
+    await settle(review + ':enabled');
+    assert.equal(await interrupted(), true);
+    if (whileHidden) assert.deepEqual((await trial()).actions.slice(before), ['cancel']);
+    yield await frame(whileHidden ? 'returned-after-interruption' : 'interrupted');
+    await click('review-download');
+    await settle(save);
+    assert.equal(await interrupted(), true);
+    if (whileHidden) assert.deepEqual((await trial()).actions.slice(before), ['cancel', 'inspectDownload']);
+    assert.equal((await trial()).actions.filter(a => a === 'saveDownload').length, whileHidden ? 3 : 1);
+    assert.equal((await trial()).operations.length, whileHidden ? 6 : 4);
+    await click('save-files');
+    await settle(key('cancel-save'));
+    assert.equal(await interrupted(), false);
+    await set({ status: 'saved' });
+    await receipt('Saved to Files');
+    await c.component('ex-phone', phone => phone.trial.releaseCancel());
+    await settle(key('leave-review'));
+    assert.equal(await interrupted(), false);
+    assert.equal(await c.evaluate(() => document.querySelector('ex-phone-save')?.innerText.trim()), 'Saved to Files.');
+    assert.equal(await c.component('ex-phone', phone => phone.trial.sockets.length), 1);
+    yield await frame(whileHidden ? 'saved-after-return' : 'saved');
+    await click('leave-review');
+    await c.waitFor(css => document.activeElement.matches(css), review);
+  }
   await click('review-download');
   await settle(save);
   await changeGeneration();
@@ -198,8 +219,8 @@ export default async function* phoneSave(c) {
   await settle(key('confirm-discard'));
   yield await frame('discard-review');
   const end = await trial();
-  assert.equal(end.operations.length, 5);
-  assert.equal(end.actions.filter(a => a === 'saveDownload').length, 2);
-  assert.equal(end.actions.filter(a => a === 'cancel').length, 3);
+  assert.equal(end.operations.length, 7);
+  assert.equal(end.actions.filter(a => a === 'saveDownload').length, 4);
+  assert.equal(end.actions.filter(a => a === 'cancel').length, 4);
   assert.equal(end.actions.some(a => ['download', 'transfer', 'command'].includes(a)), false);
 }

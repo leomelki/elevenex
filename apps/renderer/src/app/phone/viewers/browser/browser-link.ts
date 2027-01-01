@@ -51,6 +51,7 @@ export class BrowserLink {
   private readonly life = new AbortController();
   private readonly deadline: ReturnType<typeof setTimeout>;
   private picker?: ReturnType<typeof setTimeout>;
+  private releasedWhileHidden = false;
   private readonly pending = new Map<number, Pending>();
 
   constructor(private session: ViewerSession, private events: BrowserEvents) {
@@ -69,6 +70,7 @@ export class BrowserLink {
     }, { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && !this.picker) this.interrupt('paused');
+      if (!document.hidden && this.releasedWhileHidden) this.choosing(false);
     }, { signal });
     window.addEventListener('pagehide', () => this.interrupt('paused'), { signal });
   }
@@ -76,6 +78,10 @@ export class BrowserLink {
   // Review and the picker can each hide the WebView. The owning operation
   // releases this viewer exception, with one fixed deadline and no hidden writes.
   choosing(open: boolean, saving = false): void {
+    // A replacement panel can retire the picker before the WebView returns.
+    // Keep receiving invalidations within the original deadline, without sending.
+    this.releasedWhileHidden = !open && !!this.picker && document.hidden && !this.life.signal.aborted;
+    if (this.releasedWhileHidden) return;
     clearTimeout(this.picker);
     this.picker = undefined;
     if (open && this.live()) this.picker = setTimeout(() => this.interrupt('paused'), saving ? 180_000 : 60_000);
@@ -103,8 +109,8 @@ export class BrowserLink {
 
   close(): void {
     clearTimeout(this.deadline);
-    this.choosing(false);
     this.life.abort();
+    this.choosing(false);
     this.retireRequests();
   }
 
@@ -226,6 +232,7 @@ export class BrowserLink {
       visible: true, interactive: true, pixelRatio: Math.max(1, Math.min(2, window.devicePixelRatio || 1)), colorScheme,
     }).finally(() => this.presenting = undefined);
     await this.presenting;
+    if (!this.presented) throw new Error('The browser layout was superseded.');
   }
 
   async layout(box: Layout): Promise<BrowserState> {
