@@ -1,6 +1,6 @@
 # Pair a web browser with an Elevenex workspace
 
-For the **native iOS and Android apps**, use [Elevenex Connect in Machines](../apps/desktop/README.md#phone-access).
+For the **native iOS and Android apps**, [start with Elevenex Connect](phone-start.md).
 The instructions below apply only to a web browser on a private network.
 
 Browser access is **off at startup**. Choosing a machine, signing in to Connect
@@ -97,7 +97,8 @@ Cancel to preserve the administrator’s file. A new pairing rereads the files.
    this site and want to grant access. **Cancel** is the default.
 2. Open that exact HTTPS address in your web browser on the private network.
    Stop if you see a certificate warning.
-   Enter the eight digits shown by the desktop on the workspace page.
+   Check **Phone name**, enter the eight digits from the desktop in
+   **Pairing code** and choose **Request access**.
    The invitation expires in two minutes or after five incorrect guesses.
    It is consumed before the desktop asks for confirmation.
 3. Within 95 seconds, check that **you** just entered the code and choose
@@ -107,8 +108,11 @@ Cancel to preserve the administrator’s file. A new pairing rereads the files.
 4. Use **File → Revoke Web Browser Access…**, the same tray item, or
    **Ctrl+Alt+Shift+P** / **Command+Option+Shift+P**, then **Stop and revoke**.
    This stops the listener and revokes the browser session. Disconnecting in
-   the web workspace also revokes it. Pairing again rereads the settings and
-   certificate. Connect devices and sharing retain their permissions. To remove
+   the web workspace also revokes it. On **Desk**, tap the machine name,
+   **Disconnect this phone**, then **Revoke access and clear drafts**.
+   This also clears that machine's local drafts and recent places if storage
+   is accessible. Revoking on the desktop cannot erase browser data.
+   Connect devices and sharing retain their permissions. To remove
    a native phone, revoke its registration in **Machines → Account** separately.
 
 One browser profile is authorized at a time for at most eight hours and never past
@@ -266,7 +270,7 @@ engine wire shapes. Only main adds the engine or tunnel headers. In this table,
 | Artefacts | GET `T/artefacts`, `T/artefacts/{id}` or `T/artefacts/{id}/versions`. Use `after` on lists and `revision` on documents. A document is validated JSON with `artefact`, `content` and optional `bundle`. Never insert its markup as trusted HTML. |
 | Terminals | GET or POST `T/terminals`. Creation accepts optional `size`, `integration` and project `script`. Main owns the lifetime UUID. POST typed actions with generation or DELETE `T/terminals/{id}`. GET `…/{id}/context?generation=…`. WSS `…/{id}/view?after=0&generation=…` carries binary frames and typed receipts, input, focus and resize. |
 | Apps | GET `T/apps` or `T/apps/{id}/output?after=…`. POST `{type}` to `T/apps/{id}` for allow, decline, stop, again or help. WSS `T/apps/{id}/view` carries pictures, status, painted-frame acknowledgements and scene-bound input. |
-| Task browser | GET `B/initial`, WSS `B/stream` for state, command, layout, input, frame, video and cancel. This is the engine's browser viewer, separate from a local Electron guest. Viewer takeover closes with 4001 (`taken`). No jobs, native file dialogs, OS browser launch, authenticator or agent channel. |
+| Task browser | GET `B/initial`, WSS `B/stream` for state, command, layout, input, frame, video and cancel. This is the engine's browser viewer, separate from a local Electron guest. Viewer takeover closes with 4001 (`taken`). See [Browser controls and limits](../apps/renderer/src/app/phone/viewers/README.md#browser). |
 
 WSS uses the same host-only cookie and exact browser Origin, with no custom
 subprotocol or URL token. No endpoint exposes general HTTP, IPC, shell launch
