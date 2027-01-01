@@ -39,22 +39,31 @@ function range(numbers: number[]): string {
   return first === last ? String(first) : first + '–' + last;
 }
 
+export function changedRanges(hunk: DiffHunk) {
+  if (hunk.gap) return null;
+  const old: number[] = [], current: number[] = [];
+  for (const line of hunk.lines) {
+    if (line.kind === 'context') continue;
+    const number = line.kind === 'del' ? line.oldNumber : line.newNumber;
+    const side = line.kind === 'del' ? old : current;
+    if (number === undefined || !Number.isSafeInteger(number) || number <= (side.at(-1) ?? 0)) return null;
+    side.push(number);
+  }
+  return old.length || current.length ? { old, current } : null;
+}
+
 export function diffReference(file: TaskReviewFile, comparison: TaskReviewComparison, revision: string,
   content: DiffFileContent, hunk: DiffHunk): TextReference | null {
   if (!shareableChange(file) || !/^[a-f0-9]{64}$/.test(revision) || content.rev !== revision ||
       content.fileId !== file.path || content.mode !== 'changes' || content.state !== 'ready' ||
-      hunk.gap || !content.hunks?.includes(hunk)) return null;
-  const old: number[] = [], current: number[] = [], lines: string[] = [];
-  for (const line of hunk.lines) {
-    if (line.kind === 'context') continue;
-    const number = line.kind === 'del' ? line.oldNumber : line.newNumber;
-    if (!number || !Number.isSafeInteger(number) || number < 1) return null;
-    (line.kind === 'del' ? old : current).push(number);
-    if (lines.length < 24) lines.push((line.kind === 'del' ? '-' : '+') + line.text);
-  }
-  if (!lines.length) return null;
+      !content.hunks?.includes(hunk)) return null;
+  const ranges = changedRanges(hunk);
+  if (!ranges) return null;
+  const { old, current } = ranges;
   const sides = [old.length ? 'old ' + range(old) : '', current.length ? 'new ' + range(current) : ''].filter(Boolean);
   const path = file.oldPath ? file.oldPath + ' → ' + file.path : file.path;
+  const excerpt = old.length + current.length <= 24 ? quoteCode(hunk.lines.filter(line => line.kind !== 'context')
+    .map(line => (line.kind === 'del' ? '-' : '+') + line.text).join('\n')) : undefined;
   return { kind: 'diff', reference: 'Diff (' + comparison + ') ' + path + ' · ' + sides.join(', ') + '\nRevision ' + revision,
-    excerpt: old.length + current.length <= 24 ? quoteCode(lines.join('\n')) : undefined };
+    excerpt };
 }

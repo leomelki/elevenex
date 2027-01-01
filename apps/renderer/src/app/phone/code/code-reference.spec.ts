@@ -1,6 +1,8 @@
+import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import type { DiffFileContent, DiffHunk } from '../../views';
 import { diffReference, fileReference } from './code-reference';
+import { DiffComponent } from './diff.component';
 import { EditorDocument } from './editor-document';
 
 const revision = 'a'.repeat(64);
@@ -45,5 +47,25 @@ describe('bounded phone references', () => {
     expect(diffReference(file, 'branch', 'b'.repeat(64), content, hunk)).toBeNull();
     expect(diffReference(file, 'branch', revision, content, { ...hunk })).toBeNull();
     expect(diffReference(file, 'branch', revision, { ...content, fileId: 'other' }, hunk)).toBeNull();
+  });
+
+  it('keeps unnumbered and invalid hunks readable but only offers Ask for exact changes', () => {
+    const invalid: DiffHunk[] = [
+      { ...hunk, id: 'context', lines: hunk.lines.slice(0, 1) },
+      { ...hunk, id: 'missing', lines: [{ id: '1', kind: 'del', text: 'unnumbered', newNumber: 8 }] },
+      ...[undefined, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, 10, 11].map((newNumber, index): DiffHunk => ({
+        ...hunk, id: 'partial-' + index, lines: [...hunk.lines, { id: '4', kind: 'add', text: 'more', newNumber }],
+      })),
+    ];
+    const page = { ...content, hunks: [...invalid, hunk] };
+    for (const item of invalid) expect(diffReference(file, 'branch', revision, page, item)).toBeNull();
+    const fixture = TestBed.createComponent(DiffComponent);
+    fixture.componentRef.setInput('content', page);
+    fixture.componentRef.setInput('shareable', true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('unnumbered');
+    expect(Array.from(root.querySelectorAll<HTMLElement>('[data-focus^=ask-hunk]:enabled'),
+      button => button.dataset['focus'])).toEqual(['ask-hunk-one']);
   });
 });
