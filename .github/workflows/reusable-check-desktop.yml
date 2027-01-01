@@ -20,6 +20,9 @@ jobs:
     name: Lint and test desktop and renderer
     runs-on: ${{ inputs.allow-custom-runner && vars.BUILD_RUNNER_LABEL || 'ubuntu-22.04' }}
     timeout-minutes: 15
+    env:
+      NG_BUILD_MAX_WORKERS: '3'
+      VITEST_MAX_WORKERS: '3'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,12 +30,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-js
       - run: node --test .github/scripts/*.test.cjs
+        if: github.event_name != 'pull_request' # Already covered by the PR planner.
       - uses: actions/cache@v4
         if: runner.environment == 'github-hosted'
         with:
           path: ${{ runner.temp }}/elevenex-electron
           key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - run: node --test .github/scripts/pr-workflow.test.mjs
+        if: github.event_name == 'pull_request'
       - run: pnpm desktop:lint
       - run: xvfb-run -a pnpm desktop:test
         env:

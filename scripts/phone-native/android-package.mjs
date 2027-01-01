@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifySymbols } from './build.mjs';
@@ -32,7 +32,7 @@ export function checkElf(abi, library, output) {
 }
 
 // Inspect the libraries that actually shipped, including any Gradle stripping.
-export async function checkPackage({ env, run }, { jar, readelf }, archive, prefix) {
+export async function checkPackage({ env, run }, { jar, readelf }, archive, prefix, expectedIndex) {
   const cwd = await mkdtemp(join(tmpdir(), 'elevenex-libs-'));
   try {
     const files = Object.keys(machines).flatMap(abi => ['mobile', 'jni'].map(library => ({
@@ -42,6 +42,9 @@ export async function checkPackage({ env, run }, { jar, readelf }, archive, pref
     for (const { abi, library, path } of files) {
       const output = await run(readelf, ['-hlWd', '--dyn-syms', path], { cwd, env, capture: true });
       checkElf(abi, library, output);
+      if (expectedIndex && library === 'mobile' && !(await readFile(join(cwd, path))).includes(expectedIndex)) {
+        throw new Error(`Missing current phone entry in ${path}`);
+      }
     }
   } finally {
     await rm(cwd, { recursive: true, force: true });

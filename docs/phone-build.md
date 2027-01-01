@@ -40,6 +40,32 @@ Neither release output is directly installable. For a test phone or emulator,
 [assemble and install a debug APK](../apps/android/README.md#install-a-debug-build)
 using the Rust libraries from this build.
 
+### Pull request APKs
+
+When production inputs change, [PR checks](ci.md) uploads
+`elevenex-android-debug-<attempt>` for seven days. Extract `app-debug.apk` and
+use the [debug installation instructions](../apps/android/README.md#install-a-debug-build)
+with that file. It contains both ABIs and a per-job debug signature. A different
+run may have a different signer. Use a disposable device or emulator and keep
+existing app data intact. CI verifies the signature, alignment, native entry
+points and embedded phone entry. It does not install or launch the app.
+
+To reproduce the checks with the offline tools above, set `GRADLE_USER_HOME`,
+`ANDROID_USER_HOME` and an absolute `CARGO_TARGET_DIR` in your shell. Run from
+the repository root. The first command needs no NDK, Rust targets or web build.
+The APK command includes the checks and consumes the freshly built phone entry.
+
+```sh
+node .github/scripts/android.mjs check --offline
+pnpm phone:build
+node .github/scripts/android.mjs apk --offline
+```
+
+The APK is at `apps/android/app/build/outputs/apk/debug/app-debug.apk`. CI
+reduces Rust optimization and link time for this test build and can fetch the
+locked dependencies on a cold runner. The local `pnpm phone:android` command
+still builds the unsigned release outputs offline.
+
 ## iOS
 
 Use a native Mac shell, a configured Xcode 16.3 or later and both iOS SDKs at 18.4 or later. The build sets the deployment target to 18.4. It uses `uname -m` just like the existing simulator script. Apple silicon needs `aarch64-apple-ios-sim`, Intel needs `x86_64-apple-ios`, and both need `aarch64-apple-ios` for the device library.

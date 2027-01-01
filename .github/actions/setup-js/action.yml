@@ -11,9 +11,9 @@ runs:
   steps:
     - uses: pnpm/action-setup@v4
       with:
-        # Setup recreates its destination. Keep concurrent Windows runners
+        # Setup recreates its destination. Keep concurrent runners
         # under the same account from replacing each other's pnpm binaries.
-        dest: ${{ runner.os == 'Windows' && runner.environment == 'self-hosted' && format('{0}/setup-pnpm', runner.temp) || '~/setup-pnpm' }}
+        dest: ${{ runner.environment == 'self-hosted' && format('{0}/setup-pnpm', runner.temp) || '~/setup-pnpm' }}
         run_install: false
     - uses: actions/setup-node@v4
       with:

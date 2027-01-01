@@ -27,7 +27,7 @@ export function androidEnv(env, target, bin, windows) {
   return child;
 }
 
-async function checkWrapper(cwd, home) {
+export async function checkWrapper(cwd, home) {
   const wrapper = join(cwd, 'gradle/wrapper/gradle-wrapper.jar');
   await requireFile(wrapper, 'Gradle wrapper');
   // --offline only applies after the wrapper starts Gradle. Check its URL-keyed cache first.
@@ -47,7 +47,7 @@ async function checkWrapper(cwd, home) {
   return wrapper;
 }
 
-async function androidTools({ root, env, run, platform, arch }, cwd) {
+export async function androidTools({ root, env, run, platform, arch }, cwd, { offline = true } = {}) {
   const host = { win32: 'windows', linux: 'linux', darwin: 'darwin' }[platform];
   if (!host || !(arch === 'x64' || (host === 'darwin' && arch === 'arm64'))) {
     throw new Error(`Unsupported NDK host ${platform} ${arch}`);
@@ -73,8 +73,16 @@ async function androidTools({ root, env, run, platform, arch }, cwd) {
     await requireFile(join(bin, target + (windows ? '30-clang.cmd' : '30-clang')), 'NDK API 30 compiler');
   }
   const home = resolve(root, env.GRADLE_USER_HOME || join(homedir(), '.gradle'));
-  const wrapper = await checkWrapper(cwd, home);
+  const wrapper = offline ? await checkWrapper(cwd, home)
+    : await requireFile(join(cwd, 'gradle/wrapper/gradle-wrapper.jar'), 'Gradle wrapper');
   return { windows, bin, readelf, java, jar, home, wrapper, zipalign };
+}
+
+export async function buildAndroidLibraries(context, { bin, windows }, directory) {
+  for (const target of targets) {
+    const child = androidEnv(context.env, target, bin, windows);
+    await buildLibrary({ ...context, env: child }, target, directory, 'so');
+  }
 }
 
 export async function android(context, args) {
@@ -83,12 +91,9 @@ export async function android(context, args) {
   const cwd = join(root, 'apps/android');
   const directory = resolve(root, env.CARGO_TARGET_DIR || 'apps/android/artifacts/rust');
   const tools = await androidTools(context, cwd);
-  const { windows, bin, java, home, wrapper, zipalign } = tools;
+  const { java, home, wrapper, zipalign } = tools;
   await buildAssets(context);
-  for (const target of targets) {
-    const child = androidEnv(env, target, bin, windows);
-    await buildLibrary({ ...context, env: child }, target, directory, 'so');
-  }
+  await buildAndroidLibraries(context, tools, directory);
   // Invoke the same wrapper JAR as gradlew.bat without passing paths through cmd.exe.
   const gradleEnv = { ...env, GRADLE_USER_HOME: home, ANDROID_USER_HOME: env.ANDROID_USER_HOME || join(cwd, '.android') };
   await run(java, [

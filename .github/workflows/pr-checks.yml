@@ -1,0 +1,168 @@
+name: PR checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Trust is decided from the event, never an output produced by PR code.
+env:
+  RESULTS: pr-v1-${{ github.event.pull_request.number }}-${{ github.event.pull_request.base.sha }}-
+
+jobs:
+  plan:
+    runs-on: &linux ${{ github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.BUILD_RUNNER_LABEL }}
+    timeout-minutes: 5
+    outputs:
+      digests: ${{ steps.plan.outputs.digests }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      engine: ${{ steps.plan.outputs.engine }}
+      connect: ${{ steps.plan.outputs.connect }}
+      android: ${{ steps.plan.outputs.android }}
+      apk: ${{ steps.plan.outputs.apk }}
+      integration: ${{ steps.plan.outputs.integration }}
+      mac: ${{ steps.plan.outputs.mac }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # The tested merge and both parents, even on very large PRs.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: |
+          for script in .github/scripts/*.sh .github/actions/*/*.sh; do bash -n "$script"; done
+          node --test .github/scripts/*.test.cjs
+      - uses: actions/cache/restore@v4
+        id: previous
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          path: artifacts/pr-inputs.json
+          key: ${{ env.RESULTS }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.RESULTS }}
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          RESTORED: ${{ steps.previous.outputs.cache-matched-key != '' }}
+        run: node .github/scripts/pr-checks.cjs "$BASE" "$GITHUB_SHA"
+      - if: steps.plan.outputs.native == 'true' || steps.plan.outputs.apk == 'true'
+        run: node --test scripts/phone-native.test.mjs
+      # Use the desktop installation below when it is already selected.
+      - if: &workflow-only steps.plan.outputs.workflow == 'true' && steps.plan.outputs.desktop != 'true'
+        uses: ./.github/actions/setup-js
+      - if: *workflow-only
+        run: |
+          pnpm --filter @elevenex/desktop... install --frozen-lockfile --ignore-scripts
+          node --test .github/scripts/pr-workflow.test.mjs
+
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop == 'true'
+    uses: ./.github/workflows/reusable-check-desktop.yml
+    with:
+      source-sha: ${{ github.sha }}
+      allow-custom-runner: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+
+  mac:
+    name: macOS desktop helper
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
+    runs-on: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || vars.MACOS_BUILD_RUNNER_LABEL }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node --test --test-concurrency=1 scripts/task-app-macos-signing.test.cjs scripts/task-app-macos-update.test.cjs scripts/test-task-app-macos.cjs
+
+  # One Linux slot alongside desktop. Share the Cargo target and the freshly
+  # built phone directory. Never compete with a cross-build during host tests.
+  integration:
+    name: Engine and phone
+    needs: plan
+    if: needs.plan.outputs.integration == 'true'
+    runs-on: *linux
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      ELEVENEX_TEST_LANES: '2'
+      RUST_TEST_THREADS: '2'
+      NG_BUILD_MAX_WORKERS: '3'
+      ANDROID_MODE: ${{ needs.plan.outputs.apk == 'true' && 'apk' || 'check' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - if: &compile needs.plan.outputs.engine == 'true' || needs.plan.outputs.connect == 'true' || needs.plan.outputs.apk == 'true'
+        run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - if: *compile
+        uses: ./.github/actions/setup-rust
+        with:
+          cache: pr-linux-x64
+      - if: needs.plan.outputs.connect == 'true' || needs.plan.outputs.apk == 'true'
+        run: node apps/desktop/node_modules/electron/install.js
+      - name: Exercise Connect with the production phone and a disposable engine
+        if: needs.plan.outputs.connect == 'true'
+        run: |
+          cargo fetch --locked --manifest-path apps/engine/Cargo.toml --target x86_64-unknown-linux-gnu
+          xvfb-run -a node scripts/phone-connect-test.mjs
+      - name: Build phone assets when Connect did not already build them
+        if: needs.plan.outputs.apk == 'true' && needs.plan.outputs.connect != 'true'
+        run: xvfb-run -a pnpm phone:build
+      - if: needs.plan.outputs.engine == 'true'
+        run: node scripts/engine-test.mjs --workspace --locked
+      - if: needs.plan.outputs.apk == 'true'
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo fetch --locked --manifest-path apps/engine/Cargo.toml --target aarch64-linux-android --target x86_64-linux-android --target x86_64-unknown-linux-gnu
+          echo "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE/apps/engine/target}" >> "$GITHUB_ENV"
+      - name: Provision Android tools
+        if: needs.plan.outputs.android == 'true' || needs.plan.outputs.apk == 'true'
+        run: bash .github/scripts/android.sh "$ANDROID_MODE"
+      - name: Android checks and optional debug APK
+        if: needs.plan.outputs.android == 'true' || needs.plan.outputs.apk == 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
+        run: node .github/scripts/android.mjs "$ANDROID_MODE"
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.apk == 'true'
+        with:
+          name: elevenex-android-debug-${{ github.run_attempt }}
+          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  required:
+    name: Required PR checks
+    if: always()
+    needs: [plan, desktop, integration, mac]
+    runs-on: *linux
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node .github/scripts/pr-checks.cjs gate
+      - uses: actions/cache/save@v4
+        if: success() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          path: artifacts/pr-inputs.json
+          key: ${{ env.RESULTS }}${{ github.run_id }}-${{ github.run_attempt }}
