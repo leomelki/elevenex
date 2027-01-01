@@ -176,10 +176,16 @@ async fn supervise(
             _ => Err(Error::internal("A process started without its pipes.")),
         }
     };
+    // Starting is not being idle: nothing has been asked of it yet. One that
+    // never gets ready is unused all the same.
+    let unused = async {
+        let _ = tokio::time::timeout(START, process.until_ready()).await;
+        process.until_unused(idle).await;
+    };
     // Its input ends with `served`, which tells it to finish.
     let failed = tokio::select! {
         served = served => Some(served),
-        () = process.until_unused(idle) => None,
+        () = unused => None,
         () = life.until_end() => None,
     };
     process.end(&*listener);
