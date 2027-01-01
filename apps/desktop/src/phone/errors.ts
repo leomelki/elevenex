@@ -14,7 +14,7 @@ export function stale(): never {
   throw new PhoneError(409, 'stale-scope', 'Open this machine again.');
 }
 export function unpaired(): never {
-  throw new PhoneError(401, 'unpaired', 'Use Pair Phone on the computer.');
+  throw new PhoneError(401, 'unpaired', 'Choose File → Pair Web Browser on the computer.');
 }
 export function busy(): never {
   throw new PhoneError(429, 'busy', 'Too many requests. Try again shortly.');

@@ -329,8 +329,9 @@ void (async () => {
 
   const secondWindow = nextWindow();
   const fileActions = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items;
-  assert.ok(fileActions.some(item => item.label === 'Pair Phone…' && item.accelerator));
-  assert.ok(fileActions.some(item => item.label === 'Stop Phone Access and Revoke…' && item.accelerator));
+  assert.ok(!fileActions.some(item => /phone/i.test(item.label)));
+  assert.equal(fileActions.find(item => item.label === 'Pair Web Browser…')?.accelerator, 'CmdOrCtrl+Alt+P');
+  assert.equal(fileActions.find(item => item.label === 'Revoke Web Browser Access…')?.accelerator, 'CmdOrCtrl+Alt+Shift+P');
   const newWindow = fileActions.find(item => item.label === 'New Window');
   assert.equal(newWindow.accelerator, 'CmdOrCtrl+Shift+N');
   newWindow.click();

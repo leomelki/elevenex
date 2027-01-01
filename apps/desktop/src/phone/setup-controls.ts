@@ -71,11 +71,11 @@ function choose(view: SetupView, problem: string, focus: SetupFocus | undefined)
     element('hint').textContent = !valid ? 'Use a port from 1 to 65535.' :
       viaProxy ? 'Your proxy must verify TLS to ' + address(listen.value, localPort.value) + ' and preserve the original Host.' :
       listen.disabled ? 'No matching private interface. Connect to your LAN or VPN and refresh, or use a private proxy.' :
-      !listen.value ? 'Choose the one interface your phone can reach.' :
+      !listen.value ? 'Choose the one interface your browser can reach.' :
       !host.value || literal() ? 'Only this private address will accept connections.' :
-      'On your phone, this name must point to ' + listen.value;
-    element('address').textContent = !loaded ? 'Choose the certificate trusted by your phone.' :
-      !host.value ? 'Choose the name or IP your phone will use.' :
+      'On the browsing device, this name must point to ' + listen.value;
+    element('address').textContent = !loaded ? 'Choose the certificate trusted by your browser.' :
+      !host.value ? 'Choose the name or IP your browser will use.' :
       !valid ? 'Check the port numbers.' : address(host.value, phonePort.value);
     document.querySelector('.preview')!.classList.toggle('complete', ready && view.keyReady);
   };

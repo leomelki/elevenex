@@ -35,7 +35,8 @@
       <ex-machine-launch [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (actionRequested)="actions.openCard($event)" (addServer)="ssh.begin($event)">
+          <ex-machine-home [subtitle]="state.connect?.phase === 'signed-out' ? 'Sign in to work from your phone.' : undefined"
+            [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (actionRequested)="actions.openCard($event)" (addServer)="ssh.begin($event)">
             <div machineAccount>
               @if (account.trigger(); as trigger) {
                 <button exButton class="connect" [variant]="trigger.primary ? 'primary' : 'secondary'" aria-haspopup="dialog"

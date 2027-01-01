@@ -41,7 +41,7 @@ export async function showPhoneSetup(parent: BrowserWindow, setup: PhoneSetup, s
   profile.setDevicePermissionHandler(() => false);
   const area = screen.getDisplayMatching(parent.getBounds()).workAreaSize;
   const sheet = new BrowserWindow({
-    parent, modal: true, show: false, useContentSize: true, title: 'Pair Phone · Elevenex',
+    parent, modal: true, show: false, useContentSize: true, title: 'Pair Web Browser · Elevenex',
     width: Math.min(area.width - 32, 520), height: Math.min(area.height - 80, 636), minWidth: 340, minHeight: 380,
     minimizable: false, maximizable: false, fullscreenable: false,
     backgroundColor: promptBackground(assets.tokens, nativeTheme.shouldUseDarkColors),

@@ -373,7 +373,10 @@ test('pairing is host-initiated, one-use, confirmed once and never grants by cod
   const f = await fixture(t, { confirm() { seen(); return decision; } });
   const code = f.phone.code;
   assert.ok(/^\d{8}$/.test(code));
-  assert.equal((await f.ask('/phone/open', { json: {} })).status, 401);
+  const unpaired = await f.ask('/phone/open', { json: {} });
+  assert.equal(unpaired.status, 401);
+  assert.equal(unpaired.json.code, 'unpaired');
+  assert.match(unpaired.json.message, /Pair Web Browser/);
   assert.equal((await f.pair(wrongCode(f.phone.code))).status, 401);
   for (const name of ['', 'A\nB', 'a\u202eb', 'x'.repeat(65)]) assert.equal((await f.pair(f.phone.code, name)).status, 400);
   const pending = f.pair(code);
@@ -454,6 +457,27 @@ test('rejects origin, method, encoding and header surprises before engine dispat
     assert.ok((await f.call(route)).status >= 400, route);
   }
   assert.deepEqual(f.calls, []);
+});
+
+test('threads forwards only scoped reads with known views and unique search fields', async t => {
+  const f = await fixture(t);
+  const { scope } = await f.enroll();
+  const threads = workspace + '/threads';
+  for (const view of ['all', 'running', 'attention', 'unread', 'archived']) {
+    const query = '?view=' + view + '&query=two%20words&limit=10&cursor=next';
+    assert.equal((await f.call(threads + query)).status, 200);
+    const call = f.calls.at(-1);
+    assert.equal(call.method, 'GET');
+    assert.equal(call.url, '/api/client/v1/desktop-workspace/threads' + query);
+    assert.equal(call.headers['x-elevenex-client-scope'], scope.id);
+  }
+  for (const query of ['view=', 'view=unknown', 'view=all&view=unread', 'query=a&query=b', 'projectId=1']) {
+    assert.equal((await f.call(threads + '?' + query)).status, 400, query);
+  }
+  for (const method of ['POST', 'PATCH', 'DELETE']) {
+    assert.equal((await f.call(threads, { method, json: method === 'DELETE' ? undefined : {} })).status, 403, method);
+  }
+  assert.equal(f.calls.length, 5);
 });
 
 test('a late open cannot dismiss a newer document and the open budget protects its session', async t => {

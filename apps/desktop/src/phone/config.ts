@@ -83,7 +83,7 @@ export function configuration(value: unknown): PhoneConfiguration {
   const publicPort = Number(url.port || 443);
   const bound = raw['port'] === undefined ? publicPort : port(raw['port']);
   if (!privateAddress(listen) || (!loopback(listen) && (bound !== publicPort || isIP(name) && name !== listen)))
-    throw new PhoneSettingsError('Choose a single private interface. A direct IP address and port must match the phone address.');
+    throw new PhoneSettingsError('Choose a single private interface. A direct IP address and port must match the site address.');
   return { origin, listen: numericAddress(listen), port: bound, certificate: text(raw['certificate'], 4096), privateKey: text(raw['privateKey'], 4096) };
 }
 

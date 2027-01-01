@@ -31,6 +31,33 @@ describe('Connect account', () => {
   })));
   afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
+  it('explains phone sign-in without starting it or enabling sharing', async () => {
+    const { dialog, platform, fixture, action, button } = await open({ phase: 'signed-out', devices: [] });
+    expect(dialog.textContent).toContain('same Google or GitHub account');
+    expect(dialog.textContent).toContain('stays private');
+    platform.previewConnect({ ...state, devices: [local] });
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('same Google account');
+    expect(dialog.textContent).toContain('Share only the computer you want to reach');
+    expect(dialog.textContent).not.toMatch(/PEM|HTTPS|SSH|Pair Web Browser/);
+    expect(button('Add this computer')).toBeDefined();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('lets a pending computer compare codes without granting access to itself or another device', async () => {
+    const { dialog, button, action, fixture } = await open({
+      ...state, phase: 'pending', devices: [{ ...local, pending: true }, pending], code: local.code,
+    });
+    expect(dialog.textContent).toContain('approved computer');
+    expect(dialog.querySelector('code')?.textContent).toBe(local.code);
+    expect(button('Review')).toBeUndefined();
+    expect(button('Add this computer')).toBeUndefined();
+    button('Codes match')!.click();
+    await fixture.whenStable();
+    expect(dialog.textContent).toContain('Waiting for approval');
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'confirm', code: local.code });
+  });
+
   it('starts private even when the directory claims the local device is already a host', async () => {
     const { dialog, button, action, fixture } = await open({ ...state, devices: [{ ...local, host: 'desktop', online: true }] });
     expect(dialog.textContent).toContain('Private');
@@ -118,16 +145,44 @@ describe('Connect account', () => {
     expect(button('Codes match · Approve')).toBeUndefined();
   });
 
+  it('reviews a phone without granting access, then revokes only its Connect registration', async () => {
+    const phone = { ...pending, name: 'My phone' };
+    const { dialog, button, platform, action, fixture } = await open({ ...state, devices: [local, phone] });
+    button('Review')!.click();
+    fixture.detectChanges();
+    expect(dialog.querySelector('code')?.textContent).toBe(phone.code);
+    expect(dialog.textContent).toContain('both devices');
+    expect(dialog.textContent).toContain('shell access');
+    button('Back')!.click();
+    fixture.detectChanges();
+    expect(action).not.toHaveBeenCalled();
+
+    platform.previewConnect({ ...state, sharing: 'on', devices: [local, { ...phone, pending: false }] });
+    fixture.detectChanges();
+    button('Revoke…')!.click();
+    fixture.detectChanges();
+    expect(dialog.textContent).toContain('all shared machines');
+    expect(dialog.textContent).toContain('web browser');
+    expect(action).not.toHaveBeenCalled();
+    button('Revoke access')!.click();
+    await fixture.whenStable();
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'revoke', id: phone.id, code: phone.code });
+    expect(button('Stop sharing')).toBeDefined();
+    expect(dialog.textContent).not.toContain(phone.name);
+  });
+
   it('sends a single approval for the checked device and keeps the review through a presence change', async () => {
-    const { platform, action, button, fixture } = await open(state);
+    const { platform, action, button, fixture } = await open({ ...state, devices: [local, pending] });
     button('Review')!.click(); fixture.detectChanges();
-    platform.previewConnect({ ...state, devices: [{ ...pending, online: false }] });
+    platform.previewConnect({ ...state, devices: [local, { ...pending, online: false }] });
     fixture.detectChanges();
     const approve = button('Codes match · Approve')!;
     approve.click(); approve.click();
     expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'approve', id: pending.id, code: pending.code });
     await fixture.whenStable();
     expect(button('Revoke…')).toBeDefined();
+    expect(button('Add this computer')).toBeDefined();
+    expect(action).toHaveBeenCalledTimes(1);
   });
 
   it('keeps an SSH enrollment separate from an unrelated pending device and allows cancellation', async () => {

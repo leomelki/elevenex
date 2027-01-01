@@ -1,7 +1,7 @@
 import type { PromptAssets } from '../browser/webauthn-prompt-document';
 
-// The desktop uses the same phone and lock paths as the renderer's Icon set.
-const phone = 'M5 1.5h6a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7 12.5h2';
+// The desktop uses the same globe and lock paths as the renderer's Icon set.
+const globe = 'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM2.5 8h11M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.5z';
 const lock = 'M4.5 7h7a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM5.5 7V5a2.5 2.5 0 0 1 5 0v2';
 const icon = (path: string, size: number) =>
   `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
@@ -80,21 +80,21 @@ export function setupDocument(assets: PromptAssets, mono: string, nonce: string)
   const sans = assets.font ? `@font-face{font-family:"Instrument Sans";src:url(data:font/woff2;base64,${assets.font});font-weight:400 700}` : '';
   const code = mono ? `@font-face{font-family:"Geist Mono";src:url(data:font/woff2;base64,${mono});font-weight:100 900}` : '';
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="color-scheme" content="light dark"><title>Pair Phone · Elevenex</title>
+<meta name="color-scheme" content="light dark"><title>Pair Web Browser · Elevenex</title>
 <style nonce="${nonce}">${sans}${code}${assets.tokens}${style}</style></head>
 <body><main role="dialog" aria-modal="true" aria-labelledby="title" aria-describedby="intro">
 <section>
   <header>
-    <span class="mark">${icon(phone, 24)}</span>
-    <div><h1 id="title">Set up phone access</h1>
-      <p id="intro">Use Elevenex for iOS or Android on your private network.</p></div>
+    <span class="mark">${icon(globe, 24)}</span>
+    <div><h1 id="title">Pair a web browser</h1>
+      <p id="intro">For the phone app, use Elevenex Connect in Machines. This setup is for a private HTTPS site.</p></div>
   </header>
   <details>
     <summary>How do I get a trusted address?</summary>
-    <p>Ask your administrator for a dedicated DNS name pointing to this computer and an HTTPS certificate your phone trusts. If you own a domain, ask your certificate provider about DNS verification.</p>
+    <p>Ask your administrator for a dedicated DNS name pointing to this computer and an HTTPS certificate your browser trusts. If you own a domain, ask your certificate provider about DNS verification.</p>
     <p>Already on a private VPN? If it offers HTTPS certificates, use one for this computer’s exact VPN name. Choose only the VPN’s private interface below. Keep public sharing off.</p>
     <p>For an existing private site, reserve the entire hostname for Elevenex. Its proxy must run here, forward the whole site and secure sockets, and verify HTTPS to the loopback address below.</p>
-    <p>Keep the key in a private folder outside projects. Elevenex checks the name, dates and key. Your phone verifies trust. Never accept a certificate warning.</p>
+    <p>Keep the key in a private folder outside projects. Elevenex checks the name, dates and key. Your browser verifies trust. Never accept a certificate warning.</p>
   </details>
   <fieldset id="fields">
     <div class="files">
@@ -114,7 +114,7 @@ export function setupDocument(assets: PromptAssets, mono: string, nonce: string)
     </div>
     <div class="row">
       <label class="grow">Certified name or IP<select id="host" required disabled></select></label>
-      <label class="port">Phone port<input id="phone-port" inputmode="numeric" maxlength="6" aria-describedby="hint" autocomplete="off" value="7443" required></label>
+      <label class="port">Site port<input id="phone-port" inputmode="numeric" maxlength="6" aria-describedby="hint" autocomplete="off" value="7443" required></label>
     </div>
     <div class="row">
       <div class="grow">
@@ -127,7 +127,7 @@ export function setupDocument(assets: PromptAssets, mono: string, nonce: string)
     <p id="hint" role="status"></p>
   </fieldset>
   <div class="preview">${icon(lock, 18)}<div>
-    <small id="address-label">Phone address</small>
+    <small id="address-label">Site address</small>
     <output id="address" aria-labelledby="address-label" aria-live="polite"></output>
   </div></div>
 </section>
