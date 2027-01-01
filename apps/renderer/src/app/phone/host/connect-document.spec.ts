@@ -73,35 +73,67 @@ describe('Connect document boundary', () => {
 
   it('confines every request, including SSE and close, and refuses cookie or pairing fallback', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValueOnce(empty()).mockResolvedValueOnce(lease('tab'))
+      .mockResolvedValueOnce(Response.json({ revision: 1 }))
       .mockImplementation(async () => done());
-    const gateway = new PhoneGateway(request, launch);
+    vi.stubGlobal('location', new URL(url));
+    vi.stubGlobal('fetch', request);
+    const gateway = new PhoneGateway(TestBed.inject(PHONE_FETCH), launch);
     await gateway.device(signal);
     await gateway.open(signal);
+    const snapshot = JSON.stringify({ revision: 0, values: { draft: 'writing' } });
+    await gateway.device(signal, snapshot);
     const api = gateway.transport(vi.fn());
     await api.fetch('/phone/tab/api/events', { headers: {
       Accept: 'text/event-stream', 'Last-Event-ID': 'cursor', 'X-Elevenex-Launch': 'bad',
       'X-Elevenex-Document': 'bad', Authorization: 'bad',
-    }, credentials: 'include', redirect: 'follow' });
+    }, credentials: 'include', mode: 'cors', redirect: 'follow' });
+    const route = 'tab/api/desktop-workspace/tasks/7';
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      await api.fetch('/phone/' + route, {
+        method, body: method === 'DELETE' ? undefined : '{}', credentials: 'include', mode: 'same-origin',
+        redirect: 'follow', referrerPolicy: 'unsafe-url', referrer: url, keepalive: true,
+        headers: { Cookie: 'bad', Origin: 'null', Referer: 'bad', 'X-Elevenex-Document': 'bad' },
+      });
+    }
     await gateway.close('tab');
     await gateway.logout(signal);
+    expect(request.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
+      [url + 'device', 'GET'], [url + 'open', 'POST'], [url + 'device', 'POST'], [url + 'tab/api/events', 'GET'],
+      [url + route, 'POST'], [url + route, 'PUT'], [url + route, 'PATCH'], [url + route, 'DELETE'],
+      [url + 'tab/close', 'POST'], [url + 'logout', 'POST'],
+    ]);
     for (const [path, init] of request.mock.calls) {
-      expect(String(path)).toMatch(/^http:\/\/127\.0\.0\.1:53129\/phone\//);
       expect(String(path) + init?.body).not.toContain(secret);
-      expect(init).toMatchObject({ mode: 'same-origin', credentials: 'omit', redirect: 'error', cache: 'no-store', referrer: '' });
+      expect(init).toMatchObject({
+        mode: init?.method === 'GET' ? 'same-origin' : 'cors', credentials: 'omit', redirect: 'error', cache: 'no-store',
+        referrer: '', referrerPolicy: 'strict-origin', keepalive: path === url + 'tab/close',
+      });
       const headers = new Headers(init?.headers);
       expect(headers.get('X-Elevenex-Document')).toBe(secret);
       expect(headers.get('X-Elevenex-Phone')).toBe('1');
-      expect(headers.has('Authorization') || headers.has('X-Elevenex-Launch')).toBe(false);
+      for (const key of ['Authorization', 'X-Elevenex-Launch', 'Origin', 'Referer', 'Cookie']) expect(headers.has(key)).toBe(false);
+      if (init?.body) expect(headers.get('Content-Type')).toBe('application/json');
     }
-    expect(new Headers(request.mock.calls[2]![1]?.headers).get('Last-Event-ID')).toBe('cursor');
-    for (const path of ['//evil.test', url + 'tab/api/a', '/phone/tab/api/%2e%2e/logout',
-      '/phone/tab/api/a/../b', '/phone/tab/api/%2f..%2flogout', '/phone/tab/api/a#private']) {
-      await expect(api.fetch(path)).rejects.toThrow();
-    }
+    expect(request.mock.calls[2]![1]?.body).toBe(snapshot);
+    expect(new Headers(request.mock.calls[3]![1]?.headers).get('Last-Event-ID')).toBe('cursor');
     await expect(gateway.pair('01234567', 'Pocket', signal)).rejects.toThrow();
     await expect(new PhoneGateway(request).device(signal)).rejects.toThrow();
     await expect(new PhoneGateway(request, { kind: 'invalid' }).open(signal)).rejects.toThrow();
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(request).toHaveBeenCalledTimes(10);
+  });
+
+  it('never sends proof or falls back to pairing on a mismatched or ambiguous origin', async () => {
+    const request = vi.fn<typeof fetch>();
+    vi.stubGlobal('location', new URL(url));
+    vi.stubGlobal('fetch', request);
+    const network = TestBed.inject(PHONE_FETCH);
+    for (const other of ['http://127.0.0.1:53128', 'http://localhost:53129', 'https://127.0.0.1:53129',
+      origin + '@elsewhere.test', origin + '/other', origin + '#', origin + '?', origin + '\\', 'null']) {
+      const gateway = new PhoneGateway(network, { ...launch, origin: other });
+      await expect(gateway.open(signal)).rejects.toThrow();
+    }
+    await expect(new PhoneGateway(network).pair('01234567', 'Phone', signal)).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('loads device state before opening, recovers explicitly, and never replays a stale write', async () => {
@@ -122,6 +154,10 @@ describe('Connect document boundary', () => {
     expect(request.mock.calls.map(([path]) => String(path).slice(url.length))).toEqual([
       'device', 'device', 'open', 'one/api/desktop-workspace/tasks/7', 'open', 'logout',
     ]);
+    for (const [, init] of request.mock.calls.slice(2)) {
+      expect(init).toMatchObject({ mode: 'cors', credentials: 'omit', redirect: 'error', referrer: '' });
+      expect(new Headers(init?.headers).get('X-Elevenex-Document')).toBe(secret);
+    }
   });
 
   it('refuses local leases, missing remote identities and reflected credentials', async () => {

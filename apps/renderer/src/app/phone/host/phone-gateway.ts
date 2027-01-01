@@ -12,9 +12,23 @@ export interface PhoneLease {
   readonly scope: BackendScope;
 }
 
-/** A preview can supply a private in-memory origin without changing browser globals. */
+// Match the wire spelling before URL parsing can fold dot segments or slashes.
+// Only query values may contain escapes (for example a file path or cursor).
+const apiRoute = /^\/phone\/([\w-]{1,160})\/api\/[\w-]+(?:\/[\w-]+)*(?:\?[^#\\\s\p{Cc}]+)?$/u;
+const documentRoute = /^\/phone\/(?:pair|open|device|logout|[\w-]{1,160}\/close)$/;
+const connectOrigin = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
+
+/** In-memory transports take browser paths. Only the network adapter resolves them, never against a document base. */
 export const PHONE_FETCH = new InjectionToken<typeof fetch>('Phone host fetch', {
-  providedIn: 'root', factory: () => (url, init) => fetch(url, init),
+  providedIn: 'root', factory: () => async (input, init) => {
+    if (typeof input !== 'string') throw invalidResponse();
+    const origin = location.origin;
+    // Connect supplies an absolute launch URL. Require that exact document origin, including its port.
+    const path = origin.startsWith('https://') ? input :
+      connectOrigin.test(origin) && input.startsWith(origin + '/') ? input.slice(origin.length) : '';
+    if (!documentRoute.test(path) && !apiRoute.test(path)) throw invalidResponse();
+    return fetch(origin + path, init);
+  },
 });
 
 export class PhoneRefusal extends Error {
@@ -101,13 +115,9 @@ export class PhoneGateway {
     return {
       baseUrl: scope => '/phone/' + scopeKey(scope),
       fetch: async (url, init) => {
-        const scope = typeof url === 'string' && /^\/phone\/([\w-]+)\/api\//.exec(url)?.[1];
-        if (!scope || typeof url !== 'string' ||
-            !new URL(url, location.origin).pathname.startsWith('/phone/' + scopeKey(scope) + '/api/') ||
-            (this.launch.kind === 'connect' && (url.includes('#') ||
-              /\\|%(?:2f|5c|2e)|(?:^|\/)\.{1,2}(?:\/|$)/i.test(url.split('?')[0]!)))) {
-          throw invalidResponse();
-        }
+        if (typeof url !== 'string') throw invalidResponse();
+        const scope = apiRoute.exec(url)?.[1];
+        if (!scope) throw invalidResponse();
         let response: Response;
         try {
           response = await this.send(url, init ?? {});
@@ -132,9 +142,9 @@ export class PhoneGateway {
 
   private async post(url: string, body: object, signal: AbortSignal, keepalive = false): Promise<Response> {
     const response = await this.send(url, {
-      method: 'POST', signal, keepalive, body: JSON.stringify(body),
+      method: 'POST', signal, body: JSON.stringify(body),
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    });
+    }, keepalive);
     if (!response.ok) throw await refusal(response);
     if (url !== '/phone/open' && response.status !== 204) {
       void response.body?.cancel().catch(() => undefined);
@@ -143,24 +153,31 @@ export class PhoneGateway {
     return response;
   }
 
-  private send(url: string, init: RequestInit): Promise<Response> {
+  private send(url: string, init: RequestInit, keepalive = false): Promise<Response> {
+    const { method = 'GET', body, signal } = init;
+    const read = method === 'GET' || method === 'HEAD';
+    if (!read && !['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw invalidResponse();
     const headers = new Headers({ 'X-Elevenex-Phone': '1' });
     if (this.launch.kind === 'invalid') throw invalidResponse();
     if (this.launch.kind === 'connect') {
+      const { origin } = this.launch;
+      if (!connectOrigin.test(origin) || new URL(origin).origin !== origin) throw invalidResponse();
       headers.set('X-Elevenex-Document', this.launch.secret);
-      url = this.launch.origin + url;
+      url = origin + url;
     }
     const requested = new Headers(init.headers);
     for (const key of ['Accept', 'Last-Event-ID']) {
       const value = requested.get(key);
       if (value) headers.set(key, value);
     }
-    if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
     return this.request(url, {
-      ...init, headers, mode: 'same-origin', credentials: this.launch.kind === 'connect' ? 'omit' : 'same-origin', cache: 'no-store',
-      // Fetch can serialize the Origin of a same-origin write as null under
-      // no-referrer. Suppress Referer with an empty source instead. The host
-      // still requires the browser's exact Origin, including on bodyless DELETE.
+      method, body, signal, headers, keepalive, cache: 'no-store',
+      credentials: this.launch.kind === 'connect' ? 'omit' : 'same-origin',
+      // WebKit can send Origin: null on same-origin mode writes with an empty
+      // referrer. Use cors only for writes to the pinned URL so the browser
+      // sends its exact Origin without a Referer, even on bodyless DELETE.
+      mode: read ? 'same-origin' : 'cors',
       redirect: 'error', referrer: '', referrerPolicy: 'strict-origin',
     });
   }

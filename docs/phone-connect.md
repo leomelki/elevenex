@@ -49,6 +49,12 @@ Each open authenticates the selected peer, follows its encrypted bridge to readi
 
 Append `ElevenexPhone/1 ElevenexConnect/1` to the user agent. Make one native GET to `http://127.0.0.1:<port>/phone/` with `X-Elevenex-Launch: <launch>`. Disable redirects and proxies. Confine the WebView to that exact origin, retain the document CSP, and intercept a same-origin top-level GET to `/phone/machines` to disconnect and return to native Machines. Reload requires a new open. Keep the document proof in memory as specified by phone-host. Never put vault data, Connect credentials, launch values or proofs in logs, URLs, debug output or a JavaScript bridge.
 
+### Phone requests
+
+The renderer pins each fetch to the current document origin and a named phone route. Connect also requires the exact validated loopback launch origin, including its port. It sends the document proof and omits cookies. The HTTPS browser uses same-origin cookies. Both reject redirects.
+
+Reads and event streams use Fetch mode `same-origin`. WebKit 26.5 can send a null Origin for writes in that mode when the referrer is empty. For writes only, including lease renewal and keepalive close, use mode `cors` with `referrer: ''` and `referrerPolicy: 'strict-origin'` on the pinned same-origin URL. This preserves the browser's exact Origin without sending a Referer. Both hosts still require that Origin and grant no cross-origin access. Never replay a write after renewing a stale lease.
+
 ## Build and offline checks
 
 Use the repository's locked pnpm installation, Node, Rust and platform tools. From the repository root build the phone assets before packaging or running the full trial. The default debug controller tests run without Angular assets. The server and other engine packages can be built independently with their own `-p` selectors.
