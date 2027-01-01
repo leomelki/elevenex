@@ -384,7 +384,14 @@
         <span><strong>Full auto is still active for this turn.</strong> Codex will use your new permissions starting next turn.</span>
       </div>
     </ex-fold>
-    @if (recentExchange(); as exchange) {
+    @if (composerOnly() && leadTalk(); as talk) {
+      @let live = recentExchange();
+      <ex-lead-reply class="recent-reply" animate.enter="agent-session-in" [talk]="talk" [rows]="leadRows()"
+        [text]="withoutContext(talk.text) || 'Attachment'" [doing]="leadActivity()" [harness]="store.state()?.provider"
+        [reply]="talk.reply || (talk.state === 'replying' && live?.streaming && (live.id === talk.item || live.id === talk.id) ? live.answer : '')"
+        [streaming]="talk.state === 'replying' && !!live?.streaming" (workerOpened)="workerOpened.emit($event)"
+        (opened)="dismissReply(); conversationRequested.emit()" (dismissed)="dismissReply()" />
+    } @else if (recentExchange(); as exchange) {
       <ex-lead-reply class="recent-reply" animate.enter="agent-session-in" [text]="withoutContext(exchange.prompt)" [reply]="exchange.answer" [streaming]="!!exchange.streaming"
         [harness]="exchange.harness" (opened)="conversationRequested.emit()" (dismissed)="dismissReply(exchange.id)" />
     }
@@ -481,7 +488,7 @@
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : composerOnly() ? 'Tell the lead something' : 'Message the agent, or @ to mention a session…'
+            : composerOnly() ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

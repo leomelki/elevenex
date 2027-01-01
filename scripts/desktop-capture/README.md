@@ -978,4 +978,12 @@ Run against the warm component preview with `--url http://127.0.0.1:4310`.
 keys and pointer: a question with its reply, an answer with Undo, the preview of
 an option frame by frame, the result, a task taken over with a note that survives
 leaving, the narrow layout with reduced motion, a new goal, and a clear Desk. It
-covers both themes. Run it with `--url http://127.0.0.1:4310`.
+covers both themes. Run it with `--url http://127.0.0.1:4310/connected-workspace`.
+
+`scenarios/lead-outcomes.mjs` uses `--url http://127.0.0.1:4310/lead-next`.
+It exercises pinned images, a retry, switching panel tools, optional limits,
+a lead reply after leaving, the Desk follow-up, accepting and reopening,
+an idle failure, starting a goal by keyboard, a held queue, compact layout,
+reduced motion and focus. The walkthrough uses
+scripted agents and a simulated remote. Git integration belongs to
+`cargo test -p server --test api leads::` in `apps/engine`.

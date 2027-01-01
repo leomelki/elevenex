@@ -467,9 +467,16 @@ export class WorkspaceStore {
       return next;
     });
   }
+  /** Offer Progress only on the first visit. A saved view or an explicit
+   * choice (including a closed panel) always takes precedence. */
+  offerProgress(task: number): void {
+    if (this.taskSelection()?.taskId !== task || this.panelOpen() || this.taskPanels().has(task)) return;
+    this.selectPanel('progress');
+    this.setPanelOpen(true);
+  }
   selectPanel(panel: string): void {
     this.restoreTerminal.set(false);
-    if (panel === 'terminal' || panel === 'changes' || panel === 'artefacts' || panel === 'code' || panel === 'browser' || panel === 'apps') {
+    if (panel === 'terminal' || panel === 'changes' || panel === 'artefacts' || panel === 'code' || panel === 'browser' || panel === 'apps' || panel === 'progress') {
       this.setPanel(panel, this.taskSelection()?.taskId);
       this.requestedPanel.next(panel);
     }
@@ -477,7 +484,7 @@ export class WorkspaceStore {
 
   private setPanel(panel: WorkspaceViewState['panel'], taskId?: number): void {
     // Keep a useful untargeted panel if a restored conversation no longer exists.
-    if (panel !== 'apps' || taskId === undefined) this.workspacePanel.set(panel);
+    if (panel !== 'progress' && (panel !== 'apps' || taskId === undefined)) this.workspacePanel.set(panel);
     if (taskId === undefined) return;
     this.taskPanels.update(previous => {
       if (previous.get(taskId) === panel) return previous;

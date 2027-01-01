@@ -1,11 +1,17 @@
 //! One lead is a task, with one durable conversation and a private integration branch.
 //! The journal serializes changes. Work owns checkouts, sessions own sends and outcomes.
 mod choice;
+mod coordination;
+mod desk;
+mod evidence;
 mod journal;
+mod lifecycle;
 mod model;
 mod prompts;
+mod replies;
 mod team;
 mod tools;
+mod workspaces;
 
 use base::{Bus, Error, Life, Result, SessionId, TaskId, digest_hex};
 pub use model::Request;
@@ -15,6 +21,7 @@ use session::{Draft, Message, Mode};
 
 #[derive(Clone)]
 pub struct Leads {
+    pub coordination: std::sync::Arc<coordination::Coordination>,
     pub store: store::Store,
     pub work: work::Work,
     pub git: git::Git,
@@ -30,7 +37,12 @@ enum Delivery {
     None,
     User(String, Mode),
     /// What the person looked at while writing. The agent reads it, the bubble does not repeat it.
-    About(String, String, Mode),
+    About {
+        note: String,
+        text: String,
+        mode: Mode,
+        reply_to: Option<String>,
+    },
     Assignment {
         session: SessionId,
         ticket: String,
@@ -43,6 +55,11 @@ enum Delivery {
 impl Leads {
     pub async fn run(&self, caller: Option<SessionId>, request: Request) -> Result<Value> {
         check(&request.request_id, 128)?;
+        if caller.is_none()
+            && let Command::Read { prompt } = request.command
+        {
+            return self.mark_read(request.task, prompt).await;
+        }
         if let Some(id) = caller
             && self.membership(id).await? != request.task
         {
@@ -56,12 +73,12 @@ impl Leads {
         ]);
         self.life
             .spawn(async move {
-                let previous = match service.claim(&request, key.clone()).await? {
+                let _turn = service.coordination.enter(task).await;
+                let previous = match service.claim(request.clone(), key.clone(), caller).await? {
                     journal::Claim::Replay(value) => return Ok(value),
                     journal::Claim::Latest(previous) => previous.map(|goal| *goal),
                 };
-                let result =
-                    Box::pin(service.apply(caller, task, previous, request.command, &key)).await;
+                let result = Box::pin(service.apply(caller, previous, request, &key)).await;
                 service.complete(task, key, &result).await?;
                 result
             })
@@ -110,6 +127,12 @@ impl Leads {
             branch,
             brief,
             revision: 1,
+            basis: 1,
+            direction: 0,
+            started: base::Millis::now().0,
+            moments: vec![],
+            closed: None,
+            published: None,
             summary: "Brief received".into(),
             next: "Inspect the project and propose checks".into(),
             criteria: vec![],
@@ -129,11 +152,11 @@ impl Leads {
     async fn apply(
         &self,
         caller: Option<SessionId>,
-        task: TaskId,
         previous: Option<Goal>,
-        command: Command,
+        request: Request,
         key: &str,
     ) -> Result<Value> {
+        let Request { task, command, revision, .. } = request;
         let mut goal;
         let mut child = None;
         let mut send = Delivery::None;
@@ -141,6 +164,11 @@ impl Leads {
         let deciding = matches!(command, Command::Decide { .. });
         if let Some(previous) = previous {
             goal = previous;
+            if goal.closed.is_some()
+                && !matches!(command, Command::Close { remote: None, .. } | Command::Reopen)
+            {
+                return Err(Error::conflict("Reopen the goal before changing it."));
+            }
             if goal.paused
                 && !matches!(
                     command,
@@ -170,21 +198,54 @@ impl Leads {
                     return Err(Error::forbidden("This action requires a different owner."));
                 }
             }
+            if goal.basis == 0 {
+                goal.basis = goal.revision;
+            }
             goal.revision += 1;
+            if !matches!(command, Command::Report { status: Report::Progress, .. }) {
+                goal.basis = goal.revision;
+            }
             // The lead acts on an answer within seconds. That does not take the
             // person's way back; their own next change does.
             if caller.is_none() && !matches!(command, Command::Undo) {
                 goal.undo = None;
             }
             match command {
-                Command::Start { .. } => return Err(stale()),
+                Command::Start { .. } | Command::Read { .. } => return Err(stale()),
+                Command::Close { candidate, remote, children } => {
+                    if !children.into_iter().eq(goal.workers.iter().map(|w| w.task)) {
+                        return Err(Error::conflict(
+                            "The team changed. Review the tasks before closing.",
+                        ));
+                    }
+                    self.close_goal(&mut goal, candidate, remote, key).await?;
+                }
+                Command::Reopen => self.reopen_goal(&mut goal).await?,
                 Command::Plan { summary, next, criteria } => {
-                    check(&summary, 600)?;
-                    check(&next, 500)?;
+                    short("Summary", &summary, 60)?;
+                    short("Next step", &next, 60)?;
                     lines(&criteria, 8)?;
+                    for (index, criterion) in criteria.iter().enumerate() {
+                        short(&format!("Outcome {}", index + 1), criterion, 40)?;
+                        if criteria[..index]
+                            .iter()
+                            .any(|c| c.trim().eq_ignore_ascii_case(criterion.trim()))
+                        {
+                            return Err(Error::invalid("Give each outcome a distinct name."));
+                        }
+                    }
                     let tip = self.clean(goal.task, &goal.branch).await?;
                     if goal.candidate != tip || goal.criteria != criteria {
                         goal.invalidate();
+                    }
+                    if goal.criteria != criteria {
+                        let label = if goal.criteria.is_empty() { "Planned" } else { "Revised" };
+                        let count = criteria.len();
+                        goal.moment(
+                            MomentKind::Plan,
+                            format!("{label} {count} check{}", if count == 1 { "" } else { "s" }),
+                            None,
+                        );
                     }
                     goal.summary = summary;
                     goal.next = next;
@@ -200,7 +261,11 @@ impl Leads {
                         return Err(stale());
                     }
                     goal.paused = paused;
-                    goal.log(if paused { "Paused work".into() } else { "Resumed work".into() });
+                    goal.moment(
+                        MomentKind::Pause,
+                        if paused { "Paused work".into() } else { "Resumed work".into() },
+                        None,
+                    );
                     if paused {
                         self.stop(task).await?;
                         for w in &mut goal.workers {
@@ -215,13 +280,11 @@ impl Leads {
                     }
                 }
                 Command::Add { .. } => {
-                    let id = self.add(&mut goal, command, key).await?;
+                    let id = self.add(&mut goal, command, key, caller.is_some()).await?;
                     child = Some(id);
                     if caller.is_none() && goal.worker(id)?.state != State::Held {
                         send = Delivery::User(
-                            format!(
-                                "I added task {id}. Read lead_brief and schedule it when ready."
-                            ),
+                            format!("I added task {id}. Schedule it when ready."),
                             Mode::Auto,
                         );
                     }
@@ -240,13 +303,16 @@ impl Leads {
                     w.note = reason;
                 }
                 Command::Take { child } => {
+                    let owner = goal.session;
                     let w = goal.change(child)?;
                     if w.state == State::Held || w.role != Role::Builder {
                         return Err(Error::conflict(
                             "Only active builder checkouts can be handed over.",
                         ));
                     }
+                    self.restore_worker(owner, child).await?;
                     self.stop(child).await?;
+                    self.work.keep_open(child).await?;
                     w.state = State::Held;
                     w.tip = None;
                     w.note = "Yours · dispatch stopped".into();
@@ -311,6 +377,9 @@ impl Leads {
                     let proof = goal.proof.as_mut().ok_or_else(stale)?;
                     if proof.stale
                         || proof.accepted
+                        || goal.question.is_some()
+                        || goal.criteria.is_empty()
+                        || !proof.checks.iter().map(|c| &c.criterion).eq(goal.criteria.iter())
                         || proof.candidate != candidate
                         || goal.candidate != candidate
                         || proof.checks.iter().any(|c| c.verdict != Verdict::Passed)
@@ -321,14 +390,17 @@ impl Leads {
                         ));
                     }
                     proof.accepted = true;
-                    goal.log(format!(
-                        "Accepted {} for local review. Nothing was published.",
-                        &candidate[..10]
-                    ));
+                    goal.moment(MomentKind::Done, "Accepted locally".into(), None);
                 }
-                Command::Tell { text, mode, question, candidate } => {
+                Command::Tell { text, mode, question, candidate, reply_to } => {
                     check(&text, 16000)?;
                     let mut context = String::new();
+                    if let Some(prompt) = &reply_to {
+                        if question.is_some() || candidate.is_some() {
+                            return Err(Error::invalid("Reply to one message at a time."));
+                        }
+                        context = self.reply_context(task, prompt.clone()).await?;
+                    }
                     if let Some(id) = question {
                         context = format!(
                             "This is about the open question “{}”. No option is chosen yet.",
@@ -336,17 +408,13 @@ impl Leads {
                         );
                     }
                     if let Some(tip) = candidate {
-                        if goal.proof.as_ref().is_none_or(|p| p.candidate != tip) {
+                        if goal.proof.as_ref().is_none_or(|p| p.stale || p.candidate != tip) {
                             return Err(stale());
                         }
                         context.push_str(&format!("This is feedback on candidate {tip}."));
                     }
-                    goal.log(format!("You · {text}"));
-                    send = if context.is_empty() {
-                        Delivery::User(text, mode)
-                    } else {
-                        Delivery::About(context, text, mode)
-                    };
+                    context.push_str(&format!("\nPlan revision {}. Reply directly and briefly to the person. For requested work, create and dispatch the tasks and say what started.", goal.revision));
+                    send = Delivery::About { note: context, text, mode, reply_to };
                 }
             }
         } else {
@@ -358,22 +426,32 @@ impl Leads {
             send = Delivery::User(goal.brief.clone(), Mode::Auto);
         }
         goal.settle_undo();
-        self.record(&goal, key.into()).await?;
+        self.record(&goal, key.into(), child).await?;
+        if goal.revision == 1 {
+            // A promoted conversation may have a warm provider with an
+            // ordinary MCP catalogue. Reconnect under its new role first.
+            self.sessions.reserve_checkout(task, None).await?;
+        }
         if let Some(worker) =
             goal.workers.iter().find(|w| Some(w.session) == caller && w.state != State::Assigned)
         {
             self.sessions.hold_after_report(worker.task);
         }
-        if !goal.paused {
+        for worker in goal.workers.iter().filter(|w| w.changed == goal.revision) {
+            if worker.finished() || worker.state == State::Failed {
+                self.release_after_turn(&goal, worker).await;
+            }
+        }
+        if !goal.paused && goal.closed.is_none() {
             self.sessions.reserve_checkout(task, Some(goal.session)).await?;
         }
         let receipt = match send {
             Delivery::None => None,
-            Delivery::About(note, text, mode) => {
+            Delivery::About { note, text, mode, reply_to } => {
                 let mut draft = Draft::text(text);
                 draft.mode = mode;
                 draft.envelope.note = Some(note);
-                Some(self.sessions.send_recorded(goal.session, draft).await?)
+                Some(self.sessions.ask_lead(goal.session, draft, reply_to).await?)
             }
             Delivery::User(text, mode) => {
                 let mut draft = Draft::text(text);
@@ -381,7 +459,10 @@ impl Leads {
                 if goal.revision == 1 {
                     draft.envelope.note = Some(prompts::start(&goal));
                 } else if deciding {
-                    draft.envelope.note = Some("This answer grants no permission to publish, spend, approve access or take irreversible action. Read lead_brief and dispatch only affected tasks.".into());
+                    draft.envelope.note = Some(format!(
+                        "Plan revision {}. This answer grants no permission to publish, spend, approve access or take irreversible action. Dispatch only affected tasks.",
+                        goal.revision
+                    ));
                 }
                 let sent = self.sessions.send_recorded(goal.session, draft).await?;
                 if resuming {
@@ -395,12 +476,13 @@ impl Leads {
                 let assignment = goal.worker(task)?;
                 let message = Message {
                     request: ticket,
-                    text: format!("{}\n\n{}", assignment.brief, assignment.note),
+                    text: format!("{}\n\n{}", assignment.brief, text),
                     mode,
                     mentions: vec![],
                 };
+                let context = prompts::assignment(&goal, assignment);
                 let sent =
-                    self.sessions.assign_linked(goal.session, session, message, text).await?;
+                    self.sessions.assign_linked(goal.session, session, message, context).await?;
                 let snapshot = self.sessions.snapshot(session).await?;
                 if snapshot.paused {
                     // The handback checkpoint must arrive before anything left in the queue.
@@ -418,8 +500,14 @@ impl Leads {
                 Some(sent.receipt)
             }
         };
-        Ok(
-            json!({"task":task,"session":goal.session,"revision":goal.revision,"child":child,"prompt":receipt.as_ref().map(|r|&r.id),"delivery":receipt.as_ref().map(|r|r.state.as_str())}),
-        )
+        let mut result = json!({"task":task,"session":goal.session,"revision":goal.revision,"child":child,"prompt":receipt.as_ref().map(|r|&r.id),"delivery":receipt.as_ref().map(|r|r.state.as_str())});
+        if let Some(id) = caller {
+            let since = self.coordination.receipt(id, revision, goal.revision);
+            result["updates"] = goal.updates(id, since);
+        }
+        if let Some(closed) = goal.closed {
+            result["closedTasks"] = json!(closed.tasks);
+        }
+        Ok(result)
     }
 }

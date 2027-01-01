@@ -1,0 +1,40 @@
+@let t = talk();
+@let goal = card();
+@let p = project();
+<article [class.waiting]="!answered() && !t.held">
+  <span class="face">
+    <ex-project-mark [size]="30" [name]="p?.name ?? goal.title" [hue]="p?.hue ?? 'steel'" [logo]="p?.logo" [icon]="p?.icon" [emoji]="p?.emoji" [decorative]="true" />
+    @if (answered()) { <i class="dot"></i> }
+    @else if (!t.held) { <svg viewBox="0 0 38 38" aria-hidden="true"><rect x="1.5" y="1.5" width="35" height="35" rx="11" pathLength="100" /></svg> }
+  </span>
+  <div class="body">
+    <p class="head"><button type="button" class="from" [attr.data-row]="t.held || answered() && !goal.paused && !disabled() ? null : ''" (click)="leads.open(goal)">{{ goal.title }}</button>
+      <span class="asked" [title]="withoutContext(t.text)">{{ withoutContext(t.text) || 'Attachment' }}</span>
+      @if (answered() || t.held) { <time>{{ ago(t.at) }}</time> } @else { <ex-live-clock [since]="t.at" /> }
+    </p>
+    <div exAutoHeight><div>
+      @if (answered()) {
+        <div class="words"><ex-markdown [source]="t.reply || 'Stopped before answering. Open the conversation to continue.'" [linksEnabled]="false" /></div>
+        @if (t.cut || t.state === 'stopped') { <button exButton size="sm" variant="ghost" (click)="leads.openConversation(goal, t)">Open conversation</button> }
+      } @else if (t.held) {
+        Queue paused. <button exButton data-row size="sm" variant="ghost" (click)="leads.openConversation(goal, t)">Open conversation</button>
+      } @else {
+        <ex-doing-line class="words" [text]="t.state === 'waiting' ? 'Queued for the lead' : 'Working on your request'" />
+      }
+      @for (child of children(); track child.task) {
+        <button exButton size="sm" variant="ghost" (click)="leads.open(child)"><ex-icon name="subtask" [size]="13" />{{ child.name }}</button>
+      }
+      @if (writing()) {
+        <div class="field"><textarea #box rows="1" maxlength="4000" [attr.aria-label]="'Reply to ' + goal.title" placeholder="Reply" [disabled]="disabled()" [value]="text()" (input)="update(box.value)" (keydown)="keyed($event)"></textarea>
+          <button type="button" class="send" aria-label="Send reply" [disabled]="!text().trim() || disabled() || goal.paused" (click)="send()"><ex-icon name="arrow-up" [size]="14" /></button>
+        </div>
+      }
+    </div></div>
+  </div>
+  @if (answered()) {
+    <div class="acts">
+      <button #reply exButton data-row size="sm" [disabled]="disabled() || goal.paused" [attr.aria-label]="(writing() ? 'Cancel reply to ' : 'Reply to ') + goal.title" [attr.aria-expanded]="writing()" (click)="writing.set(!writing())">{{ writing() ? 'Cancel' : 'Reply' }}</button>
+      @if (!writing()) { <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="leads.read(goal, t)"><ex-icon name="check" [size]="13" />{{ (t.unread ?? 0) > 1 ? 'Next reply' : 'Got it' }}</button> }
+    </div>
+  }
+</article>

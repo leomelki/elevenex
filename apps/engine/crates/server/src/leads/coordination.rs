@@ -1,0 +1,141 @@
+//! Only actions on the same goal wait for one another. The SQLite claim still
+//! owns idempotency and recovery if a connection or the engine disappears.
+use super::model::*;
+use base::{SessionId, TaskId};
+use parking_lot::Mutex;
+use rustc_hash::FxHashMap;
+use serde_json::{Value, json};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
+
+#[derive(Default)]
+pub struct Coordination {
+    turns: Mutex<FxHashMap<TaskId, Weak<Turn<()>>>>,
+    cursors: Mutex<FxHashMap<SessionId, Cursor>>,
+}
+
+#[derive(Default)]
+struct Cursor {
+    brief: u32,
+    known: u32,
+}
+
+impl Coordination {
+    pub async fn enter(&self, task: TaskId) -> OwnedMutexGuard<()> {
+        let turn = {
+            let mut turns = self.turns.lock();
+            if turns.len() > 128 {
+                turns.retain(|_, turn| turn.strong_count() > 0);
+            }
+            turns.get(&task).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let turn = Arc::new(Turn::new(()));
+                turns.insert(task, Arc::downgrade(&turn));
+                turn
+            })
+        };
+        turn.lock_owned().await
+    }
+
+    /// Omitted revisions must not turn every receipt into another full roster.
+    /// Cursors shape the response only and never grant authority.
+    fn advance(&self, caller: SessionId, revision: u32, brief: bool) -> u32 {
+        let mut cursors = self.cursors.lock();
+        if cursors.len() >= 2048 && !cursors.contains_key(&caller) {
+            cursors.clear();
+        }
+        let cursor = cursors.entry(caller).or_default();
+        let previous = if brief { cursor.brief } else { cursor.known };
+        if brief {
+            cursor.brief = cursor.brief.max(revision);
+        }
+        cursor.known = cursor.known.max(revision);
+        previous
+    }
+
+    pub fn receipt(&self, caller: SessionId, since: u32, revision: u32) -> u32 {
+        let previous = self.advance(caller, revision, false);
+        if since > 0 {
+            since
+        } else if previous > 0 {
+            previous
+        } else {
+            revision.saturating_sub(1)
+        }
+    }
+
+    pub fn brief(&self, goal: &Goal, caller: SessionId, force: bool) -> Value {
+        let previous = self.advance(caller, goal.revision, true);
+        if !force && previous == goal.revision {
+            return json!({"unchanged":true,"revision":goal.revision});
+        }
+        let mut view = json!({"task":goal.task,"session":goal.session,"revision":goal.revision,
+            "candidate":goal.candidate,"paused":goal.paused,"criteria":goal.criteria});
+        if caller == goal.session {
+            view["summary"] = json!(goal.summary);
+            view["next"] = json!(goal.next);
+            view["limits"] = json!(goal.limits);
+            view["used"] = json!(goal.used);
+            view["question"] = json!(goal.question);
+            view["proof"] = json!(goal.proof);
+            view["workers"] = Value::Array(goal.workers.iter().map(|w| json!({
+                "task":w.task,"session":w.session,"name":w.name,"role":w.role,"state":w.state,
+                "scope":w.scope,"after":w.after,"tip":w.tip,"base":w.base,"replaces":w.replaces,
+                "note":base::clip(&w.note, 240).text
+            })).collect());
+        } else {
+            // No tickets or reports of peers, even on an explicit refresh.
+            view["workers"] = Value::Array(goal.workers.iter().filter(|w| w.session == caller)
+                .map(|w| json!({"task":w.task,"role":w.role,"state":w.state,"brief":w.brief,
+                    "scope":w.scope,"base":w.base,"ticket":w.ticket,"note":base::clip(&w.note, 240).text}))
+                .collect());
+        }
+        json!({"goal":view})
+    }
+}
+
+impl Request {
+    pub fn current(&self, goal: &Goal, caller: Option<SessionId>) -> bool {
+        let revision = self.revision;
+        if revision > goal.revision {
+            return false;
+        }
+        let basis = if goal.basis == 0 { goal.revision } else { goal.basis };
+        match &self.command {
+            // The assigned session, single-use ticket, role and state are checked
+            // in report(). Keep the direct steering fence for old clients.
+            Command::Report { .. } => revision == 0 || revision >= goal.direction,
+            Command::Add { .. } if caller.is_some() => true,
+            Command::Dispatch { child, .. } | Command::Hold { child, .. } => {
+                revision == 0 || goal.worker(*child).is_ok_and(|w| w.changed <= revision)
+            }
+            Command::Tell { .. } => revision > 0, // exact question/candidate checked by apply
+            _ => revision >= basis,
+        }
+    }
+}
+
+impl Goal {
+    /// Compact acknowledgement. A worker sees its own checkpoint and the lead
+    /// sees exactly which other owners changed between its calls.
+    pub fn updates(&self, caller: SessionId, since: u32) -> Value {
+        let lead = self.session == caller;
+        let workers: Vec<_> = self
+            .workers
+            .iter()
+            .filter(|w| if lead { w.changed > since } else { w.session == caller })
+            .map(|w| json!({"task":w.task,"session":w.session,"state":w.state,"tip":w.tip}))
+            .collect();
+        let mut updates = json!({"candidate":self.candidate,"workers":workers});
+        if lead {
+            updates["changes"] = Value::Array(
+                self.moments
+                    .iter()
+                    .filter(|m| m.revision > since)
+                    .take(6)
+                    .map(|m| json!(m.text))
+                    .collect(),
+            );
+        }
+        updates
+    }
+}

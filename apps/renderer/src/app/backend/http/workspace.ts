@@ -59,9 +59,12 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
   return {
     workspaceEvents: (scope, watch, receive) => workspaceEvents(client, scope, watch, receive),
 
-    workspaceLeads(scope, before, task) {
-      const cursor = queryString({ before: before === undefined ? undefined : id(before), task: task === undefined ? undefined : id(task) });
-      return read(scope, base + '/leads' + (cursor ? '?' + cursor : ''), leadPage, 2 * 1024 * 1024);
+    workspaceLeads(scope, before, task, options) {
+      if (options?.keep && options.keep.length > 64) throw new Error('Keep at most two older pages of goals.');
+      const cursor = queryString({ before: before === undefined ? undefined : id(before), task: task === undefined ? undefined : id(task),
+        project: options?.project === undefined ? undefined : id(options.project),
+        keep: options?.keep?.length ? options.keep.map(id).join(',') : undefined });
+      return read(scope, base + '/leads' + (cursor ? '?' + cursor : ''), leadPage, 4 * 1024 * 1024);
     },
     workspaceLead: (scope, task) => read(scope, base + '/leads/' + id(task), value => leadDetail(value, task)),
     workspaceChangeLead(scope, request) {

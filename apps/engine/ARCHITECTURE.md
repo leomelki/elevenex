@@ -120,6 +120,11 @@ An adapter does two things: it turns the agent's protocol into `harness::Event`
 values, and it reads saved history as `harness::Item` values. It holds no
 queue, no receipts and no UI state.
 
+Adapters normalize MCP calls into server and tool names before the
+conversation renders their labels. Antigravity can expose a direct
+`mcp_elevenex_<tool>` function or a `call_mcp_tool` wrapper. Both forms
+identify the same tool in live activity and saved history.
+
 `session` runs one actor per live conversation. The actor owns the turn state
 machine, the prompt queue, pending decisions and the live tail of items. The
 rules for steering, queueing, pausing after an interruption and confirming a
@@ -178,11 +183,35 @@ MCP tool set call this same service. Role instructions live in `prompts.rs`.
 Changing a role also requires reviewing the tool allowlist and the server-side
 command checks. A prompt alone cannot grant access.
 
-- A plan revision guards mutations. A direct chat send advances it in the prompt
-  transaction. Each assignment also has a ticket, so later reports from the
-  previous assignment cannot settle a new one. The compact Desk projection
-  and membership records are updated with the plan. Decisions have their own
-  index so a recent page of tasks cannot hide an older urgent question.
+- MCP discovery returns a pre-encoded catalogue and instructions for an
+  ordinary session, a lead or a worker. Promotion retires any warm connection
+  before the first managed turn. Calls always check authority separately.
+  `coordination.rs` serializes operations per goal. Repeated `lead_brief`
+  reads return `unchanged` unless `full` is requested. Workers see only their
+  assignment. The initial prompt, receipts and automatic return messages
+  carry the revision, candidate and relevant task tips.
+- Leads and workers use their own shell tools for read-only Git commands,
+  builds, tests and background jobs. The engine handles commits through
+  `worker_report` and integration through `lead_integrate`. Reserve
+  `run_terminal` for cases where the person benefits from typing or taking
+  over, such as an interactive setup wizard. Both MCP initialization and
+  managed prompts carry the same guidance from `mcp/src/instructions.rs`.
+- The display revision advances with each update. Progress notes leave the
+  decision revision and ticket intact. Plans, integration, questions and
+  results require a current decision revision. Dispatch and hold check the
+  worker. A report needs its live assignment ticket and session. Direct chat
+  sends advance the decision revision in the prompt transaction.
+- `desk.rs` builds the compact card with the plan. Decisions, unread answers
+  and reviews can surface outside the newest task page. Interrupted leads
+  and paused queues with undelivered work stay visible across restarts.
+  `replies.rs` reads
+  bounded previews from `lead_reply` (schema 4). The prompt transaction
+  records the ask and only accepted prompts receive the turn's answer.
+  A restart never sends an uncertain message automatically. Acknowledging an
+  answer affects neither the plan revision nor a pending reply. A Desk
+  follow-up uses `replyTo` to resolve a bounded excerpt from that goal's
+  original exchange. Enqueuing the follow-up acknowledges that delivery
+  in the same transaction. An unsuccessful enqueue leaves it unread.
 - A claim reserves one change per goal. Repeating a completed request with the
   same arguments returns its receipt. A lost claim is marked unconfirmed on
   restart. Git, checkout creation and provider delivery can each outlive an HTTP
@@ -192,6 +221,22 @@ command checks. A prompt alone cannot grant access.
   proceed while a terminal or app is active. The lead can hold work, but only
   the person can hand back a checkout. Stopping retains queued prompts. The
   handback checkpoint precedes the retained queue.
+- Repositories have no default checkout count limit. A new task first tries
+  the clean, unowned worktrees for the same Git common directory. Git switches
+  a reusable worktree to the requested revision and refuses to overwrite
+  conflicting ignored files. Other ignored files, such as build caches, can
+  remain. When no checkout can be reused, each new one costs disk space.
+  An explicitly configured engine threshold still supports the existing
+  one-task recovery.
+- `workspaces.rs` returns lead-created temporary checkouts after integration
+  for builders, or after a final investigation or verification report. It waits
+  for the agent to finish its turn and checks ownership, revision and activity.
+  Changes, unsent work, a takeover or **Keep open** prevent automatic release.
+  The task moves to finished history. Its branch or pinned commit, conversation
+  and evidence survive. Dispatching a correction restores the original task
+  and session in an available checkout, which may have a different path.
+  Outside a lead, creators can repeat `finish_task` and `reopen_task` on their
+  own temporary tasks. An explicit close or reopen by a person ends that cycle.
 - A person can take back their last answer while no task that it affected is
   finished or held and no other question is open. The lead acting on the answer does
   not end this. The next command of a person does.
@@ -204,18 +249,27 @@ command checks. A prompt alone cannot grant access.
   caller without a window. The lead schedules the next tool call. It can reuse
   owners for corrections. A report, a preference answer and a provider approval
   have separate authority. Provider approvals stay in the original conversation.
-- The engine caps a goal at 64 linked tasks, 16 prerequisites per task, a
-  240,000-byte plan and a configurable assignment count. The parallel limit
-  includes a checking slot when there is room. Overlapping builder scopes wait.
-  These limits govern Elevenex dispatch. The provider controls its native tool
-  sandbox and accounting. Assignment limits do not measure money or tokens.
+- New goals have no parallel or assignment budget unless the person sets
+  one. Existing plans retain their settings. Budgets cover dispatch, not
+  provider billing. Overlapping builder scopes wait. A plan still fits in
+  240,000 bytes with at most 64 linked tasks and 16 prerequisites per task.
+- `evidence.rs` checks the verifier's snapshot, ordered criteria, measurements,
+  counts and pinned image artefacts. A short observation accompanies each
+  check. Only results on the current candidate count. A new verifier may name
+  a failed task it replaces. The timeline keeps the failure and the fix.
 - Only a clean, named lead checkout may receive a matching returned commit.
   Integration is local. Conflicts use the Git service's recovery path.
   An independent verifier works in a detached snapshot. Evidence must cover the
   current criteria in order and name the exact candidate. A changed candidate
   makes earlier proof stale. A trial references an explicit revision of a
   document saved by the lead. Local acceptance records a judgement only.
-  No tool here pushes, opens pull requests, lands on main or deletes a checkout.
+  Only an explicit workspace command can close a goal. `lifecycle.rs` verifies
+  the candidate and the confirmed team. An optional push pins the accepted
+  object ID and requires the named remote and same-named branch. The engine
+  records the team, including automatically released tasks, before closing
+  remaining workers and finally the goal.
+  Reopening restores that set locally. An interrupted close can continue
+  without repeating a push. Agents have no publish, close or reopen tool.
 
 ## Git
 
@@ -351,9 +405,10 @@ crash could leave wrong.
 these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
 `GET /api/server` with who uses the engine, and `POST /api/server/stop`. New capabilities
 can be advertised as optional fields in the server event. For example, the SSH bridge
-requires `leads: true` because Desk reads the leads API on workspace open. An omitted
-field means the capability is unavailable. Older bridges ignore fields they do not
-need. Incompatible protocol changes raise `PROTOCOL` in `remote/src/lib.rs` and
+requires `leads: true` for Desk reads and `optionalLeadLimits: true` for commands
+with nullable worker limits. An omitted field means the capability is unavailable.
+Older bridges ignore fields they do not need. Incompatible protocol changes
+raise `PROTOCOL` in `remote/src/lib.rs` and
 `ENGINE_PROTOCOL` in the desktop together.
 
 What a server lacks is brought when it is needed: the browser host is fetched when an agent

@@ -46,7 +46,9 @@ const WAIT: u64 = 70;
 fn calls(child: SessionId) -> [(&'static str, Value); 3] {
     [
         ("get_current_session", json!({})),
-        ("get_task", json!({ "task": 1 })),
+        // A missing task gives a real server refusal. Some clients reject
+        // unknown fields locally and others remove them before dispatch.
+        ("get_task", json!({ "taskId": 99 })),
         ("await_session_event", json!({ "sessionIds": [child], "waitSeconds": WAIT })),
     ]
 }
@@ -118,9 +120,7 @@ impl Desk {
         let last = &results[results.len() - 3..];
         let me = format!("\"sessionId\":{}", self.world.me);
         assert!(!last[0].failed && last[0].text.contains(&me));
-        // Pi checks arguments itself, before we see them.
-        let refused = ["Use taskId, beforeFinishing", "must not have additional properties"];
-        assert!(last[1].failed && refused.iter().any(|why| last[1].text.contains(why)));
+        assert!(last[1].failed && last[1].text.contains("missing-task"), "{}", last[1].text);
         assert!(!last[2].failed && last[2].text.contains("timeout"), "{}", last[2].text);
     }
 }

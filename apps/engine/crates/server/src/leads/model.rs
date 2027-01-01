@@ -12,6 +12,14 @@ pub struct Goal {
     pub branch: String,
     pub brief: String,
     pub revision: u32,
+    /// The last change that needs the lead to reconsider an earlier decision.
+    /// A progress note advances the display revision only.
+    #[serde(default)]
+    pub basis: u32,
+    #[serde(default)]
+    pub direction: u32,
+    #[serde(default)]
+    pub started: i64,
     pub summary: String,
     pub next: String,
     pub criteria: Vec<String>,
@@ -26,7 +34,55 @@ pub struct Goal {
     /// When each of `changes` happened. Shorter for plans from before it was kept.
     #[serde(default)]
     pub dated: Vec<i64>,
+    #[serde(default)]
+    pub moments: Vec<Moment>,
+    #[serde(default)]
+    pub closed: Option<Closure>,
+    /// What this engine pushed. Reopening never changes the remote.
+    #[serde(default)]
+    pub published: Option<Publication>,
     pub undo: Option<Undo>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Publication {
+    pub candidate: String,
+    pub remote: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Closure {
+    pub tasks: Vec<TaskId>,
+    pub remote: Option<String>,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Moment {
+    pub revision: u32,
+    pub at: i64,
+    pub kind: MomentKind,
+    pub text: String,
+    pub task: Option<TaskId>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MomentKind {
+    Plan,
+    Added,
+    Joined,
+    Failed,
+    Fixed,
+    Passed,
+    Blocked,
+    Returned,
+    Asked,
+    Decided,
+    Pause,
+    Done,
+    Closed,
+    Reopened,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,8 +97,8 @@ pub struct Undo {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Limits {
-    pub parallel: usize,
-    pub assignments: u32,
+    pub parallel: Option<usize>,
+    pub assignments: Option<u32>,
     pub integrate: bool,
     pub builder: Option<String>,
     pub investigator: Option<String>,
@@ -51,8 +107,12 @@ pub struct Limits {
 
 impl Limits {
     pub fn validate(&self) -> Result<()> {
-        if !(1..=12).contains(&self.parallel) || !(1..=200).contains(&self.assignments) {
-            return Err(Error::invalid("Choose 1–12 workers and 1–200 assignments."));
+        if self.parallel.is_some_and(|n| !(1..=64).contains(&n))
+            || self.assignments.is_some_and(|n| !(1..=10000).contains(&n))
+        {
+            return Err(Error::invalid(
+                "Leave blank for no limit, or choose 1–64 workers and 1–10,000 assignments.",
+            ));
         }
         for id in [&self.builder, &self.investigator, &self.verifier].into_iter().flatten() {
             check(id, 128)?;
@@ -102,6 +162,8 @@ pub struct Worker {
     pub failures: u32,
     pub agent: String,
     pub changed: u32,
+    #[serde(default)]
+    pub replaces: Option<TaskId>,
 }
 
 impl Worker {
@@ -160,6 +222,14 @@ pub struct Proof {
     pub candidate: String,
     pub checker: String,
     pub checks: Vec<Finding>,
+    #[serde(default)]
+    pub open: Vec<OpenPoint>,
+    #[serde(default)]
+    pub headline: String,
+    #[serde(default, rename = "checkedAt")]
+    pub checked_at: i64,
+    #[serde(default)]
+    pub attempts: Vec<u32>,
     pub gaps: String,
     pub risk: String,
     pub undo: String,
@@ -181,6 +251,49 @@ pub struct Finding {
     pub criterion: String,
     pub verdict: Verdict,
     pub observation: String,
+    pub proof: Option<Visual>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Visual {
+    Change {
+        before: f64,
+        after: f64,
+        unit: String,
+    },
+    Count {
+        value: u32,
+        unit: String,
+        #[serde(default)]
+        items: Vec<String>,
+    },
+    Shots {
+        shots: Vec<Shot>,
+    },
+}
+
+/// References are local to the checking task, never URLs or paths from the agent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shot {
+    pub id: String,
+    pub version: u32,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenPoint {
+    pub kind: Concern,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Concern {
+    Risk,
+    Untested,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +339,8 @@ pub enum Command {
         brief: String,
         scope: Vec<String>,
         after: Vec<TaskId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<TaskId>,
         #[serde(default)]
         mine: bool,
     },
@@ -276,11 +391,22 @@ pub enum Command {
     Accept {
         candidate: String,
     },
+    Close {
+        candidate: String,
+        remote: Option<String>,
+        children: Vec<TaskId>,
+    },
+    Reopen,
+    Read {
+        prompt: String,
+    },
     Tell {
         text: String,
         mode: Mode,
         question: Option<String>,
         candidate: Option<String>,
+        #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
     },
 }
 
@@ -298,8 +424,16 @@ pub enum Report {
 pub struct Evidence {
     pub candidate: String,
     pub checks: Vec<Finding>,
+    #[serde(default)]
+    pub open: Vec<OpenPoint>,
+    #[serde(default)]
+    pub headline: String,
+    // Older verifiers still return the three prose fields.
+    #[serde(default)]
     pub gaps: String,
+    #[serde(default)]
     pub risk: String,
+    #[serde(default)]
     pub undo: String,
 }
 
@@ -321,6 +455,15 @@ pub enum Answer {
 pub fn check(text: &str, max: usize) -> Result<()> {
     if text.trim().is_empty() || text.len() > max || text.contains('\0') {
         return Err(Error::invalid(format!("Provide non-empty text up to {max} bytes.")));
+    }
+    Ok(())
+}
+
+pub fn short(field: &str, text: &str, max: usize) -> Result<()> {
+    if text.trim().is_empty() || text.chars().count() > max || text.chars().any(char::is_control) {
+        return Err(Error::invalid(format!(
+            "{field} needs one line of 1–{max} characters. Shorten it and submit with a new requestId."
+        )));
     }
     Ok(())
 }
@@ -350,10 +493,19 @@ impl Goal {
         Ok(w)
     }
 
-    pub fn log(&mut self, text: String) {
+    pub fn moment(&mut self, kind: MomentKind, text: String, task: Option<TaskId>) {
+        let at = base::Millis::now().0;
+        let label = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let label = if label.chars().count() > 32 {
+            format!("{}…", label.chars().take(31).collect::<String>().trim_end())
+        } else {
+            label
+        };
+        self.moments.insert(0, Moment { revision: self.revision, at, kind, text: label, task });
+        self.moments.truncate(24);
         self.changes.insert(0, base::clip(&text, 600).text.to_owned());
         self.changes.truncate(12);
-        self.dated.insert(0, base::Millis::now().0);
+        self.dated.insert(0, at);
         self.dated.truncate(12);
     }
 
@@ -383,6 +535,6 @@ impl Goal {
 }
 
 pub fn stale() -> Error {
-    Error::conflict("This plan changed. Read the latest brief before continuing.")
+    Error::conflict("The plan changed. Check the latest version before continuing.")
         .code("stale-plan")
 }

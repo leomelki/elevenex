@@ -1,4 +1,4 @@
-use super::{Delivery, Leads, model::*, prompts};
+use super::{Delivery, Leads, model::*};
 use base::{Error, Result, TaskId, TaskResource, Topic};
 use git::{NewCommit, Oid, Pick, RepoPath};
 use session::{ListQuery, Mode, View};
@@ -57,12 +57,19 @@ impl Leads {
         Ok(())
     }
 
-    pub async fn add(&self, goal: &mut Goal, command: Command, key: &str) -> Result<TaskId> {
-        let Command::Add { name, group, role, brief, scope, after, mine } = command else {
+    pub async fn add(
+        &self,
+        goal: &mut Goal,
+        command: Command,
+        key: &str,
+        by_lead: bool,
+    ) -> Result<TaskId> {
+        let Command::Add { name, group, role, brief, scope, after, replaces, mine } = command
+        else {
             return Err(stale());
         };
-        check(&name, 140)?;
-        check(&group, 100)?;
+        short("Task name", &name, 40)?;
+        short("Group", &group, 32)?;
         check(&brief, 4000)?;
         lines(&scope, 12)?;
         for path in &scope {
@@ -75,6 +82,13 @@ impl Leads {
         }
         for id in &after {
             goal.worker(*id)?;
+        }
+        if let Some(old) = replaces
+            && (role != Role::Verifier
+                || goal.worker(old)?.state != State::Failed
+                || goal.workers.iter().any(|w| w.replaces == Some(old)))
+        {
+            return Err(Error::invalid("A new verifier can replace one failed check once."));
         }
         let current = self.clean(goal.task, &goal.branch).await?;
         if current != goal.candidate {
@@ -91,14 +105,18 @@ impl Leads {
             start,
             request_id: format!("lead-{key}"),
             creator: Some(goal.session),
-            temporary: false,
+            temporary: by_lead && !mine,
             draft: String::new(),
         };
         let child = self.work.create_task(new).await?;
         let task = self.work.settled(child.id, Duration::from_secs(90)).await?;
         if task.state != work::State::Ready {
+            let reason = task
+                .setup_issue
+                .as_ref()
+                .map_or("Checkout setup is incomplete.", |issue| issue.message.as_str());
             return Err(Error::conflict(format!(
-                "Open task {} to resolve checkout setup. Nothing was dispatched.",
+                "Task {} could not be linked to the lead. {reason} Nothing was dispatched.",
                 task.id
             )));
         }
@@ -115,7 +133,7 @@ impl Leads {
         let row = self.sessions.row(row.id).await?;
         self.stop(task.id).await?;
         let id = task.id;
-        goal.log(format!("Added {name} · {role:?}"));
+        goal.moment(MomentKind::Added, name.clone(), Some(id));
         goal.workers.push(Worker {
             task: id,
             session: row.id,
@@ -134,6 +152,7 @@ impl Leads {
             failures: 0,
             agent: row.selection.model.unwrap_or(row.harness),
             changed: goal.revision,
+            replaces,
         });
         Ok(id)
     }
@@ -147,7 +166,6 @@ impl Leads {
     ) -> Result<Delivery> {
         check(&instruction, 4000)?;
         let w = goal.worker(child)?.clone();
-        self.sessions.check_worker(goal.session, w.session).await?;
         let correction = w.role == Role::Builder
             && w.state == State::Integrated
             && goal
@@ -167,22 +185,21 @@ impl Leads {
                 return Err(Error::conflict(format!("Task {id} is not complete.")));
             }
         }
-        let active = goal
-            .workers
-            .iter()
-            .filter(|other| {
-                other.task != child
-                    && (other.state == State::Assigned || !self.sessions.is_idle(other.session))
-            })
-            .collect::<Vec<_>>();
-        let reserved = usize::from(
-            w.role != Role::Verifier
-                && goal.limits.parallel > 1
-                && !active.iter().any(|a| a.role == Role::Verifier),
-        );
-        if active.len() + reserved >= goal.limits.parallel || goal.used >= goal.limits.assignments {
+        if goal.limits.parallel.is_some_and(|n| {
+            let active = self.sessions.active();
+            goal.workers
+                .iter()
+                .filter(|other| {
+                    other.task != child
+                        && (other.state == State::Assigned
+                            || active.iter().any(|(s, _, _)| *s == other.session))
+                })
+                .nth(n - 1)
+                .is_some()
+        }) || goal.limits.assignments.is_some_and(|n| goal.used >= n)
+        {
             return Err(Error::conflict(
-                "No assignment slot is free. One parallel slot is reserved for verification. Check Limits.",
+                "The person's worker or assignment limit was reached. Wait for a slot or report the limit.",
             ));
         }
         if w.role == Role::Builder
@@ -197,6 +214,8 @@ impl Leads {
                 "An owner already has overlapping files. Integrate their result or pause their work first.",
             ));
         }
+        self.restore_worker(goal.session, child).await?;
+        self.sessions.check_worker(goal.session, w.session).await?;
         let status = self.tree(child).await?.status().await?;
         if status.operation.is_some()
             || status.head.branch.as_deref().unwrap_or_default() != w.branch
@@ -204,6 +223,9 @@ impl Leads {
             return Err(stale());
         }
         let tip = status.head.commit.ok_or_else(stale)?;
+        if correction && (!status.is_clean() || w.tip.as_deref() != Some(&tip.to_string())) {
+            return Err(stale());
+        }
         let mut base = w.base.clone();
         if w.role == Role::Verifier
             && (goal.candidate != base
@@ -239,7 +261,7 @@ impl Leads {
         } else {
             instruction
         };
-        if correction {
+        if matches!(w.role, Role::Builder | Role::Verifier) {
             goal.invalidate();
         }
         let worker = goal.change(child)?;
@@ -256,7 +278,7 @@ impl Leads {
         Ok(Delivery::Assignment {
             session: worker.session,
             ticket: worker.ticket.clone(),
-            text: prompts::assignment(goal, worker, &direction),
+            text: direction,
             mode: if handback { Mode::Queue } else { Mode::Auto },
             resume: handback,
         })
@@ -277,7 +299,12 @@ impl Leads {
             .iter()
             .find(|w| w.session == session && w.ticket == ticket && w.state == State::Assigned)
             .cloned()
-            .ok_or_else(stale)?;
+            .ok_or_else(|| {
+                Error::conflict(
+                    "This ticket is no longer assigned to you. Stop and wait for the lead.",
+                )
+                .code("stale-ticket")
+            })?;
         let id = w.task;
         let state = match status {
             Report::Progress => State::Assigned,
@@ -321,49 +348,51 @@ impl Leads {
             Report::Checked if w.role == Role::Verifier => {
                 let e = evidence
                     .ok_or_else(|| Error::invalid("Provide the observations for this revision."))?;
-                if e.candidate != w.base
-                    || e.candidate != goal.candidate
-                    || self.clean(id, "").await? != e.candidate
-                    || self.clean(goal.task, &goal.branch).await? != e.candidate
-                {
-                    return Err(stale());
-                }
-                if goal.criteria.is_empty()
-                    || !e.checks.iter().map(|c| &c.criterion).eq(goal.criteria.iter())
-                {
-                    return Err(Error::invalid("Cover every current criterion in order."));
-                }
-                for c in &e.checks {
-                    check(&c.observation, 1200)?;
-                }
-                for text in [&e.gaps, &e.risk, &e.undo] {
-                    check(text, 900)?;
-                }
-                let passed = e.checks.iter().all(|c| c.verdict == Verdict::Passed);
-                goal.proof = Some(Proof {
-                    task: id,
-                    session,
-                    candidate: e.candidate,
-                    checks: e.checks,
-                    checker: w.agent,
-                    gaps: e.gaps,
-                    risk: e.risk,
-                    undo: e.undo,
-                    stale: false,
-                    accepted: false,
-                    result: None,
-                });
+                let proof = self.verify(goal, &w, e).await?;
+                let passed = proof.checks.iter().all(|c| c.verdict == Verdict::Passed);
+                goal.proof = Some(proof);
                 if passed { State::Checked } else { State::Failed }
             }
             _ => return Err(Error::forbidden("That result belongs to another role.")),
         };
         let row = goal.change(id)?;
-        row.note = note.clone();
+        row.note = note;
         row.state = state;
+        if state == State::Assigned {
+            // Progress never replaces a ticket. It must not invalidate an
+            // in-flight hold or steer targeting this same assignment.
+            row.changed = w.changed;
+        }
         if matches!(state, State::Blocked | State::Failed) {
             row.failures += 1;
         }
-        goal.log(format!("{} · {note}", w.name));
+        match state {
+            State::Failed => {
+                let check = goal.proof.as_ref().and_then(|p| {
+                    p.checks
+                        .iter()
+                        .find(|c| c.verdict == Verdict::Failed)
+                        .or_else(|| p.checks.iter().find(|c| c.verdict == Verdict::Untested))
+                });
+                let label = check.map_or_else(
+                    || "Checks need work".to_owned(),
+                    |c| {
+                        let state =
+                            if c.verdict == Verdict::Failed { "Failed" } else { "Untested" };
+                        format!("{state} · {}", c.criterion)
+                    },
+                );
+                goal.moment(MomentKind::Failed, label, Some(id));
+            }
+            State::Checked => goal.moment(MomentKind::Passed, "All checks passed".into(), Some(id)),
+            State::Blocked => {
+                goal.moment(MomentKind::Blocked, format!("Blocked · {}", w.name), Some(id))
+            }
+            State::Returned if w.role == Role::Investigator => {
+                goal.moment(MomentKind::Returned, w.name, Some(id))
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -403,7 +432,15 @@ impl Leads {
         goal.candidate = merged?.to_string();
         goal.invalidate();
         goal.change(child)?.state = State::Integrated;
-        goal.log(format!("{} joined {} at {}", w.name, goal.branch, &goal.candidate[..10]));
+        let fixing = goal
+            .proof
+            .as_ref()
+            .is_some_and(|p| p.checks.iter().any(|c| c.verdict == Verdict::Failed));
+        if fixing {
+            goal.moment(MomentKind::Fixed, format!("Fix · {}", w.name), Some(child));
+        } else {
+            goal.moment(MomentKind::Joined, w.name, Some(child));
+        }
         Ok(())
     }
 }

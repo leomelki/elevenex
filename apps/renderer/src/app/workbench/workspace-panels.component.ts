@@ -17,6 +17,7 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly codeActions = input<TemplateRef<unknown> | null>(null);
   readonly codeContent = contentChild('workspaceCode');
   readonly changesContent = contentChild('workspaceChanges');
+  readonly progressContent = contentChild('workspaceProgress');
   readonly terminalContent = contentChild('workspaceTerminal');
   readonly browserContent = contentChild('workspaceBrowser');
   readonly artefactsContent = contentChild('workspaceArtefacts');
@@ -40,9 +41,10 @@ export class WorkspacePanelsComponent implements OnChanges {
     { id: 'code', label: 'Code', icon: 'code', panelId: 'workspace-panel-code' },
     { id: 'browser', label: 'Browser', icon: 'globe', panelId: 'workspace-panel-browser' },
     { id: 'apps', label: 'Apps', icon: 'window', panelId: 'workspace-panel-apps' },
+    { id: 'progress', label: 'Progress', icon: 'plan', panelId: 'workspace-panel-progress' },
   ];
-  protected readonly tabs = computed(() => this.panels.filter(tab =>
-    tab.id !== 'apps' || this.appsVisible())
+  protected readonly mounted = computed(() => this.panels.filter(tab => tab.id !== 'progress' || !!this.progressContent()));
+  protected readonly tabs = computed(() => this.mounted().filter(tab => tab.id !== 'apps' || this.appsVisible())
     .map(tab => tab.id === 'artefacts' ? { ...tab, badge: this.artefactsUnread() } : tab));
   protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels.find(tab => tab.id === 'changes')!);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

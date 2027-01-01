@@ -140,19 +140,37 @@ impl Work {
                         return Ok(None);
                     }
                 }
-                Because::Creator(_)
+                Because::Creator(creator) => {
                     if !row.temporary
+                        || row.created_by != Some(*creator)
                         || row.state != State::Ready
-                        || row.finish_request.is_some() =>
-                {
-                    return Err(needs_person().into());
+                        || row.finish_request.is_some()
+                    {
+                        return Err(needs_person().into());
+                    }
+                    // Idle sessions can have paused or undelivered prompts.
+                    // Check in the same transaction that fences new activity.
+                    if db
+                        .prepare_cached(
+                            "SELECT 1 FROM task WHERE id=?1 AND (draft<>'' OR EXISTS (
+                            SELECT 1 FROM session s JOIN prompt p ON p.session_id=s.id
+                            WHERE s.task_id=?1 AND s.archived_at IS NULL AND p.body IS NOT NULL))",
+                        )?
+                        .exists([id.get()])?
+                    {
+                        return Err(Error::conflict("There is unsent work in this task.")
+                            .code("running-work")
+                            .into());
+                    }
                 }
                 _ => {}
             }
+            // Only a release by the creator remains temporary. An explicit
+            // close by the person must never be undone by automatic dispatch.
             db.execute(
                 "UPDATE task SET state = 'finishing', issue = NULL, finish_request = NULL,
-                        updated_at = ?2, step = NULL WHERE id = ?1",
-                params![id.get(), Millis::now().0],
+                        updated_at = ?2, step = NULL, temporary = ?3 WHERE id = ?1",
+                params![id.get(), Millis::now().0, matches!(expected, Because::Creator(_))],
             )?;
             Ok(Some(row))
         });
@@ -172,7 +190,7 @@ impl Work {
             let issue = before.issue.map(|issue| serde_json::to_string(&issue)).transpose()?;
             let request = before.finish_request.map(|request| serde_json::to_string(&request));
             db.execute(
-                "UPDATE task SET state = ?2, step = ?3, issue = ?4, finish_request = ?5
+                "UPDATE task SET state = ?2, step = ?3, issue = ?4, finish_request = ?5, temporary = ?6
                  WHERE id = ?1 AND state = 'finishing'",
                 params![
                     before.id.get(),
@@ -180,6 +198,7 @@ impl Work {
                     before.step.map(crate::Step::as_str),
                     issue,
                     request.transpose()?,
+                    before.temporary,
                 ],
             )?;
             Ok(())
@@ -192,7 +211,17 @@ impl Work {
         let running = self.running(row.id);
         let consent = match because {
             Because::Person(consent) | Because::Deletion(consent) => *consent,
-            Because::Creator(_) => Consent::default(),
+            Because::Creator(_) => {
+                if self.0.resources().iter().any(|resource| {
+                    matches!(resource.kind(), ResourceKind::Browser | ResourceKind::Background)
+                        && resource.running(row.id) > 0
+                }) {
+                    return Err(
+                        Error::conflict("This workspace is still in use.").code("running-work")
+                    );
+                }
+                Consent::default()
+            }
             Because::Asked(request) => {
                 let session = SessionId::from_row(request.session);
                 if self.0.hooks().is_some_and(|hooks| !hooks.conversations.is_idle(session)) {
@@ -279,7 +308,7 @@ impl Work {
             };
             let issue = issue.map(|issue| serde_json::to_string(&issue)).transpose()?;
             let changed = db.execute(
-                "UPDATE task SET state = 'finished', step = NULL, issue = ?2, temporary = 0,
+                "UPDATE task SET state = 'finished', step = NULL, issue = ?2,
                         external = 0, finish_request = NULL, finished_at = ?3, updated_at = ?4,
                         worktree_id = CASE WHEN ?5 THEN worktree_id END
                  WHERE id = ?1 AND state = 'finishing'",
@@ -333,6 +362,16 @@ impl Work {
     /// Open a closed task again where it was: in the checkout it kept, or on
     /// its branch in another one. Its conversations are still there.
     pub async fn reopen_task(&self, id: TaskId) -> Result<Task> {
+        self.reopen(id, None).await
+    }
+
+    /// Resume only a task its creator gave back. Keep the same ownership
+    /// through repeated release and resume cycles, including after a restart.
+    pub async fn reopen_temporary(&self, id: TaskId, creator: SessionId) -> Result<Task> {
+        self.reopen(id, Some(creator)).await
+    }
+
+    async fn reopen(&self, id: TaskId, creator: Option<SessionId>) -> Result<Task> {
         let work = self.clone();
         self.detached(async move {
             let write = work.0.store.write(move |db| {
@@ -340,6 +379,9 @@ impl Work {
                 row.check_project()?;
                 if row.finished_at.is_none() {
                     return Ok(false);
+                }
+                if creator.is_some() && (!row.temporary || row.created_by != creator) {
+                    return Err(needs_person().into());
                 }
                 let mut setup = row.setup.clone();
                 setup.plan = None;
@@ -361,9 +403,9 @@ impl Work {
                 };
                 db.execute(
                     "UPDATE task SET state = 'preparing', step = 'queued', issue = NULL,
-                            finished_at = NULL, setup = ?2, branch = ?3, updated_at = ?4
+                            finished_at = NULL, setup = ?2, branch = ?3, updated_at = ?4, temporary = ?5
                      WHERE id = ?1",
-                    params![id.get(), serde_json::to_string(&setup)?, branch, Millis::now().0],
+                    params![id.get(), serde_json::to_string(&setup)?, branch, Millis::now().0, creator.is_some()],
                 )?;
                 Ok(true)
             });

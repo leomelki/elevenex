@@ -7,6 +7,7 @@ const aliases: Readonly<Record<PanelTool, string>> = {
   code: 'editor source files',
   artefacts: 'artifacts documents',
   apps: 'applications ports servers',
+  progress: 'lead goal timeline checks team',
 };
 
 const toolWords = PANEL_TOOLS.flatMap(tool => [tool.label.toLowerCase(), ...aliases[tool.id].split(' ')]);

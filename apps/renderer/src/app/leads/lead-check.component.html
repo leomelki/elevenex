@@ -1,0 +1,26 @@
+@let c = check();
+<button type="button" class="check" [attr.data-state]="c.state" [attr.aria-expanded]="opens() ? open() : null" [disabled]="!opens()" (click)="toggled.emit()">
+  <ex-check-mark [state]="c.state" />
+  <span class="text" [title]="c.text">{{ c.text }}@if ((c.tries ?? 1) > 1 && c.state === 'passed') { <small>{{ c.tries }} tries</small> }</span>
+  @if (note()) { <span class="note">{{ note() }}</span> }
+  @else if (c.state === 'passed' ? c.proof : undefined; as proof) { <ex-proof-chip [proof]="proof" [pictures]="previews()" animate.enter="in" /> }
+  <ex-icon name="chevron-down" [size]="12" />
+</button>
+<ex-fold [open]="open() && opens()"><div class="more">
+  @if (c.detail) { <p>{{ c.detail }}</p> }
+  @if (shots(); as shots) {
+    <div class="shots" [style.--shots]="shots.length < 4 ? shots.length : 4">@for (shot of shots; track $index) { <button type="button" (click)="source.emit(shot)">@if (picture(shot); as src) { <img [src]="src" alt="" /> } @else { <ex-icon name="layers" /> }<span>{{ shot.label }}</span></button> }</div>
+  } @else if (change(); as change) {
+    <dl class="race">
+      <div><dt>Before</dt><dd><i [style.width.%]="ratio(change.before, change.after)"></i><b>{{ change.before }} {{ change.unit }}</b></dd></div>
+      <div><dt>Now</dt><dd><i class="now" [style.width.%]="ratio(change.after, change.before)"></i><b>{{ change.after }} {{ change.unit }}</b></dd></div>
+    </dl>
+  } @else if (items(); as items) {
+    <ul class="items">@for (item of items; track $index) { <li>{{ item }}</li> }</ul>
+  }
+  <div class="foot">
+    @if (c.stale) { <strong>Previous check</strong> }
+    @if (c.how) { <p>{{ c.how }}</p> }
+    <button exButton size="sm" variant="ghost" (click)="asked.emit()"><ex-icon name="chat" [size]="13" />Ask</button>
+  </div>
+</div></ex-fold>

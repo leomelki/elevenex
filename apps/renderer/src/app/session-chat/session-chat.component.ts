@@ -1,8 +1,8 @@
 import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
-import type { SessionChatSlashItem } from '@elevenex/shared';
+import type { LeadTarget, LeadTalk, SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { LeadReplyComponent } from '../leads/lead-reply.component';
-import { withoutContext } from '../leads/lead-view';
+import { withoutContext, type WorkerRow } from '../leads/lead-view';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -171,6 +171,12 @@ export class SessionChatComponent {
   readonly composerOnly = input(false);
   readonly destination = input('');
   readonly leadContext = input('');
+  readonly leadTalk = input<LeadTalk | null>(null);
+  readonly leadRows = input<readonly WorkerRow[]>([]);
+  readonly leadActivity = input('');
+  readonly leadRead = output<LeadTalk>();
+  readonly workerOpened = output<LeadTarget>();
+  readonly contextUsed = output<void>();
   /** Why this conversation takes no messages now. Empty when it does. */
   readonly reserved = input('');
   /** Somebody else's field takes the composer's place. The draft stays. */
@@ -199,7 +205,7 @@ export class SessionChatComponent {
   readonly context = computed(() => this.store.draft() ? this.store.leadContext() : this.leadContext());
   readonly contextLabel = computed(() => {
     const context = this.context();
-    return !context ? '' : context.startsWith('About the result') ? 'About this result' : 'About this question';
+    return !context ? '' : context.startsWith('About the check') ? context : context.startsWith('About the result') ? 'About this result' : 'About this question';
   });
   /** The latest words of a page that shows something else, until they are put away. */
   private readonly dismissedReply = signal('');
@@ -209,7 +215,11 @@ export class SessionChatComponent {
     return last && !last.sender && last.prompt && last.id !== this.dismissedReply() && (last.status === 'live' || last.isNew) ? last : null;
   });
   protected readonly mac = /Mac/i.test(navigator.userAgent);
-  protected dismissReply(id: string): void { this.dismissedReply.set(id); }
+  protected dismissReply(id?: string): void {
+    this.dismissedReply.set(id ?? this.exchanges().at(-1)?.id ?? '');
+    const talk = this.leadTalk();
+    if (talk && (talk.state === 'answered' || talk.state === 'stopped')) this.leadRead.emit(talk);
+  }
   readonly conversationRequested = output<void>();
   readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy());
@@ -877,7 +887,7 @@ export class SessionChatComponent {
       const at = this.store.state()?.unseenCompletionAt;
       const ready = !this.store.loading() && !this.store.historical() && !this.store.next();
       const atEnd = this.chat()?.scroll()?.atEnd();
-      if (at && ready && atEnd && !this.nativeAgent() && this.active() && this.foreground() && !this.visibility.hidden() && !this.element.closest('[inert], [hidden]'))
+      if (at && ready && atEnd && !this.composerOnly() && !this.nativeAgent() && this.active() && this.foreground() && !this.visibility.hidden() && !this.element.closest('[inert], [hidden]'))
         untracked(() => { void this.store.markSeen(); });
     });
     effect((cleanup) => {
@@ -995,7 +1005,10 @@ export class SessionChatComponent {
   submit(submission: ComposerSubmission): void {
     if (this.presetEditing() || this.reserved()) return;
     const context = this.context();
-    void this.store.submit(context ? { ...submission, text: context + '\n\n' + submission.text } : submission, text => this.composer()?.writeDraft(text));
+    void this.store.submit(context ? { ...submission, text: context + '\n\n' + submission.text } : submission, text => {
+      this.composer()?.writeDraft(text);
+      if (!text && context === this.leadContext()) this.contextUsed.emit();
+    });
   }
   queueAction(type: "steer-queued" | "cancel-queued", id: string): void {
     this.focusComposer();

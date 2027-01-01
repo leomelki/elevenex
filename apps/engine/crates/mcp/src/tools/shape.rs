@@ -89,7 +89,10 @@ pub fn facts(facts: &TaskFacts) -> Value {
     let mut shown = task(&facts.task);
     shown["project"] = facts.task.project_name.as_str().into();
     shown["repo"] = facts.task.repo_name.as_str().into();
-    shown["path"] = json!(facts.path);
+    // A released workspace may already belong to a different task.
+    if facts.released_by.is_none() || facts.task.kept_workspace.is_some() {
+        shown["path"] = json!(facts.path);
+    }
     shown["external"] = json!(yes(facts.external));
     shown["startCommit"] = json!(facts.start_commit.map(|commit| commit.to_string()));
     shown["finalCommit"] = json!(facts.final_commit.map(|commit| commit.to_string()));

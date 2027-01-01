@@ -34,6 +34,7 @@ import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 
+import { LeadProgressComponent } from '../../leads/lead-progress.component';
 import { LeadStore } from '../../leads/lead.store';
 import { LeadTravel } from '../../leads/lead-travel';
 import { LeadFormComponent } from '../../leads/lead-form.component';
@@ -44,7 +45,7 @@ import { DeskComponent } from '../../leads/desk.component';
 @Component({
   selector: 'ex-machine-workspace',
   providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [LeadPlaceComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  imports: [LeadPlaceComponent, LeadProgressComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -73,8 +74,6 @@ export class MachineWorkspaceComponent {
     source: () => ({ task: this.leads.current()?.task, open: this.leads.showBranch() }),
     computation: (now, before) => now.open || before?.source.task === now.task && !!before?.value,
   });
-  protected readonly placeSplit = signal(false);
-  protected readonly splitMain = computed(() => this.placeSplit() && this.store.chatOpen() && !this.leads.desk() && !this.leads.creating());
   protected readonly access = inject(WorkspaceToolAccess);
   private readonly history = inject(WorkspacePanelHistory);
   private readonly toolPreferences = inject(PanelToolPreferences);
@@ -122,9 +121,13 @@ export class MachineWorkspaceComponent {
     const state = this.store.selectedTask()?.state;
     return state === 'failed' || state === 'preparing' || state === 'finishing';
   });
+  protected readonly progressCard = computed(() => {
+    const task = this.nav.taskId();
+    return this.leads.cards().find(c => c.task === task || c.children.some(w => w.task === task));
+  });
   protected readonly tools = computed<readonly PanelToolItem[]>(() => {
     const tools = PANEL_TOOLS.filter(item =>
-      item.id !== 'apps' || this.appsVisible());
+      (item.id !== 'apps' || this.appsVisible()) && (item.id !== 'progress' || this.progressCard() || this.panel() === 'progress'));
     return tools.map(item => {
       if (item.id === 'artefacts' && this.artefacts.unread()) return { ...item, badge: { label: 'New artefacts' } };
       if (item.id === 'browser') {
@@ -216,6 +219,14 @@ export class MachineWorkspaceComponent {
         selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId) return;
     this.access.visit({ taskId: intent.taskId, tool: 'code' });
     this.codeFile.set({ scopeId: intent.scopeId, taskId: intent.taskId, file: { path: intent.path, fromChat: true } });
+  }
+  protected reviewGoal(): void {
+    const goal = this.leads.goal();
+    if (!goal || !this.leads.lead()) return;
+    // Builders return commits. The working tree is normally clean once their
+    // work has joined the goal, so show the branch comparison in that case.
+    if (this.store.shownGit()?.summary?.files) this.reviewWorkingTree();
+    else this.access.visit({ taskId: goal.task, tool: 'changes' }, { comparison: 'branch' });
   }
   reviewWorkingTree(): void {
     const target = this.store.taskSelection();
@@ -315,6 +326,13 @@ export class MachineWorkspaceComponent {
   private readonly preparationMachineId = computed(() => this.machine().id);
 
   constructor() {
+    effect(() => {
+      const current = this.leads.current(), task = this.store.taskSelection()?.taskId;
+      if (current && task && this.store.chatOpen() && !this.leads.creating() && this.shell()?.compact() === false &&
+        !this.nav.pinned() && this.toolPreferences.shown('progress') && !this.store.restoring()) {
+        untracked(() => this.store.offerProgress(task));
+      }
+    });
     this.panelIntents.requests.pipe(takeUntilDestroyed()).subscribe(intent => {
       if (this.active()) this.access.openIntent(intent);
     });
@@ -479,9 +497,32 @@ export class MachineWorkspaceComponent {
   private readonly chat = viewChild(SessionChatComponent);
   protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);
 
+  protected showProgress(): void {
+    const taskId = this.store.taskSelection()?.taskId;
+    if (taskId && this.leads.current()) this.access.visit({ taskId, tool: 'progress' });
+  }
+
+  protected askCheck(check: string): void {
+    const chat = this.chat();
+    if (!chat) return;
+    if (chat.store.draft()) this.leads.notice.set('Your draft still has its original context. Send or clear it before asking about a check.');
+    else this.leads.about.set(check);
+    chat.focusComposer();
+  }
+
   protected openLeadTrial(address: TaskArtefactAddress): void {
-    const selection = this.store.selected();
-    if (selection && selection.taskId === address.taskId) this.openChatArtefact({ ...selection, address });
+    const selection = this.store.selected(), goal = this.leads.goal();
+    if (!goal || !selection || !this.leads.lead() || this.store.offline() || !this.active()) return;
+    if (selection.taskId === address.taskId) {
+      this.openChatArtefact({ ...selection, address });
+      return;
+    }
+    const proof = goal.proof;
+    if (proof?.task !== address.taskId || !proof.checks.some(c => c.proof?.kind === 'shots' &&
+      c.proof.shots.some(s => s.id === address.id && s.version === address.revision))) return;
+    this.access.visit({ taskId: proof.task, tool: 'artefacts' });
+    this.artefacts.connect({ scopeId: selection.scopeId, taskId: proof.task }, true);
+    this.artefacts.select(address);
   }
 
   openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {

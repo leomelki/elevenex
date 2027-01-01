@@ -250,11 +250,13 @@ impl<'a> Attempt<'a> {
 
     /// Make a new checkout.
     async fn build(&mut self) -> Result<PathBuf, Halt> {
-        let common = self.row.common_dir.clone();
-        let count = self.work.0.store.read(move |db| pool::count(db, &common)).await?;
-        let limit = self.work.0.limits.checkouts;
-        if count >= limit && !self.row.setup.consent.over_limit {
-            return Err(Issue::Limit { limit }.into());
+        if let Some(limit) = self.work.0.limits.checkouts
+            && !self.row.setup.consent.over_limit
+        {
+            let common = self.row.common_dir.clone();
+            if self.work.0.store.read(move |db| pool::count(db, &common)).await? >= limit {
+                return Err(Issue::Limit { limit }.into());
+            }
         }
         self.listed = self.repository.worktrees().await?;
         let mut slot = self.work.new_slot(&self.row, self.repository, &self.listed).await?;

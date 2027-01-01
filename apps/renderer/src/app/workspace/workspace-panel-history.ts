@@ -47,7 +47,8 @@ export class WorkspacePanelHistory {
       const current = this.entries[index];
       // Detail arrival, a width change, or closing a panel updates this place's presentation.
       if (current && current.project === visit.project && JSON.stringify(current.main) === JSON.stringify(visit.main) &&
-          current.place.taskId === visit.place.taskId && current.place.tool === visit.place.tool) {
+          current.place.taskId === visit.place.taskId &&
+          (current.place.tool === visit.place.tool || (!current.open && visit.place.tool === 'progress'))) {
         this.entries[index] = visit;
         return;
       }

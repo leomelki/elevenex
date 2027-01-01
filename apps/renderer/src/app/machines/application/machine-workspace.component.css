@@ -5,7 +5,6 @@
 .workspace-frame.onboarding { opacity: .5; filter: blur(12px) saturate(.6); transform: scale(.96); }
 .main-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* Beside a plan the page and its Progress have surfaces of their own, so a notice above them needs one too. */
-.main-content.split > :is(.workspace-recovery, .waiting-task) { margin-bottom: var(--space-2); border-radius: var(--radius-md); }
 .task-bar { flex: none; }
 .workspace-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--ink-muted); background: var(--surface-sunken); font-size: var(--text-caption-size); }
 .workspace-recovery span { flex: 1; min-width: 16ch; }

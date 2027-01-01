@@ -176,7 +176,7 @@ fn set_branch(db: &Transaction<'_>, id: TaskId, branch: &str) -> Outcome<()> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pooled {
-    pub limit: usize,
+    pub limit: Option<usize>,
     pub entries: Vec<PoolEntry>,
 }
 
@@ -235,8 +235,9 @@ impl Work {
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         });
         let (rows, listed) = (read.await?, repository.worktrees().await?);
+        let registered: FxHashMap<_, _> = listed.iter().map(|entry| (&entry.root, entry)).collect();
         let entries = rows.into_iter().map(|(mut entry, rest)| {
-            let real = listed.iter().find(|real| real.root == entry.path);
+            let real = registered.get(&entry.path).copied();
             let at_rest = |real: &&git::Registered| {
                 real.head.branch.is_none() && real.head.commit == rest && real.locked.is_none()
             };

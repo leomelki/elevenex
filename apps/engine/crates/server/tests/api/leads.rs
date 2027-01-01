@@ -1,5 +1,6 @@
 use crate::{browser::Agent, world::World};
 use serde_json::{Value, json};
+mod desk;
 const API: &str = "/api/desktop-workspace/leads";
 
 async fn start(w: &World) -> (i64, Agent) {
@@ -49,12 +50,140 @@ async fn direct_steering_advances_the_plan_and_fences_old_reports() {
     let chat = format!("/api/desktop-workspace/tasks/{task}/sessions/{session}/chat");
     let say = json!({"type":"send","text":"Keep one region only","queue":true,"deliveryId":crate::chat::uuid()});
     w.post(&chat, say.clone()).await.ok();
-    w.post(&chat, say).await.ok();
+    w.post(&chat, say.clone()).await.ok();
     let report = json!({"revision":4,"requestId":"old","status":"progress","ticket":ticket,"note":"Old plan"});
     assert_eq!(worker.call(&w, "worker_report", report).await.unwrap_err()["code"], "stale-plan");
     let actual = lead.call(&w, "lead_brief", json!({})).await.unwrap();
     assert_eq!(actual["goal"]["revision"], 5);
     assert_ne!(actual["goal"]["workers"][0]["note"], "Old plan");
+    let talks = w.get(format!("{API}/{task}")).await.ok()["talks"].clone();
+    assert_eq!(talks.as_array().unwrap().len(), 1);
+    assert_eq!(talks[0]["id"], say["deliveryId"]);
+    assert_eq!(talks[0]["text"], "Keep one region only");
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_completes_with_32_occupied_workspaces() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let repo = w.get(format!("{tasks}/{task}")).await.ok()["repoId"].as_i64().unwrap();
+    // The lead owns the first checkout. The other 31 belong to unrelated tasks.
+    for i in 1..32 {
+        w.task(repo, &format!("Other work {i}")).await;
+    }
+    let detail = format!("{API}/{task}");
+    let candidate = w.get(&detail).await.ok()["goal"]["candidate"].clone();
+    let verifier = add(&w, &lead, 2, "verifier").await;
+    let active = w.get(format!("{tasks}?state=active&limit=50")).await.ok();
+    let rows = active["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 33);
+    assert!(rows.iter().all(|row| row["state"] == "ready"));
+    w.task(repo, "Ordinary task above 32").await;
+    let (checker, ticket) = dispatch(&w, &lead, 3, verifier).await;
+    checker.call(&w, "worker_report", json!({
+        "requestId":"checked","status":"checked","ticket":ticket,"note":"Verified",
+        "evidence":{"candidate":candidate,"checks":[
+            {"criterion":"Build passes","observation":"Compiled the example","verdict":"passed"}
+        ]}
+    })).await.unwrap();
+    let result = w.get(&detail).await.ok();
+    assert_eq!(result["goal"]["proof"]["candidate"], candidate);
+    assert_eq!(result["goal"]["proof"]["checks"][0]["verdict"], "passed");
+    w.until(verifier, "finished").await;
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn release_waits_for_the_final_reply_and_respects_keep_open() {
+    let mut w = World::new().await;
+    let (_, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let child = add(&w, &lead, 2, "investigator").await;
+    lead.call(
+        &w,
+        "lead_dispatch",
+        json!({"revision":3,"requestId":"start-review",
+        "child":child,"instruction":"Review and wait"}),
+    )
+    .await
+    .unwrap();
+    let worker = Agent::launched(&w, 2).await;
+    let brief = worker.call(&w, "lead_brief", json!({})).await.unwrap();
+    let ticket = &brief["goal"]["workers"][0]["ticket"];
+    let report = |ticket: &Value| {
+        json!({"requestId":"reviewed","ticket":ticket,
+        "status":"ready","note":"Reviewed"})
+    };
+    worker.call(&w, "worker_report", report(ticket)).await.unwrap();
+    assert_eq!(w.get(format!("{tasks}/{child}")).await.ok()["state"], "ready");
+    w.agent.go_on();
+    tokio::time::timeout(std::time::Duration::from_secs(15), w.until(child, "finished"))
+        .await
+        .expect("the investigation was released after its reply");
+    let kept = add(&w, &lead, 5, "investigator").await;
+    w.post(format!("{tasks}/{kept}/keep-open"), json!({})).await.ok();
+    let (reviewer, ticket) = dispatch(&w, &lead, 6, kept).await;
+    reviewer.call(&w, "worker_report", report(&ticket)).await.unwrap();
+    assert_eq!(w.get(format!("{tasks}/{kept}")).await.ok()["state"], "ready");
+    w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn integrated_builder_resumes_in_a_new_checkout_for_a_failed_check() {
+    let mut w = World::new().await;
+    let (task, lead) = start(&w).await;
+    let tasks = "/api/desktop-workspace/tasks";
+    let detail = format!("{API}/{task}");
+    let repo = w.get(format!("{tasks}/{task}")).await.ok()["repoId"].as_i64().unwrap();
+    let candidate = w.get(&detail).await.ok()["goal"]["candidate"].clone();
+    let builder = add(&w, &lead, 2, "builder").await;
+    let original = w.checkout(builder).await;
+    let session = w.session(builder).await;
+    let (worker, ticket) = dispatch(&w, &lead, 3, builder).await;
+    std::fs::write(original.join("src/main.rs"), "first version").unwrap();
+    let report = json!({"requestId":"submit","ticket":ticket,"status":"ready",
+        "note":"First attempt","files":["src/main.rs"]});
+    let result = worker.call(&w, "worker_report", report).await.unwrap();
+    let tip = &result["updates"]["workers"][0]["tip"];
+    assert_eq!(w.get(format!("{tasks}/{builder}")).await.ok()["state"], "ready");
+    lead.call(
+        &w,
+        "lead_integrate",
+        json!({"requestId":"integrate","revision":5,
+        "candidate":candidate,"child":builder,"tip":tip}),
+    )
+    .await
+    .unwrap();
+    w.until(builder, "finished").await;
+
+    let other = w.task(repo, "Independent work").await;
+    assert_eq!(w.checkout(other).await, original);
+    assert_ne!(std::fs::read_to_string(original.join("src/main.rs")).unwrap(), "first version");
+    std::fs::write(original.join("notes"), "keep this").unwrap();
+    let verifier = add(&w, &lead, 6, "verifier").await;
+    let (checker, check) = dispatch(&w, &lead, 7, verifier).await;
+    checker
+        .call(
+            &w,
+            "worker_report",
+            json!({"requestId":"failure","ticket":check,
+            "status":"checked","note":"Needs changes","evidence":{"candidate":tip,"checks":[
+                {"criterion":"Build passes","observation":"Syntax error","verdict":"failed"}
+            ]}}),
+        )
+        .await
+        .unwrap();
+    w.until(verifier, "finished").await;
+    let (_, next) = dispatch(&w, &lead, 9, builder).await;
+    assert_ne!(ticket, next);
+    let restored = w.checkout(builder).await;
+    assert_ne!(restored, original);
+    assert_eq!(w.session(builder).await, session);
+    assert_eq!(w.agent.launches().last().unwrap().cwd, restored);
+    assert_eq!(std::fs::read_to_string(restored.join("src/main.rs")).unwrap(), "first version");
+    assert_eq!(std::fs::read_to_string(original.join("notes")).unwrap(), "keep this");
     w.close().await;
 }
 
@@ -152,7 +281,19 @@ async fn real_checkout_return_integration_and_independent_check() {
     let mut w = World::new().await;
     let (task, lead) = start(&w).await;
     let child = add(&w, &lead, 2, "builder").await;
-    let (worker, ticket) = dispatch(&w, &lead, 3, child).await;
+    // Keep the mock provider in its turn while it submits its report, just as
+    // an agent does before returning to the lead.
+    lead.call(
+        &w,
+        "lead_dispatch",
+        json!({"revision":3,"requestId":"go","child":child,"instruction":"Build and wait"}),
+    )
+    .await
+    .unwrap();
+    let worker = Agent::launched(&w, 2).await;
+    let ticket =
+        worker.call(&w, "lead_brief", json!({})).await.unwrap()["goal"]["workers"][0]["ticket"]
+            .clone();
     let folder = w.checkout(child).await;
     assert_ne!(folder, w.checkout(task).await);
     std::fs::write(folder.join("src/main.rs"), "fn main(){println!(\"works\");}\n").unwrap();
@@ -164,11 +305,14 @@ async fn real_checkout_return_integration_and_independent_check() {
         worker.call(&w, "create_task", json!({"name":"Unplanned","requestId":"x"})).await.is_err()
     );
     let first = worker.call(&w, "worker_report", report.clone()).await.unwrap();
+    assert_eq!(first["updates"]["workers"][0]["state"], "returned");
     assert_eq!(worker.call(&w, "worker_report", report).await.unwrap(), first);
+    w.agent.go_on();
     let received = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let received = w.agent.prompts();
-            if received.iter().any(|text| !session::Envelope::decode(text).updates.is_empty()) {
+            let received: Vec<_> =
+                w.agent.prompts().iter().map(|text| session::Envelope::decode(text)).collect();
+            if received.iter().any(|prompt| !prompt.updates.is_empty()) {
                 return received;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -176,21 +320,30 @@ async fn real_checkout_return_integration_and_independent_check() {
     })
     .await
     .expect("the lead should receive its cross-task outcome");
-    assert!(
-        received.iter().any(|text| text.contains("lead_plan") && text.contains("lead_integrate"))
-    );
-    assert!(
-        received
+    for (tool, context) in
+        [("lead_plan", "lead_integrate"), ("worker_report", ticket.as_str().unwrap())]
+    {
+        let note = received
             .iter()
-            .any(|text| text.contains("worker_report") && text.contains(ticket.as_str().unwrap()))
-    );
-    assert!(
-        received.iter().any(|text| !session::Envelope::decode(text).updates.is_empty()),
-        "the caller received a cross-task outcome"
-    );
-    let plan = w.get(format!("{API}/{task}")).await.ok()["goal"].clone();
-    let tip = &plan["workers"][0]["tip"];
-    let integrate = json!({"revision":5,"requestId":"join","child":child,"tip":tip,"candidate":plan["candidate"]});
+            .filter_map(|prompt| prompt.note.as_deref())
+            .find(|note| note.contains(tool) && note.contains(context))
+            .unwrap_or_else(|| panic!("missing instructions for {tool}"));
+        assert!(note.contains("own shell tool") && note.contains("read-only Git"), "{note}");
+        assert!(note.contains("run_terminal only") && note.contains("take over"), "{note}");
+        assert!(note.contains("Leave Git writes to the Elevenex engine"), "{note}");
+    }
+    let update = received
+        .into_iter()
+        .find(|prompt| !prompt.updates.is_empty())
+        .expect("the caller received a cross-task outcome")
+        .note
+        .unwrap();
+    let tip = &first["updates"]["workers"][0]["tip"];
+    let plan: Value = serde_json::from_str(&update[update.find('{').unwrap()..]).unwrap();
+    let returned = &plan["returns"][0];
+    assert_eq!(&returned["tip"], tip);
+    assert_eq!(returned["task"], child);
+    let integrate = json!({"revision":plan["revision"],"requestId":"join","child":returned["task"],"tip":returned["tip"],"candidate":plan["candidate"]});
     lead.call(&w, "lead_integrate", integrate).await.unwrap();
     assert!(
         std::fs::read_to_string(w.checkout(task).await.join("src/main.rs"))

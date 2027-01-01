@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, i
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { LeadOption, LeadQuestion } from '@elevenex/shared';
 import { FoldComponent, IconComponent, KbdComponent } from '../ui';
-import { LeadReplyComponent } from './lead-reply.component';
 import { ArriveDirective } from './lead-travel';
 import { LeadStore } from './lead.store';
 
@@ -15,7 +14,7 @@ const POINT = 90;
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-question.component.html',
   styleUrl: './lead-question.component.css',
-  imports: [ArriveDirective, FoldComponent, IconComponent, KbdComponent, LeadReplyComponent],
+  imports: [ArriveDirective, FoldComponent, IconComponent, KbdComponent],
   host: { '[class.compact]': 'compact()' },
 })
 export class LeadQuestionComponent {
@@ -27,7 +26,6 @@ export class LeadQuestionComponent {
   protected readonly evidence = signal(false);
   protected readonly changes = signal(false);
   protected readonly picked = computed(() => this.choice().options[this.leads.pick()]);
-  protected readonly asked = computed(() => this.leads.asked().get(this.question().id));
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private pointing?: ReturnType<typeof setTimeout>;
 

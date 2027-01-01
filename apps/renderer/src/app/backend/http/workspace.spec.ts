@@ -37,6 +37,63 @@ function setup() {
 }
 
 describe('workspace HTTP requests', () => {
+  it('distinguishes numeric-only Desk engines from those accepting blank limits', async () => {
+    const { api, reply } = setup();
+    const page = { items: [], more: false, running: [] };
+    reply(page);
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: false } });
+    reply({ ...page, started: {} });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: true } });
+    reply({ ...page, started: {}, optionalLeadLimits: false });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { optionalLeadLimits: false } });
+    reply({ ...page, optionalLeadLimits: 'true' });
+    expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+  });
+
+  it('uses the exact visible IDs and validates Desk reply and progress shapes', async () => {
+    const { api, reply, latest } = setup();
+    const talk = { id: scope, text: 'Again?', state: 'answered', at: 1, reply: 'Done', tasks: [42], cut: false };
+    const goal = { task: 3, session: 8, project: 2, title: 'Review', next: 'Test', revision: 12, paused: false, children: [],
+      done: 0, question: null, checks: ['passed', 'untested'], talks: [talk] };
+    reply({ items: [goal], more: false, started: { 8: 12345 } });
+    expect(await api.workspaceLeads(scope, undefined, 3, { project: 2, keep: [3, 5] })).toMatchObject({
+      ok: true, value: { items: [goal], started: { 8: 12345 } },
+    });
+    expect(latest().path).toBe('/leads?task=3&project=2&keep=3%2C5');
+    reply({ items: [{ ...goal, stopped: true, closed: 12345 }], more: false });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { items: [{ stopped: true, closing: true }] } });
+    for (const extra of [{ checks: ['unknown'] }, { stopped: 'true' }, { closed: -1 }, { talks: [talk, talk] }, { talks: [{...talk, tasks:[-1]}] }]) {
+      reply({ items: [{ ...goal, ...extra }], more: false });
+      expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+    }
+    expect(() => api.workspaceLeads(scope, undefined, undefined, {keep: Array(65).fill(1)})).toThrow();
+  });
+
+  it('accepts verified image versions and legacy observations, refusing URLs and mixed candidates', async () => {
+    const { api, reply } = setup();
+    const verifier = { task: 2, session: 5, name: 'Test', group: 'Tests', branch: '', role: 'verifier', agent: 'codex',
+      brief: 'Check the file', note: '', scope: ['.'], after: [], tip: null, changed: 1, state: 'checked' };
+    const picture = { id: 'preview', label: 'Dark', version: 3 };
+    const check = { criterion: 'Readable', observation: 'Saw all lines', verdict: 'passed' };
+    const proof = { task: 2, session: 5, candidate: 'abc', result: null, stale: false, accepted: false,
+      checker: 'codex', gaps: '', risk: '', undo: '', checks: [check] };
+    const goal = { task: 1, session: 3, project: 4, title: 'Read', next: '', revision: 3, paused: false, summary: 'OK',
+      candidate: 'abc', branch: 'test', brief: '', criteria: ['Readable'], changes: [], used: 1, workers: [verifier],
+      question: null, undo: null, limits: { parallel: null, assignments: null, integrate: true, builder: null, investigator: null, verifier: null } };
+    const read = (update: object) => {
+      reply({ goal: { ...goal, proof: { ...proof, ...update } }, live: [], problem: null });
+      return api.workspaceLead(scope, 1);
+    };
+    const shots = (image: object) => ({ checks: [{ ...check, proof: { kind: 'shots', shots: [image] } }] });
+    expect(await read({})).toMatchObject({ ok: true, value: { goal: { proof: { checks: [check] } } } });
+    expect(await read(shots(picture))).toMatchObject({ ok: true, value: { goal: { proof: shots(picture) } } });
+    expect(await read(shots({ ...picture, id: 'https://other.invalid/image' }))).toMatchObject(invalid);
+    expect(await read(shots({ ...picture, version: 0 }))).toMatchObject(invalid);
+    expect(await read({ session: 3 })).toMatchObject(invalid);
+    expect(await read({ candidate: 'xyz' })).toMatchObject(invalid);
+    expect(await read({ candidate: 'xyz', stale: true })).toMatchObject({ ok: true });
+  });
+
   it('checks scoped lead identities, caps and interrupted mutations', async () => {
     const { api, reply, fetch } = setup();
     reply({ items: Array(33).fill({}), more: true });

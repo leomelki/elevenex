@@ -65,6 +65,31 @@ struct Meta {
     progress_token: Option<Value>,
 }
 
+/// Keep discovery and enforcement in step. Role-specific tools additionally
+/// check authority at the operation boundary, even if an old client names one.
+fn managed_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "get_current_session"
+            | "get_task"
+            | "review_changes"
+            | "read_session"
+            | "grep_session"
+            | "session_status"
+            | "list_agent_harnesses"
+            | "save_task_artefact"
+            | "write_artefact_file"
+            | "artefact_format_guide"
+            | "list_artefacts"
+            | "run_terminal"
+            | "write_terminal"
+            | "stop_terminal"
+            | "list_terminals"
+            | "read_terminal"
+            | "read_artefact"
+    )
+}
+
 impl Tools {
     pub fn new(options: Options) -> Self {
         let Options {
@@ -94,13 +119,30 @@ impl Tools {
         let own = tools::all();
         let mut known = FxHashMap::default();
         let mut listed = Vec::new();
+        let mut lead = Vec::new();
+        let mut worker = Vec::new();
         let mut add = |info: &Info, place| {
             if known.contains_key(info.name) {
                 tracing::error!(tool = info.name, "two tools have the same name");
                 return;
             }
             known.insert(info.name, (info.effect, place));
-            listed.push(info.describe());
+            let description = info.describe();
+            match info.name {
+                "lead_brief" => {
+                    lead.push(description.clone());
+                    worker.push(description);
+                }
+                "worker_report" => worker.push(description),
+                name if name.starts_with("lead_") => lead.push(description),
+                name => {
+                    if matches!(place, Place::More(_)) || managed_tool(name) {
+                        worker.push(description.clone());
+                        lead.push(description.clone());
+                    }
+                    listed.push(description);
+                }
+            }
         };
         for (at, tool) in own.iter().enumerate() {
             add(&tool.info, Place::Own(at));
@@ -108,15 +150,18 @@ impl Tools {
         for (at, set) in more.iter().enumerate() {
             set.list().iter().for_each(|info| add(info, Place::More(at)));
         }
-        let list = json!({ "tools": listed });
+        let list = |tools: Vec<Value>| {
+            to_raw_value(&json!({"tools":tools})).unwrap_or_else(|_| RawValue::NULL.to_owned())
+        };
         Self(Arc::new(Inner {
             engine,
             own,
             more,
             known,
             // Maps with text for keys always serialize.
-            list: to_raw_value(&list).unwrap_or_else(|_| RawValue::NULL.to_owned()),
-            instructions: instructions::SERVER.trim().to_owned(),
+            list: list(listed),
+            lead_list: list(lead),
+            worker_list: list(worker),
             running: Mutex::default(),
         }))
     }
@@ -152,15 +197,36 @@ impl Tools {
             return Reply::Accepted;
         };
         match &*method {
-            "initialize" => success(id, &self.hello(params)),
+            "initialize" | "tools/list" => {
+                let (list, guide) = match self.0.engine.sessions.goal_membership(caller).await {
+                    Ok(Some((_, session::GoalRole::Lead))) => {
+                        (&self.0.lead_list, instructions::LEAD)
+                    }
+                    Ok(Some((_, session::GoalRole::Worker))) => {
+                        (&self.0.worker_list, instructions::WORKER)
+                    }
+                    Ok(None) => (&self.0.list, instructions::SERVER.trim()),
+                    Err(_) => {
+                        return failure(
+                            Some(id),
+                            -32603,
+                            "Could not read the conversation's role.",
+                        );
+                    }
+                };
+                if &*method == "initialize" {
+                    success(id, &self.hello(params, guide))
+                } else {
+                    success(id, list)
+                }
+            }
             "ping" => success(id, &json!({})),
-            "tools/list" => success(id, &self.0.list),
             "tools/call" => self.call(caller, id, params).await,
             _ => failure(Some(id), NO_SUCH_METHOD, "This server only offers tools."),
         }
     }
 
-    fn hello(&self, params: &str) -> Value {
+    fn hello(&self, params: &str, guide: &str) -> Value {
         #[derive(Default, Deserialize)]
         #[serde(rename_all = "camelCase", default)]
         struct Hello {
@@ -172,7 +238,7 @@ impl Tools {
             "protocolVersion": version.unwrap_or(&VERSIONS[0]),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "elevenex", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": self.0.instructions,
+            "instructions": format!("{guide}\n\n{}", instructions::SHELL_GUIDANCE),
         })
     }
 
@@ -246,28 +312,11 @@ impl Inner {
             let resource = |key| arguments.get(key).map(|id: &Value| id.as_i64().unwrap_or(-1));
             if me.engine.sessions.managed(caller, resource("taskId"), resource("sessionId")).await?
             {
-                let allowed = matches!(
-                    name,
-                    "get_current_session"
-                        | "get_task"
-                        | "review_changes"
-                        | "read_session"
-                        | "grep_session"
-                        | "session_status"
-                        | "list_agent_harnesses"
-                        | "save_task_artefact"
-                        | "write_artefact_file"
-                        | "artefact_format_guide"
-                        | "list_artefacts"
-                        | "run_terminal"
-                        | "write_terminal"
-                        | "stop_terminal"
-                        | "list_terminals"
-                        | "read_terminal"
-                ) || (name == "read_artefact" && !arguments.contains_key("link"));
+                let allowed = managed_tool(name)
+                    && (name != "read_artefact" || !arguments.contains_key("link"));
                 if !allowed {
                     return Err(Error::forbidden(
-                        "Use lead_brief and the scoped lead tools inside this goal. Read artefacts by taskId and id.",
+                        "Use the assigned goal tools. Read artefacts by taskId and id.",
                     ));
                 }
             }

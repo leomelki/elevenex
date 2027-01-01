@@ -1,6 +1,7 @@
 import type { LeadCard, LeadGoal, LeadLive, LeadWorker } from '@elevenex/shared';
+import { cardView, clock, goalView } from './goal-view';
 import { describe, expect, it } from 'vitest';
-import { aboutQuestion, aboutResult, ago, barMarks, cardMarks, cardStatus, markOf, whyNow, withoutContext, workerRow } from './lead-view';
+import { aboutQuestion, aboutResult, ago, markOf, whyNow, withoutContext, workerRow } from './lead-view';
 
 function worker(task: number, state: LeadWorker['state'], more: Partial<LeadWorker> = {}): LeadWorker {
   return { task, session: 100 + task, name: 'Task ' + task, group: 'Work', role: 'builder', agent: 'opus', state, branch: 'b' + task, brief: 'Do it', scope: ['.'], after: [], note: '', changed: 1, tip: null, ...more };
@@ -35,25 +36,41 @@ describe('how a task of a goal is doing', () => {
     expect(workerRow(first, plan, live('running', 'Editing a.ts'))).toMatchObject({ mark: 'running', line: 'Editing a.ts' });
     expect(workerRow(then, plan, undefined, plan.question!.choice.options[1])).toMatchObject({ line: 'Do that', preview: true });
   });
-  it('fills the bar from the left', () => {
-    const plan = goal([worker(2, 'planned'), worker(3, 'integrated'), worker(4, 'assigned')]);
-    expect(barMarks(plan.workers.map(row => workerRow(row, plan, row.task === 4 ? live('running') : undefined)))).toEqual(['done', 'running', 'planned']);
-  });
+
 });
 
 describe('a goal in a list', () => {
   const children = [2, 3, 4, 5].map(task => ({ task, session: 100 + task, name: 'Task ' + task }));
   const asked = { id: 'q', title: 'Which?', reason: '', urgent: false, blocked: 9, created: 0, deferred: false };
-  it('never shows more marks than it has tasks', () => {
-    expect(cardMarks(card({ children, done: 1, question: asked }), 9)).toEqual(['done', 'running', 'running', 'running']);
-    expect(cardMarks(card({ children, done: 1, question: asked }), 1)).toEqual(['done', 'running', 'you', 'you']);
-    expect(cardMarks(card({ children, done: 1, question: { ...asked, deferred: true } }), 0)).toEqual(['done', 'planned', 'planned', 'planned']);
+  it('bases a goal on checked outcomes, regardless of earlier attempts', () => {
+    expect(cardView(card({ children, done: 3, checks: ['passed'] }), false, 0).phase).toBe('ready');
+    expect(cardView(card({ children, done: 4, checks: ['untested'] }), false, 0).phase).toBe('failed');
+    expect(cardView(card({ children, done: 4 }), false, 0).phase).toBe('waiting');
+    expect(cardView(card({ question: asked }), true, 1).phase).toBe('asking');
+    expect(cardView(card({ question: asked, paused: true }), true, 0).phase).toBe('paused');
+    expect(cardView(card({ question: { ...asked, deferred: true } }), true, 1).phase).toBe('planning');
   });
-  it('asks for attention only while an answer helps', () => {
-    expect(cardStatus(card({ question: asked }), true)).toBe('attention');
-    expect(cardStatus(card({ question: asked, paused: true }), true)).toBe('queued');
-    expect(cardStatus(card({ question: { ...asked, deferred: true } }), true)).toBe('running');
-    expect(cardStatus(card({ children, done: 4 }), false)).toBe('done');
+  it('preserves long legacy evidence, flags stale passes and hides an obsolete verifier', () => {
+    const earlier = worker(2, 'failed', { role:'verifier' }), check = worker(3,'checked',{role:'verifier',replaces:2});
+    const proof = { task:3, session:103, candidate:'abc', checker:'A', stale:false, accepted:false,
+      checks:[{ criterion:'Works', verdict:'passed' as const, observation:'All good. Long observation.' }],
+      gaps:'Old clients. Full explanation.', risk:'None.', undo:'Revert' };
+    const plan=goal([earlier, check],{criteria:['Works'],proof,changes:['A short sentence. Further details.']});
+    const view=goalView(plan,false,0);
+    expect(view.replaced).toContain(2);
+    expect(view.phase).toBe('ready');
+    expect(view.checks).toMatchObject([{state:'passed',how:'All good. Long observation.'}]);
+    expect(view.ends).toMatchObject([{text:'Old clients.',detail:proof.gaps}]);
+    expect(view.moments).toMatchObject([{text:'A short sentence.',detail:plan.changes[0]}]);
+    const stale=goalView({...plan,proof:{...proof,stale:true,accepted:true}},false,0);
+    expect(stale.phase).toBe('stale');
+    expect(stale.checks[0]).toMatchObject({state:'open',stale:true});
+    expect(stale.ends).toEqual([]);
+  });
+  it('shows elapsed time without negative seconds or a 60-minute rollover', () => {
+    expect(clock(100,50)).toBe('0:00');
+    expect(clock(1,61001)).toBe('1:01');
+    expect(clock(1,3660001)).toBe('1 h 01');
   });
   it('gives one reason for its place', () => {
     const now = 3_600_000 * 5;

@@ -40,26 +40,21 @@ impl Leads {
     }
 
     pub async fn membership(&self, session: SessionId) -> Result<TaskId> {
-        self.store
-            .read(move |db| {
-                let lead = db
-                    .query_row(
-                        "SELECT lead_id FROM lead_member WHERE session_id=?1",
-                        [session.get()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                Ok(TaskId::from_row(
-                    lead.ok_or_else(|| Error::forbidden("This session has no goal assignment."))?,
-                ))
-            })
-            .await
+        self.sessions
+            .goal_membership(session)
+            .await?
+            .map(|(lead, _)| lead)
+            .ok_or_else(|| Error::forbidden("This session has no goal assignment."))
     }
 
-    pub async fn claim(&self, request: &Request, key: String) -> Result<Claim> {
-        let digest = digest_hex([serde_json::to_vec(request)?.as_slice()]);
+    pub async fn claim(
+        &self,
+        request: Request,
+        key: String,
+        caller: Option<SessionId>,
+    ) -> Result<Claim> {
+        let digest = digest_hex([serde_json::to_vec(&request)?.as_slice()]);
         let task = request.task.get();
-        let revision = request.revision;
         self.store
             .write(move |db| {
                 let previous = db
@@ -94,7 +89,10 @@ impl Leads {
                         Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?))
                     })
                     .optional()?;
-                if current.as_ref().map_or(0, |row| row.0) != revision {
+                let revision = current.as_ref().map_or(0, |row| row.0);
+                let goal: Option<Box<Goal>> =
+                    current.map(|(_, text)| serde_json::from_str(&text)).transpose()?;
+                if goal.as_ref().map_or(request.revision != 0, |g| !request.current(g, caller)) {
                     return Err(stale().into());
                 }
                 let occupied: bool = db.query_row(
@@ -117,13 +115,13 @@ impl Leads {
                     .code("plan-busy")
                     .into());
                 }
-                Ok(Claim::Latest(current.map(|(_, text)| serde_json::from_str(&text)).transpose()?))
+                Ok(Claim::Latest(goal))
             })
             .await
     }
 
     /// The plan, leases and assignment ticket exist together before the agent can act.
-    pub async fn record(&self, goal: &Goal, key: String) -> Result<()> {
+    pub async fn record(&self, goal: &Goal, key: String, added: Option<TaskId>) -> Result<()> {
         let goal = goal.clone();
         let id = goal.task.get();
         self.store.write(move |db| {
@@ -138,6 +136,12 @@ impl Leads {
                  card=excluded.card, priority=excluded.priority, asked_at=excluded.asked_at",
                 params![id,goal.revision,plan,card.to_string(),priority,asked])?;
             bind(db,id,goal.task,goal.session,goal.paused)?;
+            if let Some(task) = added {
+                db.execute(
+                    "UPDATE lead_reply SET tasks=json_insert(tasks,'$[#]',?2)
+                     WHERE prompt=(SELECT prompt FROM lead_reply WHERE lead_id=?1 AND state='replying'
+                       ORDER BY created DESC, rowid DESC LIMIT 1)", params![id,task.get()])?;
+            }
             for w in &goal.workers {
                 if w.changed==goal.revision || goal.paused {
                     bind(db,id,w.task,w.session,goal.paused || w.state!=State::Assigned)?;
@@ -166,83 +170,6 @@ impl Leads {
             .await?;
         self.bus.publish(Topic::Lead(task));
         Ok(())
-    }
-
-    /// The top decisions have their own index. A quiet project's older question can
-    /// outrank today's newest goal, even when its task is outside the visible page.
-    pub async fn desk(&self, before: Option<TaskId>, task: Option<TaskId>) -> Result<Value> {
-        let active = self.sessions.active();
-        let running = active
-            .iter()
-            .filter(|(_, _, state)| *state == session::Status::Running)
-            .map(|(id, _, _)| *id)
-            .collect::<Vec<_>>();
-        let waiting = active
-            .into_iter()
-            .filter_map(|(id, _, state)| (state == session::Status::Waiting).then_some(id.get()))
-            .collect::<Vec<_>>();
-        let waiting = serde_json::to_string(&waiting)?;
-        self.store
-            .read(move |db| {
-                let visible = "SELECT l.card, l.revision, t.name FROM lead l
-                           JOIN task t ON t.id=l.task_id JOIN repo r ON r.id=t.repo_id
-                           JOIN project p ON p.id=r.project_id
-                           WHERE t.finished_at IS NULL AND p.archived_at IS NULL";
-                let read = |tail: &str, parameter: i64| -> store::Outcome<Vec<Value>> {
-                    let mut query = db.prepare_cached(&format!("{visible} {tail}"))?;
-                    let mut rows = query.query([parameter])?;
-                    let mut result = Vec::new();
-                    while let Some(row) = rows.next()? {
-                        let mut item: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
-                        item["revision"] = row.get::<_, u32>(1)?.into();
-                        item["title"] = row.get::<_, String>(2)?.into();
-                        result.push(item);
-                    }
-                    Ok(result)
-                };
-                let mut items = read(
-                    "AND l.task_id<?1 ORDER BY l.task_id DESC LIMIT 33",
-                    before.map_or(i64::MAX, TaskId::get),
-                )?;
-                let more = items.len() > 32;
-                items.truncate(32);
-                let mut pinned = if before.is_none() {
-                    read(
-                        "AND l.priority>0 ORDER BY l.priority DESC,l.asked_at,l.task_id LIMIT ?1",
-                        32,
-                    )?
-                } else {
-                    Vec::new()
-                };
-                if let Some(task) = task {
-                    pinned.extend(read(
-                        "AND l.task_id=(SELECT lead_id FROM lead_member WHERE task_id=?1)",
-                        task.get(),
-                    )?);
-                }
-                pinned.retain(|p| !items.iter().any(|i| i["task"] == p["task"]));
-                let mut requests = Vec::new();
-                if waiting != "[]" {
-                    // Names and destination only. The original conversation still
-                    // owns the permission, question or plan review.
-                    let mut query = db.prepare_cached(
-                        "SELECT t.id, s.id, t.name, p.id, p.name FROM session s
-                         JOIN task t ON t.id=s.task_id JOIN repo r ON r.id=t.repo_id
-                         JOIN project p ON p.id=r.project_id
-                         WHERE s.id IN (SELECT value FROM json_each(?1))
-                           AND s.archived_at IS NULL AND p.archived_at IS NULL
-                         ORDER BY s.running_since, s.id LIMIT 65")?;
-                    let mut rows = query.query([waiting])?;
-                    while let Some(row) = rows.next()? {
-                        requests.push(json!({"task":row.get::<_,i64>(0)?, "session":row.get::<_,i64>(1)?,
-                            "name":row.get::<_,String>(2)?, "project":row.get::<_,i64>(3)?, "projectName":row.get::<_,String>(4)?}));
-                    }
-                }
-                let more_requests = requests.len() > 64;
-                requests.truncate(64);
-                Ok(json!({"items":items,"pinned":pinned,"more":more,"requests":requests,"moreRequests":more_requests,"running":running}))
-            })
-            .await
     }
 
     /// The conversations of the goal that this task belongs to, its lead included.
@@ -283,19 +210,38 @@ impl Leads {
                    "doing":r.activity.as_ref().map(|a| &a.detail)})
             })
             .collect();
+        let mut remote = None;
         if let Some(proof) = &mut goal.proof {
             proof.stale |=
                 !self.clean(task, &goal.branch).await.is_ok_and(|tip| tip == proof.candidate);
+            if proof.accepted
+                && !proof.stale
+                && goal.closed.is_none()
+                && goal.published.as_ref().is_none_or(|p| p.candidate != proof.candidate)
+                && let Ok(tree) = self.tree(task).await
+            {
+                remote = tree.candidate_remote(&goal.branch).await.ok();
+            }
         }
-        let problem =
+        let (problem, talks, started) =
             self.store
                 .read(move |db| {
-                    Ok(db.query_row(
-                "SELECT problem FROM lead_action WHERE task_id=?1 ORDER BY at DESC LIMIT 1",
-                [task.get()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten())
+                    let problem = db.query_row(
+                        "SELECT problem FROM lead_action WHERE task_id=?1 ORDER BY at DESC LIMIT 1",
+                        [task.get()],
+                        |r| r.get::<_,Option<String>>(0),
+                    ).optional()?.flatten();
+                    let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
+                    Ok((
+                        problem,
+                        super::replies::talks(db, task.get(), false)?,
+                        super::replies::started(db, &ids)?,
+                    ))
                 })
                 .await?;
-        Ok(json!({"goal":goal,"live":live,"problem":problem}))
+        Ok(
+            json!({"goal":goal,"live":live,"problem":problem,"talks":talks,"started":started,"remote":remote}),
+        )
     }
 }
 
@@ -318,31 +264,4 @@ fn bind(
         return Err(stale().into());
     }
     Ok(())
-}
-
-impl Goal {
-    fn card(&self) -> (Value, i64, i64) {
-        let children: Vec<_> = self
-            .workers
-            .iter()
-            .map(|w| json!({"task":w.task,"session":w.session,"name":w.name}))
-            .collect();
-        let (mut priority, mut asked) = (0, 0);
-        let question=self.question.as_ref().map(|q| {
-            let blocked=self.workers.iter().filter(|w| {
-                q.choice.options.iter().any(|o|o.impacts.iter().any(|i|i.task==w.task))
-            }).count();
-            if !self.paused && !q.deferred {
-                // The team is bounded to 64 workers, below the urgency weight.
-                priority = 1 + blocked as i64 + i64::from(q.choice.urgent) * 100;
-                asked=q.created;
-            }
-            json!({"id":q.id,"title":q.choice.title,"reason":q.choice.reason,"urgent":q.choice.urgent,
-                "blocked":blocked,"created":q.created,"deferred":q.deferred})
-        });
-        let card = json!({"task":self.task,"session":self.session,"project":self.project,
-            "next":self.next,"paused":self.paused,"children":children,"question":question,
-            "done":self.workers.iter().filter(|w|w.finished()).count()});
-        (card, priority, asked)
-    }
 }

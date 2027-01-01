@@ -49,6 +49,9 @@ pub struct TaskFacts {
     pub start_commit: Option<Oid>,
     pub final_commit: Option<Oid>,
     pub created_by: Option<SessionId>,
+    /// Only the original creator can resume this as a temporary task.
+    #[serde(skip)]
+    pub released_by: Option<SessionId>,
     /// It will be closed once this conversation has nothing left to do.
     pub finish_requested_by: Option<SessionId>,
     /// Something a person or agent should know that is not a failed setup.
@@ -81,7 +84,7 @@ impl From<&Row> for Task {
                 .as_ref()
                 .filter(|_| row.state == State::Failed)
                 .and_then(Issue::view),
-            temporary: row.temporary,
+            temporary: row.temporary && row.state != State::Finished,
             project_name: row.project_name.clone(),
             repo_name: row.repo_name.clone(),
             project_repository_count: row.repositories,
@@ -102,6 +105,7 @@ impl From<&Row> for TaskFacts {
             start_commit: row.start_commit,
             final_commit: row.final_commit,
             created_by: row.created_by,
+            released_by: row.created_by.filter(|_| row.temporary && row.state == State::Finished),
             finish_requested_by: row
                 .finish_request
                 .as_ref()

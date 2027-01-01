@@ -169,6 +169,14 @@ pub(crate) struct NewPrompt {
     pub assignment: Option<Request>,
     /// A direct chat send may supersede a plan. Goal operations already version their instructions.
     pub direction: bool,
+    /// Only asks from the goal composer need a durable Desk answer.
+    pub desk: Option<DeskAsk>,
+}
+
+#[derive(Clone)]
+pub(crate) struct DeskAsk {
+    pub text: String,
+    pub reply_to: Option<String>,
 }
 
 /// A conversation asks for work under an id of its own choosing.
@@ -219,6 +227,7 @@ impl NewPrompt {
             digest,
             body: serde_json::to_string(&body)?,
             direction: false,
+            desk: None,
             assignment: None,
         })
     }
@@ -242,6 +251,7 @@ impl NewPrompt {
             body: serde_json::to_string(&body)?,
             assignment: None,
             direction: false,
+            desk: None,
         })
     }
 
@@ -284,8 +294,39 @@ impl NewPrompt {
         if let Some(request) = &self.assignment {
             ledger::open(db, session, &prompt.id, request)?;
         }
+        if let Some(ask) = &self.desk {
+            track_reply(db, session, prompt, &ask.text)?;
+            // Acknowledgement and the follow-up are one durable change. If
+            // queuing fails, the previous answer is still on the Desk.
+            if let Some(reply) = &ask.reply_to {
+                db.execute(
+                    "DELETE FROM lead_reply WHERE session_id=?1 AND prompt=?2 AND state IN ('answered','stopped')",
+                    params![session.get(), reply],
+                )?;
+            }
+        }
         Ok(())
     }
+}
+
+pub(crate) fn track_reply(
+    db: &Transaction<'_>,
+    session: SessionId,
+    prompt: &Queued,
+    text: &str,
+) -> Outcome<()> {
+    db.prepare_cached(
+        "INSERT INTO lead_reply(prompt, lead_id, session_id, asked, created, state)
+         SELECT ?1, lead_id, session_id, ?3, ?4, 'waiting' FROM lead_member
+         WHERE session_id=?2 AND task_id=lead_id",
+    )?
+    .execute(params![
+        &*prompt.id,
+        session.get(),
+        base::clip(text, 16000).text,
+        prompt.at.0
+    ])?;
+    Ok(())
 }
 
 fn digest<'a>(

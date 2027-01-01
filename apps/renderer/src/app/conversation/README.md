@@ -511,7 +511,10 @@ exact candidate or question with the first edit. Switching tabs does not retarge
 a draft. The destination session owns attachments and sends. `composerHidden`
 removes the composer without losing its draft while a person works in a task
 themselves. With `composerOnly` the composer is `slim`, one row without mode, model
-and permission controls, and the latest exchange appears as a card above it.
+and permission controls. The latest lead ask appears above it with a live
+status and links to the tasks started in that turn. A settled answer can
+be dismissed explicitly. A hidden transcript cannot mark an answer read.
+The full conversation acknowledges the exact visible completion.
 
 ## Connected composer controls
 

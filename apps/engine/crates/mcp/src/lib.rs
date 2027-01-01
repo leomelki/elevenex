@@ -21,7 +21,7 @@ mod stream;
 mod tool;
 mod tools;
 
-pub use instructions::guidance;
+pub use instructions::{SHELL_GUIDANCE, guidance};
 pub use rpc::Reply;
 pub use stream::Stream;
 pub use tool::{Answer, Effect, Info, Picture, ToolSet};
@@ -61,9 +61,10 @@ struct Inner {
     own: Vec<tool::Tool>,
     more: Vec<Arc<dyn ToolSet>>,
     known: FxHashMap<&'static str, (Effect, Place)>,
-    /// The answer to `tools/list`. It never changes while the engine runs.
+    /// Pre-encoded, so a connection reads just its role and no plan.
     list: Box<serde_json::value::RawValue>,
-    instructions: String,
+    lead_list: Box<serde_json::value::RawValue>,
+    worker_list: Box<serde_json::value::RawValue>,
     /// Calls that can still be called off, by conversation and request id.
     running: Mutex<FxHashMap<(SessionId, String), CancellationToken>>,
 }

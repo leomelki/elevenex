@@ -35,7 +35,7 @@ impl ToolSet for AppTools {
         vec![
             Info {
                 name: "start_app",
-                about: "Start a program with windows, such as the desktop app you are working on, or an Android device. The user sees and uses it in the task's side panel. It runs in your task's checkout, outside any sandbox, and may wait for the user to allow it. For anything without a window use run_terminal. Put `link` in your reply.",
+                about: "Start a program with windows, such as the desktop app you are working on, or an Android device. The user sees and uses it in the task's side panel. It runs in your task's checkout, outside any sandbox, and may wait for the user to allow it. Use your own shell tool for command-line work. Put `link` in your reply.",
                 schema: schema(
                     json!({
                         "requestId": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Any id. Repeat it with the same arguments if the reply was lost." },

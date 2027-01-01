@@ -415,15 +415,20 @@ const leadId = (await ok('the lead’s session', api.workspaceSessions(scope, { 
 follow(news.at(-1)!.at, goalId);
 await ok('start a goal', api.workspaceChangeLead(scope, { task: goalId, revision: 0, requestId: randomUUID(), command: {
   action: 'start', session: leadId, brief: 'Make retries safe, then wait',
-  limits: { parallel: 3, assignments: 12, integrate: true, builder: null, investigator: null, verifier: null },
+  limits: { parallel: null, assignments: null, integrate: true, builder: null, investigator: null, verifier: null },
 } }));
 await eventually('a window on the plan hears what its lead does', async () => news.some(change => change.doing?.some(row => row.session === leadId && row.detail)));
-const desk = await ok('desk', api.workspaceLeads(scope));
+const desk = await ok('desk', api.workspaceLeads(scope, undefined, goalId, { project: projectId, keep: [goalId] }));
+assert.equal(desk.optionalLeadLimits, true);
 assert.deepEqual(desk.items.map(card => [card.task, card.session]), [[goalId, leadId]]);
 assert(desk.running?.includes(leadId));
 const plan = await ok('plan', api.workspaceLead(scope, goalId));
 assert.deepEqual(plan.live.map(live => [live.session, live.status, live.harness]), [[leadId, 'running', 'claude']]);
 assert(plan.live[0]?.doing);
+assert.equal(plan.goal.limits.parallel, null);
+assert.equal(plan.goal.limits.assignments, null);
+assert(plan.started?.[leadId]);
+assert.deepEqual(plan.talks, []);
 assert.equal(plan.goal.dated?.length, plan.goal.changes.length);
 await ok('pause', api.workspaceChangeLead(scope, { task: goalId, revision: plan.goal.revision, requestId: randomUUID(), command: { action: 'pause', paused: true } }));
 assert.equal((await ok('paused plan', api.workspaceLead(scope, goalId))).goal.paused, true);

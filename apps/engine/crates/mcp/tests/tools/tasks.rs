@@ -39,9 +39,12 @@ async fn work_of_its_own_from_creating_to_finishing() {
     world.git(&path, &["commit", "--quiet", "-am", "second"]);
     let closed = world.call("finish_task", json!({ "taskId": id })).await;
     assert_eq!(closed["state"], "finished", "{closed}");
+    assert!(closed["path"].is_null());
 
     let again = world.call("reopen_task", json!({ "taskId": id })).await;
     assert_eq!((&again["state"], &again["branch"]), (&json!("ready"), &json!("review")));
+    assert_eq!(again["temporary"], true);
+    assert_eq!(world.call("finish_task", json!({ "taskId": id })).await["state"], "finished");
 }
 
 #[tokio::test(flavor = "multi_thread")]

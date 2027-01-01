@@ -43,7 +43,10 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatCommand = async (_scope: string, input: import('@elevenex/shared').SessionChatCommand) => {
     this.sentChatActions.push(input);
     const result = await this.chat.command(input);
-    if (result.ok && input.action.type === 'send') this.rows.patchSession(input.sessionId, { canDelete: undefined, status: 'running' });
+    if (result.ok && input.action.type === 'send') {
+      this.rows.patchSession(input.sessionId, { canDelete: undefined, status: 'running' });
+      this.leads.sent(input.sessionId, input.action.text, input.deliveryId ?? crypto.randomUUID());
+    }
     if (result.ok && input.action.type === 'mark-seen' && !this.chat.unseenCompletionAt(input.sessionId)) this.rows.patchSession(input.sessionId, { status: 'done' });
     return result;
   };
@@ -52,7 +55,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatContent = (_scope: string, input: import('@elevenex/shared').SessionChatContentRead) => this.chat.content(input);
   sessionChatPromptEdit = (_scope: string, input: import('@elevenex/shared').SessionChatPromptEditRead) => this.chat.promptEdit(input);
   sessionChatCancel = async (_scope: string, requestId: string) => this.chat.cancel(requestId);
-  private projectRows: WorkspaceProject[] = [
+  protected projectRows: WorkspaceProject[] = [
     { id: 1, name: 'Payments', agentInstructions: '', appearance: { hue: 'pine', look: 'icon', icon: 'repo' } },
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];

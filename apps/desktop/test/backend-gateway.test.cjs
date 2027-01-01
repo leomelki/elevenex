@@ -189,6 +189,28 @@ test('bounded responses and task retirement require a matching successful finish
   assert.deepEqual(finished, [[1, scope, 1]]);
 });
 
+test('only a matching close receipt retires the submitted goal and linked browsers', async context => {
+  let closedTasks = [9, 10, 4];
+  const { scope, request, finished } = await setup(context, (_req, res) => {
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ task: 4, closedTasks }));
+  });
+  const send = async action => {
+    const call = request('desktop-workspace/leads', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: 4, command: { action, children: [9, 10] } }) });
+    assert.equal(call.allowed(), true);
+    return (await call.read()).status;
+  };
+  assert.equal(await send('reopen'), 200);
+  assert.deepEqual(finished, []);
+  closedTasks = [9, 999, 4];
+  assert.equal(await send('close'), 0);
+  assert.deepEqual(finished, []);
+  closedTasks = [9, 10, 4];
+  assert.equal(await send('close'), 200);
+  assert.deepEqual(finished, [[1, scope, 9], [1, scope, 10], [1, scope, 4]]);
+});
+
 test('Chromium cancellation and scope replacement interrupt live responses independently', { timeout: 5000 }, async context => {
   const { request, client } = await setup(context, (_req, res) => {
     res.setHeader('content-type', 'application/json');
