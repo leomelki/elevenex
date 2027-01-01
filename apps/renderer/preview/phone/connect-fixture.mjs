@@ -43,7 +43,7 @@ export async function connectFixture(samples) {
   const chatFeed = randomUUID();
   const state = { opens: 0, closes: 0, logouts: 0, launches: 0, streams: 0, viewers: 0, drawn: false,
     failLoad: true, failReceipt: false, stallOpen: false, cancelledOpens: 0, chatScope: null, leadScope: null,
-    snapshot: { revision: 0, values: {} }, failures: [],
+    leadReads: [], holdLeads: null, leadEvents: 0, snapshot: { revision: 0, values: {} }, failures: [],
     disk: 'export const attempts = 3;', version: 1, saves: 0 };
   let launch, secret, scope, restored, leadChanged = false;
   const server = createServer((req, res) => {
@@ -149,7 +149,11 @@ export async function connectFixture(samples) {
     if (method !== 'GET' || !url.startsWith(prefix)) return reject();
     const resource = url.slice(prefix.length);
     const path = resource.startsWith('threads?') ? resource : resource.split('?')[0];
-    if (path === 'leads') state.leadScope = scope;
+    if (path === 'leads') {
+      state.leadScope = scope;
+      state.leadReads.push({ scope, task: new URL(url, origin).searchParams.get('task') });
+      if (state.holdLeads) await state.holdLeads;
+    }
     if (path === 'tasks/11/terminals') return json({ terminals: [terminal], scripts: [], limit: 8, windowsBuild: null });
     if (path === 'events' || path === 'tasks/11/sessions/101/chat/events') {
       state.streams++;
@@ -160,6 +164,7 @@ export async function connectFixture(samples) {
         // lead ownership before the restored conversation can accept a send.
         if (leadChanged) {
           leadChanged = false;
+          state.leadEvents++;
           res.write('id: preview:1\nevent: change\ndata: {"leads":[12],"activity":{"attention":2,"running":3,"projects":{}}}\n\n');
         }
       } else {

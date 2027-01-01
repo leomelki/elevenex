@@ -6,6 +6,7 @@ import type {
 } from '@elevenex/shared';
 import { WorkspaceRowsFixture } from '../../../preview/workspace-rows-fixture';
 import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { LeadStore } from '../leads/lead.store';
 import { SessionChatDrafts } from '../session-chat/session-chat-drafts';
 import { workspaceSession, workspaceTask } from '../testing/samples';
 import { WorkspaceStore } from './workspace.store';
@@ -38,6 +39,7 @@ function setup() {
     backendClientState: vi.fn(async () => ({ revision: 1, scope: { id: 'scope', environment: local } })),
     onBackendClientChanged: vi.fn((fn: (state: BackendClientState) => void) => { listener = fn; return vi.fn(); }),
     workspaceEvents: vi.fn<BackendApi['workspaceEvents']>((_scope, watch, receive) => engine.follow(watch, receive)),
+    workspaceLeads: vi.fn<BackendApi['workspaceLeads']>(async () => ok({ items: [], more: false })),
     workspaceProjects: vi.fn<BackendApi['workspaceProjects']>(async (_scope, query) => {
       const from = query.project === undefined || listed.slice(0, 50).some(row => row.id === query.project) ? 0 : Math.max(0, listed.findIndex(row => row.id === query.project));
       return ok({ items: listed.slice(from, from + 50), nextCursor: null, earlier: from > 0, activity: engine.activity(), changes: engine.at() });
@@ -166,6 +168,36 @@ describe('opening the workspace', () => {
     expect(bridge.workspaceSessions).not.toHaveBeenCalled();
     expect(bridge.workspaceEvents).toHaveBeenCalledExactlyOnceWith('scope', expect.objectContaining({ task: 3 }), expect.any(Function));
     expect(bridge.saveEnvironmentContext).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 1, taskId: 3, sessionId: 5, draft: 'keep unsent input', cursor: 'keep event cursor' }), local);
+  });
+
+  it('reads ownership once after the resumed workspace rebinds the conversation, without a change event', async () => {
+    const { store, bridge, start, emit, engine } = setup();
+    const leads = TestBed.runInInjectionContext(() => new LeadStore());
+    saved(bridge);
+    await start(); TestBed.tick(); await settle();
+    expect(leads.known()).toBe(true);
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    const tasks = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => {
+      await tasks.promise;
+      return engine.readTasks(query);
+    });
+    bridge.workspaceLeads.mockClear();
+    emit({ revision: 3, scope: { id: 'renewed', environment: local } }); TestBed.tick(); await settle();
+    expect(store.scopeId()).toBe('renewed');
+    expect(store.selected()?.scopeId).toBe('scope');
+    expect(store.offline()).toBe(true);
+    expect(leads.known()).toBe(false);
+    expect(bridge.workspaceLeads).not.toHaveBeenCalled();
+
+    tasks.resolve();
+    await start(); TestBed.tick(); await settle();
+    expect(store.selected()).toEqual({ scopeId: 'renewed', taskId: 3, sessionId: 5 });
+    expect(leads.known()).toBe(true);
+    expect(leads.reserved()).toBe('');
+    emit({ revision: 4, scope: { id: 'renewed', environment: local } });
+    await store.refresh(); TestBed.tick(); await settle();
+    expect(bridge.workspaceLeads).toHaveBeenCalledExactlyOnceWith('renewed', undefined, 3, { project: 1, keep: [] });
   });
 
   it('goes to the first projects if the saved one is gone, and forgets a conversation that was deleted', async () => {
