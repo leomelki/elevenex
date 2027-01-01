@@ -24,6 +24,12 @@ public final class PhoneApplication extends Application {
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>());
 
+    // Keep provider calls off the controller reader. Cancellation must not queue behind a blocked write.
+    final ThreadPoolExecutor saves = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>());
+    final ThreadPoolExecutor aborts = new ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>());
+
     ConnectClient connect(Consumer<ConnectProtocol.Event> events, Runnable unavailable) {
         Path directory = getNoBackupFilesDir().toPath();
         ConnectClient client = new ConnectClient(directory.resolve("mobile"),

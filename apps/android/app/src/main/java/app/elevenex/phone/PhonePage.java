@@ -11,6 +11,7 @@ import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.Space;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -147,6 +148,35 @@ final class PhonePage {
             row.setOnClickListener(v -> click.run());
         }
         machines.addView(row);
+    }
+
+    Button save(ExportEvent.Offer offer, Runnable approve, Runnable cancel) {
+        View card = inflater.inflate(R.layout.save, body, false);
+        TextView source = card.findViewById(R.id.save_source);
+        int type;
+        if (offer.source() instanceof ExportEvent.Report report) {
+            source.setText(context.getString(R.string.save_report, report.id(), report.revision()));
+            type = R.string.save_text;
+        } else {
+            String site = ((ExportEvent.Download) offer.source()).origin();
+            source.setText(site == null ? context.getString(R.string.save_unknown_site)
+                    : context.getString(R.string.save_site, site));
+            type = R.string.save_binary;
+        }
+        ((TextView) card.findViewById(R.id.save_label)).setText(offer.label());
+        ((TextView) card.findViewById(R.id.save_name)).setText(offer.basename());
+        ((TextView) card.findViewById(R.id.save_size)).setText(
+                context.getResources().getQuantityString(R.plurals.save_details, offer.total(),
+                        context.getString(type), offer.total()));
+        body.addView(card);
+        // Keep both actions in thumb reach. With large type the gap collapses and the page scrolls.
+        ((LinearLayout.LayoutParams) body.getLayoutParams()).weight = 1;
+        body.addView(new Space(context), new LinearLayout.LayoutParams(0, 0, 1));
+        Button choose = action(R.string.save_choose, true, approve);
+        choose.setFilterTouchesWhenObscured(true);
+        choose.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        action(R.string.cancel, false, cancel);
+        return choose;
     }
 
     void connection(String name, boolean loading) {

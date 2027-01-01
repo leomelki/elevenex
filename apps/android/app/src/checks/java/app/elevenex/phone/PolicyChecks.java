@@ -20,6 +20,7 @@ public final class PolicyChecks {
         PolicyChecks checks = new PolicyChecks();
         checks.run();
         checks.persistence();
+        SaveChecks.run();
         System.out.println("Passed " + checks.count + " Connect, navigation and vault checks");
     }
 

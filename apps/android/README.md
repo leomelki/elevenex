@@ -8,6 +8,14 @@ Elevenex (`app.elevenex.phone`) requires Android 11 or later, a default HTTPS br
 - From Desk, tap the machine name and **Back to Machines**. Android Back steps through workspace history first. Ctrl+M and the **Machines** launcher shortcut also return to the list. Reopening starts a new web session. [Saved writing](../../docs/phone.md#resume-writing-in-connect) can return for the same enrollment and machine.
 - **Privacy → Clear private data** erases local data, including drafts, and closes the app. It cannot revoke remote access by itself. After local erasure or interrupted sign-out, check the phone on another approved device.
 
+## Save to Files
+
+On a connected machine, select **Save to Files** on a pinned result. Check the machine, task, report ID and revision. Text, Markdown and chart JSON keep their exact UTF-8 bytes in a plain text file up to 512 KiB. A verified task-browser download shows its original site or **Original site unknown** and proposes a binary file up to 32 MiB. Browser offers require the trusted task-browser adapter. The ordinary WebView download path stays disabled.
+
+The label comes from the source and may be misleading. Check the proposed name, type and byte count below it. **Choose location** opens Android’s system document picker. Choose where to save, then return and unlock Elevenex if prompted. **Cancel**, Back or Escape dismiss the review. Stay in the workspace until the save finishes.
+
+The controller’s three-minute limit starts at reservation. Leaving outside the picker round trip, losing access or recreating the activity interrupts the operation. Check Files before trying again, especially after an unconfirmed save. A provider may have created an empty, partial or complete copy. Elevenex never retries automatically or deletes a provider document.
+
 ## Build the native app
 
 Prepare the [Android tools, Rust targets and offline caches](../../docs/phone-build.md#android). From the repository root run
@@ -49,6 +57,8 @@ Release signing and distribution are separate. Keep signing keys and SDK setting
 - `LaunchRequest` performs one direct native GET to `http://127.0.0.1:<port>/phone/` with `X-Elevenex-Launch`, no proxy and no redirects. Both clients append `ElevenexPhone/1 ElevenexConnect/1` to the WebView user agent. The [private gateway](../../docs/phone-connect.md#phone-requests) serves HTML with a restrictive CSP and a document proof. Connect requests omit cookies. The launch value never enters a URL, page, JavaScript interface or persistent WebView header.
 - `Workspace` confines navigation and intercepted resources to this exact literal origin and port. A top-level GET to `/phone/machines` returns to Machines and disconnects. Popups, file and content URLs, downloads, TLS exceptions, HTTP auth, permission requests and service worker networking are disabled. The gateway must enforce same-origin, authenticated requests and a CSP covering scripts, WebSockets, frames, base URLs and forms. WebView cannot intercept all redirect hops or WebSocket requests. Cookies span ports, so opening waits for web storage cleanup and successful cookie deletion.
 - `AttachmentPicker` uses Android’s system document picker for up to eight documents. Only readable document URIs from that result reach the original live, unlocked page. No persistent URI grants or storage, camera, microphone or LAN permissions are requested.
+- Android opts into [native exports](../../docs/phone-connect.md#native-files-protocol) on open only when a system create-document picker resolves for both types. The existing serial reader validates events, binds the offer to its controller and invalidates it before posting revocations to the UI. The host owns the live scope and its deadline. Android checks its UUID, matches machine and port and uses only that offer’s claim. The native page shares the secure window and pause shield. Only the next activity request number survives recreation.
+- `SaveFiles` owns the review and picker. `SaveTransfer` requests one chunk at a time after the matching result, foreground and unlock. `SaveDocument` checks the single writable document URI and temporary grant. A provider worker opens it only after Rust admits the first read. A separate worker can cancel the open or close an interrupted descriptor with an error. Success requires all bytes, a synced regular file of the expected length, successful close and the controller’s saved receipt. Pipes and uncertain completion report unknown. Provider-side cloud synchronization is outside this confirmation.
 
 The launcher vector preserves the paths from `elevenex-logo.svg`. Light and dark values follow the project's design tokens. Local variable TTFs match desktop's pinned [Instrument Sans](https://github.com/Instrument/instrument-sans/tree/7fa22308a3d0c94ee2b3cd537a1196b65db34a3e/fonts/variable) and [Geist Mono](https://github.com/vercel/geist-font/tree/1d6dfdb6e58c0ddd841c1e24e59aef01ec3916e4/fonts/GeistMono/variable) sources. Both SIL Open Font Licenses ship under `app/src/main/assets/licenses/`.
 
@@ -57,11 +67,13 @@ The launcher vector preserves the paths from `elevenex-logo.svg`. Light and dark
 From `apps/android` with the SDK, JDK and caches configured, run these checks without a device or engine build.
 
 ```powershell
-.\gradlew.bat --offline --no-daemon :app:check :app:lintRelease :app:compileDebugAndroidTestJavaWithJavac
+.\gradlew.bat --offline --no-daemon --no-scan "-Pandroid.builder.sdkDownload=false" :app:check :app:lintDebug :app:lintRelease :app:compileDebugAndroidTestJavaWithJavac
 .\app\src\checks\host\check.ps1 -Layoutlib 'C:\path\to\layoutlib'
 ```
 
 The first command includes host policy, authenticated storage and navigation tests, plus Android compilation and lint. The Windows x64 script uses NDK Clang, JDK 21 and a local Android Layoutlib directory containing the framework `org.json` classes. It builds a host-only DLL under `artifacts/binding`, exercises JNI with `-Xcheck:jni`, verifies UTF-8, handle width, free/close, store acknowledgments and cancellation, and runs an ephemeral loopback HTTP test. Fixtures never go into the app.
+
+For Files alone, `:app:checkPolicies` runs `SaveChecks` with in-memory destinations and controlled callbacks for picker return, lock, revocation, expiry, partial writes and unconfirmed completion. The host script also checks hostile JSON, origin and filename proposals, exact keys, opt-in and full-size Base64 events. Neither check opens the Android picker.
 
 ## Disposable Android WebView trial
 
@@ -100,6 +112,8 @@ INSTRUMENTATION_CODE: -1
 ```
 
 `PhoneChecks` checks signed-out startup, intent handling, privacy, pause shielding, picker flags and WebView policy. `PageChecks` keeps native directory interactions local. `DeviceChecks` reopens a temporary `EncryptedVault` through Android Keystore, checks authenticated storage and removes its unique key and directory.
+
+The same runner exercises the Files review, the create-document intent, rejection of file paths and multiple results, exact bytes in a disposable private file and interrupted delivery through a local reliable pipe. It does not launch a picker or contact a document provider.
 
 `WorkspaceChecks` owns one production `Workspace` in the resumed activity. `WorkspaceFixture` listens only on guest `127.0.0.1` and models one remote lease. The trial requires a single native launch, CSP nonce propagation, a visible commit, document-authenticated device restore and open, a Desk badge updated by the event stream, Angular Desk and Machine screens, Android taps, a navigation save and interception of `/phone/machines`. It checks for cookies, Web Storage, unexpected proof headers and exposed JavaScript bridges, then detaches the view, clears site data and closes the listener. It never signs in or requests a grant.
 
