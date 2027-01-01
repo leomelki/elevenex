@@ -1,3 +1,5 @@
+import { buildPhoneHelper } from './desktop-phone.mjs';
+import { desktopWebAuthnSigning } from './desktop-webauthn.mjs';
 import { stageCodeAssets } from './desktop-code-assets.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -107,7 +109,8 @@ function serverNamespace(args) {
 async function dev(args) {
   const namespace = serverNamespace(args);
   const compile = async () => { await compileMain(); await stageBrowserHost(root, developmentBrowserHost(root)); };
-  let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens()]);
+  let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens(),
+    process.platform === 'win32' ? undefined : buildPhoneHelper()]);
   const nested = Boolean(process.env['ELEVENEX_TASK_APP_RUNTIME_DIR']);
   const port = nested ? 0 : Number(process.env['ELEVENEX_DESKTOP_PORT'] ?? 4300);
   if (!nested && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('Invalid ELEVENEX_DESKTOP_PORT');
@@ -233,8 +236,9 @@ try {
     case 'package':
       // They are drawn by an Electron window, which may not even open beside a compiler that uses every core.
       await generateDesktopIcons(root);
-      await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args)]);
-      await run(desktopRequire.resolve('electron-builder/cli.js'), ['--config', 'electron-builder.json', '--publish', 'never', ...args], desktop);
+      await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args),
+        process.platform === 'win32' ? undefined : buildPhoneHelper()]);
+      await run(desktopRequire.resolve('electron-builder/cli.js'), ['--config', 'electron-builder.json', '--publish', 'never', ...args, ...await desktopWebAuthnSigning(desktop)], desktop);
       break;
     case 'test':
       await compileMain();
@@ -242,7 +246,7 @@ try {
       await run(null, ['--test', 'test/application-identity.test.cjs', 'test/desktop-updates.test.cjs', 'test/task-artefacts.test.cjs'], desktop);
       await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-link.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
-      await run(null, ['--test', 'scripts/desktop-icons.test.mjs']);
+      await run(null, ['--test', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-webauthn.test.mjs']);
       // ng test transpiles TypeScript; tsc also checks the negative IPC type cases.
       await run(tsc, ['-p', join(renderer, 'tsconfig.spec.json'), '--noEmit']);
       await run(ng, ['test', '--watch=false'], renderer);
@@ -250,7 +254,7 @@ try {
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
         '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
-        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
+        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/desktop-phone.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/desktop-webauthn.mjs', 'scripts/desktop-webauthn.test.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;
     default: throw new Error('Use dev, preview, build, package, test or lint');

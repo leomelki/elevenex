@@ -14,6 +14,19 @@ async function parent() {
   });
 }
 
+// A non-pairing bitmap to check layout. Never capture live pairing data.
+function previewQr() {
+  const size = 41;
+  return Array.from({ length: size * size }, (_, i) => {
+    const x = i % size, y = Math.floor(i / size);
+    for (const [left, top] of [[0, 0], [size - 7, 0], [0, size - 7]]) {
+      const d = Math.max(Math.abs(x - left - 3), Math.abs(y - top - 3));
+      if (d <= 4) return d === 3 || d < 2 ? '1' : '0';
+    }
+    return Math.abs(Math.sin(i * 127.1) * 43758.5453) % 1 > 0.5 ? '1' : '0';
+  }).join('');
+}
+
 async function preview() {
   const { app, BrowserWindow, nativeTheme, session } = require('electron');
   await app.whenReady();
@@ -30,10 +43,23 @@ async function preview() {
   const create = { ...get, origin: 'https://github.com', operation: 'create' };
   const accounts = [{ displayName: 'Léo Martin', name: 'leo@example.com' }, { displayName: 'Build bot', name: 'ci@example.com' }, { name: 'admin' }];
   const phases = {
-    'confirm-sign-in': views.confirmView(get),
-    'confirm-create': views.confirmView(create),
+    'confirm-sign-in': views.confirmView(get, 'win32'),
+    'confirm-create': views.confirmView(create, 'touchID'),
+    'confirm-mac': views.confirmView(get, 'mac'),
+    'choose-phone': views.confirmView(get, 'mac', undefined, true),
+    'choose-phone-touch': views.confirmView(create, 'touchID', undefined, true),
+    'phone-prepare': views.phoneView(get),
+    'phone-scan': views.phoneView(get, { qr: previewQr() }),
+    'phone-connecting': views.phoneView(get, { status: 'connecting' }),
+    'phone-relay': views.phoneFailureView(get, 'PhoneRelay'),
+    'phone-handshake': views.phoneFailureView(get, 'PhoneHandshake'),
+    'phone-verify': views.phoneView(get, { status: 'verify' }),
+    'phone-bluetooth': views.phoneFailureView(get, 'PhoneBluetooth'),
+    'confirm-linux': views.confirmView(get, 'other'),
+    'confirm-platform-only': views.confirmView(create, 'mac', 'platform'),
     'waiting': views.waitingView(get, 'other'),
     'waiting-windows': views.waitingView(get, 'win32'),
+    'waiting-mac': views.waitingView(get, 'touchID'),
     'accounts': views.accountsView(get, accounts),
     'failed-timeout': views.failedView(get, 'NotAllowedError'),
     'failed-registered': views.failedView(create, 'InvalidStateError'),

@@ -32,7 +32,7 @@ import { browserUrl, record } from "./validation";
 /** One task connection and state owner; displays never own another task or viewer lease. */
 export class RemoteTaskBrowser implements MachineBrowserHost {
   readonly engine = "machine";
-  private readonly detached = new Map<string, RemoteBrowserPresentation>();
+  private readonly detached = new Map<string, { window: BrowserWindow; view: RemoteBrowserPresentation }>();
   private readonly panel: RemoteBrowserPresentation;
   private readonly files: RemoteBrowserFiles;
   private readonly webAuthn?: RemoteWebAuthn;
@@ -72,9 +72,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   ) {
     this.ownerId = window.webContents.id;
     this.ownerWindow = window;
-    if (authenticator) this.webAuthn = new RemoteWebAuthn(window, authenticator,
-      () => !this.disposed && !this.reconnect && this.selected() && this.visible() && this.client.state(this.ownerId).scope?.id === this.scopeId,
-      body => this.request('webauthn', body));
+    if (authenticator) this.webAuthn = new RemoteWebAuthn(authenticator,
+      origin => this.authenticationWindow(origin), body => this.request('webauthn', body));
     this.files = new RemoteBrowserFiles(window, () => !this.disposed && !this.reconnect && this.selected() && this.client.state(this.ownerId).scope?.id === this.scopeId,
       body => this.request('transfer', body, 20000),
       async (tabId, requestId) => { if (!this.disposed && !this.reconnect) this.accept(await this.request('command', { kind: 'cancel-workflow', tabId, requestId })); });
@@ -85,6 +84,20 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       selected,
     );
     this.panel = this.createPresentation(window);
+  }
+  // The proxy identifies an origin, not a tab. Bind consent to a window
+  // actually showing that origin and recheck it before releasing a result.
+  private authenticationWindow(origin: string): BrowserWindow | undefined {
+    if (this.disposed || this.reconnect || !this.selected() || !this.state ||
+        this.client.state(this.ownerId).scope?.id !== this.scopeId) return;
+    for (const tab of this.state.tabs) {
+      if (!tab.url || tab.driver === 'agent' || new URL(tab.url).origin !== origin) continue;
+      const detached = this.detached.get(tab.id);
+      if (detached ? !detached.view.visible : tab.id !== this.state.active || !this.panel.visible) continue;
+      const parent = detached?.window ?? this.ownerWindow;
+      if (!parent.isDestroyed() && parent.isVisible() && !parent.isMinimized()) return parent;
+    }
+    return undefined;
   }
   private createPresentation(
     window: BrowserWindow,
@@ -162,13 +175,13 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     // Hide the panel before transferring this tab's presentation authority.
     if (this.state.active === tabId) this.panel.hide();
     const view = this.createPresentation(window, tabId);
-    this.detached.set(tabId, view);
+    this.detached.set(tabId, { window, view });
     view.update();
     this.panel.epoch++;
     this.emit();
   }
   returnTab(tabId: string): void {
-    const view = this.detached.get(tabId);
+    const view = this.detached.get(tabId)?.view;
     if (!view) return;
     view.destroy();
     this.detached.delete(tabId);
@@ -190,17 +203,18 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.emit();
   }
   positionDetached(tabId: string, input: TaskBrowserLayout): void {
-    this.detached.get(tabId)?.position(input);
+    this.detached.get(tabId)?.view.position(input);
     void this.ensureConnection();
   }
   hideDetached(tabId: string): void {
-    this.detached.get(tabId)?.hide();
+    this.detached.get(tabId)?.view.hide();
+    this.webAuthn?.sync(this.state?.webAuthnRequest);
   }
   applicationInputDetached(tabId: string, x?: number, y?: number): void {
-    this.detached.get(tabId)?.applicationInput(x, y);
+    this.detached.get(tabId)?.view.applicationInput(x, y);
   }
   detachedSurfaces(tabId: string): readonly TaskBrowserSurface[] {
-    return this.detached.get(tabId)?.surfaces() ?? [];
+    return this.detached.get(tabId)?.view.surfaces() ?? [];
   }
   detachedSnapshot(tabId: string, state = this.snapshot()): TaskBrowserState {
     return {
@@ -208,7 +222,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       active: tabId,
       picked: state.active === tabId ? state.picked : null,
       picking: state.active === tabId && state.picking,
-      surfaceEpoch: this.detached.get(tabId)?.epoch ?? state.surfaceEpoch,
+      surfaceEpoch: this.detached.get(tabId)?.view.epoch ?? state.surfaceEpoch,
     };
   }
   /** Everything goes over the one connection that also makes the browser ours. */
@@ -284,7 +298,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       )
         this.layoutSequences.delete(key);
     this.panel.update();
-    for (const view of this.detached.values()) view.update();
+    for (const { view } of this.detached.values()) view.update();
     this.emit();
   }
   surfaces(): readonly TaskBrowserSurface[] {
@@ -348,7 +362,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     generation: number,
     input: TaskBrowserStreamInput,
   ): Promise<number> {
-    const view = this.detached.get(tabId) ?? this.panel;
+    const view = this.detached.get(tabId)?.view ?? this.panel;
     if (
       view.visible &&
       view.active === tabId &&
@@ -412,7 +426,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     return accepted;
   }
   acknowledge(tabId: string, streamId: string, sequence: number, decoded = true): void {
-    (this.detached.get(tabId) ?? this.panel).acknowledge(
+    (this.detached.get(tabId)?.view ?? this.panel).acknowledge(
       tabId,
       streamId,
       sequence,
@@ -425,12 +439,12 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   }
   private pump(): void {
     this.panel.pump();
-    for (const view of this.detached.values()) view.pump();
+    for (const { view } of this.detached.values()) view.pump();
   }
   private visible(): boolean {
     return (
       this.panel.visible ||
-      [...this.detached.values()].some((view) => view.visible)
+      [...this.detached.values()].some(({ view }) => view.visible)
     );
   }
   private ensureConnection(forCommand = false): Promise<void> {
@@ -457,14 +471,22 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.serverRevision = -1;
     this.layoutSequences.clear();
     this.panel.reset();
-    for (const view of this.detached.values()) view.reset();
+    for (const { view } of this.detached.values()) view.reset();
     this.reconnect = true;
+    // Probe the viewer while the socket opens. A false UVPAA result still
+    // opts in to forwarding: nearby phones and roaming keys are independent.
+    const revision = this.connectionRevision;
+    const platform = this.authenticator?.platformAvailable(this.ownerWindow);
     await this.openStream();
-    // The engine says what the browser shows as soon as it is ours.
-    this.accept(await this.request("state"));
-    if (this.authenticator)
-      await this.request("authenticators", { platform: await this.authenticator.platformAvailable(this.ownerWindow) });
-    if (this.disposed) return;
+    const [state] = await Promise.all([
+      this.request("state"),
+      platform?.then(available => {
+        if (this.disposed || revision !== this.connectionRevision) return;
+        return this.request("authenticators", { platform: available });
+      }),
+    ]);
+    if (this.disposed || revision !== this.connectionRevision) return;
+    this.accept(state);
     this.reconnect = false;
     this.connection = { phase: 'ready' };
     this.emit();
@@ -518,7 +540,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
           };
     this.reconnect = true;
     this.panel.reset();
-    for (const view of this.detached.values()) view.reset();
+    for (const { view } of this.detached.values()) view.reset();
     if (this.state)
       this.state = {
         ...this.state,
@@ -550,7 +572,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       return;
     }
     this.panel.maintain();
-    for (const view of this.detached.values()) view.maintain();
+    for (const { view } of this.detached.values()) view.maintain();
     this.webAuthn?.sync(this.state?.webAuthnRequest);
     if (this.visible()) this.idleDeadline = 0;
     else if (!this.reconnect && !this.connecting && !this.pendingCommands && Date.now() >= this.idleDeadline)
@@ -561,6 +583,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   }
   hide(): void {
     this.panel.hide();
+    this.webAuthn?.sync(this.state?.webAuthnRequest);
   }
   suspend(): void {
     this.hide();
@@ -586,7 +609,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.disposed = true;
     clearTimeout(this.timer);
     this.panel.destroy();
-    for (const view of this.detached.values()) view.destroy();
+    for (const { view } of this.detached.values()) view.destroy();
     this.detached.clear();
     this.network.close();
     this.surfacesChanged();

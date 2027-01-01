@@ -8,6 +8,7 @@ import { browserLaunchOptions, launchBrowser } from './launch.js';
 import { Linux, prepareLinux } from './linux.js';
 import { browserStartError } from './start-error.js';
 import { UserAgents } from './user-agent.js';
+import type { WebAuthnRelay } from './webauthn.js';
 import { prepareWebAuthnExtension } from './webauthn-extension.js';
 
 /** Playwright can be told to write everything it sends to stderr, which we keep. */
@@ -58,12 +59,13 @@ export class BrowserProfiles {
   isWindowAnchor(page: Page): boolean { return this.windowAnchors.has(page) && !page.isClosed(); }
   isApplicationPort(port: number): boolean { return this.settings.ownPorts.includes(port); }
 
-  async acquire(task: number, options: BrowserContextOptions): Promise<BrowserContext> {
+  async acquire(task: number, options: BrowserContextOptions, relay?: WebAuthnRelay, taskSignal?: AbortSignal): Promise<BrowserContext> {
     this.lifetime.signal.throwIfAborted();
     if (logsPages(process.env))
       throw new Error('The browser is unavailable while DEBUG or PWDEBUG makes Playwright log pages.');
-    const opening = this.launch(task, options).catch((error: unknown) => {
-      this.lifetime.signal.throwIfAborted();
+    const signal = taskSignal ? AbortSignal.any([this.lifetime.signal, taskSignal]) : this.lifetime.signal;
+    const opening = this.launch(task, options, signal, relay).catch((error: unknown) => {
+      signal.throwIfAborted();
       const failure = browserStartError(error);
       console.error(`Chromium did not start: ${failure.reason}. ${failure.message}`);
       throw failure;
@@ -72,7 +74,7 @@ export class BrowserProfiles {
     try { return await opening; } finally { this.pending.delete(opening); }
   }
 
-  private async launch(task: number, contextOptions: BrowserContextOptions): Promise<BrowserContext> {
+  private async launch(task: number, contextOptions: BrowserContextOptions, signal: AbortSignal, relay?: WebAuthnRelay): Promise<BrowserContext> {
     await this.environment;
     const profile = join(this.folder(task), 'profile');
     for (const folder of [this.program, profile, this.downloads]) await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -80,8 +82,10 @@ export class BrowserProfiles {
     const forget = () => rm(downloadsPath, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
     let context: BrowserContext;
     try {
+      const extension = relay && await this.relay();
       context = await launchBrowser(this.program, profile, { downloadsPath, ...contextOptions, ...browserLaunchOptions() },
-        () => this.install(), this.lifetime.signal, this.userAgents, this.linux);
+        () => this.install(), signal, this.userAgents, this.linux,
+        relay && extension ? candidate => relay.start(candidate, extension) : undefined);
     } catch (error) {
       await forget();
       throw error;
@@ -93,7 +97,7 @@ export class BrowserProfiles {
       this.cleanup.add(operation);
     });
     try {
-      this.lifetime.signal.throwIfAborted();
+      signal.throwIfAborted();
       if (contextOptions.acceptDownloads) await installDownloadPolicy(context, downloadsPath);
       const initial = context.pages();
       // macOS closes the application's only window with its last page, and a new
@@ -111,7 +115,7 @@ export class BrowserProfiles {
   }
 
   /** The folder of the extension that hands passkey requests to people. */
-  relay(): Promise<string> {
+  private relay(): Promise<string> {
     return this.extension ??= prepareWebAuthnExtension(this.settings.data).catch((error: unknown) => {
       this.extension = undefined;
       throw error;

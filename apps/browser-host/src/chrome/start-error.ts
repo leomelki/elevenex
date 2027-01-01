@@ -10,6 +10,7 @@ const startupMessages = {
     'The task browser profile is already in use. Close the other Elevenex that uses this data directory, then Reload.',
   download:
     'Chromium could not be downloaded. Check the browser host connection, proxy, certificates and disk space, then Reload.',
+  forwarding: 'Chromium could not forward passkeys to your device. Install the supported Chromium distribution on this machine, then Reload.',
   unavailable:
     'Chromium could not be started on this machine. The log of the engine says more.',
 } as const;

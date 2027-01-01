@@ -15,7 +15,6 @@ import type { ViewerInput } from './validation.js';
 import { BrowserTab } from './tab.js';
 import type { BrowserProfiles } from './profiles.js';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { WebAuthnRelay } from './webauthn.js';
 import { InputLane } from './input-lane.js';
 
@@ -369,16 +368,12 @@ export class TaskBrowser {
         acceptDownloads: true,
         proxy: { server: proxy, bypass: '<-loopback>' },
         serviceWorkers: 'allow',
-      });
+      }, this.webAuthn, this.controller.signal);
       if (this.disposed) {
         await context.close();
         throw new Error('Browser task closed');
       }
       this.ownedContext = context;
-      // Before any page: later ones could not ask for a passkey.
-      const relay = this.webAuthn.start(context, await this.pool.relay());
-      await Promise.race([relay, delay(5000).then(() => { throw new Error('No answer'); })])
-        .catch((error: unknown) => console.error('passkeys are unavailable in this browser:', error));
       context.once('close', () => {
         if (this.ownedContext === context) {
           this.ownedContext = undefined;
@@ -387,10 +382,6 @@ export class TaskBrowser {
           this.revision++;
         }
       });
-      if (this.disposed) {
-        await context.close();
-        throw new Error('Browser task closed');
-      }
       context.on('page', popup => {
         if (context.pages().filter(page => !this.pool.isWindowAnchor(page)).length > 12) { void popup.close().catch(() => undefined); return; }
         void this.adoptPopup(context, popup).catch(() => popup.close().catch(() => undefined));

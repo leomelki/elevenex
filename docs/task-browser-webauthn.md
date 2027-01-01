@@ -1,12 +1,23 @@
-# Streamed browser WebAuthn
+# Task browser WebAuthn
 
 WebAuthn registration and explicit sign-in use the viewing desktop's native
 authenticators. A main-owned authentication sheet (design-system `PasskeyAsk`)
 names the exact requesting origin and asks before the device starts
 authentication. Requests never authorize an agent to use a key.
-The remote host needs the managed Chromium distribution with extension support;
-installed Chrome versions which refuse unpacked extensions cannot provide this
-relay. No Chrome store installation or user-browser profile import is required.
+The client and server may use different operating systems. For example, a Windows
+viewer can use Windows Hello or a nearby phone while the page runs on a Mac
+or Linux server. The server receives a WebAuthn result for its page. The client
+keeps control of device discovery, user verification and the credential picker.
+No raw Bluetooth, USB, fingerprint data or private key crosses the viewer link.
+
+The remote browser must support the Chromium WebAuthn proxy extension.
+Before opening any site, the host waits for a successful attachment. A browser
+that rejects the relay is closed before the launcher tries the next candidate,
+including the managed Chromium download when it is missing. If no candidate
+can attach, the task browser reports a startup error. Losing the relay closes
+that Chromium context to prevent authentication on the server. Reload to
+start a new context. Losing just the viewer cancels the request and disables
+forwarding until another viewer opts in.
 
 ## Boundaries and ownership
 
@@ -27,8 +38,10 @@ bridge cannot call it. The host keeps no credential database or ceremony log.
 
 The proxy API supplies an origin, not a tab ID. Admission requires a currently
 presented tab at that origin; agent control is revoked for every same-origin tab.
-It does not claim to identify the originating tab. Chromium cancellation still
-belongs to the actual initiating document. Cross-origin ancestor requests are
+The client independently checks for a visible, human-controlled tab at that
+origin and binds its sheet to the presenting window, including detached windows.
+Moving the page to another window cancels an active request. Chromium tracks
+the actual initiating document and cancels its request on navigation. Cross-origin ancestor requests are
 rejected, rather than manufacturing a different `crossOrigin` assertion.
 
 `RemoteWebAuthn` owns the desktop task's in-flight ceremony and tombstones. It
@@ -67,10 +80,18 @@ message boxes and the unstyled waiting window.
   that document) and drives it with JSON views from `webauthn-prompt-view.ts`.
   Strings, including authenticator account names, are written with
   `textContent` and bounded. Choices come back as allow-listed strings.
-- Nothing calls `navigator.credentials` before Continue. Proceeding choices are
+- Before consent the sheet names the viewer’s available providers. Windows opens
+  Windows Security. Mac and Linux viewers offer **Use phone** and a separate
+  security key option. Provisioned Macs also support Touch ID. Registration that requires a platform authenticator on a
+  key-only client shows an explanation and Close. Credential transport hints
+  never exclude a method by themselves.
+- Nothing calls `navigator.credentials` before approval. Proceeding choices are
   ignored for 500 ms after the sheet appears or regains focus, so input aimed at
   the page underneath cannot approve it. Cancel, Esc and closing the window abort
-  the ceremony, which destroys the window and rejects the pending call.
+  the ceremony. The sheet uses one cancellation signal across retries and
+  account selection. Cancel and Esc abort the local credential call directly.
+  Main independently releases the sheet on cancellation, even when a closed
+  renderer never returns a pending reply.
 - A failed attempt shows the DOMException's meaning and keeps the consented
   request open for Try again; the two-minute ceremony timeout still applies.
   Results returned to the site keep their existing `NotAllowedError` mapping.
@@ -83,34 +104,104 @@ origin, losing the viewer, switching task/scope, closing the window or timing
 out cancels the ceremony. Late native responses are discarded. A result is
 consumed before sending it to Chromium; uncertain transport outcomes are never
 retried. Reconnecting creates no authentication prompts from old snapshots.
-Older hosts omit `webAuthn`; clients only include the optional connect capability
-when the host advertises it. Older viewers omit that opt-in and cannot trigger
-local authentication.
+Each viewer sends its own platform availability over the private connection.
+The client starts this bounded probe during connection setup and coalesces
+concurrent probes for the same window. A negative result still allows phone
+and roaming-key requests. Viewers that omit the opt-in cannot trigger local
+authentication.
 
 ## Native capabilities and limits
 
-Supported authenticators are those exposed by the locked Electron/Chromium
-runtime and OS: for example roaming security keys and Windows platform
-authentication. Actual device/provider availability remains an OS decision.
-`isUserVerifyingPlatformAuthenticatorAvailable()` is probed on the desktop and
-forwarded conservatively. This capability is distinct from roaming-key support.
+The relying party controls attachment, allowed credentials and verification.
+Transport hints such as `hybrid`, `ble`, `internal` and `usb` pass through to
+the viewer's WebAuthn implementation. They do not grant Web Bluetooth access.
+The OS decides which authenticators to offer.
 
-Electron 45 does not expose security-key PIN entry. PIN-required ceremonies fail;
-presence-only keys and keys with available built-in verification use their normal
-device interaction. On macOS, arbitrary websites' synced iCloud/third-party
-passkeys are **not** enabled: Electron's `platformPasskeys` API requires signed
-Associated Domains provisioning and each RP's AASA association with Elevenex.
-It also changes the returned origin to the RP domain, which is unsuitable for
-this relay's exact-origin contract. We do not enable it or claim access to the
-user's Safari/Chrome credentials. See the locked Electron
-[platform authenticator requirements](https://www.electronjs.org/docs/latest/api/app#appconfigurewebauthnoptions-macos)
-and [PIN implementation](https://github.com/electron/electron/blob/v45.0.0/shell/browser/webauthn/electron_authenticator_request_client_delegate.cc).
-Adding a browser/OS-specific provider is a separate adapter at `WebAuthnBroker`;
-the remote proxy and viewer contracts do not need to change.
+| Viewing desktop | Available choices |
+| --- | --- |
+| Windows | Windows Hello (face, fingerprint or PIN), security keys and Windows-supported providers. [Windows 11 23H2 and later](https://learn.microsoft.com/en-us/windows/apps/develop/security/reference) support OS-level cross-device authentication. Choose a phone in Windows, scan its QR code when asked and verify on the phone. Keep Bluetooth and internet enabled on the PC and phone. |
+| macOS | Phone QR, supported roaming keys and device-bound Touch ID in a provisioned build on a compatible Mac. |
+| Linux | Phone QR with BlueZ and supported roaming keys accessible to the OS user. |
 
-Conditional/autofill mediation is rejected by Chromium's proxy API. Cross-origin
-iframes and payment-specific ceremonies are not supported. Same-origin pages,
-same-origin frames and task-profile OAuth popup pages use ordinary WebAuthn.
+For a streamed page, **Use phone** opens a one-time QR code on the viewing
+Mac or Linux desktop. Enable Bluetooth and internet on both devices, grant
+Elevenex Bluetooth access on the viewer, scan with the phone's camera, then
+confirm the site and approve on the phone. For example, when a Mac views a
+Linux server, only the Mac needs a local Bluetooth adapter. A USB key remains
+a separate choice. Electron's Chromium security-key path lacks PIN entry. Windows manages its own
+native prompts. Conditional autofill, payment ceremonies and cross-origin
+iframe requests are outside the forwarding contract.
+
+Local tabs call native WebAuthn directly. Electron's Touch ID credentials
+are isolated by persistent session. Each local task profile has its own set,
+and the streamed browser uses the viewing computer's dedicated broker profile.
+For discoverable credentials, the main process only presents account names
+for a visible, human-controlled local main frame in a focused window. It
+cancels selection on navigation, loss of ownership or disposal.
+
+### Phone sign-in for streamed pages
+
+The viewing desktop spawns `phone-auth/elevenex-phone-auth` only after a
+human chooses **Use phone** for the displayed origin. An on-device-only
+registration cannot select this route. Local Electron tabs continue to use
+Electron's platform integrations. The helper uses
+[WebAuthn hybrid transport](https://docs.rs/webauthn-authenticator-rs/latest/webauthn_authenticator_rs/cable/)
+for one registration or assertion, with a new QR code per attempt. It keeps
+Bluetooth discovery, the encrypted tunnel and the QR bitmap local. There is
+no remembered pairing, raw Bluetooth forwarding or phone PIN input. The QR
+is cleared as soon as the nearby advertisement is matched. The sheet stays
+on **Phone detected** until the encrypted connection is established. Only
+then does it ask for approval. Repeated wait notifications during setup
+never trigger extra approval prompts. If setup fails, the sheet distinguishes
+service connectivity from a failed handshake without exposing connection data.
+Cancel, navigation, viewer loss and timeout terminate the helper. Closing
+the desktop also ends the stdin lease. No QR or helper diagnostics go into logs or agent APIs.
+
+The helper verifies HTTPS (or HTTP localhost), exact serialized origin,
+domain boundaries including private public suffixes, credential lists, RP hash,
+presence and user verification. It requests a discoverable credential on
+creation and strips identifying attestation. ES256, Ed25519 and RS256 are
+supported for registration. Advanced extensions such as PRF and largeBlob,
+enterprise attestation and payment requests are outside this provider.
+The phone supplies its own user verification. This does not enable Touch ID
+on the viewing Mac or import existing iCloud credentials into Electron.
+
+The standalone Rust manifest and lockfile live in `apps/desktop/phone-auth`.
+Use `node scripts/desktop-phone.mjs --test` for the protocol tests and
+`node scripts/desktop-phone.mjs` to stage the executable. Mac and Linux
+development and packaging do this automatically. Linux builds require
+pkg-config, Perl, Make and a C compiler. Cargo builds the locked OpenSSL and D-Bus sources. Linux runtime
+requires a working BlueZ system service. macOS requires the app's Bluetooth
+usage description. Windows keeps its native picker and ships no helper.
+The build uses a private Cargo path override for the locked WebAuthn library.
+Its two typed CTAP calls preserve the user handle and credential ID omitted
+by the upstream high-level API. The source addition and MPL notice ship
+beside the helper. No registry source or server engine is modified.
+
+### Signing a Touch ID build
+
+Use a Developer ID distribution profile for `app.elevenex.desktop` that
+authorizes `<TEAM_ID>.app.elevenex.desktop.webauthn` or `<TEAM_ID>.*`.
+Set the optional release secret `APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64`
+to its base64 contents. For a signed local package, set
+`ELEVENEX_DESKTOP_WEBAUTHN_PROFILE` to the profile path and `APPLE_TEAM_ID`
+to the signing team before running `pnpm desktop:package`. This is a separate
+profile from the screen capture helper's profile.
+
+The build validates the team, app, distribution type, expiry and keychain
+allowlist. It extends electron-builder's main app entitlements with one exact
+group and the signing identifiers. Helpers keep their default entitlements.
+The signed package metadata selects that group at startup. Builds without a
+profile skip Touch ID. No runtime environment variable or remote machine can
+choose a keychain group. See [Apple's profile requirements](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
+and [Electron's authenticator configuration](https://www.electronjs.org/docs/latest/api/app#appconfigurewebauthnoptions-macos).
+
+Synced macOS platform passkeys require a signed Associated Domains entitlement
+and a matching association from every relying party. They also report the RP
+domain as the origin. The broker leaves that provider disabled to preserve
+exact origin binding for arbitrary sites.
+
+Same-origin pages, same-origin frames and task-profile OAuth popup pages use ordinary WebAuthn.
 Opening a site outside still uses a separate browser session; it does not transfer
 the streamed page's authenticated state.
 
@@ -123,8 +214,8 @@ origin serialization, RP spoofing, navigation and viewer loss in Chromium.
 
 After building both applications, run
 `node apps/desktop/test/browser-webauthn-native.cjs` for native Electron + remote
-Chromium registration, discoverable-account choice, signed assertions, denied
-consent and the failure phase. Only the test process installs a virtual
+Chromium registration, discoverable-account choice, signed platform and hybrid assertions, denied
+consent, interruption during device presence, recovery and the failure phase. Only the test process installs a virtual
 authenticator and clicks the real sheet after its input guard. It checks genuine returned credential objects, the original
 origin, challenge, RP hash and assertion signature. It does not verify a physical
 key, platform biometrics, packaged signing or another host OS. Per-run evidence

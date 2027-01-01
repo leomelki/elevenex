@@ -26,6 +26,8 @@ on:
         required: false
       APPLE_TEAM_ID:
         required: false
+      APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64:
+        required: false
       APPLE_APP_DISPLAY_PROFILE_BASE64:
         required: false
       WINDOWS_CERT_BASE64:
@@ -138,7 +140,7 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
           missing=()
-          for package in fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
+          for package in make perl pkg-config fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
             if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
               missing+=("$package")
             fi
@@ -185,9 +187,13 @@ jobs:
           }
 
       - uses: ./.github/actions/setup-rust
-        if: inputs.release-tag == '' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         with:
           cache: quick-${{ matrix.target }}
+
+      - name: Test the client phone authenticator
+        if: runner.os != 'Windows'
+        run: node scripts/desktop-phone.mjs --test
 
       # For releases these run with the macos-arm64 server build.
       - name: Verify the helper that shows apps on a Mac
@@ -204,6 +210,7 @@ jobs:
           APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64: ${{ secrets.APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64 }}
           APPLE_APP_DISPLAY_PROFILE_BASE64: ${{ secrets.APPLE_APP_DISPLAY_PROFILE_BASE64 }}
         run: |
           for key in APPLE_CERT_BASE64 APPLE_CERT_PASSWORD APPLE_ID_EMAIL APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
@@ -237,6 +244,11 @@ jobs:
           echo "ELEVENEX_APP_DISPLAY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
           echo "ELEVENEX_APP_DISPLAY_NOTARY_PROFILE=elevenex-agent-runtime" >> "$GITHUB_ENV"
           echo "ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING=1" >> "$GITHUB_ENV"
+          if [[ -n "$APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64" ]]; then
+            desktop_profile="$RUNNER_TEMP/elevenex-desktop.provisionprofile"
+            printf '%s' "$APPLE_DESKTOP_WEBAUTHN_PROFILE_BASE64" | base64 --decode > "$desktop_profile"
+            echo "ELEVENEX_DESKTOP_WEBAUTHN_PROFILE=$desktop_profile" >> "$GITHUB_ENV"
+          fi
           # Optional until Apple approves persistent capture for the agent App ID.
           if [[ -n "$APPLE_APP_DISPLAY_PROFILE_BASE64" ]]; then
             capture_profile="$RUNNER_TEMP/elevenex-agent.provisionprofile"
@@ -315,8 +327,21 @@ jobs:
       - name: Remove the temporary signing keychain
         if: always() && runner.os == 'macOS' && inputs.release-tag != ''
         run: |
-          rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile"
+          rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile" "$RUNNER_TEMP/elevenex-desktop.provisionprofile"
           security delete-keychain "$RUNNER_TEMP/elevenex-agent-signing.keychain-db" || true
+
+      - name: Check packaged phone authenticator without opening Bluetooth
+        if: runner.os != 'Windows'
+        env:
+          EXECUTABLE: apps/desktop/release/${{ matrix.executable }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            helper="$(dirname "$EXECUTABLE")/../Resources/phone-auth/elevenex-phone-auth"
+            codesign --verify --strict "$helper"
+          else
+            helper="$(dirname "$EXECUTABLE")/resources/phone-auth/elevenex-phone-auth"
+          fi
+          test "$(printf '{}\n' | "$helper")" = '{"error":"Security"}'
 
       - name: Launch packaged desktop
         # Smart App Control can block locally built executables on a persistent Windows host.
@@ -345,6 +370,11 @@ jobs:
           app='apps/desktop/release/mac-arm64/Elevenex Desktop.app'
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID"
+          if [[ -n "$ELEVENEX_DESKTOP_WEBAUTHN_PROFILE" ]]; then
+            test -s "$app/Contents/embedded.provisionprofile"
+            group="$(codesign -d --entitlements - --xml "$app" | plutil -extract keychain-access-groups.0 raw -o - -)"
+            test "$group" = "$APPLE_TEAM_ID.app.elevenex.desktop.webauthn"
+          fi
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=2 "$app"
           codesign --verify --strict apps/desktop/release/elevenex-new-desktop-macos-arm64.dmg

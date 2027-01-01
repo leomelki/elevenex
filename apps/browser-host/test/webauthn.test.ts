@@ -138,6 +138,19 @@ describe('Chromium WebAuthn proxy', () => {
     ).toBe('SecurityError');
     expect(relay.snapshot()).toBeUndefined();
   });
+  it('keeps an active request across unrelated tab navigation', async () => {
+    const unrelated = await context.newPage();
+    try {
+      await begin();
+      await wait(() => !!relay.snapshot());
+      const id = relay.snapshot()!.id;
+      await unrelated.goto('data:text/html,<title>Unrelated</title>');
+      await unrelated.close();
+      expect(relay.read(id).origin).toBe('http://login.localhost');
+      await relay.complete(id, { error: { name: 'NotAllowedError', message: 'Canceled' } });
+      expect(await outcome()).toBe('NotAllowedError');
+    } finally { if (!unrelated.isClosed()) await unrelated.close(); }
+  });
   it('cancels the initiating document on navigation', async () => {
     await begin();
     await wait(() => !!relay.snapshot());

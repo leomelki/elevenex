@@ -6,7 +6,7 @@ const MIN_HEIGHT = 160;
 const MAX_HEIGHT = 520;
 
 /** Drives the sheet inside one ceremony window. The window's owner (the broker)
- * creates and destroys it; destroying it rejects every pending call here. */
+ * bounds the lifetime of pending calls, including a lost renderer. */
 export class WebAuthnPrompt {
   private shown = false;
   private accounts = 0;
@@ -23,6 +23,11 @@ export class WebAuthnPrompt {
     this.accounts = view.accounts.length;
     this.window.setContentSize(PROMPT_WIDTH, Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, height)), this.shown);
     if (!this.shown) { this.shown = true; this.window.show(); this.window.focus(); }
+  }
+
+  /** One cancellation subscription for the entire sheet, including retries. */
+  onCancel(abort: () => void): void {
+    void this.execute('window.elevenexPrompt.canceled').then(abort, abort);
   }
 
   /** The next choice made in the sheet. Every pending caller receives the same

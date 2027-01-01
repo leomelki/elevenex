@@ -37,6 +37,7 @@
   ],
   "npmRebuild": false,
   "mac": {
+    "extraResources": [{ "from": ".stage/phone-auth", "to": "phone-auth" }],
     "artifactName": "elevenex-new-desktop-macos-${arch}.${ext}",
     "icon": "assets/icons/icon.icns",
     "category": "public.app-category.developer-tools",
@@ -45,6 +46,7 @@
       "/Contents/Frameworks/Electron Framework\\.framework/(?:Versions/(?:A|Current)/)?Resources/[^/]+\\.lproj/locale\\.pak$"
     ],
     "extendInfo": {
+      "NSBluetoothAlwaysUsageDescription": "Elevenex checks that the phone you scan a passkey QR code with is nearby.",
       "NSLocalNetworkUsageDescription": "Elevenex Desktop connects over SSH to servers and computers on your local network."
     },
     "target": [
@@ -69,6 +71,7 @@
     "format": "ULFO"
   },
   "linux": {
+    "extraResources": [{ "from": ".stage/phone-auth", "to": "phone-auth" }],
     "artifactName": "elevenex-new-desktop-linux-${arch}.${ext}",
     "executableName": "elevenex-desktop",
     "icon": "assets/icons/png",

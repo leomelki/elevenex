@@ -35,6 +35,7 @@ let revision = 1;
 function changed() { revision++; for (const tell of waiting) tell(); }
 let enabled = false;
 let platform = false;
+let viewer = 0;
 const denied = {name:'NotAllowedError', message:'Authentication was canceled or is unavailable.'};
 async function complete(requestId, response) {
   const item = pending.get(requestId);
@@ -51,16 +52,16 @@ function receive(operation, request) {
     return;
   }
   const timer = setTimeout(() => void complete(request.requestId, {error:denied}), 120000);
-  pending.set(request.requestId, {operation, optionsJson:request.requestDetailsJson, timer}); changed();
+  pending.set(request.requestId, {operation, optionsJson:request.requestDetailsJson, timer, viewer}); changed();
 }
 api.onCreateRequest.addListener(request => receive('create', request));
 api.onGetRequest.addListener(request => receive('get', request));
 api.onIsUvpaaRequest.addListener(request => void api.completeIsUvpaaRequest({requestId:request.requestId, isUvpaa:enabled && platform}).catch(() => {}));
 api.onRequestCanceled.addListener(requestId => { const item = pending.get(requestId); if (!item) return; clearTimeout(item.timer); pending.delete(requestId); changed(); });
 globalThis.elevenexWebAuthn = {
-  ready: false,
+  ready: api.attach().then(error => !error, () => false),
   async configure(value) {
-    enabled = value.enabled; platform = value.platform; changed();
+    enabled = value.enabled; platform = value.platform; viewer = value.viewer; changed();
     if (!enabled) await Promise.all([...pending.keys()].map(id => complete(id, {error:denied})));
   },
   // Answering now and then also keeps this worker alive.
@@ -70,10 +71,10 @@ globalThis.elevenexWebAuthn = {
       const timer = setTimeout(done, 15000);
       waiting.add(done);
     });
-    return {revision, requests:this.snapshot()};
+    // An idle keepalive must not resend up to 64 KiB of ceremony data.
+    return {revision, requests:revision === after ? [] : this.snapshot()};
   },
-  snapshot() { return [...pending].map(([requestId, item]) => ({requestId, operation:item.operation, optionsJson:item.optionsJson})); },
+  snapshot() { return [...pending].map(([requestId, item]) => ({requestId, viewer:item.viewer, operation:item.operation, optionsJson:item.optionsJson})); },
   complete,
 };
-api.attach().then(error => { globalThis.elevenexWebAuthn.ready = !error; }).catch(() => {});
 `;

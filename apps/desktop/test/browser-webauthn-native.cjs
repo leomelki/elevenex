@@ -40,7 +40,9 @@ async function native() {
   const { webAuthnOptions } = require('../dist/browser/webauthn-validation');
   let context, relay, broker, owner;
   let credentials = [], localDebugger, authenticatorId;
-  let consent = 1;
+  let consent = 1, transport = 'internal', interrupt, started, interrupted;
+  let lifetime, notifyStarted, phoneSignal, simulatedPhone;
+  const { phoneCredential } = require('../dist/browser/webauthn-phone');
   const phases = [];
   const sheets = new Map();
   let answering = true;
@@ -56,9 +58,22 @@ async function native() {
         if (typeof phase !== 'string' || phase.startsWith('undefined') || phase.endsWith(':') || answered.get(contents) === phase) continue;
         answered.set(contents, phase); phases.push(phase);
         const kind = phase.split(':')[0];
-        if (kind === 'waiting') continue;
+        if (kind === 'phone' && !phase.includes('Scan with')) continue;
+        if (kind === 'waiting') {
+          if (interrupt) {
+            await started;
+            interrupted = Date.now();
+            if (interrupt === 'disconnect') lifetime.abort();
+            else if (interrupt === 'close') BrowserWindow.fromWebContents(contents).close();
+            else if (interrupt === 'escape') {
+              contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+              contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+            } else await execute('document.querySelector("#secondary").click()').catch(() => undefined);
+          }
+          continue;
+        }
         await new Promise(resolve => setTimeout(resolve, 650));
-        const target = kind === 'confirm' ? (consent ? '#primary' : '#secondary') : kind === 'accounts' ? '.account' : '#secondary';
+        const target = kind === 'confirm' ? (consent === 1 ? '#alternative' : consent === 2 ? '#primary' : '#secondary') : kind === 'accounts' ? '.account' : '#secondary';
         await execute('document.querySelector(' + JSON.stringify(target) + ').click()').catch(() => undefined);
       }
     }
@@ -76,7 +91,15 @@ async function native() {
     const remoteDebugger = await context.newCDPSession(page);
     await remoteDebugger.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     owner = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    broker = new WebAuthnBroker();
+    // Exercise the Mac viewer picker without using a physical phone or radio.
+    broker = new WebAuthnBroker('mac', undefined, undefined, async (request, signal, progress) => {
+      phoneSignal = signal;
+      await progress({ qr: '10'.repeat(840) + '1' });
+      if (!simulatedPhone) return new Promise(resolve => signal.addEventListener('abort', () => resolve({ name: 'AbortError' }), { once: true }));
+      await progress({ status: 'connecting' });
+      await progress({ status: 'verify' });
+      return { json: phoneCredential(request, simulatedPhone) };
+    });
     // Install virtual credentials before the fixed broker program starts. Main
     // authentication code and origin/RP validation are otherwise unmodified.
     app.on('web-contents-created', (_event, contents) => {
@@ -84,8 +107,21 @@ async function native() {
       const execute = contents.executeJavaScript.bind(contents);
       sheets.set(contents, execute);
       contents.executeJavaScript = async (...args) => {
-        const result = await execute(...args);
-        if (!String(args[0]).includes('navigator.credentials')) return result;
+        const running = execute(...args);
+        if (!String(args[0]).includes('navigator.credentials')) return running;
+        if (interrupt) {
+          // Queue a barrier in the same frame after the real credential call.
+          // Presence is withheld, so the call must still be waiting for input.
+          let settled = false;
+          void running.then(() => { settled = true; }, () => { settled = true; });
+          await execute('undefined');
+          assert.equal(settled, false);
+          notifyStarted();
+          if (interrupt !== 'disconnect') return running;
+          // Exercise a lost renderer reply separately from ordinary cancellation.
+          return new Promise(() => {});
+        }
+        const result = await running;
         const value = await contents.debugger.sendCommand('WebAuthn.getCredentials', { authenticatorId });
         if (value.credentials.length) credentials = value.credentials;
         return result;
@@ -95,7 +131,7 @@ async function native() {
         localDebugger = contents.debugger;
         localDebugger.attach('1.3');
         await localDebugger.sendCommand('WebAuthn.enable');
-        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }));
+        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: !interrupt } }));
         for (const credential of credentials) await localDebugger.sendCommand('WebAuthn.addCredential', { authenticatorId, credential });
         return load(...args);
       };
@@ -132,11 +168,79 @@ async function native() {
     const authData = Buffer.from(response.authenticatorData, 'base64url');
     assert.deepEqual(authData.subarray(0, 32), createHash('sha256').update('login.localhost').digest());
     assert.equal(verify('sha256', Buffer.concat([authData, createHash('sha256').update(Buffer.from(response.clientDataJSON, 'base64url')).digest()]), createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' }), Buffer.from(response.signature, 'base64url')), true);
+    // A client without a platform authenticator can still use a phone.
+    // Only the viewing Electron process has a virtual authenticator.
+    await relay.configure(true, false);
+    transport = 'hybrid'; credentials = [];
+    const phone = await begin('create');
+    const { RemoteWebAuthn } = require('../dist/browser/remote-webauthn');
+    const viewer = new RemoteWebAuthn(broker, () => owner, async ({ requestId, result }) =>
+      result ? relay.complete(requestId, result) : relay.read(requestId));
+    viewer.sync(phone.metadata);
+    const createdPhone = await page.evaluate(() => window.outcome);
+    assert.equal(createdPhone.native, true, JSON.stringify(createdPhone));
+    assert.ok(createdPhone.credential.response.transports.includes('hybrid'));
+    const phoneSignIn = await begin('get');
+    viewer.sync(phoneSignIn.metadata);
+    const signedPhone = await page.evaluate(() => window.outcome);
+    assert.equal(signedPhone.native, true, JSON.stringify(signedPhone));
+    assert.equal(signedPhone.credential.id, createdPhone.credential.id);
+    assert.equal(signedPhone.credential.authenticatorAttachment, 'cross-platform');
+    const phoneResponse = signedPhone.credential.response;
+    const clientBytes = Buffer.from(phoneResponse.clientDataJSON, 'base64url');
+    assert.equal(JSON.parse(clientBytes).origin, 'http://login.localhost');
+    assert.equal(JSON.parse(clientBytes).challenge, 'BQYH');
+    const phoneData = Buffer.from(phoneResponse.authenticatorData, 'base64url');
+    assert.equal(phoneData[32] & 5, 5, 'the phone verified presence and the user');
+    assert.equal(verify('sha256', Buffer.concat([phoneData, createHash('sha256').update(clientBytes).digest()]),
+      createPublicKey({ key: Buffer.from(createdPhone.credential.response.publicKey, 'base64url'), format: 'der', type: 'spki' }),
+      Buffer.from(phoneResponse.signature, 'base64url')), true);
+    viewer.cancel();
+    consent = 2;
+    const pendingPhone = await begin('get');
+    const canceledPhone = await broker.run(owner, pendingPhone.options, new AbortController().signal);
+    assert.ok(phoneSignal.aborted && canceledPhone.error);
+    assert.ok(phases.includes('phone:Scan with your phone'));
+    await relay.complete(pendingPhone.metadata.id, canceledPhone);
+    assert.equal((await page.evaluate(() => window.outcome)).error, 'NotAllowedError');
+    // Re-encode the fixture's public key in the helper protocol. Chrome must
+    // accept the returned SPKI and preserve the original assertion signature.
+    for (const [operation, fixture] of [['create', createdPhone], ['get', signedPhone]]) {
+      simulatedPhone = { ...fixture.credential, response: { ...fixture.credential.response } };
+      if (operation === 'create') {
+        simulatedPhone.response.jwk = createPublicKey({ key: Buffer.from(simulatedPhone.response.publicKey, 'base64url'), format: 'der', type: 'spki' }).export({ format: 'jwk' });
+        delete simulatedPhone.response.publicKey;
+      }
+      const input = await begin(operation);
+      const result = await broker.run(owner, input.options, new AbortController().signal);
+      assert.ok(result.responseJson, 'client phone method should succeed');
+      await relay.complete(input.metadata.id, result);
+      const received = await page.evaluate(() => window.outcome);
+      assert.equal(received.native, true, operation);
+      assert.equal(received.credential.id, fixture.credential.id);
+      assert.equal(received.credential.response.publicKey, fixture.credential.response.publicKey);
+      assert.equal(received.credential.response.signature, fixture.credential.response.signature);
+    }
+    simulatedPhone = undefined;
+    transport = 'internal'; credentials = [];
     consent = 0;
     const canceled = await begin('get');
     await relay.complete(canceled.metadata.id, await broker.run(owner, canceled.options, new AbortController().signal));
     assert.equal((await page.evaluate(() => window.outcome)).error, 'NotAllowedError');
     consent = 1;
+    for (interrupt of ['cancel', 'escape', 'close', 'disconnect']) {
+      lifetime = new AbortController();
+      interrupted = undefined;
+      started = new Promise(resolve => { notifyStarted = resolve; });
+      const held = await begin('create');
+      const result = await broker.run(owner, held.options, lifetime.signal);
+      assert.ok(interrupted && Date.now() - interrupted < 2000, interrupt + ' must promptly release the sheet');
+      assert.equal(result.error?.name, 'NotAllowedError');
+      await relay.complete(held.metadata.id, result);
+      assert.equal((await page.evaluate(() => window.outcome)).error, 'NotAllowedError');
+      assert.equal(owner.isDestroyed(), false);
+    }
+    interrupt = undefined;
     const secureOptions = JSON.parse(registration.options.optionsJson);
     secureOptions.rp.id = 'example.test';
     const secure = await broker.run(owner, { ...registration.options, origin: 'https://login.example.test', optionsJson: JSON.stringify(secureOptions) }, new AbortController().signal);
@@ -151,7 +255,7 @@ async function native() {
     assert.ok(phases.some(phase => phase.startsWith('failed:Couldn’t create a passkey for login.example.test')), phases.join(', '));
     const output = join(__dirname, '../../../artifacts/webauthn');
     await mkdir(output, { recursive: true });
-    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
+    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, hybrid: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, cancelDuringPresence: true, phonePicker: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
     console.log('WebAuthn: remote Chromium → native broker → original page; registration, signed assertion and cancellation verified');
   } finally {
     answering = false; await person;

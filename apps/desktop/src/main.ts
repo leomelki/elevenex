@@ -8,6 +8,7 @@ import { app, BrowserWindow, Menu, clipboard, dialog, net, nativeTheme, powerMon
 import { registerTerminalPorts } from './backend-client/terminal-ports';
 import { TerminalLifetime } from './backend-client/terminal-lifetime';
 import { TerminalPreferences } from './backend-client/terminal-preferences';
+import { configureWebAuthn } from './browser/webauthn-platform';
 import { registerTaskBrowser } from './browser/application';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, join, relative, isAbsolute } from 'node:path';
@@ -293,6 +294,7 @@ async function registerRendererProtocol(): Promise<void> {
 void app.whenReady().then(async () => {
   // Read the login shell before the first remote connection needs it.
   sshEnvironment.warm();
+  const authenticatorPlatform = await configureWebAuthn(app);
   // Pointer lock is needed only by the trusted streamed-page canvas. Website
   // guests and editor subframes keep their separate deny-by-default sessions.
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(
@@ -334,7 +336,7 @@ void app.whenReady().then(async () => {
   const review = registerTaskReview(backendClient.client, trusted,
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
   app.once('will-quit', review.dispose);
-  taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
+  taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'), authenticatorPlatform);
   const clientSessions = new DesktopClientSessions(backendClient.client, (window, scope) => {
     const taskId = review.checkScope(window, scope);
     return taskId === undefined ? { role: 'workspace' } : { role: 'review', taskId };
