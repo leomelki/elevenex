@@ -48,7 +48,10 @@ async function fixture(t, options = {}) {
       }
       sessions.push(captured);
       if (options.waitForSession && sessions.length === 1) return options.waitForSession(res);
-      return json(res, { token, expiresAt: Date.now() + 900_000 });
+      // Node's cached HTTP Date can outlive its second and make a valid grant look too long.
+      const issuedAt = Date.now();
+      res.setHeader('Date', new Date(issuedAt).toUTCString());
+      return json(res, { token, expiresAt: issuedAt + 900_000 });
     }
     calls.push(captured);
     if (req.url.startsWith(workspace + '/terminal-owners/')) {
@@ -478,6 +481,19 @@ test('threads forwards only scoped reads with known views and unique search fiel
     assert.equal((await f.call(threads, { method, json: method === 'DELETE' ? undefined : {} })).status, 403, method);
   }
   assert.equal(f.calls.length, 5);
+});
+
+test('open rejects and revokes a grant whose HTTP Date trails issuance by 1001 ms', async t => {
+  const issuedAt = Date.parse('2026-01-01T00:00:01.001Z');
+  const f = await fixture(t, { waitForSession(res) {
+    res.setHeader('Date', new Date(issuedAt - 1001).toUTCString());
+    return json(res, { token, expiresAt: issuedAt + 900_000 });
+  } });
+  assert.equal((await f.pair(f.phone.code)).status, 204);
+  const revoked = once(f.upstream, 'revoked', deadline());
+  assert.equal((await f.ask('/phone/open', { json: {} })).status, 503);
+  await revoked;
+  assert.equal(f.revoked[0].headers['x-elevenex-client-token'], token);
 });
 
 test('a late open cannot dismiss a newer document and the open budget protects its session', async t => {

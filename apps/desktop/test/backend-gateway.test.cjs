@@ -11,6 +11,13 @@ const { CodeFrameRouter } = require('../dist/code/frame-router');
 const { APP_ORIGIN, BACKEND_ORIGIN, contentSecurityPolicy } = require('../dist/security');
 
 const token = 'b'.repeat(64);
+
+function issueSession(res) {
+  const issuedAt = Date.now();
+  res.setHeader('Date', new Date(issuedAt).toUTCString());
+  return res.end(JSON.stringify({ token, expiresAt: issuedAt + 900_000 }));
+}
+
 async function setup(context, serve = () => assert.fail('Unexpected upstream request'), {
   origin = APP_ORIGIN, sessions = { resolve: async () => ({ token, expiresAt: Date.now() + 900_000 }), reject() {}, dispose() {} }, local = false,
 } = {}) {
@@ -235,7 +242,7 @@ test('one grant covers JSON and SSE, without a list of the engine\'s routes', as
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/desktop-client/sessions') {
       if (req.method === 'DELETE') return res.writeHead(204).end();
-      return res.end(JSON.stringify({ token, expiresAt: Date.now() + 900000 }));
+      return issueSession(res);
     }
     assert.equal(req.headers.origin, 'app://elevenex');
     assert.equal(req.headers['x-elevenex-client-scope'], scope);
@@ -295,7 +302,7 @@ test('a target switch after admission invalidates a warm request before it can d
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/desktop-client/sessions') {
       if (req.method === 'DELETE') return res.writeHead(204).end();
-      return res.end(JSON.stringify({ token, expiresAt: Date.now() + 900000 }));
+      return issueSession(res);
     }
     assert.equal(req.headers['x-elevenex-key'], undefined);
     assert.equal(req.headers['accept-encoding'], 'identity');
