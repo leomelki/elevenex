@@ -4,21 +4,34 @@ use base::{Error, Millis, Result};
 impl Leads {
     /// The report belongs to the verifier, to a clean snapshot, and to exactly
     /// the checks the person will see. Never carry a pass forward across tips.
+    /// It is about every repository of the goal, whichever its own snapshot is of.
     pub(super) async fn verify(
         &self,
         goal: &Goal,
         worker: &Worker,
         evidence: Evidence,
     ) -> Result<Proof> {
+        let root = goal.root(worker.repo)?;
         if evidence.candidate != worker.base
-            || evidence.candidate != goal.candidate
+            || evidence.candidate != root.candidate
             || self.clean(worker.task, "").await? != evidence.candidate
-            || self.clean(goal.task, &goal.branch).await? != evidence.candidate
+            || !self.pinned(goal, worker).await?
         {
             return Err(Error::conflict(
                 "The candidate changed. Ask the lead for a fresh snapshot.",
             )
             .code("stale-candidate"));
+        }
+        for pin in &worker.pins {
+            if let Some(task) = pin.task
+                && !self.clean(task, "").await.is_ok_and(|tip| tip == pin.candidate)
+            {
+                return Err(Error::conflict(format!(
+                    "Your copy of {} has changes, so the result may not be about its candidate. Restore it and check again.",
+                    pin.name
+                ))
+                .code("dirty-candidate"));
+            }
         }
         if goal.criteria.is_empty()
             || !evidence.checks.iter().map(|c| &c.criterion).eq(goal.criteria.iter())
@@ -85,7 +98,12 @@ impl Leads {
         Ok(Proof {
             task: worker.task,
             session: worker.session,
-            candidate: evidence.candidate,
+            candidate: goal.candidate.clone(),
+            candidates: goal
+                .others()
+                .iter()
+                .map(|other| Candidate { repo: other.repo, candidate: other.candidate.clone() })
+                .collect(),
             checker: worker.agent.clone(),
             checks: evidence.checks,
             open: evidence.open,

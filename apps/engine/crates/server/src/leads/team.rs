@@ -1,4 +1,4 @@
-use super::{Delivery, Leads, model::*};
+use super::{Delivery, Leads, model::*, repos::TEAM};
 use base::{Error, Result, TaskId, TaskResource, Topic};
 use git::{NewCommit, Oid, Pick, RepoPath};
 use session::{ListQuery, Mode, View};
@@ -9,7 +9,7 @@ fn oid(s: &str) -> Result<Oid> {
     Oid::from_hex(s.as_bytes()).ok_or_else(stale)
 }
 
-fn overlaps(a: &str, b: &str) -> bool {
+pub(super) fn overlaps(a: &str, b: &str) -> bool {
     let a = a.trim_end_matches('/').to_lowercase();
     let b = b.trim_end_matches('/').to_lowercase();
     a == "."
@@ -17,6 +17,13 @@ fn overlaps(a: &str, b: &str) -> bool {
         || a == b
         || a.starts_with(&format!("{b}/"))
         || b.starts_with(&format!("{a}/"))
+}
+
+/// More for a correction than it was first given.
+#[derive(Default)]
+pub(super) struct Raise {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 impl Leads {
@@ -64,7 +71,21 @@ impl Leads {
         key: &str,
         by_lead: bool,
     ) -> Result<TaskId> {
-        let Command::Add { name, group, role, brief, scope, after, replaces, mine } = command
+        let Command::Add {
+            name,
+            group,
+            role,
+            brief,
+            scope,
+            after,
+            replaces,
+            mine,
+            repo,
+            harness,
+            model,
+            effort,
+            why,
+        } = command
         else {
             return Err(stale());
         };
@@ -77,8 +98,13 @@ impl Leads {
                 RepoPath::parse(path.trim_end_matches('/'))?;
             }
         }
-        if goal.workers.len() >= 64 || after.len() > 16 {
-            return Err(Error::invalid("Use at most 64 tasks and 16 prerequisites per task."));
+        if goal.workers.len() + goal.others().len() >= TEAM || after.len() > 16 {
+            return Err(Error::invalid(
+                "Use at most 64 tasks and other repositories, and 16 prerequisites per task.",
+            ));
+        }
+        if let Some(why) = &why {
+            short("Why", why, 60)?;
         }
         for id in &after {
             goal.worker(*id)?;
@@ -90,17 +116,31 @@ impl Leads {
         {
             return Err(Error::invalid("A new verifier can replace one failed check once."));
         }
-        let current = self.clean(goal.task, &goal.branch).await?;
-        if current != goal.candidate {
+        let preset = goal.limits.preset(role).map(str::to_owned);
+        // Before anything is made, so that a wrong name costs nothing.
+        let chosen = if harness.is_some() || model.is_some() || effort.is_some() {
+            if by_lead && let Some(preset) = &preset {
+                return Err(self.preset_wins(role, preset).await?);
+            }
+            Some(self.sessions.choose_agent(goal.session, harness, model, effort).await?)
+        } else {
+            None
+        };
+        let root = self.root_for(goal, repo.as_ref(), key).await?;
+        let current = self.tip(&root).await?;
+        if current != root.candidate {
             return Err(stale());
         }
+        let pins = match role {
+            Role::Verifier => self.pin(goal, &root, &name, key).await?,
+            _ => Vec::new(),
+        };
         let start = match role {
             Role::Verifier | Role::Investigator => StartWith::Snapshot(current.clone()),
             Role::Builder => StartWith::NewBranch { name: None, base: Some(current.clone()) },
         };
-        let repo = self.work.checkout(goal.task).await?.repo;
         let new = NewTask {
-            repo,
+            repo: self.work.task(root.task).await?.repo_id,
             name: name.clone(),
             start,
             request_id: format!("lead-{key}"),
@@ -108,30 +148,26 @@ impl Leads {
             temporary: by_lead && !mine,
             draft: String::new(),
         };
-        let child = self.work.create_task(new).await?;
-        let task = self.work.settled(child.id, Duration::from_secs(90)).await?;
-        if task.state != work::State::Ready {
-            let reason = task
-                .setup_issue
-                .as_ref()
-                .map_or("Checkout setup is incomplete.", |issue| issue.message.as_str());
-            return Err(Error::conflict(format!(
-                "Task {} could not be linked to the lead. {reason} Nothing was dispatched.",
-                task.id
-            )));
-        }
-        let query = ListQuery { task: task.id, view: View::Roots, cursor: None, limit: 1 };
-        let row = self.sessions.list(query).await?.rows.into_iter().next().ok_or_else(stale)?;
-        let preset = match role {
-            Role::Builder => &goal.limits.builder,
-            Role::Investigator => &goal.limits.investigator,
-            Role::Verifier => &goal.limits.verifier,
+        let made = async {
+            let child = self.work.create_task(new).await?;
+            let (task, _) = self.prepared(child.id).await?;
+            let query = ListQuery { task: task.id, view: View::Roots, cursor: None, limit: 1 };
+            let row = self.sessions.list(query).await?.rows.into_iter().next().ok_or_else(stale)?;
+            if let Some((harness, selection)) = chosen {
+                self.sessions.staff(goal.session, row.id, &harness, selection).await?;
+            } else if let Some(preset) = &preset {
+                self.sessions.apply_preset(row.id, preset).await?;
+            }
+            self.stop(task.id).await?;
+            Ok::<_, Error>((task, self.sessions.row(row.id).await?))
         };
-        if let Some(preset) = preset {
-            self.sessions.apply_preset(row.id, preset).await?;
-        }
-        let row = self.sessions.row(row.id).await?;
-        self.stop(task.id).await?;
+        let (task, row) = match made.await {
+            Ok(made) => made,
+            Err(error) => {
+                self.release_pins(goal, &pins).await;
+                return Err(error);
+            }
+        };
         let id = task.id;
         goal.moment(MomentKind::Added, name.clone(), Some(id));
         goal.workers.push(Worker {
@@ -150,9 +186,15 @@ impl Leads {
             note: String::new(),
             ticket: String::new(),
             failures: 0,
-            agent: row.selection.model.unwrap_or(row.harness),
+            agent: row.selection.model.clone().unwrap_or_else(|| row.harness.clone()),
             changed: goal.revision,
             replaces,
+            repo: root.repo,
+            pins,
+            harness: Some(row.harness),
+            model: row.selection.model,
+            effort: row.selection.effort,
+            why,
         });
         Ok(id)
     }
@@ -162,10 +204,12 @@ impl Leads {
         goal: &mut Goal,
         child: TaskId,
         instruction: String,
+        raise: Raise,
         handback: bool,
     ) -> Result<Delivery> {
         check(&instruction, 4000)?;
         let w = goal.worker(child)?.clone();
+        let root = goal.root(w.repo)?;
         let correction = w.role == Role::Builder
             && w.state == State::Integrated
             && goal
@@ -205,8 +249,8 @@ impl Leads {
         if w.role == Role::Builder
             && goal.workers.iter().any(|a| {
                 a.task != child
-                    && a.role == Role::Builder
-                    && matches!(a.state, State::Assigned | State::Returned | State::Held)
+                    && a.owns_files()
+                    && a.repo == w.repo
                     && a.scope.iter().any(|b| w.scope.iter().any(|c| overlaps(b, c)))
             })
         {
@@ -214,7 +258,17 @@ impl Leads {
                 "An owner already has overlapping files. Integrate their result or pause their work first.",
             ));
         }
-        self.restore_worker(goal.session, child).await?;
+        let raised = raise.model.is_some() || raise.effort.is_some();
+        if raised && let Some(preset) = goal.limits.preset(w.role) {
+            return Err(self.preset_wins(w.role, preset).await?);
+        }
+        let selection = if raised {
+            let Raise { model, effort } = raise;
+            Some(self.sessions.choose_again(w.session, model, effort).await?)
+        } else {
+            None
+        };
+        self.restore_worker(goal.session, &w).await?;
         self.sessions.check_worker(goal.session, w.session).await?;
         let status = self.tree(child).await?.status().await?;
         if status.operation.is_some()
@@ -228,16 +282,16 @@ impl Leads {
         }
         let mut base = w.base.clone();
         if w.role == Role::Verifier
-            && (goal.candidate != base
+            && (root.candidate != base
                 || !status.is_clean()
                 || tip.to_string() != base
-                || self.clean(goal.task, &goal.branch).await? != base)
+                || !self.pinned(goal, &w).await?)
         {
             return Err(Error::conflict("Create a fresh verifier snapshot for this candidate."));
         }
         if w.role == Role::Builder
             && (w.ticket.is_empty() || correction)
-            && goal.candidate != base
+            && root.candidate != base
             && !handback
         {
             let tree = self.tree(child).await?;
@@ -247,7 +301,7 @@ impl Leads {
                 .exclusive("updating a worker base", Duration::from_secs(30))
                 .await?;
             base = tree
-                .combine_candidate(&turn, &w.branch, tip, oid(&goal.candidate)?)
+                .combine_candidate(&turn, &w.branch, tip, oid(&root.candidate)?)
                 .await?
                 .to_string();
         }
@@ -261,10 +315,27 @@ impl Leads {
         } else {
             instruction
         };
+        let beside = self.beside(&w.pins).await?;
+        if let Some(selection) = &selection {
+            // Its settings can only be changed while it may write.
+            self.sessions.reserve_checkout(child, Some(w.session)).await?;
+            let changed = self.sessions.reselect(w.session, selection.clone()).await;
+            if changed.is_err() && w.state != State::Assigned {
+                self.sessions.reserve_checkout(child, None).await?;
+            }
+            changed?;
+        }
         if matches!(w.role, Role::Builder | Role::Verifier) {
             goal.invalidate();
         }
         let worker = goal.change(child)?;
+        if let Some(selection) = selection {
+            if let Some(model) = &selection.model {
+                worker.agent.clone_from(model);
+            }
+            worker.model = selection.model;
+            worker.effort = selection.effort;
+        }
         worker.ticket = base::uuid();
         worker.note = base::clip(&direction, 600).text.to_owned();
         worker.base = base;
@@ -281,7 +352,19 @@ impl Leads {
             text: direction,
             mode: if handback { Mode::Queue } else { Mode::Auto },
             resume: handback,
+            beside,
         })
+    }
+
+    /// Why a lead cannot choose the agent of this role.
+    async fn preset_wins(&self, role: Role, preset: &str) -> Result<Error> {
+        let presets = self.sessions.presets().await?.value;
+        let name = presets.get(preset).map_or("a preset", |preset| preset.name.as_str());
+        Ok(Error::forbidden(format!(
+            "The person chose {name} for every {}. Leave out harness, model and effort.",
+            role.name()
+        ))
+        .code("preset-chosen"))
     }
 
     pub async fn report(
@@ -407,18 +490,21 @@ impl Leads {
             return Err(Error::forbidden("The person has disabled local integration."));
         }
         let w = goal.worker(child)?.clone();
+        let root = goal.root(w.repo)?;
+        if candidate != root.candidate {
+            return Err(Self::moved(goal, &root));
+        }
         if w.role != Role::Builder
             || w.state != State::Returned
             || w.tip.as_ref() != Some(&tip)
-            || candidate != goal.candidate
             || !self.sessions.is_idle(w.session)
         {
             return Err(stale());
         }
-        let _lead = self.work.hold(goal.task)?;
+        let _root = self.work.hold(root.task)?;
         let _child = self.work.hold(child)?;
         self.stop(child).await?;
-        let tree = self.tree(goal.task).await?;
+        let tree = self.tree(root.task).await?;
         let repo = tree.repository();
         let turn = repo.exclusive("combining a lead result", Duration::from_secs(30)).await?;
         if self.clean(child, &w.branch).await? != tip
@@ -427,20 +513,11 @@ impl Leads {
             return Err(stale());
         }
         let merged =
-            tree.combine_candidate(&turn, &goal.branch, oid(&candidate)?, oid(&tip)?).await;
-        self.bus.publish(Topic::Git(goal.task));
-        goal.candidate = merged?.to_string();
-        goal.invalidate();
+            tree.combine_candidate(&turn, &root.branch, oid(&candidate)?, oid(&tip)?).await;
+        self.bus.publish(Topic::Git(root.task));
+        goal.advance(root.task, merged?.to_string());
         goal.change(child)?.state = State::Integrated;
-        let fixing = goal
-            .proof
-            .as_ref()
-            .is_some_and(|p| p.checks.iter().any(|c| c.verdict == Verdict::Failed));
-        if fixing {
-            goal.moment(MomentKind::Fixed, format!("Fix · {}", w.name), Some(child));
-        } else {
-            goal.moment(MomentKind::Joined, w.name, Some(child));
-        }
+        goal.progressed(w.name, Some(child));
         Ok(())
     }
 }

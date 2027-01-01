@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
 };
 use tokio::sync::{Notify, mpsc};
@@ -31,6 +31,8 @@ pub struct Fake {
     ids: Arc<AtomicI64>,
     /// Decisions agents were given.
     pub decided: Arc<Mutex<Vec<Decision>>>,
+    /// Asked for its models, it never answers.
+    pub silent: AtomicBool,
 }
 
 enum Order {
@@ -63,6 +65,7 @@ impl Fake {
             release: Arc::default(),
             ids: Arc::new(AtomicI64::new(1)),
             decided: Arc::default(),
+            silent: AtomicBool::new(false),
         })
     }
 }
@@ -72,6 +75,9 @@ impl Harness for Fake {
         &self.info
     }
     fn catalog(&self, _: bool) -> Later<'_, Result<Arc<Catalog>>> {
+        if self.silent.load(Ordering::SeqCst) {
+            return Box::pin(std::future::pending());
+        }
         let model = |id: &str| Model {
             id: id.into(),
             label: id.to_uppercase(),

@@ -1,11 +1,8 @@
 //! A worker can give its checkout back while its session, branch and result
 //! remain part of the team. All transitions run under the goal's turn.
 
-use super::{Leads, model::*};
+use super::{Leads, model::*, repos::SETTLE};
 use base::{Error, Result, SessionId, TaskId, TaskResource, Topic};
-use std::time::Duration;
-
-const SETTLE: Duration = Duration::from_secs(90);
 
 impl Leads {
     pub(super) fn workspace_busy(&self, task: TaskId) -> bool {
@@ -57,21 +54,25 @@ impl Leads {
     async fn release_worker(&self, goal: &Goal, worker: &Worker) {
         // A cleanup failure must never turn a recorded result into a failed
         // assignment. Work rechecks temporary ownership, idle and clean state.
-        if let Err(error) = self.try_release(goal, worker).await {
-            tracing::debug!(?error, task = %worker.task, "leaving worker checkout in place");
+        match self.try_release(goal, worker).await {
+            Ok(true) => self.release_pins(goal, &worker.pins).await,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::debug!(?error, task = %worker.task, "leaving worker checkout in place");
+            }
         }
     }
 
-    async fn try_release(&self, goal: &Goal, worker: &Worker) -> Result<()> {
+    async fn try_release(&self, goal: &Goal, worker: &Worker) -> Result<bool> {
         let task = self.work.task(worker.task).await?;
         if !task.temporary || task.state != work::State::Ready {
-            return Ok(());
+            return Ok(false);
         }
         let session = self.sessions.row(worker.session).await?;
         if !matches!(session.status, session::Status::Done | session::Status::Unseen)
             || session.commands != 0
         {
-            return Ok(());
+            return Ok(false);
         }
         // The temporary close checks the full working tree under its write
         // lock. Only check the identity here, avoiding a second file scan.
@@ -80,14 +81,23 @@ impl Leads {
         if head.branch.as_deref().unwrap_or_default() != worker.branch
             || head.commit.is_none_or(|tip| tip.to_string() != *expected)
         {
-            return Ok(());
+            return Ok(false);
         }
         self.work.finish_temporary(worker.task, goal.session).await?;
         self.work.settled(worker.task, SETTLE).await?;
+        Ok(true)
+    }
+
+    /// Its checkout, and for a verifier the copies of the other repositories.
+    pub(super) async fn restore_worker(&self, owner: SessionId, worker: &Worker) -> Result<()> {
+        let pinned = worker.pins.iter().filter_map(|pin| pin.task);
+        for task in std::iter::once(worker.task).chain(pinned) {
+            self.restore_checkout(owner, task).await?;
+        }
         Ok(())
     }
 
-    pub(super) async fn restore_worker(&self, owner: SessionId, task: TaskId) -> Result<()> {
+    async fn restore_checkout(&self, owner: SessionId, task: TaskId) -> Result<()> {
         let facts = self.work.task_facts(task).await?;
         if facts.released_by != Some(owner) {
             return Ok(());
