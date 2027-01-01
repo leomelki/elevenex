@@ -9,7 +9,7 @@ function header(headers, name) {
 // the renderer. Keep codes, credentials, query strings and bodies out of logs.
 function observe(page, origin, launch) {
   const network = page.session.webRequest;
-  const replies = [], sends = [], documents = new Set(), streams = new Map(), scopes = new Set();
+  const replies = [], sends = [], writes = [], documents = new Set(), streams = new Map(), scopes = new Set();
   const expectedStale = new Set();
   let issue, proof;
   const sockets = new Set();
@@ -20,7 +20,9 @@ function observe(page, origin, launch) {
   // so an accidental replay with the same delivery ID cannot pass unnoticed.
   function command({ url, method, uploadData }) {
     const path = new URL(url).pathname;
-    if (method !== 'POST' || !path.endsWith('/chat')) return;
+    if (method !== 'POST') return;
+    if (path.endsWith('/write')) writes.push(route(path));
+    if (!path.endsWith('/chat')) return;
     const bytes = uploadData?.[0]?.bytes;
     if (!bytes || bytes.length > 64 * 1024 || uploadData.length !== 1) return fail('Unexpected trial chat payload.');
     try {
@@ -109,7 +111,7 @@ function observe(page, origin, launch) {
   });
 
   return {
-    fail, check, command, sends, streams, scopes, documents, sockets,
+    fail, check, command, sends, writes, streams, scopes, documents, sockets,
     get proof() { return proof; },
     scope: () => [...scopes].at(-1),
     expectStale: (...paths) => paths.forEach(path => expectedStale.add(path)),

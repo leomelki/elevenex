@@ -72,8 +72,15 @@ The runner removes its disposable home on exit.
   including simultaneous Echo turns, SSE, a revision-bound diff, a real
   save and conflict, Git status, terminal input and output, the scripted
   app, blank browser tab and saved artefact. The WebSocket handshake must
-  carry and echo the document proof. The trial counts sends on the wire
-  and checks the exact prompt list in Rust.
+  carry and echo the document proof. While Echo holds both replies open,
+  the trial queries the global Threads service through the same lease and
+  checks both running sessions against their task IDs. It counts outbound
+  sends and file writes and checks the exact prompt list in Rust.
+- The phone leaves a multiline edit to `src/main.rs` unsaved in the second
+  checkout, then switches back to the first chat. After re-entry it opens
+  the second task’s draft from Files, checks the exact editor text and
+  confirms Discard draft. The host must return the original file bytes
+  and revision before and after the discard.
 - Back to Machines flushes drafts and triggers native interception. Re-entry
   requires a fresh launch, proof and scope for the same opaque machine.
   Both follow-ups and the selected place survive. Stale reads and writes
