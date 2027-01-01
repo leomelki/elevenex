@@ -271,9 +271,10 @@ export class TaskBrowser {
     this.ports = [...ports];
     this.revision++;
   }
-  state(): TaskBrowserState & { phoneChooser: 1 } {
+  state(): TaskBrowserState & { phoneChooser: 1; phoneDownload?: 1 } {
     return {
       phoneChooser: 1,
+      phoneDownload: 1,
       agentRequests: this.interactions.pending,
       ...(this.webAuthn.snapshot() ? { webAuthnRequest: this.webAuthn.snapshot() } : {}),
       scopeId: this.id,

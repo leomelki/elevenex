@@ -3,9 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { open, type FileHandle } from 'node:fs/promises';
 import type { TaskBrowserWorkflow } from '@elevenex/shared';
 import { checkRequester, type ChooserRequest, type ChooserReview } from './chooser.js';
+import {
+  completedDownload, downloadName, downloadOrigin, readChunk, workflowChunk, workflowLimit,
+  type CompletedDownload, type DownloadReceipt, type DownloadRequest,
+} from './download.js';
 
-export const workflowLimit = 32 * 1024 * 1024;
-export const workflowChunk = 48 * 1024;
+export { workflowChunk, workflowLimit };
+const lifetime = 5 * 60_000;
 const uploadMime: Readonly<Record<string, string>> = {
   txt: 'text/plain', csv: 'text/csv', tsv: 'text/tab-separated-values', md: 'text/markdown', html: 'text/html', css: 'text/css', js: 'text/javascript', json: 'application/json', xml: 'application/xml', pdf: 'application/pdf', zip: 'application/zip', gz: 'application/gzip',
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', ico: 'image/x-icon', heic: 'image/heic', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
@@ -14,12 +18,15 @@ const uploadMime: Readonly<Record<string, string>> = {
 interface Pending {
   view: TaskBrowserWorkflow;
   timer: ReturnType<typeof setTimeout>;
+  expires: number;
   dialog?: Dialog;
   chooser?: FileChooser;
   address?: string;
   review?: ChooserReview;
   download?: Download;
   file?: FileHandle;
+  completed?: CompletedDownload;
+  reader?: { viewer: symbol; current: () => boolean; token: string; next: number };
   buffers?: { name: string; size: number; data: Buffer[]; received: number }[];
   busy?: boolean;
   release?: () => void;
@@ -44,9 +51,9 @@ export class BrowserWorkflows {
   snapshot(): readonly TaskBrowserWorkflow[] { return [...this.pending.values()].map(item => item.view); }
   private add(view: TaskBrowserWorkflow): Pending | undefined {
     if (this.disposed || this.pending.size >= 4) return undefined;
-    const timer = setTimeout(() => void this.cancel(view.id), 5 * 60_000);
+    const timer = setTimeout(() => void this.cancel(view.id), lifetime);
     timer.unref();
-    const item = { view, timer };
+    const item = { view, timer, expires: Date.now() + lifetime };
     this.pending.set(view.id, item);
     this.needsUser();
     this.changed();
@@ -73,6 +80,7 @@ export class BrowserWorkflows {
   }
   revokeReview(): void {
     for (const [id, item] of this.pending) {
+      item.reader = undefined;
       if (!item.review) continue;
       item.review = undefined;
       if (item.buffers) void this.cancel(id);
@@ -80,7 +88,7 @@ export class BrowserWorkflows {
   }
   download(download: Download): void {
     if ([...this.pending.values()].filter(item => item.download).length >= 2) { this.failed('Two downloads are already waiting. Save or cancel them before downloading again.'); void download.cancel().catch(() => undefined); return; }
-    const name = download.suggestedFilename().replace(/[\p{Cc}/\\:]/gu, '_').slice(0, 200) || 'download';
+    const name = downloadName(download.suggestedFilename()), origin = downloadOrigin(download.url());
     const item = this.add({ id: randomUUID(), kind: 'download', name, status: 'receiving' });
     if (!item) { void download.cancel().catch(() => undefined); return; }
     try { item.release = this.budget.acquire('download'); }
@@ -91,8 +99,9 @@ export class BrowserWorkflows {
       const file = await open(path, 'r');
       if (!this.pending.has(item.view.id)) { await file.close(); return; }
       item.file = file;
-      if ((await file.stat()).size > workflowLimit) { await this.cancel(item.view.id); return; }
+      const completed = await completedDownload(file, origin);
       if (!this.pending.has(item.view.id)) return;
+      item.completed = completed;
       item.view = { id: item.view.id, kind: 'download', name, status: 'ready' };
       this.changed();
     }).catch(() => {
@@ -141,6 +150,30 @@ export class BrowserWorkflows {
       throw error;
     } finally { item.busy = false; }
   }
+  async reviewDownload(request: DownloadRequest, viewer: symbol, current: () => boolean): Promise<DownloadReceipt> {
+    const item = this.get(request.requestId), { completed, view } = item;
+    if (!completed || view.kind !== 'download' || view.status !== 'ready' || item.busy ||
+        Date.now() >= item.expires || !current()) throw new Error('Download unavailable');
+    const reader = 'token' in request ? item.reader : { viewer, current, token: randomUUID(), next: 0 };
+    if (!reader || reader.viewer !== viewer || !reader.current() ||
+        ('token' in request && (reader.token !== request.token || reader.next !== request.part.offset)))
+      throw new Error('Download review expired');
+    item.reader = reader;
+    item.busy = true;
+    const { token, next: offset } = reader, { size, origin } = completed;
+    try {
+      const bytes = 'token' in request ? await completed.read(offset) : await completed.check();
+      if (this.get(view.id) !== item || Date.now() >= item.expires || item.reader !== reader || !reader.current() || !current())
+        throw new Error('Download interrupted');
+      if (bytes === undefined) return { kind: 'inspect', token, name: view.name, origin, size };
+      reader.next += bytes.length;
+      if (reader.next === size) item.reader = undefined;
+      return { kind: 'read', token, offset, size, data: bytes.toString('base64') };
+    } catch (error) {
+      if (item.reader === reader) item.reader = undefined;
+      throw error;
+    } finally { item.busy = false; }
+  }
   async transfer(id: string, input: WorkflowTransfer): Promise<unknown> {
     const item = this.get(id);
     if (item.busy || item.review) throw new Error('Transfer already in progress');
@@ -152,10 +185,8 @@ export class BrowserWorkflows {
       }
       if (!item.file || item.view.kind !== 'download' || item.view.status !== 'ready') throw new Error('Download unavailable');
       const size = (await item.file.stat()).size;
-      if (input.offset > size || size > workflowLimit) throw new Error('Download exceeds bounds');
-      const buffer = Buffer.alloc(Math.min(workflowChunk, size - input.offset));
-      const { bytesRead } = await item.file.read(buffer, 0, buffer.length, input.offset);
-      return { offset: input.offset, size, data: buffer.subarray(0, bytesRead).toString('base64') };
+      const buffer = await readChunk(item.file, size, input.offset);
+      return { offset: input.offset, size, data: buffer.toString('base64') };
     } finally { item.busy = false; }
   }
   private async applyUpload(item: Pending, id: string, input: Exclude<WorkflowTransfer, { kind: 'download-read' }>,
@@ -202,11 +233,15 @@ export class BrowserWorkflows {
     await item.download?.cancel().catch(() => undefined);
     await item.download?.delete().catch(() => undefined);
   }
-  async documentChanged(): Promise<void> { await Promise.all([...this.pending.values()].filter(item => item.view.kind !== 'download').map(item => this.cancel(item.view.id))); }
+  async documentChanged(): Promise<void> {
+    for (const item of this.pending.values()) item.reader = undefined;
+    await Promise.all([...this.pending.values()].filter(item => item.view.kind !== 'download').map(item => this.cancel(item.view.id)));
+  }
   /** Files that a viewer was in the middle of sending will not be complete. */
   viewerLeft(): void {
     for (const [id, item] of this.pending) {
       item.review = undefined;
+      item.reader = undefined;
       if (item.buffers) void this.cancel(id);
     }
   }
