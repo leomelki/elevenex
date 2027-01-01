@@ -87,6 +87,11 @@ The private host and the Angular entry share this contract.
   identify the same machine and remote host. Access denial offers a return
   to Machines. `POST /phone/logout` disconnects only this workspace.
   A successful disconnect retains drafts and recent places.
+- A validated Connect document can reach loopback even when the WebView
+  reports offline. Only the authenticated host and Rust controller can
+  establish access. WebView network hints neither end the lease nor trigger
+  retries. A host outage pauses work and an established connection retries
+  with backoff. HTTPS browser sessions still follow browser network hints.
 
 ### Resume writing in Connect
 
@@ -129,8 +134,11 @@ pnpm desktop:capture scripts/desktop-capture/scenarios/phone-recovery.mjs --url 
 The scenario takes sample data from the gallery. It loads the release
 bundle in a separate sandboxed Chromium window without a preload, using a
 disposable authenticated [loopback fixture](../apps/renderer/preview/phone/connect-fixture.mjs).
-It exercises the initial snapshot, retry, keyboard, Back and Forward,
-offline recovery, a second launch with a saved draft, a missing save receipt,
+After an initial snapshot failure, Chromium reports offline through retry,
+keyboard use, Back and Forward. The host withholds a lease on resume until
+the 25-second request deadline. The trial checks cancellation, a fresh chat
+stream and a lead change that updates the Desk badge and refreshes ownership
+before Send is enabled. It also checks a second launch with a saved draft, a missing save receipt,
 terminal frames, machine navigation and disconnect. It checks both themes,
 reduced motion, landscape and 32px root text at 320px and 390px widths.
 The recovery scenario writes a brief, a lead reply and an edit, withholds a

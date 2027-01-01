@@ -86,8 +86,12 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
     this.document.addEventListener('visibilitychange', visible);
     this.window.addEventListener('pagehide', away);
     this.window.addEventListener('pageshow', back);
-    this.window.addEventListener('offline', offline);
-    this.window.addEventListener('online', online);
+    // WebView can report no network while the authenticated loopback host
+    // is reachable. Only the host and its controller can confirm Connect access.
+    if (this.launch.kind === 'browser') {
+      this.window.addEventListener('offline', offline);
+      this.window.addEventListener('online', online);
+    }
     inject(DestroyRef).onDestroy(() => {
       this.disposed = true;
       this.document.removeEventListener('visibilitychange', visible);
@@ -110,7 +114,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
 
   async open(): Promise<void> {
     if (this.disposed || this.paused || this.operation || this.online() || this.phase() === 'ended') return;
-    if (!this.window.navigator.onLine) { this.unavailable(); return; }
+    if (this.browserOffline) { this.unavailable(); return; }
     this.phase.set('opening');
     const signal = this.begin(25_000);
     let restoring = !!this.device;
@@ -245,6 +249,10 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
     this.phase.set('pair');
   }
 
+  private get browserOffline(): boolean {
+    return this.launch.kind === 'browser' && !this.window.navigator.onLine;
+  }
+
   private unavailable(): void {
     this.cancel();
     this.release();
@@ -252,7 +260,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
     this.message.set(this.connect ? 'Machine offline. Check your connection.' :
       'Can’t reach the computer. Check your connection and keep Elevenex open there.');
     if (this.connect && !this.machine()) return;
-    if (this.document.hidden || !this.window.navigator.onLine || this.paused || this.disposed) return;
+    if (this.document.hidden || this.browserOffline || this.paused || this.disposed) return;
     const wait = Math.min(30_000, 1_000 * 2 ** Math.min(this.attempts++, 5));
     this.retry = setTimeout(() => void this.open(), wait);
   }

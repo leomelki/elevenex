@@ -1,19 +1,118 @@
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_DOCUMENT, type PhoneDocument } from './connect-document';
 import { PhoneConnection } from './phone-connection';
 import { PHONE_FETCH } from './phone-gateway';
 
 const lease = (id: string) => Response.json({ machineId: 'desk', name: 'Computer', scope: { id, environment: { kind: 'local' } } });
 const refusal = (status: number, code: string) => Response.json({ code, message: 'Refused' }, { status });
 const done = () => new Response(null, { status: 204 });
-const connect = (request: typeof fetch) => {
-  TestBed.configureTestingModule({ providers: [PhoneConnection, { provide: PHONE_FETCH, useValue: request }] });
+const native = { kind: 'connect', origin: 'http://127.0.0.1:53129', secret: 'ab'.repeat(32) } as const;
+const remote = (id: string) => Response.json({
+  machineId: 'desk', name: 'Computer', scope: { id, environment: { kind: 'remote', hostId: 'studio' } },
+});
+const snapshot = () => Response.json({ revision: 0, values: {} });
+const connect = (request: typeof fetch, launch: PhoneDocument = { kind: 'browser' }) => {
+  TestBed.configureTestingModule({ providers: [PhoneConnection,
+    { provide: PHONE_DOCUMENT, useValue: launch }, { provide: PHONE_FETCH, useValue: request }] });
   return TestBed.inject(PhoneConnection);
 };
 const ready = (connection: PhoneConnection, id: string) => vi.waitFor(() => expect(connection.state().scope?.id).toBe(id));
 
 describe('phone document lease ownership', () => {
-  afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); });
+  afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  it('uses the authenticated loopback stream with an offline hint until the scope expires', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const closed = vi.fn();
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(remote('one'))
+      .mockImplementationOnce(async (_, init) => new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('id: trial:1\nevent: change\ndata: {"gone":[7]}\n\n'));
+          init?.signal?.addEventListener('abort', () => { controller.close(); closed(); }, { once: true });
+        },
+      }), { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockResolvedValueOnce(refusal(409, 'stale-scope')).mockResolvedValueOnce(remote('two'))
+      .mockResolvedValueOnce(refusal(401, 'expired'));
+    const connection = connect(request, native);
+    window.dispatchEvent(new Event('offline'));
+    await ready(connection, 'one');
+    const receive = vi.fn();
+    const subscription = connection.api.workspaceEvents('one', { after: 'trial:0' }, receive);
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledWith({
+      type: 'change', change: expect.objectContaining({ at: 'trial:1', gone: [7] }),
+    }));
+    window.dispatchEvent(new Event('offline'));
+    expect(connection.online()).toBe(true);
+    expect(closed).not.toHaveBeenCalled();
+    await connection.api.workspaceRenameTask('one', { taskId: 7, name: 'Rename once' });
+    expect(closed).toHaveBeenCalledOnce();
+    subscription.close();
+    await ready(connection, 'two');
+    await connection.info();
+    window.dispatchEvent(new Event('online'));
+    await connection.open();
+    expect(connection.phase()).toBe('ended');
+    expect(connection.state().scope).toBeNull();
+    expect(connection.machine()).toBeNull();
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      'device', 'open', 'one/api/desktop-workspace/events', 'one/api/desktop-workspace/tasks/7', 'open', 'two/api/info',
+    ].map(path => native.origin + '/phone/' + path));
+    for (const [, init] of request.mock.calls) {
+      expect(init?.credentials).toBe('omit');
+      expect(new Headers(init?.headers).get('X-Elevenex-Document')).toBe(native.secret);
+    }
+  });
+
+  it('backs off after actual native host failures despite network hints and pauses on page hide', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(remote('one'))
+      .mockResolvedValueOnce(refusal(503, 'host-unavailable')).mockResolvedValueOnce(done())
+      .mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(remote('two'))
+      .mockResolvedValueOnce(done()).mockResolvedValueOnce(remote('three')).mockResolvedValueOnce(done());
+    const connection = connect(request, native);
+    await ready(connection, 'one');
+    vi.useFakeTimers();
+    await connection.info();
+    expect(connection.phase()).toBe('offline');
+    expect(connection.state().scope).toBeNull();
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(request).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connection.phase()).toBe('offline');
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(request).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(connection.state().scope?.id).toBe('two');
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(connection.state().scope).toBeNull();
+    expect(request).toHaveBeenCalledTimes(7);
+    window.dispatchEvent(new Event('pageshow'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.state().scope?.id).toBe('three');
+  });
+
+  it('still defers browser opens while offline and drops the browser lease on an offline event', async () => {
+    const hint = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(lease('tab')).mockResolvedValueOnce(done())
+      .mockResolvedValueOnce(refusal(401, 'unpaired'));
+    const connection = connect(request);
+    expect(connection.phase()).toBe('offline');
+    expect(request).not.toHaveBeenCalled();
+    hint.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await ready(connection, 'tab');
+    hint.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    expect(connection.state().scope).toBeNull();
+    hint.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(connection.phase()).toBe('pair'));
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/tab/close', '/phone/open']);
+  });
 
   it('requires confirmed pairing, serializes attempts and closes once on page hide', async () => {
     let finish!: () => void;
