@@ -55,6 +55,7 @@ const reads = new Map<string, string>([
   ['projects', 'limit cursor project'], ['projects/:id', ''], ['projects/name-availability', 'name'],
   ['tasks', 'limit cursor projectId state task session'], ['tasks/:id', ''],
   ['task-search', 'query projectId state'], ['task-requests', 'repoId requestId'],
+  ['threads', 'view query limit cursor'],
   ['tasks/:id/sessions', 'limit cursor view parent'], ['tasks/:id/close-preview', ''],
   ['tasks/:id/git', ''], ['events', 'task'], ['branches', 'repoId query limit includeRemote'],
   ['folders', 'query limit'], ['leads', 'before task project keep'], ['leads/:id', ''],
@@ -96,6 +97,7 @@ export function portable(method: string, { path, query }: Address): boolean {
   for (const pair of query.slice(1).split('&')) {
     const key = pair.slice(0, pair.indexOf('='));
     if (!key || !pair.includes('=') || !allowed.delete(key)) invalid();
+    if (route === 'threads' && key === 'view' && !/^view=(all|running|attention|unread|archived)$/.test(pair)) invalid();
   }
   return true;
 }

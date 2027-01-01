@@ -82,6 +82,8 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
     const page = script => sheet.webContents.executeJavaScript(script);
     await until(() => sheet.isFocused() && page("!!document.querySelector('#address')?.textContent"), 'the setup controls');
     assert.ok(await page("!window.elevenex && typeof require === 'undefined' && !document.querySelector('input[type=file]')"));
+    assert.match(await page('document.querySelector("h1").textContent'), /web browser/i);
+    assert.match(await page('document.querySelector("#intro").textContent'), /Elevenex Connect in Machines/);
     return { sheet, page };
   };
   const close = async (sheet, action) => {
@@ -145,7 +147,7 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
   assert.equal(await page("document.querySelector('#address').textContent"), origin);
   await absent();
   await close(sheet, () => click(sheet, '#save'));
-  const saved = await prompt('Pair a phone with My Mac');
+  const saved = await prompt('Pair a web browser with My Mac');
   const value = await readFile(settings, 'utf8');
   assert.deepEqual(JSON.parse(value), { ...setup.address, origin, listen: loopback, port: setup.settings.port });
   assert.ok(saved.options.detail.includes(origin) && saved.options.detail.includes(loopback));
@@ -157,7 +159,7 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
   await off();
 
   pair.click();
-  const change = await prompt('Pair a phone with My Mac');
+  const change = await prompt('Pair a web browser with My Mac');
   change.answer(change.options.buttons.indexOf('Change settings…'));
   const edit = await show();
   assert.equal(await edit.page("document.querySelector('#local-port').value"), String(setup.settings.port));
@@ -172,8 +174,8 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
   await once(blocker, 'listening');
   try {
     pair.click();
-    (await prompt('Pair a phone with My Mac')).answer(1);
-    const warning = await prompt('Could not start phone pairing.');
+    (await prompt('Pair a web browser with My Mac')).answer(1);
+    const warning = await prompt('Could not start web browser pairing.');
     assert.match(warning.options.detail, /port is in use.*Change settings/);
     warning.answer(0);
     assert.equal(await readFile(settings, 'utf8'), value);
@@ -181,9 +183,10 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
   await off();
 
   pair.click();
-  (await prompt('Pair a phone with My Mac')).answer(1);
+  (await prompt('Pair a web browser with My Mac')).answer(1);
   const invitation = await prompt('Enter ');
-  assert.ok(invitation.options.detail.includes(origin) && invitation.options.detail.includes('iOS or Android'));
+  assert.ok(invitation.options.detail.includes(origin) && invitation.options.detail.includes('web browser'));
+  assert.doesNotMatch(invitation.options.detail, /iOS|Android|Save and connect/);
   const joining = phone.pair(invitation.options.message.match(/\d{8}/)?.[0], 'Refused phone');
   const deny = await prompt('Allow “Refused phone”');
   assert.equal((await phone.ask('/phone/open', { json: {} })).status, 401);
@@ -192,7 +195,7 @@ async function firstUse(window, pair, revoke, setup, settings, prompt, pickers) 
   const stopped = () => until(() => phone.ask('/').then(() => false, error => error.code === 'ECONNREFUSED'), 'listener shutdown');
   await stopped();
   pair.click();
-  (await prompt('Pair a phone with My Mac')).answer(1);
+  (await prompt('Pair a web browser with My Mac')).answer(1);
   const retry = await prompt('Enter ');
   const paired = phone.pair(retry.options.message.match(/\d{8}/)?.[0], 'Guided phone');
   const grant = await prompt('Allow “Guided phone”');
@@ -291,8 +294,8 @@ module.exports = async function checkPhoneMenu(root, window, review, taskId) {
   const cleanup = [], setup = await profile({ after: job => cleanup.push(job) }, { names: ['desk.example.test'] });
   const settings = join(root, 'phone-host.json');
   const menu = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items;
-  const pair = menu.find(item => item.label === 'Pair Phone…');
-  const revoke = menu.find(item => item.label === 'Stop Phone Access and Revoke…');
+  const pair = menu.find(item => item.label === 'Pair Web Browser…');
+  const revoke = menu.find(item => item.label === 'Revoke Web Browser Access…');
   const original = dialog.showMessageBox, open = dialog.showOpenDialog, load = assets.phoneAssets;
   const phone = handset(setup);
   const prompts = [], pickers = [];
@@ -339,8 +342,17 @@ module.exports = async function checkPhoneMenu(root, window, review, taskId) {
     // A manually managed origin still takes the short path. The Chromium
     // session only visits the literal loopback address in this configuration.
     await writeFile(settings, await readFile(setup.file));
+    // Even with a valid saved HTTPS setup, opening Connect must remain passive.
+    const page = script => window.webContents.executeJavaScript(script);
+    await click(window, 'ex-machine-home .connect');
+    await until(() => page('!!document.querySelector("#connect-title")'), 'Connect sign-in');
+    assert.equal(await page('window.elevenex.machineState().then(state => state.connect.phase)'), 'signed-out');
+    await assert.rejects(phone.ask('/'), { code: 'ECONNREFUSED' });
+    assert.equal(prompts.length + pickers.length + window.getChildWindows().length, 0);
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await until(() => page('!document.querySelector("#connect-title")'), 'closing Connect');
     pair.click();
-    const offer = await prompt('Pair a phone with My Mac (This computer');
+    const offer = await prompt('Pair a web browser with My Mac (This computer');
     assert.ok(offer.options.detail.includes(setup.address.origin) && offer.options.detail.includes('run commands'));
     offer.answer(1);
     const code = (await prompt('Enter ')).options.message.match(/\d{8}/)?.[0];
@@ -350,11 +362,13 @@ module.exports = async function checkPhoneMenu(root, window, review, taskId) {
     await Promise.all([browserRequests(setup, code, taskId, bundled), (async () => {
       const allow = await prompt('Allow “Disposable” to control My Mac (This computer');
       assert.ok(allow.options.detail.includes('run commands') && allow.options.detail.includes(setup.address.origin));
+      assert.match(allow.options.detail, /web browser.*no Connect membership/s);
       allow.answer(1);
     })()]);
     revoke.click();
-    const stop = await prompt('Stop phone access to My Mac (This computer');
+    const stop = await prompt('Revoke web browser access to My Mac (This computer');
     assert.ok(stop.options.detail.includes('Disposable'));
+    assert.match(stop.options.detail, /Connect devices and sharing stay unchanged/);
     stop.answer(1);
     await until(() => window.webContents.executeJavaScript(`(async () => {
       const { scope } = await window.elevenex.backendClientState();

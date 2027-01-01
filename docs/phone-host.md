@@ -1,39 +1,23 @@
-# Pair a phone with an Elevenex workspace
+# Pair a web browser with an Elevenex workspace
 
-Phone access is **off at startup**. Choosing a machine, signing in to Connect,
-saving settings or installing the phone app never starts a listener. Pairing
-uses one running desktop window and the machine that window already has open.
-It works with this computer or a connected SSH or Connect machine. It does
-not enroll a Connect device, change a firewall, set up a forward, or share
-the engine's port.
+For the **native iOS and Android apps**, use [Elevenex Connect in Machines](../apps/desktop/README.md#phone-access).
+The instructions below apply only to a web browser on a private network.
 
-**Pair only a phone you control.** The phone can see the workspace, including
-conversations, code, task pages and terminal output. It can act as you, including
-writing files, running commands and agents, using Git, and controlling apps.
-A shell or agent may have access beyond a task checkout. Treat pairing as
-granting access to your personal workspace across repositories.
+Browser access is **off at startup**. Choosing a machine, signing in to Connect
+or saving settings never starts this HTTPS listener. Pairing uses one running
+desktop window and its current machine, including a connected SSH or Connect
+machine. Use a desktop build with the web workspace in `apps/desktop/phone`
+alongside `renderer`. Pairing does not enroll a Connect device, enable sharing,
+change a firewall, set up a forward or share the engine's port.
 
-## Install Elevenex on your phone
-
-Use a signed Elevenex app from a trusted distribution channel. For development
-or an owner-managed installation, follow the platform guide.
-
-- [iPhone and iPad](../apps/ios/README.md#device-and-distribution) require iOS or
-  iPadOS 18.4 or later. Use the Elevenex scheme in Xcode on a Mac with your
-  own signing team for a device.
-- [Android](../apps/android/README.md#build-locally) requires Android 11 or later
-  and a current system WebView. Use a signed APK for a test device. The
-  unsigned release bundle requires a separate signing and distribution step.
-
-The apps open **Machines** without a connection. The desktop supplies the
-workspace after you connect. Use a desktop build that includes the phone
-workspace in `apps/desktop/phone` alongside `renderer`. Installing the native
-app alone cannot add the missing host assets to an older desktop.
+**Pair only a browser you control.** Anyone using that browser profile can
+read conversations and files, edit projects, run commands and agents, use
+Git and control apps. Shell access can extend beyond a task checkout.
 
 ## Get a trusted private address
 
 Use the computer **running the desktop**, even when you work on an SSH or
-Connect machine. Keep it awake and reachable from the phone on the same
+Connect machine. Keep it awake and reachable from the browser on the same
 trusted LAN or private VPN. Reserve the entire hostname for Elevenex,
 including other ports. Cookies can span ports. Keep other sites, untrusted
 content, service workers, analytics and public tunnels off this host.
@@ -42,24 +26,23 @@ content, service workers, analytics and public tunnels off this host.
 dedicated name in private DNS and an HTTPS server certificate for that name.
 If you manage a domain, you can have your existing certificate provider
 validate domain control through DNS while the name resolves privately to
-the desktop. The phone must trust the chain under its normal system policy.
-Android requires a system trust anchor. The desktop cannot determine what
-your phone trusts. Elevenex never orders a certificate, changes a trust store
-or bypasses a certificate warning.
+the desktop. The browser must trust the chain under its normal policy.
+The desktop cannot determine what your browser trusts. Elevenex never orders
+a certificate, changes a trust store or bypasses a certificate warning.
 
 **Already using a private VPN?** If it provides machine DNS and trusted HTTPS
 certificates, use the exact name and local PEM files for this computer. Choose
 **Direct connection** and select only the VPN adapter. For example, with
-`desk.example.test` resolving to the adapter’s private `fd01::a` on your phone,
-the default phone address is `https://desk.example.test:7443`. Replace both
+`desk.example.test` resolving to the adapter’s private `fd01::a` on the browsing device,
+the default site address is `https://desk.example.test:7443`. Replace both
 example values. Restrict VPN access to your devices. If your VPN gives you
 an IPv4 address in `100.64.0.0/10`, look for its unique-local IPv6 address
-(`fc` or `fd` prefix) and make sure the phone uses that address for the name.
+(`fc` or `fd` prefix) and make sure the browsing device uses that address for the name.
 Otherwise use a suitable [existing private proxy](#behind-an-existing-private-reverse-proxy).
 Leave Wi-Fi, Ethernet and public sharing off the route if you only intend VPN access.
 
 **Already running a dedicated private HTTPS site?** A trusted reverse proxy
-on this computer can expose the phone workspace at that address while
+on this computer can expose the web workspace at that address while
 Elevenex listens only on loopback. The proxy must forward the whole site,
 including secure sockets. You still need a local certificate and key for
 the verified HTTPS connection from the proxy to Elevenex.
@@ -74,14 +57,14 @@ bundle and web roots. Keep them there for subsequent pairings.
   addresses. Administrators can specify another exact name in the profile.
 - The matching unencrypted PEM key (up to 32 KiB) must be private to the
   desktop account. Use mode `0600` on Unix or a private ACL on Windows.
-  Never send it to the phone or paste it into a form.
+  Never send it to the browser or paste it into a form.
 
 ## Set up the desktop
 
-1. Open a machine in an ordinary workspace window. Choose **File → Pair Phone…**
-   or **Pair Phone…** in the tray. The shortcut is **Ctrl+Alt+P** or
+1. Open a machine in an ordinary workspace window. Choose **File → Pair Web Browser…**
+   or **Pair Web Browser…** in the tray. The shortcut is **Ctrl+Alt+P** or
    **Command+Option+P**. Review, editor, app and browser windows cannot
-   authorize phone access.
+   authorize browser access.
 2. On first use, select **Choose chain…**, then **Choose key…** in the setup
    sheet. Each opens the system file picker. **How do I get a trusted address?**
    explains the options. The desktop checks the dates, name and key match.
@@ -90,18 +73,18 @@ bundle and web roots. Keep them there for subsequent pairings.
    adapters, check their numeric addresses. Choose **Refresh** after connecting
    to a VPN.
    - **Direct connection** uses one private interface. The listening port
-     must match the phone address, initially `7443`. For a literal IP the
-     interface must match. For DNS check where it resolves **on your phone**.
-   - **Private proxy** uses the site’s port (initially `443`) for the phone
+     must match the site address, initially `7443`. For a literal IP the
+     interface must match. For DNS check where it resolves **on the browsing device**.
+   - **Private proxy** uses the site’s port (initially `443`) for the browser
      and an independent local HTTPS port (initially `7443`) on `127.0.0.1`
      or `::1`. Only the proxy uses the loopback address.
-4. Check **Phone address**, including any port, then choose **Save settings**.
+4. Check **Site address**, including any port, then choose **Save settings**.
    This atomically saves the address, listener and file paths in the desktop
    profile. It does not copy the files or turn on access. You can still
    cancel at the independent **Start pairing** question.
 
 **Cancel** or Escape in setup leaves the profile unchanged. Cancelling a file
-picker returns to setup. For a valid configuration, **Pair Phone…** goes
+picker returns to setup. For a valid configuration, **Pair Web Browser…** goes
 straight to the start question. Choose **Change settings…** there and
 **Replace settings** only after reviewing the new values. Invalid settings
 or an offline interface bring setup back with an explanation.
@@ -110,32 +93,33 @@ Cancel to preserve the administrator’s file. A new pairing rereads the files.
 ## Pair, use and revoke
 
 1. In the native start question, check the named machine, destination,
-   listener and phone address. Choose **Start pairing** only if you control
+   listener and site address. Choose **Start pairing** only if you control
    this site and want to grant access. **Cancel** is the default.
-2. In **Machines** on iOS or Android, enter that exact HTTPS address and
-   choose **Save and connect**. If it is already saved, open that machine.
+2. Open that exact HTTPS address in your web browser on the private network.
+   Stop if you see a certificate warning.
    Enter the eight digits shown by the desktop on the workspace page.
    The invitation expires in two minutes or after five incorrect guesses.
    It is consumed before the desktop asks for confirmation.
 3. Within 95 seconds, check that **you** just entered the code and choose
-   **Allow access** on the desktop. The phone supplied its display name.
+   **Allow access** on the desktop. The browser supplied its display name.
    A matching name is not proof of identity. Deny any unexpected request.
    Dismissal, expiry or a lost request cannot be approved later.
-4. Use **File → Stop Phone Access and Revoke…**, the same tray item, or
+4. Use **File → Revoke Web Browser Access…**, the same tray item, or
    **Ctrl+Alt+Shift+P** / **Command+Option+Shift+P**, then **Stop and revoke**.
-   Stop the current pairing before pairing another phone. Signing out on the
-   phone also revokes access. A new pairing reads the settings and certificate
-   again.
+   This stops the listener and revokes the browser session. Disconnecting in
+   the web workspace also revokes it. Pairing again rereads the settings and
+   certificate. Connect devices and sharing retain their permissions. To remove
+   a native phone, revoke its registration in **Machines → Account** separately.
 
-One phone is authorized at a time for at most eight hours and never past
+One browser profile is authorized at a time for at most eight hours and never past
 certificate expiry. Closing or reloading the owning desktop window, losing
 its engine generation, switching machines, or quitting also ends access.
-Reopening a phone document rotates its two-hour workspace lease and closes
+Reopening the page rotates its two-hour workspace lease and closes
 the previous document's streams. A reload keeps terminals opened by this
 pairing. Revocation asks the original engine to end those terminals, which
 is best effort after a lost connection. It does not undo submitted work,
 stop all agents or apps, terminate unrelated shells, erase drafts or remove
-copies of data the phone already has. Check the machine after any loss or
+copies of data the browser already has. Check the machine after any loss or
 unexpected access.
 
 ## Check a setup or fix a failure
@@ -143,27 +127,27 @@ unexpected access.
 - **Certificate or key rejected** — Check the server certificate comes first,
   the name is exact, both files are current and readable, and the key is
   unencrypted and belongs to that certificate. Renew expired certificates
-  through the original provider. If the phone warns about trust, stop and
+  through the original provider. If the browser warns about trust, stop and
   fix the certificate or chain.
 - **Interface missing** — Connect the VPN or private network and refresh.
   Public IPs, wildcard binds, carrier-grade shared IPv4 and link-local
   addresses are excluded, as are IPs shared by two adapters. Check DNS and
-  the route from the phone. An
-  address like `127.0.0.1` on the phone points back to the phone.
+  the route from the browsing device. An address like `127.0.0.1` points
+  back to that device.
 - **Cannot save or start** — Use a writable profile outside checkouts.
   Cancel and reopen setup if the settings changed elsewhere. A busy or
-  restricted port needs a free port, preferably above 1023. A missing phone
+  restricted port needs a free port, preferably above 1023. A missing web
   workspace requires a desktop build that includes it.
-- **Cannot reach the machine** — Check the phone’s local network permission,
+- **Cannot reach the machine** — Check local network permissions,
   device access rules, private DNS and port. For a proxy, check the upstream
   certificate name, Host forwarding, WSS and unbuffered event streams.
   Starting Elevenex does not configure DNS, a firewall or a proxy.
-- **Verify before relying on it** — On a machine and phone you control, check
+- **Verify before relying on it** — On a machine and browser you control, check
   that saving then cancelling leaves access off. When you intend to pair,
   verify the address on both devices, deny the first request and confirm
   it never opens a workspace. Start a fresh pairing, confirm on the desktop
   and check that revoking it blocks a new workspace request. Verify the
-  actual iOS and Android builds and intended network separately.
+  intended browser and network separately.
 
 ## Administrator configuration
 
@@ -188,7 +172,7 @@ uses a remote engine.
 }
 ```
 
-`origin` is the canonical HTTPS origin the phone opens, with a non-default
+`origin` is the canonical HTTPS origin the browser opens, with a non-default
 port when needed. Omit the trailing slash, path, user information, query and
 fragment. `listen` defaults to `127.0.0.1`. Set it to one numeric loopback,
 RFC 1918 IPv4 or unique-local IPv6 interface. Wildcard binds, public IPs and
@@ -235,7 +219,7 @@ document with no preload. Only main opens native pickers, reads the PEMs
 and saves settings. The sheet receives eligible names and interfaces,
 expiry and match status. Neither file paths nor PEM bytes go to a renderer.
 The host starts only after a separate native decision. A second native
-decision controls enrollment. Reload, disconnect and window closure retire
+decision grants browser access. Reload, disconnect and window closure retire
 pending setup work along with the owning scope.
 
 The shell and APIs share one HTTPS origin. Only the bundled index gets HTML
@@ -334,7 +318,8 @@ After `pnpm desktop:build` and a development engine build, run the
 `--phone`. It drives the actual File menu and setup sheet with disposable
 picker results and simulated native decisions. It checks cancellation, reloads,
 key mismatch, saving without starting, changing settings, port conflicts,
-denial, enrollment and recovery.
+denial, browser access and recovery. It also checks that opening Connect with
+valid saved settings leaves the listener off.
 It also uses an isolated Chromium session pinned to one test certificate,
 a WSS terminal and cleanup on revocation. It reports whether the production
 phone shell or a minimal nonce fixture was available. Verify the packaged app,

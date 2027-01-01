@@ -33,23 +33,29 @@ servers, see [servers](REMOTE_DEVELOPMENT.md).
 
 ## Phone access
 
-Install Elevenex for [iOS](../ios/README.md) or [Android](../android/README.md).
-Open a machine, then choose **File → Pair Phone…** or use the tray. First use
-guides you through choosing the local PEM chain, matching key and one private
-interface or a loopback proxy. You need a dedicated HTTPS address your phone
-trusts. See [getting a trusted address](../../docs/phone-host.md#get-a-trusted-private-address)
-for existing VPNs and private sites.
+Use **Elevenex Connect** in the native phone app. For installation, see the
+[iOS device guide](../ios/README.md#device-and-distribution) or the
+[Android build guide](../android/README.md#build-locally).
 
-**Save settings** stores only paths and connection settings in
-`phone-host.json` in the [desktop profile](#data-locations). Access is off at
-every launch. Check the address and machine before choosing **Start pairing**.
-In **Machines** on your phone, choose **Save and connect** with that address.
-Enter the code, then confirm **Allow access** on the computer. Pairing grants
-shell access. Use **Stop Phone Access and Revoke…** to end it. The two menu
-commands are also available via Ctrl+Alt+P and Ctrl+Alt+Shift+P (Command+Option
-on macOS). Choose **Change settings…** at the start question to edit a setup.
-The [phone host guide](../../docs/phone-host.md) covers administrator settings,
-expiry, troubleshooting and the disposable trial.
+1. On the computer you want to reach, choose **Machines → Sign in**. Choose
+   **Add this computer**, confirm **Allow remote access** and keep Elevenex running.
+   This gives approved devices shell access as you. Leave other computers private.
+2. In the phone app, use the same Google or GitHub account. On an already
+   approved computer open **Machines → Review access** and choose **Review**.
+   Compare the device code on both screens. Only if it matches, confirm on the
+   phone and approve on the trusted computer.
+3. Open the shared computer in **Machines** on the phone. To remove the phone's
+   access to all shared machines, use **Machines → Account → Revoke…** beside
+   that device. **Stop sharing** instead closes incoming Connect access to
+   this computer for everyone. See [Connect](src/connect/README.md).
+
+### Optional web browser access
+
+**File → Pair Web Browser…** and **Revoke Web Browser Access…** also appear
+in the tray. They control a separate, temporary browser session on a private
+HTTPS site. Neither command changes Connect membership or sharing. The
+[browser setup guide](../../docs/phone-host.md) covers certificates, shortcuts,
+the existing `phone-host.json` profile, access limits and the disposable trial.
 
 ## Antigravity
 
@@ -250,7 +256,7 @@ are generated locally.
 | `packages/shared/src/index.ts` | Serializable IPC contracts and bridge types |
 | `scripts/desktop-shell.mjs` | Build, development and validation orchestration |
 | `apps/desktop/src/backend` | Finding, starting and restarting the local engine; verified downloads for updates and servers |
-| `apps/desktop/src/phone` | Native pairing, HTTPS policy, document scopes, task operations and WSS viewers |
+| `apps/desktop/src/phone` | Optional web browser pairing, HTTPS policy, document scopes, task operations and WSS viewers |
 
 Production uses `app://elevenex/`, with history fallback for routes, confined
 asset paths and a nonce-based CSP. Development permits inline CSS for Vite's
@@ -452,8 +458,9 @@ ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> node_modules/electron/dist/electro
 
 `--browser` adds the suites of the task browser that need no engine.
 `--phone` drives first use and cancellation in the native setup sheet, then
-checks the phone menu with simulated picker results, consent and a disposable,
-certificate-pinned loopback client. It reports whether the bundled phone app or
+checks that opening Connect leaves browser access off. It exercises browser
+pairing with simulated picker results, consent and a disposable,
+certificate-pinned loopback client. It reports whether the bundled web workspace or
 a fixture supplied the shell.
 [`real-engine.mjs`](../../scripts/desktop-capture/scenarios/real-engine.mjs) goes further:
 project, task, terminal, reload, editor and a killed engine.

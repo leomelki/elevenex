@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const local = { id: 'my-computer', name: 'Studio', local: true, online: true, pending: false, code: 'A48D-815E-734A-C12F' };
 const laptop = { ...local, host: 'desktop', id: 'laptop', name: 'Travel MacBook', local: false, code: 'EEAA-CD40-7721-19C9' };
 const remote = { ...laptop, id: 'pc', name: 'Home PC', online: false, code: 'EB16-3DB4-881A-A2FA' };
-const pending = { ...laptop, host: null, id: 'new', name: 'Office laptop', pending: true, code: '3D5A-E92C-0147-ED09' };
+const pending = { ...laptop, host: null, id: 'new', name: 'Office phone', pending: true, code: '3D5A-E92C-0147-ED09' };
 const account = 'github:104271';
 const online = { phase: 'online', account, devices: [local, laptop, remote] };
 
@@ -28,6 +28,7 @@ export default async function* (capture) {
   await capture.viewport(1060, 720);
   await capture.theme('light');
   await settle();
+  assert.match(await capture.evaluate(() => document.querySelector('ex-machine-home').innerText), /from your phone/);
   yield { name: 'first-run', inspect: [trigger, 'ex-machine-home'] };
   await capture.evaluate(css => document.querySelector(css).focus(), trigger);
   await capture.press('Enter');
@@ -52,6 +53,7 @@ export default async function* (capture) {
   await directory({ ...online, devices: [local] });
   await settle();
   assert.equal(await capture.evaluate(() => document.querySelector('.sharing button').textContent.trim()), 'Add this computer');
+  assert.match(await capture.evaluate(css => document.querySelector(css).innerText, dialog), /same GitHub account/);
   yield modal('single-device');
   // The preview emulates native approval without opening browsers or enabling a real listener.
   await capture.evaluate(() => document.querySelector('.sharing button').focus());
@@ -97,8 +99,9 @@ export default async function* (capture) {
   assert.deepEqual(await geometry(), before, 'Presence changes moved the machines');
   await capture.click(trigger);
   await settle();
+  await capture.waitFor(() => document.activeElement?.getAttribute('aria-label') === 'Review Office phone');
   yield modal('access-request');
-  await capture.click('button[aria-label^="Review Office"]');
+  await capture.press('Enter');
   await settle();
   assert.equal(await capture.evaluate(() => document.querySelector('code').textContent), pending.code);
   yield modal('approve-device');
@@ -122,13 +125,33 @@ export default async function* (capture) {
   await capture.theme('dark');
   await directory({ ...online, devices: [local, laptop, pending] });
   await settle();
+  const fits = () => capture.evaluate(css => {
+    const panel = document.querySelector(css);
+    return panel.scrollWidth <= panel.clientWidth && panel.getBoundingClientRect().bottom <= innerHeight;
+  }, dialog);
+  assert.ok(await fits());
   yield modal('narrow-account');
   await capture.click('button[aria-label^="Review Office"]');
   await settle();
+  assert.ok(await fits());
   yield modal('narrow-review');
+  await capture.press('Escape');
+  await directory({ ...online, devices: [local, { ...pending, pending: false }] });
+  await capture.theme('light');
+  await settle();
+  assert.ok(await fits());
+  yield modal('narrow-phone');
+  await capture.click('button[aria-label^="Revoke access for Office"]');
+  await settle();
+  assert.ok(await fits());
+  yield modal('narrow-revoke');
   await directory({ phase: 'signed-out', devices: [], error: 'Your sign-in expired. Sign in again.' });
   await settle();
   yield modal('narrow-error');
+  await capture.theme('dark');
+  await settle();
+  assert.ok(await fits());
+  yield modal('narrow-sign-in-dark');
   assert.ok(await capture.evaluate(css => document.querySelector(css).scrollWidth <= document.querySelector(css).clientWidth, dialog));
   await capture.press('Escape');
   await capture.viewport(1060, 720);

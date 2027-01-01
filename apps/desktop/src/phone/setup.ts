@@ -71,7 +71,7 @@ async function checkDestination(file: string) {
   for (;;) {
     try {
       await lstat(join(folder, '.git'));
-      throw new PhoneSettingsError('Use a desktop profile outside a Git checkout to save phone settings.');
+      throw new PhoneSettingsError('Use a desktop profile outside a Git checkout to save web browser settings.');
     } catch (error) { if (!missing(error)) throw error; }
     if (dirname(folder) === folder) break;
     folder = dirname(folder);
@@ -117,7 +117,7 @@ export class PhoneSetup {
       return { settings };
     } catch (error) {
       return { problem: error instanceof PhoneSettingsError ? error.message :
-        'The saved phone settings are invalid. Choose replacement files here or cancel to keep the administrator’s file.' };
+        'The saved web browser settings are invalid. Choose replacement files here or cancel to keep the administrator’s file.' };
     }
   }
 
@@ -136,7 +136,7 @@ export class PhoneSetup {
     const selected = this.interfaces.find(item => item.address === listen);
     this.refresh();
     if (!selected || !this.interfaces.some(item => item.address === listen && item.name === selected.name))
-      throw new PhoneSettingsError('That interface is unavailable. Reconnect to your private network and refresh the list in Pair Phone.');
+      throw new PhoneSettingsError('That interface is unavailable. Reconnect to your private network and refresh the list in Pair Web Browser.');
   }
 
   async chooseCertificate(path: string): Promise<void> {
@@ -144,7 +144,7 @@ export class PhoneSetup {
     this.keyPath = undefined;
     const { cert, leaf, expires } = await readCertificate(path);
     const names = certifiedNames(leaf);
-    if (!names.length) throw new PhoneSettingsError('Choose a certificate with an exact DNS name or private IP in its subject alternative names. A wildcard or localhost won’t reach your phone.');
+    if (!names.length) throw new PhoneSettingsError('Choose a certificate with an exact DNS name or private IP in its subject alternative names. A wildcard or localhost won’t reach another device.');
     this.chain = { path, cert, expires, names };
   }
 
@@ -184,7 +184,7 @@ export class PhoneSetup {
       await checkDestination(this.file);
       const latest = await snapshot(this.file);
       if (latest ? !this.original || !latest.equals(this.original) : this.original !== undefined)
-        throw new PhoneSettingsError('Phone settings changed elsewhere. Cancel and open Pair Phone again to review them.');
+        throw new PhoneSettingsError('Web browser settings changed elsewhere. Cancel and open Pair Web Browser again to review them.');
       if (!current()) throw new PhoneSettingsError('Setup was cancelled.');
       await new AtomicJsonFile(this.file, settingsLimit).write(JSON.stringify(config, null, 2) + '\n');
       return settings;

@@ -1,4 +1,8 @@
-# Try the production phone client locally
+# Try the phone workspace in a web browser locally
+
+This trial covers the optional [browser pairing](phone-host.md) transport.
+For the native iOS and Android apps, follow [Elevenex Connect](../apps/desktop/README.md#phone-access).
+This trial uses neither an account nor a Connect device approval.
 
 From the repository root, use the [desktop prerequisites](../apps/desktop/README.md#run)
 with a graphical session for Electron, Git, the locked pnpm workspace and a

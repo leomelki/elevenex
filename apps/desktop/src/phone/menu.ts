@@ -22,7 +22,7 @@ function label(value: string) {
   return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim().slice(0, 160);
 }
 
-const authority = 'The phone can read conversations and files, edit projects, use Git, control apps and browsers, and run commands and agents as you.';
+const authority = 'The paired browser can read conversations and files, edit projects, use Git, control apps and browsers, and run commands and agents as you.';
 
 async function offerPairing(file: string, { window, machine }: Pairing, signal: AbortSignal,
   valid: () => boolean): Promise<PhoneSettings | undefined> {
@@ -35,10 +35,10 @@ async function offerPairing(file: string, { window, machine }: Pairing, signal: 
     const settings = saved && !edit ? saved : await showPhoneSetup(window, setup, signal, valid, problem);
     if (!settings || signal.aborted || !valid()) return;
     const offer = await dialog.showMessageBox(window, {
-      type: 'warning', title: 'Elevenex', message: 'Pair a phone with ' + machine + '?',
+      type: 'warning', title: 'Elevenex', message: 'Pair a web browser with ' + machine + '?',
       detail: settings.origin + '\n\nStart a private HTTPS listener on ' + settings.listen + ' port ' + settings.port +
         (loopback(settings.listen) ? ' (loopback only).' : '.') +
-        ' Only continue if you control this entire site.\n\n' + authority + ' You will confirm the phone before it gets access.',
+        ' Only continue if you control this entire site.\n\n' + authority + ' You’ll confirm the browser separately. Pairing leaves Elevenex Connect permissions unchanged.',
       buttons: ['Cancel', 'Start pairing', 'Change settings…'], defaultId: 0, cancelId: 0, signal,
     });
     if (signal.aborted || !valid()) return;
@@ -56,10 +56,10 @@ async function offerPairing(file: string, { window, machine }: Pairing, signal: 
 function failure(error: unknown, fallback: string): string {
   if (error instanceof PhoneSettingsError) return error.message;
   if (error instanceof Error && 'code' in error) {
-    if (error.code === 'EADDRINUSE') return 'That port is in use. Open Pair Phone and choose Change settings to use another port.';
-    if (error.code === 'EADDRNOTAVAIL') return 'Reconnect to your private network or choose another interface in Pair Phone → Change settings.';
+    if (error.code === 'EADDRINUSE') return 'That port is in use. Open Pair Web Browser and choose Change settings to use another port.';
+    if (error.code === 'EADDRNOTAVAIL') return 'Reconnect to your private network or choose another interface in Pair Web Browser → Change settings.';
     if (error.code === 'EACCES') return 'This port or file is unavailable to your account. Check file permissions or choose a free port above 1023.';
-    if (error.code === 'ENOENT') return 'The phone workspace is missing from this desktop build. Install a build that includes phone access.';
+    if (error.code === 'ENOENT') return 'Install a desktop build that includes the web workspace.';
   }
   return fallback;
 }
@@ -94,8 +94,8 @@ export class PhoneMenu {
 
   items(): MenuItemConstructorOptions[] {
     return [
-      { label: 'Pair Phone…', accelerator: 'CmdOrCtrl+Alt+P', click: () => { void this.request('pair').catch(() => this.stop()); } },
-      { label: 'Stop Phone Access and Revoke…', accelerator: 'CmdOrCtrl+Alt+Shift+P',
+      { label: 'Pair Web Browser…', accelerator: 'CmdOrCtrl+Alt+P', click: () => { void this.request('pair').catch(() => this.stop()); } },
+      { label: 'Revoke Web Browser Access…', accelerator: 'CmdOrCtrl+Alt+Shift+P',
         click: () => { void this.request('stop').catch(() => undefined); } },
     ];
   }
@@ -129,13 +129,13 @@ export class PhoneMenu {
   private async askStop(): Promise<void> {
     const active = this.active;
     if (!active) {
-      await dialog.showMessageBox({ type: 'info', message: 'Phone access is off.', buttons: ['OK'] });
+      await dialog.showMessageBox({ type: 'info', message: 'Web browser access is off. Manage Elevenex Connect devices in Machines.', buttons: ['OK'] });
       return;
     }
     const result = await dialog.showMessageBox(active.window, {
-      type: 'question', message: 'Stop phone access to ' + active.machine + '?',
-      detail: (active.device ? 'Revoke access for “' + active.device + '” and end terminals it opened.' : 'Cancel pairing and close the phone connection.') +
-        ' Work already submitted can continue on the machine.',
+      type: 'question', message: 'Revoke web browser access to ' + active.machine + '?',
+      detail: 'This closes the private HTTPS listener and revokes “' + active.device + '”. Elevenex will try to close its terminals. ' +
+        'Submitted work may continue. Elevenex Connect devices and sharing stay unchanged.',
       buttons: ['Cancel', 'Stop and revoke'], defaultId: 0, cancelId: 0, signal: active.host?.ended ?? active.cancel.signal,
     });
     if (result.response === 1 && this.active === active) await this.stop();
@@ -152,7 +152,7 @@ export class PhoneMenu {
     const contents = window.webContents, frame = contents.mainFrame, windowId = contents.id;
     const scope = this.client.state(windowId).scope;
     if (!scope || !this.trusted(frame, contents) || !this.remote.backendSelected(windowId)) {
-      await dialog.showMessageBox(window, { message: 'Choose a machine and wait for it to connect before pairing.', buttons: ['OK'] });
+      await dialog.showMessageBox(window, { message: 'Choose a machine and wait for it to connect before pairing a web browser.', buttons: ['OK'] });
       return;
     }
     const selection = scope.environment;
@@ -169,7 +169,7 @@ export class PhoneMenu {
     const valid = () => this.active === active && !window.isDestroyed() && !contents.isDestroyed() &&
       contents.mainFrame === frame && this.trusted(frame, contents) && this.client.state(windowId).scope?.id === scope.id &&
       this.remote.backendSelected(windowId);
-    let problem = 'Couldn’t open phone setup. Check that the machine is connected and the desktop profile is readable.';
+    let problem = 'Couldn’t open web browser setup. Check that the machine is connected and the desktop profile is readable.';
     try {
       await this.closing;
       if (!valid()) return;
@@ -184,7 +184,7 @@ export class PhoneMenu {
       const settings = await offerPairing(join(this.profile, 'phone-host.json'), active, setupSignal, valid)
         .finally(lease.value.release);
       if (!settings || !valid()) return;
-      problem = 'Check the machine connection, the desktop phone workspace and the address and port in Pair Phone → Change settings.';
+      problem = 'Check the machine connection, the web workspace and the address and port in Pair Web Browser → Change settings.';
       active.host = await startPhoneHost(settings, join(__dirname, '../../phone'), {
         client: this.client, windowId, scopeId: scope.id, name,
         taskFinished: task => this.finished(windowId, scope.id, task),
@@ -193,9 +193,9 @@ export class PhoneMenu {
           if (!valid() || signal.aborted) return false;
           const result = await dialog.showMessageBox(window, {
             type: 'warning', title: 'Elevenex', message: 'Allow “' + device + '” to control ' + machine + '?',
-            detail: 'Only allow the phone on which you just entered the code at ' + settings.origin +
-              '. The phone supplied its name.\n\n' + authority +
-              '\n\nAccess ends within eight hours, on machine change or when you close this window. Stop and revoke it from File or the tray.',
+            detail: 'Only allow the web browser where you just entered the code at ' + settings.origin +
+              '. The browser supplied its name.\n\n' + authority +
+              '\n\nAccess ends within eight hours, on machine change or when you close this window. Choose Revoke Web Browser Access in File or the tray. This grants no Connect membership.',
             buttons: ['Deny', 'Allow access'], defaultId: 0, cancelId: 0, signal,
           });
           if (result.response !== 1 || signal.aborted || !valid()) return false;
@@ -220,8 +220,8 @@ export class PhoneMenu {
         }
       }, { once: true });
       const showing = dialog.showMessageBox(window, {
-        type: 'info', title: 'Elevenex', message: 'Enter ' + phone.code + ' on your phone',
-        detail: settings.origin + '\n\nIn Elevenex for iOS or Android, enter this address in Machines and choose Save and connect. Stop if you see a certificate warning.' +
+        type: 'info', title: 'Elevenex', message: 'Enter ' + phone.code + ' in your web browser',
+        detail: settings.origin + '\n\nOpen this exact address in a web browser on your private network. Stop if you see a certificate warning.' +
           '\n\nThis code works once for two minutes. Keep it private. Return here to confirm access to ' + machine + '.',
         buttons: ['Cancel pairing'], cancelId: 0, signal: phone.waiting,
       });
@@ -231,7 +231,7 @@ export class PhoneMenu {
       const report = valid();
       if (this.active === active) await this.stop();
       if (report && !window.isDestroyed()) await dialog.showMessageBox(window, {
-        type: 'warning', message: 'Could not start phone pairing.', detail: failure(error, problem),
+        type: 'warning', message: 'Could not start web browser pairing.', detail: failure(error, problem),
         buttons: ['OK'], defaultId: 0, cancelId: 0,
       });
     } finally {
