@@ -17,7 +17,10 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Framework-only instrumentation. Run on a clean test installation. No host is contacted. */
 public final class PhoneChecks extends Instrumentation {
@@ -35,8 +38,9 @@ public final class PhoneChecks extends Instrumentation {
             Context context = getTargetContext();
             check(context.getSharedPreferences("phone", Context.MODE_PRIVATE).getAll().isEmpty(),
                     "Use a fresh test installation");
-            check(!new java.io.File(context.getNoBackupFilesDir(), "connect.vault").exists(),
-                    "No stored enrollment");
+            check(!new java.io.File(context.getNoBackupFilesDir(), "connect.vault").exists()
+                    && !new java.io.File(context.getNoBackupFilesDir(), "mobile").exists(), "Use fresh app data");
+            DeviceChecks.run(context);
             checkPicker();
             Intent launch = new Intent(context, MainActivity.class)
                     .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -44,30 +48,50 @@ public final class PhoneChecks extends Instrumentation {
             Activity phone = startActivitySync(launch);
             activity = phone;
             waitForIdleSync();
-            for (int attempt = 0; attempt < 100; attempt++) {
-                FutureTask<Boolean> ready = new FutureTask<>(() ->
-                        phone.findViewById(R.id.native_page).findViewWithTag(R.string.google) != null);
-                runOnMainSync(ready);
-                if (ready.get()) break;
-                Thread.sleep(50);
-            }
+            awaitOnboarding(phone);
             onUi(() -> {
                 checkOnboarding(phone);
                 new PageChecks(new FrameLayout(phone)).run();
                 checkWebView(phone);
             });
+            new WorkspaceChecks(this, (MainActivity) phone).run();
             code = Activity.RESULT_OK;
             report.putString(REPORT_KEY_STREAMRESULT, "Passed " + policies
-                    + " Connect checks and native onboarding, privacy, review, picker and WebView checks\n");
+                    + " Connect checks, native pages, picker, Android Keystore and Angular WebView round trip\n");
         } catch (Throwable failure) {
-            report.putString(REPORT_KEY_STREAMRESULT, android.util.Log.getStackTraceString(failure));
+            // Framework and parser exceptions can include private inputs.
+            while (failure.getCause() != null) failure = failure.getCause();
+            String reason = failure instanceof AssertionError ? failure.getMessage() : failure.getClass().getSimpleName();
+            StringBuilder result = new StringBuilder("Failed: ").append(reason).append('\n');
+            for (StackTraceElement frame : failure.getStackTrace()) {
+                if (frame.getClassName().startsWith("app.elevenex.phone.")) result.append(frame).append('\n');
+            }
+            report.putString(REPORT_KEY_STREAMRESULT, result.toString());
         } finally {
             if (activity != null) runOnMainSync(activity::finish);
             finish(code, report);
         }
     }
 
-    private void onUi(Runnable assertions) throws Exception {
+    private void awaitOnboarding(Activity phone) throws Exception {
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        onUi(new Runnable() {
+            @Override public void run() {
+                View page = phone.findViewById(R.id.native_page);
+                if (page.findViewWithTag(R.string.google) != null) ready.complete(null);
+                else if (!ready.isDone()) page.postOnAnimation(this);
+            }
+        });
+        try {
+            ready.get(10, TimeUnit.SECONDS);
+        } catch (TimeoutException expired) {
+            throw new AssertionError("Signed-out startup timed out. Check the mobile library and initial state");
+        } finally {
+            ready.cancel(false);
+        }
+    }
+
+    void onUi(Runnable assertions) throws Exception {
         FutureTask<Void> task = new FutureTask<>(assertions, null);
         runOnMainSync(task);
         task.get();
@@ -156,7 +180,7 @@ public final class PhoneChecks extends Instrumentation {
         };
     }
 
-    private static void check(boolean valid, String message) {
+    static void check(boolean valid, String message) {
         if (!valid) throw new AssertionError(message);
     }
 }

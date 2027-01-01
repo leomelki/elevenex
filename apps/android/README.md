@@ -70,10 +70,44 @@ From `apps/android` with the SDK, JDK and caches configured, run these checks wi
 
 The first command includes host policy, authenticated storage and navigation tests, plus Android compilation and lint. The Windows x64 script uses NDK Clang, JDK 21 and a local Android Layoutlib directory containing the framework `org.json` classes. It builds a host-only DLL under `artifacts/binding`, exercises JNI with `-Xcheck:jni`, verifies UTF-8, handle width, free/close, store acknowledgments and cancellation, and runs an ephemeral loopback HTTP test. Fixtures never go into the app.
 
-For a separate device trial, use only a disposable offline emulator and fresh app data. Build `:app:assembleDebug :app:assembleDebugAndroidTest` with the real release libraries and the same Gradle properties as above. Install both debug APKs from `app/build/outputs/apk` on that test target. Run the framework instrumentation runner with the chosen serial.
+## Disposable Android WebView trial
 
-```sh
-adb -s "$TEST_SERIAL" shell am instrument -w -r app.elevenex.phone.test/app.elevenex.phone.PhoneChecks
+From the repository root, build the production Angular entry and compile the instrumentation in isolation. This stage needs no mobile library, APK signing or device. Gradle copies the built entry and its web assets from `apps/desktop/phone` into the test APK's `assets/phone`. The app has no test asset source or test entry point.
+
+```powershell
+$env:NG_CLI_ANALYTICS = 'false'
+pnpm phone:build
+if ($LASTEXITCODE) { throw 'Phone build failed' }
+Set-Location apps/android
+.\gradlew.bat --offline --no-daemon --no-scan :app:check :app:lintRelease :app:compileDebugAndroidTestJavaWithJavac :app:mergeProjectDexDebugAndroidTest :app:compressDebugAndroidTestAssets
 ```
 
-Look for the pass summary and `INSTRUMENTATION_CODE: -1`. The runner checks first launch, untrusted intent data, privacy, pause shielding, picker flags and WebView configuration. `PageChecks` drives isolated native pages with synthetic directory updates and records button intents locally. No real sign-in, grant or machine is needed. Inspect both themes, large text, narrow landscape, keyboard and TalkBack focus, interrupted transitions, reduced motion, app lock and Recents. Real device Keystore, system browser handoff and a complete gateway session require separate integration verification.
+Use only a fresh, disposable x86_64 AOSP emulator with a current Android System WebView, an unlocked screen and no accounts. Block all external traffic outside the guest while keeping a virtual network link active. Angular checks `navigator.onLine` before making even the loopback requests. Airplane mode can prevent startup. The runner refuses an existing profile. Install both APKs before first launch and discard the guest after the trial.
+
+With the real `x86_64-linux-android/release/libelevenex_mobile.so` built as above, run from `apps/android`. Set `TEST_SERIAL` to the isolated emulator serial. APK assembly, including `:app:assembleDebugAndroidTest`, needs the real native pair.
+
+```powershell
+if ($env:TEST_SERIAL -notmatch '^emulator-[0-9]+$') { throw 'Select the disposable emulator' }
+$rust = Join-Path $PWD 'artifacts/rust'
+.\gradlew.bat --offline --no-daemon --no-scan "-PmobileTargetDir=$rust" -PphoneAbis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+if ($LASTEXITCODE) { throw 'APK build failed' }
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
+& $adb -s $env:TEST_SERIAL install -t app/build/outputs/apk/debug/app-debug.apk
+if ($LASTEXITCODE) { throw 'App install failed' }
+& $adb -s $env:TEST_SERIAL install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+if ($LASTEXITCODE) { throw 'Test install failed' }
+& $adb -s $env:TEST_SERIAL shell am instrument -w -r app.elevenex.phone.test/app.elevenex.phone.PhoneChecks
+```
+
+Require both result lines. The shell exit status alone is insufficient.
+
+```text
+INSTRUMENTATION_RESULT: stream=Passed 84 Connect checks, native pages, picker, Android Keystore and Angular WebView round trip
+INSTRUMENTATION_CODE: -1
+```
+
+`PhoneChecks` checks signed-out startup, intent handling, privacy, pause shielding, picker flags and WebView policy. `PageChecks` keeps native directory interactions local. `DeviceChecks` reopens a temporary `EncryptedVault` through Android Keystore, checks authenticated storage and removes its unique key and directory.
+
+`WorkspaceChecks` owns one production `Workspace` in the resumed activity. `WorkspaceFixture` listens only on guest `127.0.0.1` and models one remote lease. The trial requires a single native launch, CSP nonce propagation, a visible commit, document-authenticated device restore and open, an event stream, Angular Desk and Machine screens, Android taps, a navigation save and interception of `/phone/machines`. It checks for cookies, Web Storage, unexpected proof headers and exposed JavaScript bridges, then detaches the view, clears site data and closes the listener. It never signs in or requests a grant.
+
+The test owns the workspace callbacks. Real account approval, browser handoff, Connect transport, the Rust gateway and release installation need separate verification. Inspect both themes, large text, narrow landscape, keyboard and TalkBack focus, interrupted transitions, reduced motion, app lock and Recents separately.
