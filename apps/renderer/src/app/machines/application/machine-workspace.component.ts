@@ -34,11 +34,18 @@ import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 
+import { LeadProgressComponent } from '../../leads/lead-progress.component';
+import { LeadStore } from '../../leads/lead.store';
+import { LeadTravel } from '../../leads/lead-travel';
+import { LeadFormComponent } from '../../leads/lead-form.component';
+import { LeadPlaceComponent } from '../../leads/lead-place.component';
+import { DeskComponent } from '../../leads/desk.component';
+
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  imports: [LeadPlaceComponent, LeadProgressComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -56,6 +63,17 @@ export class MachineWorkspaceComponent {
   readonly reconnectRequested = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
+  readonly leads = inject(LeadStore);
+  protected readonly chatPresets = computed(() => this.chat()?.store.state()?.presets ?? []);
+  protected readonly destination = computed(() => {
+    const worker = this.leads.worker();
+    return this.leads.lead() ? 'the lead' : worker ? 'the agent on ' + worker.name : '';
+  });
+  /** Mounted on first use, and kept while its fold closes. */
+  protected readonly branchBar = linkedSignal<{ task: number | undefined; open: boolean }, boolean>({
+    source: () => ({ task: this.leads.current()?.task, open: this.leads.showBranch() }),
+    computation: (now, before) => now.open || before?.source.task === now.task && !!before?.value,
+  });
   protected readonly access = inject(WorkspaceToolAccess);
   private readonly history = inject(WorkspacePanelHistory);
   private readonly toolPreferences = inject(PanelToolPreferences);
@@ -103,9 +121,13 @@ export class MachineWorkspaceComponent {
     const state = this.store.selectedTask()?.state;
     return state === 'failed' || state === 'preparing' || state === 'finishing';
   });
+  protected readonly progressCard = computed(() => {
+    const task = this.nav.taskId();
+    return this.leads.cards().find(c => c.task === task || c.children.some(w => w.task === task));
+  });
   protected readonly tools = computed<readonly PanelToolItem[]>(() => {
     const tools = PANEL_TOOLS.filter(item =>
-      item.id !== 'apps' || this.appsVisible());
+      (item.id !== 'apps' || this.appsVisible()) && (item.id !== 'progress' || this.progressCard() || this.panel() === 'progress'));
     return tools.map(item => {
       if (item.id === 'artefacts' && this.artefacts.unread()) return { ...item, badge: { label: 'New artefacts' } };
       if (item.id === 'browser') {
@@ -197,6 +219,14 @@ export class MachineWorkspaceComponent {
         selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId) return;
     this.access.visit({ taskId: intent.taskId, tool: 'code' });
     this.codeFile.set({ scopeId: intent.scopeId, taskId: intent.taskId, file: { path: intent.path, fromChat: true } });
+  }
+  protected reviewGoal(): void {
+    const goal = this.leads.goal();
+    if (!goal || !this.leads.lead()) return;
+    // Builders return commits. The working tree is normally clean once their
+    // work has joined the goal, so show the branch comparison in that case.
+    if (this.store.shownGit()?.summary?.files) this.reviewWorkingTree();
+    else this.access.visit({ taskId: goal.task, tool: 'changes' }, { comparison: 'branch' });
   }
   reviewWorkingTree(): void {
     const target = this.store.taskSelection();
@@ -296,6 +326,13 @@ export class MachineWorkspaceComponent {
   private readonly preparationMachineId = computed(() => this.machine().id);
 
   constructor() {
+    effect(() => {
+      const current = this.leads.current(), task = this.store.taskSelection()?.taskId;
+      if (current && task && this.store.chatOpen() && !this.leads.creating() && this.shell()?.compact() === false &&
+        !this.nav.pinned() && this.toolPreferences.shown('progress') && !this.store.restoring()) {
+        untracked(() => this.store.offerProgress(task));
+      }
+    });
     this.panelIntents.requests.pipe(takeUntilDestroyed()).subscribe(intent => {
       if (this.active()) this.access.openIntent(intent);
     });
@@ -460,6 +497,34 @@ export class MachineWorkspaceComponent {
   private readonly chat = viewChild(SessionChatComponent);
   protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);
 
+  protected showProgress(): void {
+    const taskId = this.store.taskSelection()?.taskId;
+    if (taskId && this.leads.current()) this.access.visit({ taskId, tool: 'progress' });
+  }
+
+  protected askCheck(check: string): void {
+    const chat = this.chat();
+    if (!chat) return;
+    if (chat.store.draft()) this.leads.notice.set('Your draft still has its original context. Send or clear it before asking about a check.');
+    else this.leads.about.set(check);
+    chat.focusComposer();
+  }
+
+  protected openLeadTrial(address: TaskArtefactAddress): void {
+    const selection = this.store.selected(), goal = this.leads.goal();
+    if (!goal || !selection || !this.leads.lead() || this.store.offline() || !this.active()) return;
+    if (selection.taskId === address.taskId) {
+      this.openChatArtefact({ ...selection, address });
+      return;
+    }
+    const proof = goal.proof;
+    if (proof?.task !== address.taskId || !proof.checks.some(c => c.proof?.kind === 'shots' &&
+      c.proof.shots.some(s => s.id === address.id && s.version === address.revision))) return;
+    this.access.visit({ taskId: proof.task, tool: 'artefacts' });
+    this.artefacts.connect({ scopeId: selection.scopeId, taskId: proof.task }, true);
+    this.artefacts.select(address);
+  }
+
   openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {
     const selected = this.store.selected();
     if (!this.active() || this.store.offline() ||
@@ -599,6 +664,24 @@ export class MachineWorkspaceComponent {
   closePanel(): void { this.codeFile.set(null); this.nav.setOpen(false); }
   togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
 
+  /** Plain keys belong to the Desk and to goals. A field, a tool or a focused control keeps its own. */
+  private leadKey(event: KeyboardEvent): boolean {
+    const target = event.target;
+    if (target instanceof HTMLElement) {
+      if (target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"],[shellPanel],[data-chat-anchor]')) return false;
+      // Enter and Space press what has the focus. On the picked option Enter takes it, and the link
+      // that led to this page has nothing left to do, so Enter belongs to the page already.
+      const control = target.closest('button,a,summary,[role="button"],[role="menuitem"]');
+      if (control && (event.key === ' ' || event.key === 'Enter' && !control.matches('.option[aria-checked="true"], [aria-current="page"]'))) return false;
+    }
+    this.leads.keys.next(event);
+    if (!event.defaultPrevented && event.key.toLowerCase() === 'n' && !event.repeat && !this.leads.disabled() && this.store.projects().length) {
+      event.preventDefault();
+      this.leads.creating.set(true);
+    }
+    return event.defaultPrevented;
+  }
+
   shortcut(event: KeyboardEvent): void {
     if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
       this.palette() || this.store.dialogOpen() || this.onboarding() ||
@@ -606,6 +689,10 @@ export class MachineWorkspaceComponent {
     const key = event.key.toLowerCase();
     const modifier = event.metaKey || event.ctrlKey;
     if (event.getModifierState('AltGraph')) return;
+    if (key === 'escape' && !modifier && !event.altKey && !this.nav.wide() &&
+      !(event.target instanceof HTMLElement && event.target.closest('input,textarea,select,[contenteditable="true"],[role="textbox"],[role="combobox"],[shellPanel]')) &&
+      this.leads.up()) { event.preventDefault(); return; }
+    if (!modifier && !event.altKey && !this.nav.wide() && this.leadKey(event)) return;
     if (modifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'tab' || key === '\\')) {
       event.preventDefault();
       if (key === '\\') this.togglePanel(); else this.palette.set(key === 'tab' ? 'recent' : 'all');
@@ -630,7 +717,7 @@ export class MachineWorkspaceComponent {
       return;
     }
     if (!modifier) return;
-    if ((key === 'n' || event.code === 'KeyN') && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
+    if ((key === 'n' || event.code === 'KeyN') && !this.leads.current() && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
       event.preventDefault(); void this.store.createSession(String(this.store.selectedTask()!.id));
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {
       event.preventDefault(); void this.store.openNewTask();

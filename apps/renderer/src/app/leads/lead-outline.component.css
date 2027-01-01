@@ -1,0 +1,31 @@
+:host { display: block; min-width: 0; }
+h2 { position: sticky; top: calc(-1 * var(--outline-heading-gap)); z-index: 5; display: flex; align-items: center; gap: 6px; box-sizing: content-box; height: var(--outline-heading-height); margin: 0; padding: var(--outline-heading-gap) var(--space-1) 0; background: var(--outline-sticky-surface, var(--surface)); color: var(--ink-muted); font-size: var(--text-overline-size); font-weight: var(--text-overline-weight); letter-spacing: var(--text-overline-tracking); text-transform: uppercase; }
+h2 span { opacity: .8; letter-spacing: 0; }
+.project { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--space-1); color: var(--ink-muted); font-size: var(--text-caption-size); font-weight: var(--text-ui-weight); }
+ex-fold + .project { margin-top: var(--space-1); }
+.row, .child, .goal, .toggle { display: flex; align-items: center; min-width: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.row { position: relative; height: 32px; border-radius: var(--radius-sm); transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.goal, .child, .toggle { cursor: pointer; }
+.toggle { position: absolute; z-index: 1; left: 0; justify-content: center; width: 22px; height: 24px; padding: 0; border-radius: var(--radius-xs); color: var(--ink-muted); }
+.toggle:hover { background: color-mix(in oklab, var(--ink) 9%, transparent); color: var(--ink); }
+.toggle ex-icon { transition: transform var(--dur-glide) var(--ease-glide); }
+.toggle[aria-expanded="true"] ex-icon { transform: rotate(90deg); }
+.goal { flex: 1; gap: 7px; height: 100%; padding: 0 var(--space-2) 0 24px; border-radius: var(--radius-sm); }
+.name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal .name { font-size: 13.5px; font-weight: var(--text-ui-weight); }
+small { flex: none; color: var(--ink-muted); font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
+.row:hover, .child:hover { background: color-mix(in oklab, var(--ink) 5%, transparent); }
+.row.chosen, .child.chosen { background: var(--surface-raised); box-shadow: var(--shadow-raised); color: var(--ink); }
+.children { max-height: 38vh; margin-left: 13px; padding: 2px 0 var(--space-2) var(--space-3); overflow: hidden auto; overscroll-behavior: contain; box-shadow: inset 1px 0 0 var(--line); scrollbar-width: none; mask-image: linear-gradient(#000 calc(100% - 16px), #0006); }
+.child { gap: var(--space-2); width: 100%; height: 28px; padding: 0 var(--space-2); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: 12.5px; transition: background-color var(--dur-fast) var(--ease-out); }
+.child:hover { color: var(--ink); }
+.child.chosen .name { font-weight: var(--text-ui-weight); }
+.older { margin: var(--space-1); color: var(--ink-muted); }
+button:focus-visible { outline: 2px solid transparent; box-shadow: inset 0 0 0 2px var(--accent); }
+@media (prefers-reduced-motion: reduce) { .row, .child, .toggle ex-icon { transition: none; } }
+.ready { color: var(--accent); font-weight: var(--text-ui-weight); }
+.dot { flex: none; width: 7px; height: 7px; margin: 0 3px; border-radius: 50%; background: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .pop { animation: pop var(--dur-deliberate) var(--ease-spring); }
+  @keyframes pop { from { opacity: 0; transform: scale(.4); } }
+}

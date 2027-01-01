@@ -25,6 +25,12 @@ use std::sync::Arc;
 /// Delegates of delegates, counted from the person's conversation.
 const DEPTH: usize = 4;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GoalRole {
+    Lead,
+    Worker,
+}
+
 /// A conversation to start with work for it.
 #[derive(Clone, Debug, Default)]
 pub struct NewChild {
@@ -97,7 +103,16 @@ impl Sessions {
         choice::check(hub.harness(&start.harness)?, &start.selection).await?;
         let id = derived_id([&*caller.to_string(), "delegate", &new.request]);
         let mut prompt = self
-            .compose(&from, caller, id, Purpose::Assignment, new.text, Mode::Queue, new.mentions)
+            .compose(
+                &from,
+                caller,
+                id,
+                Purpose::Assignment,
+                new.text,
+                Mode::Queue,
+                new.mentions,
+                None,
+            )
             .await?;
         let request = Request {
             caller,
@@ -146,20 +161,141 @@ impl Sessions {
         child: SessionId,
         message: Message,
     ) -> Result<Handoff> {
+        self.handoff(caller, child, message, None).await
+    }
+
+    /// A role preset may select a different harness. Never let a preset carry
+    /// unrestricted execution into a goal whose lead still needs permissions.
+    pub async fn check_worker(&self, caller: SessionId, child: SessionId) -> Result<()> {
+        let (lead, worker) = tokio::try_join!(self.snapshot(caller), self.snapshot(child))?;
+        let unrestricted = |now: &crate::Snapshot| {
+            let mode = now.settings.permission_mode.as_deref();
+            Ok::<_, Error>(self.0.harness(&now.harness)?.info().never_asks(mode))
+        };
+        if !unrestricted(&lead)? && unrestricted(&worker)? {
+            return Err(Error::forbidden(
+                "This worker has more access than its lead. Choose a restricted preset or review its permissions.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Cross-checkout work uses the same durable outcome ledger, without
+    /// conferring the authority to archive, cancel or approve for a delegate.
+    pub async fn assign_linked(
+        &self,
+        caller: SessionId,
+        child: SessionId,
+        message: Message,
+        instructions: String,
+    ) -> Result<Handoff> {
+        let linked = self
+            .0
+            .store
+            .read(move |db| {
+                Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM lead_member a JOIN lead_member b ON a.task_id=b.lead_id
+             WHERE a.session_id=?1 AND b.session_id=?2 AND a.task_id=a.lead_id
+               AND a.held=0 AND b.held=0 AND a.task_id!=b.task_id)",
+            [caller.get(), child.get()], |row| row.get::<_,bool>(0))?)
+            })
+            .await?;
+        if !linked {
+            return Err(Error::forbidden("This worker is not available to this lead."));
+        }
+        self.check_worker(caller, child).await?;
+        self.handoff(caller, child, message, Some(instructions)).await
+    }
+
+    /// Identify the goal for MCP discovery and prompt ordering. Actions still
+    /// check ownership, permissions and the relevant task or ticket.
+    pub async fn goal_membership(&self, id: SessionId) -> Result<Option<(base::TaskId, GoalRole)>> {
+        self.0
+            .store
+            .read(move |db| {
+                use store::OptionalExtension;
+                Ok(db
+                    .prepare_cached(
+                        "SELECT lead_id,task_id=lead_id FROM lead_member WHERE session_id=?1",
+                    )?
+                    .query_row([id.get()], |r| {
+                        let role =
+                            if r.get::<_, bool>(1)? { GoalRole::Lead } else { GoalRole::Worker };
+                        Ok((base::TaskId::from_row(r.get(0)?), role))
+                    })
+                    .optional()?)
+            })
+            .await
+    }
+
+    /// Used at the tool boundary to keep managed agents inside their assignment.
+    pub async fn managed(
+        &self,
+        id: SessionId,
+        task: Option<i64>,
+        session: Option<i64>,
+    ) -> Result<bool> {
+        self.0
+            .store
+            .read(move |db| {
+                use store::OptionalExtension;
+                let source = db
+                    .prepare_cached("SELECT lead_id, held FROM lead_member WHERE session_id=?1")?
+                    .query_row([id.get()], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?))
+                    })
+                    .optional()?;
+                let Some((lead, held)) = source else {
+                    return Ok(false);
+                };
+                let allowed = !held
+                    && match (task, session) {
+                        (None, None) => true,
+                        _ => db
+                            .prepare_cached(
+                                "SELECT EXISTS(SELECT 1 FROM lead_member WHERE lead_id=?1
+                    AND (?2 IS NULL OR task_id=?2) AND (?3 IS NULL OR session_id=?3))",
+                            )?
+                            .query_row(store::params![lead, task, session], |row| row.get(0))?,
+                    };
+                if !allowed {
+                    return Err(Error::forbidden(
+                        "This resource is outside the active assignment.",
+                    )
+                    .into());
+                }
+                Ok(true)
+            })
+            .await
+    }
+
+    async fn handoff(
+        &self,
+        caller: SessionId,
+        child: SessionId,
+        message: Message,
+        instructions: Option<String>,
+    ) -> Result<Handoff> {
         check_request(&message.request)?;
         let mode = serde_json::to_string(&message.mode)?;
-        let digest =
-            digest(&[&message.text, &child.to_string(), &mode, &mentioned(&message.mentions)]);
+        let child_id = child.to_string();
+        let mentions = mentioned(&message.mentions);
+        let mut parts = vec![message.text.as_str(), &child_id, &mode, &mentions];
+        parts.extend(instructions.as_deref());
+        let digest = digest(&parts);
         if let Some(earlier) = self.requested(caller, &message.request, &digest).await? {
             return Ok(earlier);
         }
-        self.own_delegate(caller, child).await?;
+        if instructions.is_none() {
+            self.own_delegate(caller, child).await?;
+        }
         not_cancelling(&self.0, &[caller, child])?;
         let (from, _) = self.sender(caller).await?;
         let Message { request, text, mode, mentions } = message;
         let id = derived_id([&*caller.to_string(), "assign", &request]);
-        let mut prompt =
-            self.compose(&from, caller, id, Purpose::Assignment, text, mode, mentions).await?;
+        let mut prompt = self
+            .compose(&from, caller, id, Purpose::Assignment, text, mode, mentions, instructions)
+            .await?;
         prompt.assignment = Some(Request {
             caller,
             id: request.clone(),
@@ -196,7 +332,7 @@ impl Sessions {
         let Message { request, text, mode, mentions } = message;
         let id = derived_id([&*caller.to_string(), &to.to_string(), &request]);
         let prompt =
-            self.compose(&from, caller, id, Purpose::Message, text, mode, mentions).await?;
+            self.compose(&from, caller, id, Purpose::Message, text, mode, mentions, None).await?;
         self.submit(to, prompt).await
     }
 
@@ -359,6 +495,7 @@ impl Sessions {
         text: String,
         mode: Mode,
         mentions: Vec<Mention>,
+        note: Option<String>,
     ) -> Result<NewPrompt> {
         if text.trim().is_empty() {
             return Err(Error::invalid("Write what the other conversation should know or do."));
@@ -376,9 +513,16 @@ impl Sessions {
                 id: id.to_string(),
             }),
             mentions,
+            note,
             ..Envelope::default()
         };
-        let text = envelope.encode(&self.0.guidance);
+        // A linked assignment comes with role instructions. The ordinary
+        // delegation guide would suggest messaging tools unavailable to it.
+        let text = if purpose == Purpose::Assignment && envelope.note.is_some() {
+            envelope.encode(&crate::Guidance::default())
+        } else {
+            envelope.encode(&self.0.guidance)
+        };
         let draft = Draft { id, envelope, images: vec![], mode };
         NewPrompt::prepare(&self.0.images, scope, draft, text, Origin::Agent, Some(from.id)).await
     }

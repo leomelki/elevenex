@@ -64,7 +64,17 @@ async fn read(app: Arc<App>, call: Call) -> Result<Answer> {
 
 async fn command(app: Arc<App>, call: Call) -> Result<Answer> {
     let (task, session) = target(&call)?;
-    Answer::json(&app.chat.command(task, session, call.json()?).await?)
+    let command: chat::Command = call.json()?;
+    // Order steering with the same goal's in-flight actions *outside* its
+    // actor. A checkout being prepared must not bounce a person's message.
+    let _turn = if matches!(command.action, chat::Action::Send { .. })
+        && let Some((goal, _)) = app.sessions.goal_membership(session).await?
+    {
+        Some(app.leads.coordination.enter(goal).await)
+    } else {
+        None
+    };
+    Answer::json(&app.chat.command(task, session, command).await?)
 }
 
 async fn activity(app: Arc<App>, call: Call) -> Result<Answer> {

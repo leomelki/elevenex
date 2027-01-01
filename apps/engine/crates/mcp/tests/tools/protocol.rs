@@ -46,7 +46,11 @@ async fn every_client_is_greeted_and_gets_the_tools() {
         let expected = if client == "a later one" { &json!("2025-11-25") } else { asked };
         assert_eq!(&answer["result"]["protocolVersion"], expected, "{client}");
         assert!(answer["result"]["capabilities"]["tools"].is_object());
-        assert!(answer["result"]["instructions"].as_str().unwrap().contains("create_session"));
+        let instructions = answer["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains("create_session"));
+        assert!(
+            instructions.contains("own shell tool") && instructions.contains("run_terminal only")
+        );
     }
     let ready = br#"{"method":"notifications/initialized","jsonrpc":"2.0"}"#;
     assert!(matches!(world.tools.handle(world.me, ready).await, Reply::Accepted));

@@ -69,6 +69,7 @@ struct Turn {
 /// Text being streamed for a step that is not in the log yet.
 struct Stream {
     step: Option<u64>,
+    thinking: bool,
     id: ItemId,
     text: String,
 }
@@ -537,8 +538,10 @@ impl Driver {
             return;
         }
         self.wait_for(|driver| {
-            let written =
-                |stream: &Stream| stream.step.is_none_or(|step| driver.logged >= Some(step));
+            let written = |stream: &Stream| match stream.step {
+                Some(step) => driver.logged >= Some(step),
+                None => driver.stopped || driver.outgoing.iter().all(|sent| sent.command),
+            };
             driver.stream.as_ref().is_none_or(written)
                 && driver.outgoing.iter().all(|sent| sent.seen || sent.command)
         })
@@ -640,6 +643,16 @@ impl Driver {
         }
     }
 
+    /// Some clients omit messageId on ordinary replies. Their provisional
+    /// item cannot be updated in place by the numbered item from the log.
+    async fn remove_preview(&mut self) {
+        if self.stream.as_ref().is_some_and(|s| s.step.is_none())
+            && let Some(stream) = self.stream.take()
+        {
+            self.events.send(Event::Remove { id: stream.id }).await;
+        }
+    }
+
     async fn chunk(&mut self, update: &Value, thinking: bool) {
         let mut chunk = update["content"]["text"].as_str().unwrap_or_default();
         if chunk.is_empty() {
@@ -654,12 +667,22 @@ impl Driver {
             if self.logged >= Some(step) {
                 return;
             }
+        } else if self.outgoing.iter().any(|sent| !sent.command) {
+            if self.stream.is_none() && self.outgoing.iter().any(|sent| !sent.seen && !sent.command)
+            {
+                self.wait_for(|driver| {
+                    driver.outgoing.iter().all(|sent| sent.seen || sent.command)
+                })
+                .await;
+            }
+            if self.stopped {
+                return;
+            }
         }
         let same = |stream: &Stream| match step {
             Some(step) if thinking => *stream.id == *thinking_id(step),
             Some(step) => *stream.id == *text_id(step),
-            // Replies of the CLI itself, such as to `/usage`, have no step.
-            None => stream.step.is_none(),
+            None => stream.step.is_none() && stream.thinking == thinking,
         };
         if let Some(stream) = self.stream.as_mut().filter(|stream| same(stream)) {
             stream.text.push_str(chunk);
@@ -667,6 +690,7 @@ impl Driver {
             self.events.send(Event::Append { id, text }).await;
             return;
         }
+        self.remove_preview().await;
         // Separates replies for clients that show them as one text.
         chunk = chunk.strip_prefix("\n\n").unwrap_or(chunk);
         let id: ItemId = match step {
@@ -675,7 +699,7 @@ impl Driver {
             None => format!("live:{}", base::uuid()).into(),
         };
         let text = chunk.to_owned();
-        self.stream = Some(Stream { step, id: id.clone(), text: text.clone() });
+        self.stream = Some(Stream { step, thinking, id: id.clone(), text: text.clone() });
         let body = if thinking {
             Body::Thinking { text }
         } else {
@@ -705,7 +729,10 @@ impl Driver {
             sleep(Duration::from_millis(5)).await;
         };
         match call {
-            Some(call) => drop(self.calls.insert(native, call)),
+            Some(call) => {
+                self.remove_preview().await;
+                self.calls.insert(native, call);
+            }
             None => tracing::debug!(name, "a tool call did not reach Antigravity's log in time"),
         }
     }
@@ -788,6 +815,8 @@ impl Driver {
             self.stopped = step.is_last();
             if self.stream.as_ref().is_some_and(|stream| stream.step == self.logged) {
                 self.stream = None;
+            } else if step.is_reply() {
+                self.remove_preview().await;
             }
             let rows = self.projector.step(&step);
             if step.is_prompt()

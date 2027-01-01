@@ -1,0 +1,162 @@
+<header>
+  <button type="button" class="place" [disabled]="!deskId()" (click)="leads.showDesk(null)"><ex-icon name="target" [size]="15" />Desk</button>
+  @if (deskId()) {
+    @if (leads.current(); as card) { @for (item of [card]; track item.question?.id) { <span class="because" animate.enter="words">{{ why(card) }}</span> } }
+    @if (leads.questions().length > 1) {
+      <div class="queue" role="group" aria-label="Open questions">
+        @for (card of queue(); track card.question?.id) {
+          @let project = leads.projectFor(card);
+          <button type="button" [attr.aria-current]="card.question?.id === deskId() ? 'true' : null" [attr.aria-label]="card.question?.title" [exTooltip]="card.question?.title ?? ''" tooltipSide="bottom" (click)="leads.showDesk(card.question!.id)">
+            <ex-project-mark [size]="18" [name]="project?.name ?? card.title" [hue]="project?.hue ?? 'steel'" [logo]="project?.logo" [icon]="project?.icon" [emoji]="project?.emoji" [decorative]="true" />
+          </button>
+        }
+      </div>
+    }
+    @if (position() >= 0) { <span class="of">{{ position() + 1 }} of {{ leads.questions().length }}</span> }
+  } @else {
+    <span class="because"></span>
+    @if (leads.count() && leads.unread()) {
+      <button exButton size="sm" variant="ghost" aria-label="Jump to replies" (click)="jumpToReplies()"><ex-icon name="chat" [size]="13" />{{ leads.unread() }} {{ leads.unread() === 1 ? 'reply' : 'replies' }}</button>
+    }
+    <button exButton size="sm" variant="ghost" (click)="leads.creating.set(true)" [disabled]="leads.disabled()"><ex-icon name="plus" [size]="13" />New<ex-kbd>N</ex-kbd></button>
+  }
+</header>
+<div class="stage">
+  @if (deskId()) {
+    @let goal = leads.goal();
+    @if (goal && goal.question) {
+      @for (question of [goal.question]; track question.id) {
+        @let project = leads.projectFor(leads.current()!);
+        <article class="item" animate.enter="arrive" animate.leave="depart" [attr.aria-label]="question.choice.title">
+          <div class="scroll"><div class="sheet">
+            <div class="context">
+              <button type="button" class="whole" exTooltip="Open this goal (O)" (click)="leads.open(goal)">
+                <ex-project-mark [size]="22" [name]="project?.name ?? goal.title" [hue]="project?.hue ?? 'steel'" [logo]="project?.logo" [icon]="project?.icon" [emoji]="project?.emoji" [decorative]="true" />
+                <strong [attr.data-travel-from]="'lead-' + goal.task">{{ leads.current()?.title ?? goal.title }}</strong><ex-icon name="chevron-right" [size]="12" />
+              </button>
+            </div>
+            <ex-lead-question [question]="question" />
+          </div></div>
+          <footer>
+            @if (leads.talk(); as said) {
+              <ex-lead-reply class="asked" animate.enter="arrive" [text]="said.text" [reply]="said.reply" [talk]="said" [rows]="leads.rows()"
+                [harness]="leads.live().get(goal.session)?.harness" [doing]="leads.live().get(goal.session)?.doing ?? ''"
+                (workerOpened)="leads.open($event)" (opened)="leads.openConversation(goal, said)" (dismissed)="leads.read(goal, said)" />
+            }
+            <ex-lead-answer [question]="question" [field]="true" />
+          </footer>
+        </article>
+      }
+    } @else if (leads.error()) {
+      <div class="sheet"><button exButton [disabled]="leads.disabled()" (click)="leads.retry()">Reload question</button></div>
+    } @else { <div class="sheet loading"><ex-skeleton variant="message" [count]="2" /></div> }
+  } @else {
+    <div class="scroll" animate.enter="arrive">
+      @if (leads.error() && !leads.cards().length) {
+      <div class="sheet"><button exButton [disabled]="leads.disabled()" (click)="leads.retry()">Reload Desk</button></div>
+    } @else if (!leads.known()) { <div class="sheet loading"><ex-skeleton variant="message" [count]="2" /></div> } @else {
+      <section class="overview" [class.clear]="!leads.count()" [exFlip]="order()">
+        <h1 exArrive class="ex-text-display">{{ headline() }}.</h1>
+        @if (leads.count()) {
+          <ol class="stack">
+            @for (card of leads.questions(); track card.task; let first = $first) {
+              @let project = leads.projectFor(card);
+              <li [attr.data-flip]="card.task"><button type="button" data-row class="row" [class.first]="first" (click)="leads.showDesk(card.question!.id)">
+                <ex-project-mark [size]="first ? 30 : 24" [name]="project?.name ?? card.title" [hue]="project?.hue ?? 'steel'" [logo]="project?.logo" [icon]="project?.icon" [emoji]="project?.emoji" [decorative]="true" />
+                <span class="what"><strong>{{ card.question?.title }}</strong><small>{{ project?.name }} · {{ card.title }}</small></span>
+                @if (first) { <span class="go" aria-hidden="true">Answer<ex-kbd>↵</ex-kbd></span> } @else { <ex-icon name="chevron-right" [size]="14" /> }
+              </button></li>
+            }
+            @for (request of leads.requests(); track request.session; let first = $first) {
+              <li [attr.data-flip]="'r' + request.session"><button type="button" data-row class="row" [class.first]="first && !leads.questions().length" (click)="leads.open(request, 'Conversation')">
+                <span class="glyph"><ex-status-glyph status="attention" [size]="16" /></span>
+                <span class="what"><strong>{{ request.name }}</strong><small>{{ request.projectName }}</small></span>
+                @if (first && !leads.questions().length) { <span class="go" aria-hidden="true">Open<ex-kbd>↵</ex-kbd></span> } @else { <ex-icon name="chevron-right" [size]="14" /> }
+              </button></li>
+            }
+            @for (card of leads.concerns(); track card.task; let first = $first) {
+              @let view = leads.summary(card);
+              @let primary = first && !leads.questions().length && !leads.requests().length;
+              @let stopped = view.phase === 'stopped';
+              @let talk = card.talks?.[0];
+              @if (stopped && talk?.held) {
+                <li [attr.data-flip]="card.task"><ex-desk-reply [talk]="talk!" [card]="card" /></li>
+              } @else {
+              <li [attr.data-flip]="card.task"><button type="button" data-row class="row concern" [class.first]="primary" (click)="leads.open(card, stopped ? 'Conversation' : 'Result')">
+                <span class="glyph"><ex-status-glyph status="attention" [size]="16" /></span>
+                <span class="what"><strong>{{ card.title }}</strong><small>{{ leads.projectFor(card)?.name }} · {{ phases[view.phase] }}</small></span>
+                @if (primary) { <span class="go" aria-hidden="true">{{ stopped ? 'Open' : 'Review' }}<ex-kbd>↵</ex-kbd></span> } @else { <ex-icon name="chevron-right" [size]="14" /> }
+              </button></li>
+              }
+            }
+          </ol>
+        }
+        @if (replies().length) {
+          <section class="part replies">
+            <h2 data-flip="h-talks">Replies</h2>
+            <div class="talks">
+              @for (item of replies(); track item.talk.id) {
+                <ex-desk-reply [attr.data-flip]="'t' + item.talk.id" animate.enter="arrive" [talk]="item.talk" [card]="item.card" />
+              }
+            </div>
+          </section>
+        }
+        @if (ready().length) {
+          <section class="part">
+            <h2 data-flip="h-ready">{{ needsReview() ? 'Ready' : 'Accepted' }}</h2>
+            @for (card of ready(); track card.task) {
+              @let view = leads.summary(card);
+              @let project = leads.projectFor(card);
+              <div class="won" [attr.data-flip]="card.task" animate.enter="arrive" animate.leave="depart">
+                <button type="button" data-row class="over" [attr.aria-label]="card.title" (click)="leads.open(card, 'Result')"></button>
+                <ex-goal-ring [checks]="view.checks" [phase]="view.phase" [size]="30" />
+                <span class="what"><span class="titled"><ex-project-mark [size]="16" [name]="project?.name ?? card.title" [hue]="project?.hue ?? 'steel'" [logo]="project?.logo" [icon]="project?.icon" [emoji]="project?.emoji" [decorative]="true" /><strong [attr.data-travel-from]="'lead-' + card.task">{{ card.title }}</strong></span><small>{{ view.headline }}</small></span>
+                <button exButton size="sm" (click)="leads.open(card, 'Result')">{{ view.phase === 'done' ? 'Finish' : 'Review' }}<ex-icon name="chevron-right" [size]="12" /></button>
+              </div>
+            }
+          </section>
+        }
+        <button type="button" data-row data-flip="new" class="new" [disabled]="leads.disabled()" (click)="leads.creating.set(true)"><ex-icon name="plus" /><span>What should happen next?</span><ex-kbd>N</ex-kbd></button>
+        @if (going().length || waiting().length) {
+          <section class="part">
+            <h2 data-flip="h-going">{{ atWork() || waiting().length ? 'Under way' : 'Other goals' }} @if (atWork()) { <span>{{ atWork() }}</span> }</h2>
+            @for (item of waiting(); track item.talk.id) {
+              <ex-desk-reply [attr.data-flip]="'t' + item.talk.id" animate.enter="arrive" [talk]="item.talk" [card]="item.card" />
+            }
+            @for (card of going(); track card.task) {
+              @let project = leads.projectFor(card);
+              @let view = leads.summary(card);
+              <button type="button" data-row class="goal live" [attr.data-flip]="card.task" (click)="leads.open(card)">
+                <ex-goal-ring [checks]="view.checks" [phase]="view.phase" [size]="18" />
+                <span class="named"><ex-project-mark [size]="16" [name]="project?.name ?? card.title" [hue]="project?.hue ?? 'steel'" [logo]="project?.logo" [icon]="project?.icon" [emoji]="project?.emoji" [decorative]="true" /><strong [attr.data-travel-from]="'lead-' + card.task">{{ card.title }}</strong></span>
+                @if (busy(view.phase)) { <ex-doing-line [text]="phases[view.phase]" /><ex-live-clock [since]="view.since" /> } @else { <span class="number">{{ phases[view.phase] }}</span> }
+              </button>
+            }
+          </section>
+        }
+        @if (deferred().length) {
+          <section class="part">
+            <h2>For later</h2>
+            @for (card of deferred(); track card.task) {
+              <button type="button" data-row class="goal live" (click)="leads.showDesk(card.question!.id)"><ex-icon name="clock" [size]="15" /><span class="named"><strong>{{ card.question?.title }}</strong></span></button>
+            }
+          </section>
+        }
+        @if (leads.older().length) { <button exButton size="sm" variant="ghost" (click)="leads.latest()">Latest</button> }
+        @if (leads.more()) { <button exButton size="sm" variant="ghost" [disabled]="leads.paging()" (click)="leads.refresh(true)">Older goals</button> }
+        @if (leads.closed().length) {
+          <section class="part">
+            <h2>Recently closed</h2>
+            @for (goal of leads.closed(); track goal.task) {
+              <div class="won"><ex-icon name="archive" [size]="16" />
+                <span class="what"><strong>{{ goal.title }}</strong><small>{{ goal.published ? 'Pushed · Undo reopens locally' : 'Closed locally' }}</small></span>
+                <button exButton size="sm" data-row [disabled]="leads.pending(goal.task) || leads.workspace.offline()" (click)="leads.reopen(goal)">Undo</button>
+              </div>
+            }
+          </section>
+        }
+      </section>
+      }
+    </div>
+  }
+</div>

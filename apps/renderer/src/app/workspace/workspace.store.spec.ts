@@ -7,7 +7,7 @@ import type {
 import { WorkspaceRowsFixture } from '../../../preview/workspace-rows-fixture';
 import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatDrafts } from '../session-chat/session-chat-drafts';
-import { workspaceSession, workspaceTask } from '../testing/samples';
+import { taskPage, workspaceSession, workspaceTask } from '../testing/samples';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceDialogsComponent } from './workspace-dialogs.component';
 import { PanelToolIntents } from './panel-tool-intents';
@@ -268,6 +268,44 @@ describe('opening the workspace', () => {
 });
 
 describe('what the engine tells', () => {
+  it('coalesces resets during a slow read and follows up once for changes that overtook it', async () => {
+    const { store, bridge, engine, start, followed, projects } = setup();
+    await start(); await followed();
+    const slow = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => { await slow.promise; return engine.readTasks(query); });
+    engine.announce({ reset: true });
+    projects([{ ...project, name: 'Latest' }]);
+    for (let i = 0; i < 10; i++) engine.announce({ projects: true });
+    expect(store.loading()).toBe(false);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(2);
+    slow.resolve(); await settle(); await settle();
+    expect(store.projects()[0]?.name).toBe('Latest');
+    expect(bridge.workspaceProjects).toHaveBeenCalledTimes(3);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(3);
+    expect(bridge.workspaceEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares simultaneous refreshes and keeps a newer selection and live counts', async () => {
+    const { store, bridge, engine, start, followed } = setup();
+    engine.sessions = [session, workspaceSession(6, 3)];
+    await start(); store.selectSession({ taskId: '3', sessionId: '5' }); await followed();
+    const slow = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => {
+      const before = engine.readTasks(query);
+      await slow.promise;
+      return before;
+    });
+    const first = store.refresh(), second = store.refresh();
+    store.selectSession({ taskId: '3', sessionId: '6' });
+    engine.patchSession(6, { status: 'running' });
+    await settle();
+    expect(store.loading()).toBe(true);
+    slow.resolve(); await Promise.all([first, second]);
+    expect([store.loading(), store.selectedSession()?.id, store.selectedSession()?.status, store.activity().running]).toEqual([false, 6, 'running', 1]);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(2);
+    expect(bridge.workspaceProjects).toHaveBeenCalledTimes(2);
+  });
+
   it('shows rows, counts and git as they change, without reading anything', async () => {
     const { store, bridge, engine, start, followed, projects } = setup();
     projects([project, { ...project, id: 2, name: 'Other' }]);
@@ -339,6 +377,19 @@ describe('what the engine tells', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(bridge.workspaceProjects.mock.calls).toHaveLength(reads);
   });
+
+  it('surfaces a refused background read without polling or hiding the task page', async () => {
+    const { store, bridge, engine, start, followed } = setup();
+    await start(); await followed();
+    vi.useFakeTimers();
+    bridge.workspaceTasks.mockResolvedValueOnce(refused('Access denied'));
+    engine.announce({ reset: true });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(2);
+    expect([store.loading(), store.error(), store.tasks()[0]?.id]).toEqual([false, 'Access denied', '3']);
+    await store.refresh();
+    expect(store.error()).toBeNull();
+  });
   it('follows nothing while the window cannot be seen, and goes on where it was', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const { store, bridge, engine, start, followed } = setup();
@@ -368,6 +419,40 @@ describe('what the engine tells', () => {
 });
 
 describe('going through projects and tasks', () => {
+  it('refreshes an older task page in place until Newest tasks is requested', async () => {
+    const { store, bridge, engine, emit, start } = setup();
+    const older = workspaceTask(50), olderSession = workspaceSession(60, 50);
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) =>
+      query.cursor || query.task === 50
+        ? ok(taskPage([[older, [olderSession]]], { earlier: true, changes: engine.at() }))
+        : ok(taskPage([[task, [session]]], { nextCursor: 'next', changes: engine.at() })));
+    await start(); store.selectSession({ taskId: '3', sessionId: '5' });
+    await store.loadTasks('next');
+    expect(store.selected()).toBeNull();
+    await store.refresh();
+    expect(store.tasks()[0]?.id).toBe('50');
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    emit({ revision: 3, scope: { id: 'back', environment: local } }); TestBed.tick(); await start();
+    expect(bridge.workspaceTasks).toHaveBeenLastCalledWith('back', { projectId: null, state: 'active', task: 50, limit: 20 });
+    store.selectSession({ taskId: '50', sessionId: '60' });
+    await store.loadTasks();
+    expect([store.taskPage(), store.tasks()[0]?.id]).toEqual([false, '3']);
+  });
+
+  it('releases the loading indicator when a link supersedes a pending task list', async () => {
+    const { store, bridge, engine, projects, start } = setup();
+    projects([project, { ...project, id: 2 }]);
+    await start();
+    const delayed = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => { await delayed.promise; return engine.readTasks(query); });
+    const navigating = store.selectProject('2');
+    expect([store.loading(), store.tasks()]).toEqual([true, []]);
+    await store.openSession('scope', { taskId: 99, sessionId: 999 });
+    delayed.resolve(); await navigating;
+    expect(store.loading()).toBe(false);
+    expect(store.error()).toContain('no longer available');
+  });
+
   it('keeps the rows that stay while a project is read, and says why if it cannot be', async () => {
     const { store, bridge, engine, start, projects } = setup();
     projects([project, { ...project, id: 2 }]);
@@ -925,6 +1010,111 @@ describe('closing and archiving', () => {
 });
 
 describe('while the machine cannot be reached', () => {
+  it('retains the page when disconnect and reconnect arrive before the next render', async () => {
+    const { store, bridge, engine, emit, start, followed } = setup();
+    await start(); store.selectSession({ taskId: '3', sessionId: '5' }); await followed();
+    const slow = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => { await slow.promise; return engine.readTasks(query); });
+    emit({ revision: 2, scope: null });
+    emit({ revision: 3, scope: { id: 'back', environment: local } });
+    TestBed.tick();
+    expect([store.loading(), store.offline(), store.tasks()[0]?.id, store.selectedSession()?.id]).toEqual([true, true, '3', 5]);
+    slow.resolve(); await start(); await followed();
+    expect(store.selected()).toEqual({ scopeId: 'back', taskId: 3, sessionId: 5 });
+    expect([store.loading(), store.offline(), bridge.environmentStatus.mock.calls.length]).toEqual([false, false, 1]);
+  });
+
+  it('pauses a failed opening while hidden, bounds retries and leaves manual refresh available', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { bridge, store, start, engine } = setup();
+    bridge.workspaceTasks.mockResolvedValue({ ok: false, error: { code: 'timeout', message: 'Timed out' } });
+    await start();
+    hidden.mockReturnValue(true); document.dispatchEvent(new Event('visibilitychange')); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false); document.dispatchEvent(new Event('visibilitychange')); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(3);
+    expect([store.loading(), store.canRead(), store.error()]).toEqual([false, true, 'Timed out']);
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) => engine.readTasks(query));
+    await store.refresh(); TestBed.tick(); await vi.advanceTimersByTimeAsync(100);
+    expect([store.restoring(), store.error(), store.tasks().length, engine.followers]).toEqual([false, null, 1, 1]);
+  });
+
+  it('cancels a pending retry on disconnect and on disposal', async () => {
+    vi.useFakeTimers();
+    const { bridge, store, start, emit } = setup();
+    bridge.workspaceProjects.mockRejectedValue(new Error('Interrupted'));
+    await start();
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([store.loading(), bridge.workspaceProjects.mock.calls.length]).toEqual([false, 1]);
+    emit({ revision: 3, scope: { id: 'back', environment: local } }); TestBed.tick(); await start();
+    TestBed.resetTestingModule();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.workspaceProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the last page browsable and never starts a loading state for an offline read', async () => {
+    const { store, bridge, emit, projects, engine, start } = setup();
+    projects([project, { ...project, id: 2 }]);
+    engine.tasks = [task, workspaceTask(7, { projectId: 2 })];
+    engine.sessions = [session, workspaceSession(9, 7)];
+    await start();
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    await store.refresh();
+    expect(store.loading()).toBe(false);
+    await store.showClosed(); await store.loadTasks();
+    expect([store.loading(), store.closed(), store.tasks().length]).toEqual([false, false, 2]);
+    await store.selectProject('2'); await store.selectProject('all');
+    expect([rowsOf(store), rowsOf(store, '7')]).toEqual([['5'], ['9']]);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(1);
+    expect(bridge.workspaceProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('finishes reconnecting on the project picked while the old page was still loading', async () => {
+    const { store, bridge, emit, projects, engine, start, followed } = setup();
+    projects([project, { ...project, id: 2 }]);
+    engine.tasks = [task, workspaceTask(7, { projectId: 2 })];
+    engine.sessions = [session, workspaceSession(9, 7)];
+    await start(); await store.selectProject('1');
+    store.selectSession({ taskId: '3', sessionId: '5' }); await followed();
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    const slow = deferred<void>();
+    bridge.workspaceTasks.mockImplementationOnce(async (_scope, query) => { await slow.promise; return engine.readTasks(query); });
+    emit({ revision: 3, scope: { id: 'back', environment: local } }); TestBed.tick();
+    expect(store.loading()).toBe(true);
+    await store.selectProject('2');
+    expect([store.loading(), store.restoring(), store.offline(), store.asOf()]).toEqual([false, false, false, null]);
+    await followed();
+    slow.resolve(); await settle();
+    engine.patchTask(7, { name: 'After reconnect' });
+    expect([store.activeProject(), store.tasks().map(row => row.title), rowsOf(store, '7')]).toEqual(['2', ['After reconnect'], ['9']]);
+    expect(bridge.workspaceEvents.mock.lastCall?.[0]).toBe('back');
+  });
+
+  it('ignores a superseded recovery and retries a transient failure without losing the cached selection', async () => {
+    const { store, bridge, emit, engine, start, followed } = setup();
+    await start(); store.selectSession({ taskId: '3', sessionId: '5' }); await followed();
+    vi.useFakeTimers();
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    const old = deferred<Awaited<ReturnType<BackendApi['workspaceTasks']>>>();
+    bridge.workspaceTasks.mockReturnValueOnce(old.promise);
+    emit({ revision: 3, scope: { id: 'brief', environment: local } }); TestBed.tick();
+    emit({ revision: 4, scope: null }); TestBed.tick();
+    bridge.workspaceTasks.mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'Interrupted' } });
+    emit({ revision: 5, scope: { id: 'back', environment: local } }); TestBed.tick(); await settle();
+    expect([store.loading(), store.error(), store.selectedSession()?.id]).toEqual([false, 'Interrupted', 5]);
+    old.resolve(refused('Obsolete')); await settle();
+    engine.patchTask(3, { name: 'Changed while away' });
+    await vi.advanceTimersByTimeAsync(10_000); TestBed.tick(); await vi.advanceTimersByTimeAsync(100);
+    expect(store.selected()).toEqual({ scopeId: 'back', taskId: 3, sessionId: 5 });
+    expect([store.loading(), store.restoring(), store.error(), store.tasks()[0]?.title, engine.followers]).toEqual([false, false, null, 'Changed while away', 1]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(4);
+  });
+
   it.each([false, true])('keeps an interrupted create request ID after another draft opens (recovered: %s)', async recovered => {
     const { store, bridge, start, emit } = setup(); await start(); await store.openNewTask();
     let finish!: (value: BackendResult<WorkspaceTask>) => void;

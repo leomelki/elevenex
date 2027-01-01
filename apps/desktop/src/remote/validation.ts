@@ -89,7 +89,7 @@ function workspaceView(value: unknown): WorkspaceViewState {
   const input = object(value, ['panel', 'panelOpen', 'openPanelTaskIds', 'wideReview', 'closed', 'filter', 'collapsedTaskIds', 'projectSessions']);
   const migratedActions = input['panel'] === 'actions';
   const panel = migratedActions ? 'terminal' : input['panel'], filter = input['filter'];
-  if (panel !== 'terminal' && panel !== 'changes' && panel !== 'artefacts' && panel !== 'code' && panel !== 'browser' && panel !== 'apps') throw new Error('Invalid workspace panel');
+  if (panel !== 'terminal' && panel !== 'changes' && panel !== 'artefacts' && panel !== 'code' && panel !== 'browser' && panel !== 'apps' && panel !== 'progress') throw new Error('Invalid workspace panel');
   if (filter !== null && filter !== 'attention' && filter !== 'running' && filter !== 'review' && filter !== 'done') throw new Error('Invalid workspace filter');
   const flag = (key: string): boolean => {
     const value = input[key];

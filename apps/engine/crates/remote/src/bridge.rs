@@ -129,7 +129,7 @@ async fn work(
             let key = home.prepare()?;
             let place = home.place(&key)?;
             let search = Search { home: &home, own: &own, exact, place: &place, key: &key };
-            let found = search.find(link, &mut orders).await?;
+            let found = link.during_setup(search.find(link, &mut orders)).await?;
             let running = found.1.engine.as_deref().and_then(|name| name.parse().ok());
             let keep: Vec<&Version> = std::iter::once(&own).chain(&running).collect();
             home.tidy(&keep);
@@ -198,11 +198,12 @@ enum Verdict {
 /// an older one, which could not read its data.
 fn judge(own: &Version, exact: bool, best: &Version, about: &About) -> Verdict {
     let running: Option<Version> = about.engine.as_deref().and_then(|name| name.parse().ok());
-    if running.as_ref() == Some(own) {
+    let compatible = about.protocol == own.protocol && about.leads && about.optional_lead_limits;
+    if compatible && running.as_ref() == Some(own) {
         return Verdict::Join;
     }
     let newer = running.as_ref().is_some_and(|running| running.age(own).is_gt());
-    match (about.protocol == own.protocol, newer) {
+    match (compatible, newer) {
         (false, true) => Verdict::Refuse,
         (false, false) => Verdict::Replace,
         (true, false) if exact => Verdict::Replace,
@@ -288,7 +289,12 @@ impl Search<'_> {
         }
         drop(following);
         let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
-        Following::begin(stream, As::Desktop).await.map(Some)
+        let (following, joined) = Following::begin(stream, As::Desktop).await?;
+        // Another bridge may have replaced the engine between the two connections.
+        if joined.engine != about.engine {
+            return Ok(None);
+        }
+        Ok(Some((following, joined)))
     }
 
     /// Agents may be at work in it, so a person decides.
@@ -352,19 +358,24 @@ pub fn describe(version: &str, built: u64) -> String {
 mod tests {
     use super::*;
 
+    fn about(version: &Version) -> About {
+        About {
+            version: String::new(),
+            protocol: version.protocol,
+            leads: true,
+            optional_lead_limits: true,
+            engine: Some(version.to_string()),
+            background: false,
+            usage: Usage::default(),
+        }
+    }
+
     #[test]
     fn an_engine_makes_place_only_for_a_newer_one() {
         let version = |protocol: u32, built: u64, digit: char| Version {
             protocol,
             built,
             digest: digit.to_string().repeat(16),
-        };
-        let about = |version: &Version| About {
-            version: String::new(),
-            protocol: version.protocol,
-            engine: Some(version.to_string()),
-            background: false,
-            usage: Usage::default(),
         };
         let own = version(2, 20, 'a');
         let twin = version(2, 20, 'b');
@@ -387,6 +398,10 @@ mod tests {
         let best = version(2, 40, 'd');
         assert_eq!(judge(&own, false, &best, &about(&own)), Verdict::Join);
         assert_eq!(judge(&own, false, &best, &about(&version(2, 30, 'c'))), Verdict::Refresh);
+        let newer = About { leads: false, ..about(&best) };
+        assert_eq!(judge(&own, false, &own, &newer), Verdict::Refuse);
+        let legacy = About { optional_lead_limits: false, ..about(&version(2, 10, 'c')) };
+        assert_eq!(judge(&own, false, &own, &legacy), Verdict::Replace);
     }
 
     /// Answers each connection with the next of these: an engine that says what
@@ -420,18 +435,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_terminal_on_an_engine_without_desk_prompts_for_an_update() {
+        expect_update_prompt(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_busy_desk_that_requires_numeric_limits_prompts_for_an_update() {
+        expect_update_prompt(true).await;
+    }
+
+    async fn expect_update_prompt(leads: bool) {
+        use crate::frame::{Frame, Kind};
+        let own = Version { protocol: PROTOCOL, built: 20, digest: "b".repeat(16) };
+        let old = About {
+            leads,
+            optional_lead_limits: false,
+            usage: Usage { terminals: 1, ..Usage::default() },
+            ..about(&Version { built: 10, ..own.clone() })
+        };
+        // The first engine is compatible but another desktop replaces it before
+        // we join. The older engine omits the optional limits capability.
+        let place = scripted(vec![Ok(about(&own)), Ok(old.clone()), Ok(old)]).await;
+        let folder = testkit::folder().unwrap();
+        let (home, key) = (Home::at(folder.path().to_owned()), Key::random());
+        let search = Search { home: &home, own: &own, exact: false, place: &place, key: &key };
+        let (_told, mut orders) = mpsc::unbounded_channel();
+        let link = Link::default();
+        let (mut reader, writer) = tokio::io::duplex(1024);
+        let waiting = async {
+            let frame = timeout(Duration::from_secs(5), Frame::read(&mut reader)).await;
+            let frame = frame.expect("no update offered").unwrap().unwrap();
+            let news: serde_json::Value = serde_json::from_slice(&frame.body).unwrap();
+            assert_eq!(news["news"], "waiting");
+            assert_eq!(news["usage"]["agents"], 0);
+            assert_eq!(news["usage"]["terminals"], 1);
+
+            // Until the desktop answers the prompt, it only replies to pings.
+            tokio::time::pause();
+            let ping = timeout(Duration::from_secs(60), Frame::read(&mut reader)).await;
+            assert_eq!(ping.unwrap().unwrap().unwrap().kind, Kind::Ping);
+        };
+        tokio::select! {
+            _ = link.during_setup(search.find(&link, &mut orders)) => panic!("joined an incompatible engine"),
+            _ = link.write(writer) => panic!("the bridge stopped writing"),
+            () = waiting => {}
+        };
+    }
+
+    #[tokio::test]
     async fn somebody_who_came_and_went_does_not_hold_up_an_update() {
         let version = |built: u64, digit: char| Version {
             protocol: 1,
             built,
             digest: digit.to_string().repeat(16),
-        };
-        let about = |version: &Version| About {
-            version: String::new(),
-            protocol: version.protocol,
-            engine: Some(version.to_string()),
-            background: false,
-            usage: Usage::default(),
         };
         let (old, own) = (version(10, 'a'), version(20, 'b'));
         // Nobody used the old one, somebody did when it was to stop, and by then

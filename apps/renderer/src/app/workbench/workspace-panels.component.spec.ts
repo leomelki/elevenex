@@ -7,7 +7,6 @@ describe('Workspace side-view shells', () => {
   it('connects each tab to one visible panel and supports keyboard navigation', () => {
     const fixture = TestBed.createComponent(WorkspacePanelsComponent);
     fixture.componentRef.setInput('appsVisible', true);
-    fixture.componentRef.setInput('artefactsVisible', true);
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
@@ -26,7 +25,6 @@ describe('Workspace side-view shells', () => {
   it.each(['Terminal', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps'])('expands and restores %s while preserving expansion across tab changes', label => {
     const fixture = TestBed.createComponent(WorkspacePanelsComponent);
     fixture.componentRef.setInput('appsVisible', true);
-    fixture.componentRef.setInput('artefactsVisible', true);
     fixture.detectChanges();
     const wide = vi.fn();
     fixture.componentInstance.wideChange.subscribe(wide);

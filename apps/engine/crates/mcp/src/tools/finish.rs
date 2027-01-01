@@ -20,7 +20,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::new(
             "reopen_task",
             Effect::Acts,
-            "Keep a task open: withdraws your own request to finish your task, or prepares a finished task again with its branch and conversations.",
+            "Withdraw your own finish request or resume a finished task with its branch and conversations. Your temporary tasks can be released again. Use the returned path, which may have changed.",
             reopen,
         ),
     ]
@@ -72,7 +72,11 @@ async fn reopen(me: Me, args: Reopen) -> Result<Value> {
     // One that is still closing can only be opened again after that.
     let task = work.settled(id, limit).await?;
     if task.state == State::Finished {
-        work.reopen_task(id).await?;
+        if work.task_facts(id).await?.released_by == Some(me.id) {
+            work.reopen_temporary(id, me.id).await?;
+        } else {
+            work.reopen_task(id).await?;
+        }
     }
     me.show_settled(id, limit).await
 }

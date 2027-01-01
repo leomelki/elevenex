@@ -408,6 +408,33 @@ await eventually('branch restored', async () => task(offline.id)?.state === 'rea
 assert.equal(offlineGit('rev-parse', 'recover-offline'), saved);
 await finishOffline();
 
+// A goal and its lead.
+const goalId = (await ok('create a goal’s task', api.workspaceCreateTask(scope, { repoId, name: 'Safe retries', requestId: randomUUID() }))).id;
+await eventually('the goal’s checkout is ready', async () => task(goalId)?.state === 'ready');
+const leadId = (await ok('the lead’s session', api.workspaceSessions(scope, { taskId: goalId, view: 'roots', limit: 1 }))).items[0]!.id;
+follow(news.at(-1)!.at, goalId);
+await ok('start a goal', api.workspaceChangeLead(scope, { task: goalId, revision: 0, requestId: randomUUID(), command: {
+  action: 'start', session: leadId, brief: 'Make retries safe, then wait',
+  limits: { parallel: null, assignments: null, integrate: true, builder: null, investigator: null, verifier: null },
+} }));
+await eventually('a window on the plan hears what its lead does', async () => news.some(change => change.doing?.some(row => row.session === leadId && row.detail)));
+const desk = await ok('desk', api.workspaceLeads(scope, undefined, goalId, { project: projectId, keep: [goalId] }));
+assert.equal(desk.optionalLeadLimits, true);
+assert.deepEqual(desk.items.map(card => [card.task, card.session]), [[goalId, leadId]]);
+assert(desk.running?.includes(leadId));
+const plan = await ok('plan', api.workspaceLead(scope, goalId));
+assert.deepEqual(plan.live.map(live => [live.session, live.status, live.harness]), [[leadId, 'running', 'claude']]);
+assert(plan.live[0]?.doing);
+assert.equal(plan.goal.limits.parallel, null);
+assert.equal(plan.goal.limits.assignments, null);
+assert(plan.started?.[leadId]);
+assert.deepEqual(plan.talks, []);
+assert.equal(plan.goal.dated?.length, plan.goal.changes.length);
+await ok('pause', api.workspaceChangeLead(scope, { task: goalId, revision: plan.goal.revision, requestId: randomUUID(), command: { action: 'pause', paused: true } }));
+assert.equal((await ok('paused plan', api.workspaceLead(scope, goalId))).goal.paused, true);
+await eventually('its lead has stopped', async () => !(await ok('desk again', api.workspaceLeads(scope))).running?.length);
+await ok('finish the goal’s task', api.workspaceFinishTask(scope, { taskId: goalId, confirmStop: true }));
+
 await refused('a task that never was', api.workspaceTask(scope, 999), 404);
 await ok('archive project', api.workspaceArchiveProject(scope, projectId));
 await ok('restore project', api.workspaceRestoreProject(scope, projectId));

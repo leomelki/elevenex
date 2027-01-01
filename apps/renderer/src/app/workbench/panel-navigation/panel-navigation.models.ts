@@ -4,7 +4,7 @@ export interface PanelPlace {
   readonly tool: PanelTool;
 }
 
-export type PanelTool = 'changes' | 'browser' | 'terminal' | 'code' | 'artefacts' | 'apps';
+export type PanelTool = 'changes' | 'browser' | 'terminal' | 'code' | 'artefacts' | 'apps' | 'progress';
 export type PanelBadgeTone = 'running' | 'review' | 'attention' | 'danger';
 
 export interface PanelTarget {
@@ -32,6 +32,7 @@ export const PANEL_TOOLS: readonly PanelToolItem[] = [
   { id: 'code', label: 'Code', icon: 'code' },
   { id: 'artefacts', label: 'Artefacts', icon: 'layers' },
   { id: 'apps', label: 'Apps', icon: 'window' },
+  { id: 'progress', label: 'Progress', icon: 'plan' },
 ];
 
 export interface PanelCommandAction {

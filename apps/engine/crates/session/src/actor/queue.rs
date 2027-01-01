@@ -13,10 +13,10 @@ use crate::{
     prompt::{self, NewPrompt},
     view::blocks,
 };
-use base::{Error, Result, SessionId};
+use base::{Error, Result, SessionId, TaskId, Topic};
 use harness::SendError;
 use std::sync::Arc;
-use store::{Outcome, Transaction, params};
+use store::{OptionalExtension, Outcome, Transaction, params};
 use tokio::time::Instant;
 
 pub(super) struct Waiting {
@@ -46,7 +46,7 @@ impl Actor {
         let session = self.id;
         let earlier = self.hub.store.write(move |db| {
             if let Some(receipt) = new.earlier(db)? {
-                return Ok(Some(receipt));
+                return Ok((Some(receipt), None));
             }
             if let Some(refusal) = refusal {
                 return Err(refusal.into());
@@ -55,11 +55,16 @@ impl Actor {
             if resumes {
                 save_pause(db, session, false)?;
             }
-            Ok(None)
+            let lead = if new.direction { supersede_plan(db, session, &new.queued)? } else { None };
+            Ok((None, lead))
         });
         match earlier.await {
-            Ok(None) => {}
-            Ok(Some(receipt)) => {
+            Ok((None, lead)) => {
+                if let Some(task) = lead {
+                    self.hub.bus.publish(Topic::Lead(task));
+                }
+            }
+            Ok((Some(receipt), _)) => {
                 if matches!(receipt.state, PromptState::Accepted | PromptState::Cancelled) {
                     Images::discard(&prompt.images);
                 }
@@ -109,6 +114,12 @@ impl Actor {
         }
         if self.held {
             return Err(closing());
+        }
+        if !self.hub.allows(self.facts.task, self.id) {
+            return Err(Error::conflict(
+                "This checkout is reserved. Hand it back or open its assigned conversation.",
+            )
+            .code("checkout-reserved"));
         }
         self.hub.check_task(self.facts.task)
     }
@@ -202,7 +213,12 @@ impl Actor {
         let (except, guidance) = (self.hub.waited_for(session), self.hub.guidance.clone());
         let found = self.write(move |db| {
             let Some(news) = ledger::news(db, session, &except, &id)? else { return Ok(None) };
-            let new = NewPrompt::news(session, id, news.encode(&guidance))?;
+            let text = if news.note.is_some() {
+                news.encode(&crate::Guidance::default())
+            } else {
+                news.encode(&guidance)
+            };
+            let new = NewPrompt::news(session, id, text)?;
             new.insert(db, session)?;
             Ok(Some(new.queued))
         });
@@ -350,6 +366,41 @@ impl Actor {
             .position(|waiting| *waiting.prompt.id == *id)
             .ok_or_else(|| Error::conflict("This message was already sent.").code("already-sent"))
     }
+}
+
+/// Advance the plan clock in the prompt transaction, including for sends from
+/// another window. Text and attachments stay in the normal delivery journal.
+fn supersede_plan(
+    db: &Transaction<'_>,
+    session: SessionId,
+    prompt: &Queued,
+) -> Outcome<Option<TaskId>> {
+    let owner = db
+        .prepare_cached("SELECT lead_id,lead_id=task_id FROM lead_member WHERE session_id=?1")?
+        .query_row([session.get()], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)))
+        .optional()?;
+    let Some((task, is_lead)) = owner else {
+        return Ok(None);
+    };
+    let changed = db.execute(
+        "UPDATE lead SET revision=revision+1, plan=json_set(plan,'$.revision',revision+1,
+            '$.direction',revision+1,'$.basis',revision+1,'$.undo',NULL)
+         WHERE task_id=?1 AND NOT EXISTS (SELECT 1 FROM lead_action WHERE task_id=?1
+             AND result IS NULL AND problem IS NULL)",
+        [task],
+    )?;
+    if changed == 0 {
+        return Err(Error::conflict(
+            "A plan change is being applied. Your message has not been sent.",
+        )
+        .code("plan-busy")
+        .into());
+    }
+    if is_lead {
+        let text = crate::Envelope::decode(&prompt.text).text;
+        prompt::track_reply(db, session, prompt, &text)?;
+    }
+    Ok(Some(TaskId::from_row(task)))
 }
 
 pub(super) fn save_pause(db: &Transaction<'_>, session: SessionId, paused: bool) -> Outcome<()> {

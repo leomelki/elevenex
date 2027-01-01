@@ -303,6 +303,7 @@ export interface WorkspaceMoveSession {
 
 /** What happened in the workspace since the change before it. What is left out has not changed. */
 export interface WorkspaceChange {
+  readonly leads?: readonly number[];
   /** Where the stream goes on after this change: the run of the engine, a colon
    * and a number that only grows. */
   readonly at: string;
@@ -325,6 +326,13 @@ export interface WorkspaceChange {
   /** The checkout of the task that the window shows. */
   readonly git?: WorkspaceGitSummary;
   readonly gitFailed: boolean;
+  /** What the agents of the goal that the window shows are doing now. Replaces
+   * what was told before; an agent that is not named is not working. */
+  readonly doing?: readonly WorkspaceDoing[];
+}
+export interface WorkspaceDoing {
+  readonly session: number;
+  readonly detail: string;
 }
 export interface WorkspaceOpenedTerminal {
   readonly runId: string;

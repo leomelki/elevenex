@@ -37,7 +37,7 @@ ex-turn-nav {
 }
 
 :host.center-composer { justify-content: center; overflow-y: auto; }
-:host.center-composer .conversation { display: none; }
+:host.composer-only .conversation, :host.center-composer .conversation { display: none; }
 :host.center-composer .composer {
   display: flex;
   flex-direction: column;

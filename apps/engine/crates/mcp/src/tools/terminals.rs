@@ -15,7 +15,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::new(
             "run_terminal",
             Effect::Acts,
-            "Run a program in a terminal the user can see and take over: servers, watchers, interactive programs. For ordinary commands use your own shell tool. It runs in your task's checkout, outside any sandbox, and may wait for the user to allow it. Pass command, argv or shell. Put `link` in your reply when the user should look at it.",
+            "Open a user-visible terminal only when the user needs to type or take over, for example to answer setup prompts. Use your own shell tool for routine commands, including Git checks, servers and watchers. This runs in your task's checkout, outside any sandbox, and may need user approval. Pass command, argv or shell. Give the user `link` to take over.",
             run,
         ),
         Tool::new(
@@ -27,7 +27,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::new(
             "write_terminal",
             Effect::Acts,
-            "Type into a terminal, then return what it printed.",
+            "Continue an interaction in a shared terminal and read its response. Use your own shell tool for routine commands.",
             write,
         ),
         Tool::new(
@@ -74,7 +74,7 @@ args! { Run {
     request_id: String = REQUEST,
     command: Option<String> = "One line for PowerShell on Windows, /bin/sh elsewhere.",
     argv: Option<Vec<String>> = "A program and its arguments, passed on literally.",
-    shell: bool = "The user's interactive shell, to type into.",
+    shell: bool = "Start an interactive shell for the user to take over.",
     cwd: Option<String> = "Relative to the checkout.",
     title: Option<String> = "",
     wait_for: Option<For> = "end if omitted, quiet for a shell. The program goes on if the time runs out.",

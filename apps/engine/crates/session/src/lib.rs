@@ -27,7 +27,7 @@ mod wait;
 
 pub use archive::{ArchivedBy, Consent};
 pub use choice::{Preset, Presets};
-pub use delegate::{Address, Handoff, Message, NewChild};
+pub use delegate::{Address, GoalRole, Handoff, Message, NewChild};
 pub use envelope::{
     Attachment, Envelope, Guidance, Mention, Outcome, Purpose, Sender, UPDATES, Update,
 };

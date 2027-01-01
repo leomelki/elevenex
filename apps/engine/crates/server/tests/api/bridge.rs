@@ -62,11 +62,14 @@ impl Machine {
 
 impl Desktop {
     async fn send(&mut self, kind: u8, channel: u32, body: &[u8]) {
+        self.try_send(kind, channel, body).await.unwrap();
+    }
+    async fn try_send(&mut self, kind: u8, channel: u32, body: &[u8]) -> std::io::Result<()> {
         let mut frame = vec![kind];
         frame.extend(channel.to_be_bytes());
         frame.extend((body.len() as u32).to_be_bytes());
         frame.extend(body);
-        self.to.write_all(&frame).await.unwrap();
+        self.to.write_all(&frame).await
     }
     async fn receive(&mut self) -> Option<(u8, u32, Vec<u8>)> {
         let read = async {
@@ -79,7 +82,9 @@ impl Desktop {
         let frame = tokio::time::timeout(PATIENCE, read).await.expect("the bridge is silent")?;
         if frame.0 == DATA {
             let arrived = (frame.2.len() as u32).to_be_bytes();
-            self.send(ARRIVED, 0, &arrived).await;
+            // A bridge whose engine was stopped may be gone before it is told,
+            // with its last words still to be read here.
+            let _ = self.try_send(ARRIVED, 0, &arrived).await;
         }
         Some(frame)
     }

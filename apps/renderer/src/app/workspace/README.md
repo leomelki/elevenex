@@ -9,6 +9,7 @@ header, their dialogs, and the state behind them. What the engine sends and when
 | | |
 | --- | --- |
 | `WorkspaceStore` | Selection, what is shown, dialogs, and every change a person makes. One per connected machine |
+| `WorkspaceReads` | Which sidebar request owns loading and error feedback, pending refreshes and retries |
 | `WorkspaceOutline` | The rows: a page of tasks and what is known of their conversations |
 | `WorkspaceFollower` | The stream of changes, while the window can be seen |
 | `TaskOutlines` | View models for the sidebar. A task that did not change keeps its own |
@@ -31,14 +32,96 @@ first project; the machine container owns its flight into the rail.
 `selectedCreation()` is one that is being created, `taskSelection()` the task of either.
 `selectedTask()`, `selectedSession()` and `selectedProject()` are the rows.
 
+## Desk, leads and linked tasks
+
+**New** opens a brief for one task or a goal, and suggests which of the two fits
+what was written. The branch picker and the normal New task shortcut remain
+available. A goal starts a lead in an isolated task.
+**Give to a lead** reuses an existing idle conversation on a clean private branch.
+New workers use the session defaults unless you choose saved presets in
+**Goal actions → Limits**. Leave either limit blank to run without that budget.
+The integration switch permits combining work locally on the goal branch.
+
+The Desk spans the current machine. It puts open decisions and provider
+requests first, followed by interrupted leads, unfinished closes and idle
+goals with failed or outdated checks. A retry in progress stays under
+**Under way** until it needs help or is ready for review. A question stays
+selected as others arrive. **Not now** keeps it under For later. The field below
+a question asks the lead without choosing. Text can also go with an option as
+a condition, or be the answer itself. After an answer the next question follows
+at once and a receipt offers **Undo**. Undo restores the previous briefs while
+the affected tasks are still available. It leaves files alone.
+
+Use the lead composer for questions, new work or a change in direction.
+The lead names the tasks it creates. A pending message shows its activity
+and elapsed time. The answer stays on the Desk until acknowledged, answered
+or read in the conversation. Use the reply count above a long queue to jump
+to the next reply. A lead's oldest unread answer stays in place while you
+write. Following up carries that exchange to the lead and acknowledges
+only that answer. A paused queue can be resumed from its conversation.
+The window remembers which lead tab you chose and keeps drafts
+with their original destination. The Desk retains two older pages when the
+first page refreshes. **Latest** returns to the newest window.
+
+Result counts verified outcomes on the current candidate. Expand a row to
+read how it was checked, compare measurements or open the exact image in
+Artefacts. **Check it** and **Fix it** send the visible open point to the lead.
+**Changes** shows local edits when present and the branch comparison otherwise.
+A new check replaces the earlier failure in the total. The timeline keeps
+the history. Earlier results are labelled when the candidate changes.
+
+Progress opens as a tool in the one side panel. It follows the panel target,
+including when pinned, and shares the normal sizing, keyboard and compact
+takeover behavior. An explicit panel choice wins over automatic opening.
+Pointing at an option or picking a different one previews the affected
+briefs. **Take over** waits for dispatch to stop. Hand back with a note
+to resume the existing worker.
+
+**Accept** records a local decision. **Push and close** asks for confirmation
+with the exact commit and remote branch. **Close without pushing** keeps it
+local. Close waits for idle work and closes linked tasks before the goal.
+**Recently closed → Undo** reopens the tasks closed with that goal and leaves
+any push in place.
+
+| Key | Where | What it does |
+| --- | --- | --- |
+| `N` | Everywhere | Something new |
+| `↵`, `↑` `↓` | Desk overview | Open the first action, walk the rows |
+| `←` `→` | Desk question | The question before or after |
+| `1`–`4`, `E` | Question | Pick an option, unfold the evidence |
+| `↵`, `L`, `Y` | Question | Take the picked option, not now, let the lead decide |
+| `/`, `O` | Desk question | Write to the lead, open the whole goal |
+| `Q` `R` `C` | Lead | Question, Result, Conversation |
+| `H` | Task of a goal | Take over, then write the note for handing back |
+| `Esc` | Everywhere | Up: task, lead, question, overview |
+| `Alt` + `←` `→` | Everywhere | Retrace places across projects |
+
+`MachineWorkspaceComponent.leadKey` passes plain keys on through
+`LeadStore.keys` only when no field, menu, dialog, terminal or tool owns them.
+Enter and Space always press a focused control, except the link to the page that
+is already shown. A page whose way in has disappeared takes the focus at its
+title (`h1[exArrive]`).
+
+The `leads` folder owns the page components and one `LeadStore` per connected
+workspace. `goal-view.ts` and `lead-view.ts` hold the rules for checks, phases, marks and labels as pure
+functions, so the sidebar, the Desk and Progress cannot disagree about a task.
+`WorkspaceStore` owns selection and per-project session memory. `LeadTravel`
+remembers where a goal's name stood on the Desk, so that it can move to the title
+of its page. The connected preview and
+`scripts/desktop-capture/scenarios/desk-leads.mjs` exercise these components with
+the preview-only workspace adapter.
+
 ## Rows and changes
 
 - Opening reads projects and tasks once. After that rows arrive by themselves; **do not poll and do
   not read a list again after a change.** Make a request that answers with rows through
   `WorkspaceOutline.during`, so that news which overtook the answer is not lost.
-- `reread()` replaces the lists quietly: after `reset`, when the list of projects changed, and for
-  the refresh button. What did not change keeps its object, so nothing is drawn again. Lists that
-  somebody opened further stay until they have been read again.
+- `WorkspaceReads` shares simultaneous refreshes. A new navigation takes priority over an old
+  read. A stream `reset` or project change refreshes the lists quietly. Changes that arrive
+  during a read need only one follow-up when it finishes. Background work waits for a visible
+  window. Unchanged rows keep their objects and expanded lists stay visible during the read.
+- Refresh keeps the selected conversation or, on an older page without a selection, the first
+  visible task. **Newest tasks** explicitly returns to the start.
 - A page has 20 tasks, each with its latest 20 conversations at the top level and everything that
   is running, waiting, failed or unseen, wherever it is nested. Older, nested and archived ones are
   read when they are opened, 20 at a time.
@@ -50,7 +133,9 @@ first project; the machine container owns its flight into the rail.
 
 ## The sidebar
 
-One region scrolls: waiting work, **Needs you** and the tasks. It supplies the metrics
+One region scrolls: waiting work, leads and the tasks. The Desk row above it counts
+what waits for a person. **Needs you** shortcuts appear only where no `LeadStore` is
+provided. The region supplies the metrics
 `--outline-heading-gap`, `--outline-heading-height`, `--outline-sticky-top` and
 `--outline-sticky-surface` to the headings that stick in it. Refresh is in the footer.
 
@@ -133,9 +218,13 @@ scope.
 
 ## A machine that is away
 
-What is loaded stays and can be browsed; `offline()` and `asOf` say so. When the machine is back,
-the store takes over the new scope, reads the part of the list that has the selection, and goes
-on. Another machine under the same name clears everything.
+What is loaded stays and can be browsed. `offline()` and `asOf` mark the snapshot.
+Use `canRead()` for refresh and paging controls because the retained scope may be offline.
+After reconnect, the current project and task pages establish the new stream position before
+waiting work resumes. Picking a different project during recovery finishes that process on
+the new project. If opening is interrupted, the sidebar releases the loading indicator, shows
+the error and retries up to twice at five-second intervals. Refresh is available between
+attempts. Another machine under the same name clears everything.
 
 Up to ten tasks and ten conversations can wait to be created. Each is written down as being sent
 before it is, and is sent once. A task is looked up by its `requestId` when its outcome is unknown.

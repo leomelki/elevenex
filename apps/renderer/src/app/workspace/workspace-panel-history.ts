@@ -3,9 +3,10 @@ import type { PanelPlace } from '../workbench/panel-navigation';
 import { WorkspaceToolAccess } from './workspace-tool-access';
 import { WorkspaceStore } from './workspace.store';
 
-type MainPlace = { taskId: number; sessionId: number };
+type MainPlace = { taskId: number; sessionId: number } | { question: string | null };
 interface Visit {
   readonly main: MainPlace;
+  readonly project: string;
   readonly place: PanelPlace;
   readonly open: boolean;
   readonly wide: boolean;
@@ -19,7 +20,7 @@ export class WorkspacePanelHistory {
   private readonly workspace = inject(WorkspaceStore);
   private readonly access = inject(WorkspaceToolAccess);
   private readonly nav = this.access.nav;
-  private readonly boundary = computed(() => JSON.stringify([this.workspace.scopeId(), this.workspace.activeProject()]));
+  private readonly boundary = computed(() => this.workspace.scopeId() ?? '');
   private entries: Visit[] = [];
   private readonly index = signal(-1);
   private readonly length = signal(0);
@@ -28,9 +29,10 @@ export class WorkspacePanelHistory {
   readonly forward = computed(() => !this.navigating() && this.index() + 1 < this.length());
   private current(): Visit | null {
     const session = this.workspace.selected();
-    const main: MainPlace | null = session ? { taskId: session.taskId, sessionId: session.sessionId } : null;
+    const main: MainPlace | null = session ? { taskId: session.taskId, sessionId: session.sessionId }
+      : this.workspace.pendingTask() || this.workspace.selectedCreation() || this.workspace.closed() ? null : { question: this.workspace.deskQuestion() };
     if (!main || this.workspace.loading() || this.workspace.restoring() || this.workspace.offline()) return null;
-    return { main, place: { taskId: this.nav.taskId(), tool: this.nav.tool() }, open: this.nav.open(),
+    return { main, project: this.workspace.activeProject(), place: { taskId: this.nav.taskId(), tool: this.nav.tool() }, open: this.nav.open(),
       wide: this.nav.wide(), pinned: this.nav.pinned(), branch: this.access.detail().comparison === 'branch' };
   }
   constructor() {
@@ -44,8 +46,9 @@ export class WorkspacePanelHistory {
       const index = untracked(this.index);
       const current = this.entries[index];
       // Detail arrival, a width change, or closing a panel updates this place's presentation.
-      if (current && JSON.stringify(current.main) === JSON.stringify(visit.main) &&
-          current.place.taskId === visit.place.taskId && current.place.tool === visit.place.tool) {
+      if (current && current.project === visit.project && JSON.stringify(current.main) === JSON.stringify(visit.main) &&
+          current.place.taskId === visit.place.taskId &&
+          (current.place.tool === visit.place.tool || (!current.open && visit.place.tool === 'progress'))) {
         this.entries[index] = visit;
         return;
       }
@@ -61,6 +64,13 @@ export class WorkspacePanelHistory {
     this.navigating.set(true);
     try {
       const main = visit.main;
+      if (visit.project !== this.workspace.activeProject()) await this.workspace.selectProject(visit.project, { restoreSession: false });
+      if (this.boundary() !== boundary) return;
+      if ('question' in main) {
+        this.workspace.showDesk(main.question);
+        this.index.set(next);
+        return;
+      }
       const project = this.workspace.activeProject();
       const session = await this.workspace.openSession(scope, { taskId: main.taskId, sessionId: main.sessionId,
         projectId: project === 'all' ? undefined : Number(project) });

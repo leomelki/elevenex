@@ -87,6 +87,53 @@ async fn a_turn_streams_and_takes_its_final_form_from_the_log() {
 }
 
 #[tokio::test]
+async fn anonymous_chunks_become_one_logged_reply_and_command_status_survives_reload() {
+    let chunk = |kind, text| {
+        update(json!({ "sessionUpdate": kind,
+        "content": { "type": "text", "text": text } }))
+    };
+    let fake = Fake::new(|home| {
+        let log = |line| logged(home, line);
+        let stamp = "Created At: 1\nCompleted At: 2\n";
+        let output =
+            format!("{stamp}{stamp}Command exited with code 3.\n\nNo output from the command.");
+        vec![script(vec![
+            prompted(),
+            log(user(0, "go")),
+            chunk("agent_thought_chunk", "Checking"),
+            chunk("agent_message_chunk", "Testing "),
+            chunk("agent_message_chunk", "it."),
+            call("n1", "in_progress"),
+            log(planner(
+                1,
+                json!({ "thinking": "Checking", "content":"Testing it.", "tool_calls":[
+                { "name":"run_command", "args":{ "CommandLine":"exit 3" } }] }),
+            )),
+            log(tool(2, json!({ "content":output }))),
+            call("n1", "completed"),
+            chunk("agent_message_chunk", "\n\nThe command failed."),
+            end("end_turn"),
+            log(planner(3, json!({ "content":"The command failed." }))),
+        ])]
+    });
+    let (agy, mut events) = fake.open(launch(fake.path())).await;
+    agy.send(prompt("p1", "go")).await.unwrap();
+    assert_eq!(*outcome(events.until(SOON, ended).await), Outcome::Done);
+    let shown = held(&events.seen);
+    let saved = bound(&events.seen, fake.path());
+    let history = fake.agy.history(saved, None).await.unwrap();
+    assert_eq!(
+        shown.iter().collect::<Vec<_>>(),
+        history.items.iter().map(AsRef::as_ref).collect::<Vec<_>>()
+    );
+    assert_eq!(shown.len(), 6);
+    let Body::Result(result) = &shown[4].body else { panic!() };
+    assert!(result.failed);
+    assert_eq!(result.execution.as_ref().unwrap().exit_code, Some(3));
+    assert!(result.text.starts_with("Command exited with code 3."));
+}
+
+#[tokio::test]
 async fn a_refused_prompt_is_not_an_unknown_one() {
     let fake = Fake::new(|_| {
         vec![script(vec![

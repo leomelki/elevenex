@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { CommitPanelComponent, CloseTaskComponent, TaskHeaderComponent, type CommitIntent, type CommitFileProvider, type CloseTaskIntent, type GitAction } from '../tasks';
 import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { ButtonComponent, IconComponent, ModalLayerComponent, SetFieldComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
+import { LeadStore } from '../leads/lead.store';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
 import type { WorkspaceTask } from '@elevenex/shared';
@@ -16,10 +17,14 @@ import type { WorkspaceTask } from '@elevenex/shared';
 })
 export class WorkspaceTaskHeaderComponent {
   protected readonly store = inject(WorkspaceStore);
+  protected readonly leads = inject(LeadStore, { optional: true });
+  /** A task somebody runs alone, with nothing in the way of handing it over. */
+  protected readonly canGive = computed(() => !!this.leads && !this.leads.current() && !this.leads.disabled() && this.store.selectedTask()?.state === 'ready' && !this.store.closed());
   protected readonly git = inject(WorkspaceTaskGitService);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly api = inject(BACKEND_API);
   readonly panelOpen = input(false);
+  readonly branchLocked = input(false);
   readonly panelToggle = output<void>();
   readonly changesRequested = output<void>();
   readonly closeRecovery = input<WorkspaceTask>();

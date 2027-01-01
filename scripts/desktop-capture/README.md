@@ -794,7 +794,9 @@ window with preview-controlled SSH/backend replies. It checks retained views and
 drafts, message edit/removal, waiting task/session creates, git blocking, elapsed
 outage escalation, explicit credential opening, Escape/focus/secret clearing,
 once-only recovery, narrow panel takeover and host-trust safety in both themes
-and reduced motion. The scenario also checks that git labels fit after the
+and reduced motion. It checks cached sidebar rows, disabled offline reads, changes
+made during the outage and live updates after switching projects mid-reconnect.
+The scenario also checks that git labels fit after the
 workspace's scaled launch. Disk persistence and real SSH recovery are verified
 separately by desktop regressions and the sandboxed preload smoke.
 
@@ -971,3 +973,17 @@ window. It runs in both themes, with narrow reduced-motion layouts. Optional
 `ELEVENEX_SESSION_CAPTURE_PAGES` points to an ignored JSON array of recorded
 `{ id, items, state }` histories; replay data stays outside the product bundle.
 Run against the warm component preview with `--url http://127.0.0.1:4310`.
+
+`scenarios/desk-leads.mjs` walks from the Desk to a goal and back with trusted
+keys and pointer: a question with its reply, an answer with Undo, the preview of
+an option frame by frame, the result, a task taken over with a note that survives
+leaving, the narrow layout with reduced motion, a new goal, and a clear Desk. It
+covers both themes. Run it with `--url http://127.0.0.1:4310/connected-workspace`.
+
+`scenarios/lead-outcomes.mjs` uses `--url http://127.0.0.1:4310/lead-next`.
+It exercises pinned images, a retry, switching panel tools, optional limits,
+a lead reply after leaving, the Desk follow-up, accepting and reopening,
+an idle failure, starting a goal by keyboard, a held queue, compact layout,
+reduced motion and focus. The walkthrough uses
+scripted agents and a simulated remote. Git integration belongs to
+`cargo test -p server --test api leads::` in `apps/engine`.

@@ -27,6 +27,9 @@
       @if (item.icon) {
         <ex-icon [name]="item.icon" [size]="14" />
       }
+      @if (item.status) {
+        <ex-status-glyph [status]="item.status" [size]="12" />
+      }
       <span>{{ item.label }}</span>
     </button>
   }

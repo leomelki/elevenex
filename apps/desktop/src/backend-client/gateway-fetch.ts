@@ -42,6 +42,19 @@ function boundedStream(body: ReadableStream<Uint8Array>, limit: number | null, l
   });
 }
 
+function closingTeam(body: ArrayBuffer): { task: number; members: Set<number> } | null {
+  // Inspect only small close requests. No other lead command retires a browser.
+  if (body.byteLength > 16 * 1024) return null;
+  const request: unknown = JSON.parse(new TextDecoder().decode(body));
+  if (!request || typeof request !== 'object' || !('task' in request) || typeof request.task !== 'number' ||
+      !Number.isSafeInteger(request.task) || request.task <= 0 || !('command' in request)) return null;
+  const command = request.command;
+  if (!command || typeof command !== 'object' || !('action' in command) || command.action !== 'close' ||
+      !('children' in command) || !Array.isArray(command.children) || command.children.length > 64 ||
+      !command.children.every(id => Number.isSafeInteger(id) && id > 0)) return null;
+  return { task: request.task, members: new Set([request.task, ...command.children]) };
+}
+
 export async function forwardBackendRequest(
   request: Request,
   { method, path, scope, session, responseLimit, lease, uploadBytes }: GatewayRequest,
@@ -106,6 +119,17 @@ export async function forwardBackendRequest(
       return reply;
     }
     const finish = method === 'POST' && /^\/api\/desktop-workspace\/tasks\/([1-9]\d{0,15})\/finish$/.exec(path);
+    const team = method === 'POST' && path === '/api/desktop-workspace/leads' && body && closingTeam(body);
+    if (team) {
+      const value = await readResponseJson(response, 16 * 1024);
+      signal.throwIfAborted();
+      if (!value || typeof value !== 'object' || !('task' in value) || value.task !== team.task ||
+          !('closedTasks' in value) || !Array.isArray(value.closedTasks) || value.closedTasks.length > 65 ||
+          !value.closedTasks.includes(team.task) || !value.closedTasks.every(id => team.members.has(id)))
+        return Response.error();
+      for (const id of new Set<number>(value.closedTasks)) taskFinished(id);
+      return Response.json(value, { status, headers });
+    }
     // Closing a task also closes its browser here. Everything else passes through unread.
     if (finish) {
       const value = await readResponseJson(response, 768 * 1024);

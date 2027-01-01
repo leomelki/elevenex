@@ -251,6 +251,19 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
     let artefacts = Artefacts::new(data.join("artefacts"), store.clone(), bus.clone());
 
     let reviews = Reviews::new(git.clone(), life.child());
+    let leads = crate::leads::Leads {
+        coordination: Default::default(),
+        store: store.clone(),
+        bus: bus.clone(),
+        life: life.child(),
+        git: git.clone(),
+        work: work.clone(),
+        sessions: sessions.clone(),
+        terminals: terminals.clone(),
+        apps: apps.clone(),
+        artefacts: artefacts.clone(),
+    };
+    leads.restore().await?;
     let tools = mcp::Tools::new(mcp::Options {
         life: life.child(),
         git: git.clone(),
@@ -262,6 +275,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         artefacts: artefacts.clone(),
         harnesses: harnesses.clone(),
         more: vec![
+            Arc::new(leads.clone()),
             Arc::new(BrowserTools(browsers.clone())),
             Arc::new(AppTools {
                 apps: apps.clone(),
@@ -290,6 +304,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         changes: life.child(),
         reviews,
         tools,
+        leads,
         git,
         staging,
         search,

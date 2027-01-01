@@ -1,3 +1,4 @@
+import { LeadFixture } from './lead-fixture';
 import { reviewList, reviewFile } from './task-review-fixture';
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import type { BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
@@ -16,6 +17,7 @@ const page = <T>(items: readonly T[]): WorkspacePage<T> => ({ items, nextCursor:
 export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   readonly taskReviewList = reviewList;
   readonly taskReviewFile = reviewFile;
+  readonly taskReviewCancel = async () => { /* The fixture reads are already in memory. */ };
   readonly chat = new SessionChatFixture(inject(DestroyRef));
   readonly artefacts = new ArtefactsFixture();
   artefactsScene(): void {
@@ -41,7 +43,10 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatCommand = async (_scope: string, input: import('@elevenex/shared').SessionChatCommand) => {
     this.sentChatActions.push(input);
     const result = await this.chat.command(input);
-    if (result.ok && input.action.type === 'send') this.rows.patchSession(input.sessionId, { canDelete: undefined, status: 'running' });
+    if (result.ok && input.action.type === 'send') {
+      this.rows.patchSession(input.sessionId, { canDelete: undefined, status: 'running' });
+      this.leads.sent(input.sessionId, input.action.text, input.deliveryId ?? crypto.randomUUID());
+    }
     if (result.ok && input.action.type === 'mark-seen' && !this.chat.unseenCompletionAt(input.sessionId)) this.rows.patchSession(input.sessionId, { status: 'done' });
     return result;
   };
@@ -50,11 +55,15 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatContent = (_scope: string, input: import('@elevenex/shared').SessionChatContentRead) => this.chat.content(input);
   sessionChatPromptEdit = (_scope: string, input: import('@elevenex/shared').SessionChatPromptEditRead) => this.chat.promptEdit(input);
   sessionChatCancel = async (_scope: string, requestId: string) => this.chat.cancel(requestId);
-  private projectRows: WorkspaceProject[] = [
+  protected projectRows: WorkspaceProject[] = [
     { id: 1, name: 'Payments', agentInstructions: '', appearance: { hue: 'pine', look: 'icon', icon: 'repo' } },
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];
   readonly rows = new WorkspaceRowsFixture();
+  readonly leads = new LeadFixture(this.rows, this.chat);
+  workspaceLeads = this.leads.page;
+  workspaceLead = this.leads.detail;
+  workspaceChangeLead = this.leads.change;
   protected get taskRows(): readonly WorkspaceTask[] { return this.rows.tasks; }
   protected set taskRows(rows: readonly WorkspaceTask[]) { this.rows.tasks = rows; }
   protected get sessionRows(): readonly WorkspaceSession[] { return this.rows.sessions; }

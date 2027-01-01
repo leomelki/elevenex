@@ -75,12 +75,18 @@ windows and quitting the app leave agents and terminals running.** It stops by i
 ten minutes after the last app, busy agent, terminal and task app is gone, and starts
 again in a moment when somebody connects. A restart of the server ends it.
 
-Apps of different versions share an engine if they speak the same protocol
-(`ENGINE_PROTOCOL`). A newer app starts a newer engine only when nobody uses the
-running one. With another protocol it cannot share: the app then says what is in use
-and waits until it is free, or stops it when a person chooses **Update now**. An app
-that is too old is told so; an engine never makes room for an older one, which could
-not read its data. Versions that nobody used for a week are deleted.
+Apps of different versions can share an engine that speaks the same protocol
+(`ENGINE_PROTOCOL`) and supports the workspace features they need. The SSH bridge
+for Desk checks both `leads` and `optionalLeadLimits`. Early Desk engines speak
+the same protocol but reject blank limits when starting or promoting a goal.
+
+An idle engine updates automatically on connection. When an older engine is in
+use, the bridge joins it if compatible. Otherwise the app shows what is in use
+and waits until it is free, or stops it when a person chooses **Update now**.
+An open terminal counts even at a shell prompt. A finished conversation can also
+have a detached command still running. **Cancel connection** leaves them alone.
+An engine never makes room for an older one that might be unable to read its
+data. Versions that nobody used for a week are deleted.
 
 Development wants exactly the engine that was just built (`bridge --exact`).
 

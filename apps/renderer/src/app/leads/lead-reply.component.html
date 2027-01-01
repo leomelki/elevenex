@@ -1,0 +1,21 @@
+<section [class.waiting]="waiting()" aria-label="The lead’s answer">
+  <span class="face"><ex-agent-mark appearance="tinted" [harness]="harness()" mark="L" />@if (waiting()) { <svg viewBox="0 0 36 36" aria-hidden="true"><rect x="1.5" y="1.5" width="33" height="33" rx="10" pathLength="100" /></svg> }</span>
+  <div class="said">
+    <p class="you"><span>{{ text() }}</span>@if (waiting() && talk(); as asked) { <ex-live-clock [since]="asked.at" /> }</p>
+    <div exAutoHeight><div role="status">
+      @if (talk()?.held) { <div class="now">Queue paused. <button type="button" class="more" (click)="opened.emit()">Open conversation</button></div> }
+      @else if (waiting()) { <div class="now"><ex-doing-line [text]="doing() || (talk()?.state === 'waiting' ? 'Queued for the lead' : 'Reading your message')" /><small>Replies wait on your Desk.</small></div> }
+      @else { <div #words class="words" [class.whole]="whole()" [class.cut]="cut() && !whole()"><ex-markdown [source]="reply() || 'Stopped before answering. Open the conversation to continue.'" [streaming]="streaming()" [linksEnabled]="false" /></div>
+        @if (cut()) { <button type="button" class="more" (click)="whole.set(!whole())">{{ whole() ? 'Less' : 'More' }}</button> } }
+      @if (tasks().length) {
+        <div class="tasks">@for (row of tasks(); track row.worker.task) {
+          <button type="button" class="chip" (click)="workerOpened.emit(row.worker)"><ex-worker-glyph [mark]="row.mark" [size]="13" />{{ row.worker.name }}<ex-icon name="chevron-right" [size]="11" /></button>
+        }</div>
+      }
+    </div></div>
+  </div>
+  <div class="tools">
+    <ex-icon-button icon="chat" size="sm" label="Open the conversation" (pressed)="opened.emit()" />
+    @if (!waiting() && !talk()?.held && !streaming()) { <ex-icon-button icon="x" size="sm" label="Mark reply as read" (pressed)="dismissed.emit()" /> }
+  </div>
+</section>

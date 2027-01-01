@@ -86,7 +86,7 @@ async fn consent_to_use_a_checkout_does_not_follow_the_branch_to_another_folder(
 
 #[tokio::test]
 async fn one_more_checkout_than_the_limit_needs_a_person() {
-    let world = World::with(Limits { checkouts: 1, ..Limits::default() }).await;
+    let world = World::with(Limits { checkouts: Some(1), ..Limits::default() }).await;
     let (repo, _) = world.repo().await;
     let first = world.task(repo, "First").await;
     let second = world.work.create_task(new_task(repo, "Second")).await.unwrap();

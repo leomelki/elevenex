@@ -177,7 +177,12 @@ impl Actor {
             u128::try_from(age).is_ok_and(|age| age < self.hub.limits.recent.as_millis())
         });
         let worth_it = (!self.facts.started || recent) && self.hub.warm_room();
-        if worth_it && self.agent.is_off() && !self.held && !self.facts.archived {
+        if worth_it
+            && self.agent.is_off()
+            && !self.held
+            && !self.facts.archived
+            && self.hub.allows(self.facts.task, self.id)
+        {
             self.start_agent();
         }
     }

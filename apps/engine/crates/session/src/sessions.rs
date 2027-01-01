@@ -139,6 +139,17 @@ impl Sessions {
         pulses.filter_map(|(id, pulse)| Some((id, pulse.task, pulse.status?))).collect()
     }
 
+    /// What each of these is doing, in a few words. Reads memory only, so a
+    /// window may look again while it shows them.
+    pub fn doing(&self, ids: &[SessionId]) -> Vec<(SessionId, String)> {
+        let pulses = self.0.pulses(None);
+        let said = |id: &SessionId| {
+            let pulse = pulses.get(id).filter(|pulse| pulse.status == Some(Status::Running))?;
+            Some((*id, pulse.activity.detail.clone()))
+        };
+        ids.iter().filter_map(said).filter(|(_, detail)| !detail.is_empty()).collect()
+    }
+
     /// Conversations that have something left to do, including detached commands.
     pub fn busy(&self) -> Vec<SessionId> {
         self.0.pulses(None).into_keys().collect()
@@ -175,7 +186,23 @@ impl Sessions {
 
     /// The person has seen the completion of this moment, and none after it.
     pub async fn mark_seen(&self, id: SessionId, completion: Millis) -> Result<()> {
-        if let Some(task) = self.0.store.write(move |db| row::see(db, id, completion)).await? {
+        let changed = self
+            .0
+            .store
+            .write(move |db| {
+                let Some(task) = row::see(db, id, completion)? else { return Ok(None) };
+                // Only the specific turn visible in a focused conversation was
+                // read. It says nothing about earlier asks or a pending one.
+                let replies = db.prepare_cached(
+                "DELETE FROM lead_reply WHERE session_id=?1 AND state='answered' AND completed=?2"
+            )?.execute([id.get(), completion.0])?;
+                Ok(Some((task, replies)))
+            })
+            .await?;
+        if let Some((task, replies)) = changed {
+            if replies > 0 {
+                self.0.bus.publish(base::Topic::Lead(task));
+            }
             self.0.inform(id, |reply| Command::Seen { at: completion, reply }).await;
             self.0.listed(task, [id]);
         }
@@ -277,7 +304,28 @@ impl Sessions {
     /// it is sent at most once, and shown until it is delivered or withdrawn.
     /// Repeating a call with the same id returns the receipt as it is now.
     pub async fn send(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
+        let mut new = self.prepare(id, draft).await?;
+        new.direction = true;
+        self.submit(id, new).await
+    }
+
+    /// The goal journal already recorded this human instruction before dispatch.
+    pub async fn send_recorded(&self, id: SessionId, draft: Draft) -> Result<Receipt> {
         let new = self.prepare(id, draft).await?;
+        self.submit(id, new).await
+    }
+
+    /// Save the person's question together with its delivery ID, before a
+    /// fast agent can return an answer.
+    pub async fn ask_lead(
+        &self,
+        id: SessionId,
+        draft: Draft,
+        reply_to: Option<String>,
+    ) -> Result<Receipt> {
+        let text = draft.envelope.text.clone();
+        let mut new = self.prepare(id, draft).await?;
+        new.desk = Some(prompt::DeskAsk { text, reply_to });
         self.submit(id, new).await
     }
 

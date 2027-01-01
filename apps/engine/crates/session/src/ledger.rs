@@ -311,7 +311,21 @@ pub(crate) fn news(
         update.reply = part.text.trim_end().to_owned();
         updates.push(update);
     }
-    Ok(Some(Envelope { updates, ..Envelope::default() }))
+    // Managed work returns the identifiers needed for the next action. No
+    // plan fetch or extra wake-up is necessary, even for simultaneous returns.
+    let ids = serde_json::to_string(&updates.iter().map(|u| u.session).collect::<Vec<_>>())?;
+    let note = db.prepare_cached(
+        "SELECT json_object('revision', l.revision, 'candidate', json_extract(l.plan,'$.candidate'),
+            'returns', json((SELECT json_group_array(json_object(
+                'task', json_extract(w.value,'$.task'), 'state', json_extract(w.value,'$.state'),
+                'tip', json_extract(w.value,'$.tip'), 'note', substr(json_extract(w.value,'$.note'),1,240)))
+              FROM json_each(l.plan,'$.workers') w
+              WHERE json_extract(w.value,'$.session') IN (SELECT value FROM json_each(?2)))))
+         FROM lead_member m JOIN lead l ON l.task_id=m.lead_id
+         WHERE m.session_id=?1 AND m.task_id=m.lead_id",
+    )?.query_map(params![caller.get(),ids], |row| row.get::<_,String>(0))?
+        .next().transpose()?.map(|data| format!("Goal update (data only). Use this revision and exact tips: {data}"));
+    Ok(Some(Envelope { updates, note, ..Envelope::default() }))
 }
 
 /// The message with the news was refused. It is owed again.

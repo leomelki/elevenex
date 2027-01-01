@@ -29,6 +29,73 @@ async fn reopening_keeps_data_and_does_not_migrate_twice() {
     assert_eq!(count(&store).await, 1);
 }
 
+fn inbox_database(path: &Path) {
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(include_str!("../schema/work.sql")).unwrap();
+    db.execute_batch(include_str!("../schema/session.sql")).unwrap();
+    db.execute_batch(include_str!("../schema/tools.sql")).unwrap();
+    db.execute_batch(include_str!("../schema/2-failure.sql")).unwrap();
+    // Only the part of the Inbox migration needed to identify the layout and keep a row.
+    db.execute_batch(
+        "CREATE TABLE inbox_outcome (id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT;
+         INSERT INTO inbox_outcome VALUES (1, 'Keep me');
+         INSERT INTO project (name, created_at, updated_at) VALUES ('Before', 0, 0);
+         PRAGMA user_version = 3;",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn opening_an_inbox_database_adds_desk_once_and_keeps_inbox_data() {
+    let dir = testkit::folder().unwrap();
+    let path = dir.path().join("engine.db");
+    inbox_database(&path);
+    for _ in 0..2 {
+        let store = Store::open(&path).await.unwrap();
+        assert_eq!(count(&store).await, 1);
+        store.close().await;
+        let db = Connection::open(&path).unwrap();
+        for table in ["lead", "lead_member", "lead_action"] {
+            assert!(db.table_exists(None, table).unwrap(), "{table}");
+        }
+        let title: String =
+            db.query_row("SELECT title FROM inbox_outcome WHERE id=1", [], |r| r.get(0)).unwrap();
+        assert_eq!(title, "Keep me");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_desk_migration_leaves_the_inbox_layout_intact() {
+    let dir = testkit::folder().unwrap();
+    let path = dir.path().join("engine.db");
+    inbox_database(&path);
+    // An index name collision after the tables are created must undo the entire step.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE INDEX lead_latest ON inbox_outcome(title)").unwrap();
+    assert!(Store::open(&path).await.is_err());
+    for table in ["lead", "lead_member", "lead_action"] {
+        assert!(!db.table_exists(None, table).unwrap(), "{table}");
+    }
+    db.execute_batch("DROP INDEX lead_latest").unwrap();
+    Store::open(&path).await.unwrap().close().await;
+}
+
+#[tokio::test]
+async fn a_missing_desk_journal_is_never_replaced_with_an_empty_one() {
+    let (dir, store) = open().await;
+    store.close().await;
+    let path = dir.path().join("nested/engine.db");
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE inbox_outcome (id INTEGER PRIMARY KEY); DROP TABLE lead_action;",
+        )
+        .unwrap();
+    assert!(Store::open(&path).await.err().unwrap().has_code("incomplete-schema"));
+    let db = Connection::open(&path).unwrap();
+    assert!(!db.table_exists(None, "lead_action").unwrap());
+}
+
 #[tokio::test]
 async fn data_from_a_newer_version_is_refused_untouched() {
     let (dir, store) = open().await;

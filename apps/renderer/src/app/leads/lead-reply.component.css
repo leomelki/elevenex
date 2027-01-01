@@ -1,0 +1,35 @@
+:host { display: block; }
+section { display: flex; align-items: flex-start; gap: var(--space-3); padding: 11px var(--space-2) 11px var(--space-3); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-raised); }
+.face { position: relative; display: grid; flex: none; margin: 1px 0 0 1px; }
+ex-agent-mark { --agent-mark-size: 28px; border-radius: 8px; }
+.face svg { position: absolute; inset: -4px; width: 36px; height: 36px; overflow: visible; }
+.face rect { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 22 78; }
+.said { flex: 1; min-width: 0; }
+p { margin: 0; }
+.you { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; color: var(--ink-muted); font-size: 12.5px; line-height: var(--text-ui-line); }
+.you span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now, .words { font-size: var(--text-body-size); line-height: var(--text-body-line); overflow-wrap: anywhere; }
+.now { display: flex; align-items: baseline; gap: var(--space-3); }
+.now ex-doing-line { flex: 0 1 auto; }
+.now small { flex: 1 0 auto; color: var(--ink-muted); font-size: 12px; text-align: right; }
+.words { max-height: 88px; overflow: hidden; }
+.words.cut { mask-image: linear-gradient(#000 55%, transparent); }
+.words.whole { max-height: min(40vh, 320px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.more { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: var(--text-ui-weight); cursor: pointer; }
+.tasks { display: flex; flex-wrap: wrap; gap: 6px; padding-top: var(--space-2); }
+.chip { display: inline-flex; align-items: center; gap: 7px; height: 27px; padding: 0 7px 0 9px; border: 0; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--ink) 6%, transparent); color: inherit; font: inherit; font-weight: var(--text-ui-weight); cursor: pointer; transition: background-color var(--dur-fast); }
+.chip:hover { background: color-mix(in oklab, var(--ink) 11%, transparent); }
+.chip > ex-icon { color: var(--ink-muted); }
+.tools { display: flex; flex: none; align-items: center; gap: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .face rect { animation: round 1.6s linear infinite; animation-play-state: var(--ex-live-play-state, running); }
+  .words, .soft { animation: soft var(--dur-slow) var(--ease-out); }
+  .chip { animation: chip var(--dur-deliberate) var(--ease-spring); }
+  @keyframes round { to { stroke-dashoffset: -100; } }
+  @keyframes soft { from { opacity: 0; filter: blur(3px); } }
+  @keyframes chip { from { opacity: 0; transform: translateY(6px) scale(.94); } }
+}
+@container session-chat (max-width: 560px) { .now small { display: none; } }
+:host { container: reply / inline-size; }
+.chip { max-width: 100%; min-height: 27px; height: auto; overflow-wrap: anywhere; }
+@container reply (max-width: 520px) { .now small { display: none; } section { gap: var(--space-2); } }

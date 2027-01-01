@@ -1,0 +1,182 @@
+//! Bounded projections for Desk, orders independent of a task's Git activity.
+use super::{Leads, model::*};
+use base::{ProjectId, Result, TaskId};
+use serde_json::{Value, json};
+use store::rusqlite::types::Value as Parameter;
+
+impl Leads {
+    /// The top decisions have their own index. A quiet project's older question can
+    /// outrank today's newest goal, even when its task is outside the visible page.
+    pub async fn desk(
+        &self,
+        before: Option<TaskId>,
+        task: Option<TaskId>,
+        project: Option<ProjectId>,
+        keep: Vec<TaskId>,
+    ) -> Result<Value> {
+        let active = self.sessions.active();
+        let running = active
+            .iter()
+            .filter(|(_, _, state)| *state == session::Status::Running)
+            .take(4096)
+            .map(|(id, _, _)| *id)
+            .collect::<Vec<_>>();
+        let waiting = active
+            .into_iter()
+            .filter_map(|(id, _, state)| (state == session::Status::Waiting).then_some(id.get()))
+            .collect::<Vec<_>>();
+        let waiting = serde_json::to_string(&waiting)?;
+        self.store
+            .read(move |db| {
+                let visible = "SELECT l.card, l.revision, t.name,
+                           EXISTS(SELECT 1 FROM stopped_lead s WHERE s.lead_id=l.task_id), p.name
+                           FROM lead l
+                           JOIN task t ON t.id=l.task_id JOIN repo r ON r.id=t.repo_id
+                           JOIN project p ON p.id=r.project_id
+                           WHERE t.finished_at IS NULL AND p.archived_at IS NULL";
+                let read = |tail: &str, parameter: Parameter| -> store::Outcome<Vec<Value>> {
+                    let mut query = db.prepare_cached(&format!("{visible} {tail}"))?;
+                    let mut rows = query.query([parameter])?;
+                    let mut result = Vec::new();
+                    while let Some(row) = rows.next()? {
+                        let mut item: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                        item["revision"] = row.get::<_, u32>(1)?.into();
+                        item["title"] = row.get::<_, String>(2)?.into();
+                        item["stopped"] = row.get::<_, bool>(3)?.into();
+                        item["projectName"] = row.get::<_, String>(4)?.into();
+                        result.push(item);
+                    }
+                    Ok(result)
+                };
+                let mut items = read(
+                    "AND l.task_id<?1 ORDER BY l.task_id DESC LIMIT 33",
+                    before.map_or(i64::MAX, TaskId::get).into(),
+                )?;
+                let more = items.len() > 32;
+                items.truncate(32);
+                let mut pinned = if before.is_none() {
+                    read(
+                        "AND l.priority>0 ORDER BY l.priority DESC,l.asked_at,l.task_id LIMIT ?1",
+                        32.into(),
+                    )?
+                } else {
+                    Vec::new()
+                };
+                if before.is_none() {
+                    pinned.extend(read(
+                        "AND l.task_id IN (SELECT DISTINCT a.lead_id FROM lead_reply a
+                         JOIN task active ON active.id=a.lead_id JOIN repo repo ON repo.id=active.repo_id
+                         JOIN project pr ON pr.id=repo.project_id
+                         WHERE a.state IN ('answered','stopped') AND active.finished_at IS NULL
+                         AND pr.archived_at IS NULL ORDER BY a.created LIMIT ?1)",
+                        32.into(),
+                    )?);
+                    // Keep results and interrupted leads within reach even if newer
+                    // work in another project fills the first page.
+                    pinned.extend(read(
+                        "AND json_extract(l.card,'$.review')=1 ORDER BY l.task_id DESC LIMIT ?1",
+                        16.into(),
+                    )?);
+                    pinned.extend(read(
+                        "AND l.task_id IN (SELECT s.lead_id FROM stopped_lead s
+                         JOIN task active ON active.id=s.lead_id JOIN repo repo ON repo.id=active.repo_id
+                         JOIN project pr ON pr.id=repo.project_id
+                         WHERE active.finished_at IS NULL AND pr.archived_at IS NULL
+                         ORDER BY s.updated_at DESC LIMIT ?1)",
+                        16.into(),
+                    )?);
+                    if let Some(project) = project {
+                        pinned.extend(read("AND p.id=?1 ORDER BY l.task_id DESC LIMIT 16", project.get().into())?);
+                    }
+                    if !keep.is_empty() {
+                        pinned.extend(read(
+                            "AND l.task_id IN (SELECT value FROM json_each(?1)) ORDER BY l.task_id DESC",
+                            serde_json::to_string(&keep)?.into(),
+                        )?);
+                    }
+                }
+                if let Some(task) = task {
+                    pinned.extend(read(
+                        "AND l.task_id=(SELECT lead_id FROM lead_member WHERE task_id=?1)",
+                        task.get().into(),
+                    )?);
+                }
+                let mut seen = rustc_hash::FxHashSet::default();
+                for item in &items { seen.insert(item["task"].as_i64()); }
+                pinned.retain(|p| seen.insert(p["task"].as_i64()));
+                for item in items.iter_mut().chain(&mut pinned) {
+                    let id = item["task"].as_i64().unwrap_or_default();
+                    item["talks"] = super::replies::talks(db, id, true)?;
+                }
+                let mut requests = Vec::new();
+                if waiting != "[]" {
+                    // Names and destination only. The original conversation still
+                    // owns the permission, question or plan review.
+                    let mut query = db.prepare_cached(
+                        "SELECT t.id, s.id, t.name, p.id, p.name FROM session s
+                         JOIN task t ON t.id=s.task_id JOIN repo r ON r.id=t.repo_id
+                         JOIN project p ON p.id=r.project_id
+                         WHERE s.id IN (SELECT value FROM json_each(?1))
+                           AND s.archived_at IS NULL AND p.archived_at IS NULL
+                         ORDER BY s.running_since, s.id LIMIT 65")?;
+                    let mut rows = query.query([waiting])?;
+                    while let Some(row) = rows.next()? {
+                        requests.push(json!({"task":row.get::<_,i64>(0)?, "session":row.get::<_,i64>(1)?,
+                            "name":row.get::<_,String>(2)?, "project":row.get::<_,i64>(3)?, "projectName":row.get::<_,String>(4)?}));
+                    }
+                }
+                let more_requests = requests.len() > 64;
+                requests.truncate(64);
+                let recent = if before.is_none() { super::lifecycle::recent(db)? } else { Vec::new() };
+                Ok(json!({"items":items,"pinned":pinned,"more":more,"requests":requests,"moreRequests":more_requests,"running":running,"closed":recent,
+                    "optionalLeadLimits":true,"started":super::replies::started(db, &running)?}))
+            })
+            .await
+    }
+}
+
+impl Goal {
+    pub(super) fn card(&self) -> (Value, i64, i64) {
+        let children: Vec<_> = self
+            .workers
+            .iter()
+            .map(|w| {
+                json!({"task":w.task,"session":w.session,"name":w.name,
+                "state":w.state,"finished":w.finished(),"replaces":w.replaces})
+            })
+            .collect();
+        let (mut priority, mut asked) = (0, 0);
+        let question=self.question.as_ref().map(|q| {
+            let blocked=self.workers.iter().filter(|w| {
+                q.choice.options.iter().any(|o|o.impacts.iter().any(|i|i.task==w.task))
+            }).count();
+            if !self.paused && !q.deferred {
+                // The team is bounded to 64 workers, below the urgency weight.
+                priority = 1 + blocked as i64 + i64::from(q.choice.urgent) * 100;
+                asked=q.created;
+            }
+            json!({"id":q.id,"title":q.choice.title,"reason":q.choice.reason,"urgent":q.choice.urgent,
+                "blocked":blocked,"created":q.created,"deferred":q.deferred})
+        });
+        let proof = self.proof.as_ref().filter(|p| !p.stale);
+        let checks: Vec<_> = self
+            .criteria
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                proof.and_then(|p| p.checks.get(index)).map_or(json!("open"), |c| json!(c.verdict))
+            })
+            .collect();
+        let card = json!({"task":self.task,"session":self.session,"project":self.project,
+            "closed":self.closed.as_ref().map(|c|c.at),"published":self.closed.as_ref().is_some_and(|c|c.remote.is_some()),
+            "review":self.closed.is_some() || !self.paused && self.question.is_none()
+                && self.proof.as_ref().is_some_and(|p| !p.accepted || p.stale),
+            "stale":self.proof.as_ref().is_some_and(|p| p.stale),
+            "checks":checks,"accepted":proof.is_some_and(|p|p.accepted),
+            "headline":proof.map(|p|p.headline.as_str()).unwrap_or_default(),
+            "checking":self.workers.iter().any(|w| w.state==State::Assigned && w.role==Role::Verifier),
+            "next":self.next,"paused":self.paused,"children":children,"question":question,
+            "done":self.workers.iter().filter(|w|w.finished()).count()});
+        (card, priority, asked)
+    }
+}

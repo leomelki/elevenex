@@ -45,12 +45,48 @@ impl Worktree {
             return Err(Error::conflict("The branch has no commits yet.").code("no-commits"));
         }
         let place = Box::pin(self.push_place(&branch)).await?;
-        let lead = format!("“{branch}” was not pushed.");
         let refspec = format!("{HEADS}{branch}:{HEADS}{}", place.branch);
+        self.push_ref(place, refspec, false).await
+    }
+
+    /// Name the configured remote, but never offer to publish a goal over
+    /// a differently named upstream (in particular the base branch).
+    pub async fn candidate_remote(&self, branch: &str) -> Result<String> {
+        let place = Box::pin(self.push_place(branch)).await?;
+        if place.branch != branch {
+            return Err(Error::conflict("Review the push destination in Git before publishing."));
+        }
+        Ok(place.remote)
+    }
+
+    /// Pin the source object as well as the approved destination. A checkout
+    /// moving while a hook runs must not publish the new tip or unrelated tags.
+    pub async fn push_candidate(&self, branch: &str, commit: Oid, remote: &str) -> Result<Pushed> {
+        let head = self.head().await?;
+        if head.branch.as_deref() != Some(branch)
+            || head.commit != Some(commit)
+            || self.candidate_remote(branch).await? != remote
+        {
+            return Err(Error::conflict(
+                "The accepted branch or its destination changed. Review it again.",
+            ));
+        }
+        let place = Pushed {
+            remote: remote.to_owned(),
+            branch: branch.to_owned(),
+            now_follows: false,
+            was_up_to_date: false,
+        };
+        self.push_ref(place, format!("{commit}:{HEADS}{branch}"), true).await
+    }
+
+    async fn push_ref(&self, place: Pushed, refspec: String, pinned: bool) -> Result<Pushed> {
+        let lead = format!("“{}” was not pushed.", place.branch);
         let call = self
             .change(["push", "--porcelain", "--progress"], LONGEST)
             .await?
             .silence(SILENCE)
+            .args(pinned.then_some("--no-follow-tags"))
             .args(place.now_follows.then_some("--set-upstream"))
             .args(["--", &place.remote, &refspec]);
         let call = self.repository().unattended(call).await?;

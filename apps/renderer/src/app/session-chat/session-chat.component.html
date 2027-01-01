@@ -15,6 +15,8 @@
   [promptEditDisabledReason]="store.promptEditDisabledReason()"
   (promptEditRequested)="openPromptEditor($event)"
   [centerComposer]="showWelcome()"
+  [composerOnly]="composerOnly()"
+  [taskId]="selection()?.taskId"
   [actions]="['copy']"
   [historyBefore]="!!store.before()"
   [historyAfter]="!!store.next()"
@@ -382,14 +384,39 @@
         <span><strong>Full auto is still active for this turn.</strong> Codex will use your new permissions starting next turn.</span>
       </div>
     </ex-fold>
+    @if (composerOnly() && leadTalk(); as talk) {
+      @let live = recentExchange();
+      <ex-lead-reply class="recent-reply" animate.enter="agent-session-in" [talk]="talk" [rows]="leadRows()"
+        [text]="withoutContext(talk.text) || 'Attachment'" [doing]="leadActivity()" [harness]="store.state()?.provider"
+        [reply]="talk.reply || (talk.state === 'replying' && live?.streaming && (live.id === talk.item || live.id === talk.id) ? live.answer : '')"
+        [streaming]="talk.state === 'replying' && !!live?.streaming" (workerOpened)="workerOpened.emit($event)"
+        (opened)="dismissReply(); conversationRequested.emit()" (dismissed)="dismissReply()" />
+    } @else if (recentExchange(); as exchange) {
+      <ex-lead-reply class="recent-reply" animate.enter="agent-session-in" [text]="withoutContext(exchange.prompt)" [reply]="exchange.answer" [streaming]="!!exchange.streaming"
+        [harness]="exchange.harness" (opened)="conversationRequested.emit()" (dismissed)="dismissReply(exchange.id)" />
+    }
+    @if (destination() && !composerHidden()) {
+      <div class="destination">
+        @if (reserved()) { <ex-icon name="lock" [size]="12" /><span>{{ reserved() }}</span> }
+        @else {
+          <span>To <strong>{{ destination() }}</strong></span>
+          @if (contextLabel()) { <span class="about" [title]="context()">{{ contextLabel() }}</span> }
+          @if (store.running()) { <span class="when">{{ store.steeringEnabled() ? '↵ after this turn, ' + (mac ? '⌥' : 'Alt') + '↵ now' : 'Read when this turn ends' }}</span> }
+        }
+      </div>
+    }
     <ex-composer
+      [hidden]="composerHidden()"
+      [slim]="composerOnly()"
+      [showSettings]="!composerOnly()"
+      [hideAgent]="composerOnly()"
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
       [draft]="store.draft()"
-      (draftChange)="store.setDraft($event)"
+      (draftChange)="store.setDraft($event, leadContext())"
       [running]="store.running()"
       [steeringEnabled]="store.steeringEnabled()"
-      [disabled]="archived() || workspaceUnavailable()"
+      [disabled]="!!reserved() || archived() || workspaceUnavailable()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
       [submissionDisabled]="store.submissionBlocked()"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
@@ -461,7 +488,7 @@
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : 'Message the agent, or @ to mention a session…'
+            : composerOnly() ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

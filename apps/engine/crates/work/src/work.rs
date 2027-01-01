@@ -28,9 +28,8 @@ pub struct Options {
 /// In one place so that tests and the server can choose.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Checkouts per repository before a person has to agree to more. Each one
-    /// takes as much disk as the repository's files.
-    pub checkouts: usize,
+    /// Optional per-repository threshold for deployments with a disk budget.
+    pub checkouts: Option<usize>,
     /// A branch fetched this recently is current enough to start from.
     pub fresh: Duration,
     /// How long a commit or push that still runs may delay closing a task.
@@ -44,7 +43,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            checkouts: 32,
+            checkouts: None,
             fresh: Duration::from_secs(30),
             git_action: Duration::from_secs(5),
             stop: Duration::from_secs(60),

@@ -13,7 +13,7 @@ pnpm desktop:preview
 
 Open `http://127.0.0.1:4310`. The workspace preview composes real components;
 Foundations, Tasks, Projects, Settings, Sub-tasks, Git helpers, Conversation, Agent picker, Machines and views, and Machine flow exercise their public
-APIs. `/task-browser` exercises the production browser's default/new-tab flow
+APIs. `/lead-next` walks through planning, checking, fixing and accepting a goal with the production Desk, lead pages, composer and side panel. `/task-browser` exercises the production browser's default/new-tab flow
 with a preview-only transport. Example data lives only in `preview/`, under a separate Angular build
 configuration. It is absent from the production entry graph and packaged app.
 
@@ -46,6 +46,7 @@ differences from the supplied component and motion specifications.
 | `src/app/views` | Changes review, change list, Browser and Terminal frames | `views/index.ts` |
 | `src/app/shell` | Four-region layout and native/system theme subscription ownership | `AppShellComponent` |
 | `src/app/workbench` | Supplied-data composition and connected side-view shells | `WorkbenchComponent` |
+| `src/app/leads` | [Desk and goals](src/app/workspace/README.md#desk-leads-and-linked-tasks), worker briefs, decisions, checks, replies and Progress | Workspace-scoped `LeadStore` |
 | `src/app/workspace` | Connected project/task navigation, creation, settings and task git state | [Workspace ownership](src/app/workspace/README.md) |
 | `preview` | Interactive examples and composition fixtures | Separate development entry |
 
@@ -85,7 +86,9 @@ frame and a typed serving-port handoff.
 
 `AppShellComponent` lays out five named slots: `shellTitle`, `shellRail`,
 `shellSidebar`, `shellMain`, `shellPanel`. Its `panelOpen`, `wideReview`, and
-`panelLabel` inputs control layout without changing feature data. The side panel
+`panelLabel` inputs control layout without changing feature data. Progress uses
+the same side panel as Changes, through the `[workspaceProgress]` slot and
+`#workspaceProgress` reference on `WorkspacePanels`. The side panel
 remains mounted and inert while closed; wider review makes the covered main
 region inert and restores focus when it exits. A takeover stops short of the
 chat: the main region recedes (scaled and faded towards its left edge, without

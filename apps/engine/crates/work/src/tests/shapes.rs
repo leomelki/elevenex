@@ -11,7 +11,7 @@ fn sent(value: &impl serde::Serialize) -> Value {
 
 #[tokio::test]
 async fn replies_have_the_shape_of_the_shared_types() {
-    let world = World::with(Limits { checkouts: 1, ..Limits::default() }).await;
+    let world = World::with(Limits { checkouts: Some(1), ..Limits::default() }).await;
     let (repo, root) = world.repo().await;
     let task = world.task(repo, "Shape").await;
     let folder = world.root(task.id).await;

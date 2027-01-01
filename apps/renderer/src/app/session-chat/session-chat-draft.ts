@@ -29,6 +29,8 @@ interface SubmissionContext {
 export class SessionDraft {
   private readonly value = signal('');
   readonly text = this.value.asReadonly();
+  /** Bound on first input. A later plan, tab or revision cannot retarget this text. */
+  readonly leadContext = signal('');
   /** Distinguishes named presets with identical settings while this composer is retained. */
   readonly preferredPresetId = signal<string | null>(null);
   // A stop can overlap another action. Keep both owners across navigation.
@@ -61,6 +63,7 @@ export class SessionDraft {
   setText(text: string): void {
     if (this.text() === text) return;
     this.value.set(text);
+    if (!text) this.leadContext.set('');
     this.changed();
   }
 
@@ -76,7 +79,7 @@ export class SessionDraft {
       id, text: original.trim() === text.trim() ? original : text,
       files: this.files(), mentions: this.mentions(), knownIds, checking: false,
     });
-    if (consumed) this.value.set('');
+    if (consumed) { this.value.set(''); this.leadContext.set(''); }
     this.files.set([]);
     this.mentions.set([]);
     const saved = this.changed();

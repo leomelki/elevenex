@@ -1,0 +1,11 @@
+<svg viewBox="0 0 100 100" aria-hidden="true" fill="none" [attr.stroke-width]="stroke()">
+    @for (part of parts(); track part.id) {
+      <circle cx="50" cy="50" [attr.r]="radius()" pathLength="100" class="part" [attr.data-state]="part.state"
+        [style.stroke-dasharray]="part.length + ' ' + (100 - part.length)" [style.stroke-dashoffset]="part.offset" />
+    } @empty { <circle cx="50" cy="50" [attr.r]="radius()" class="blank" pathLength="96" /> }
+    @if (live()) { <circle cx="50" cy="50" [attr.r]="radius()" pathLength="100" class="comet" /> }
+  </svg>
+  @if (closed()) {
+    <svg class="tick" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round" [attr.stroke-width]="size() < 30 ? 3.4 : 2"><path pathLength="1" [attr.d]="size() < 30 ? 'M7 12.4l3.4 3.4L17 9' : 'M7.8 12.3l2.9 2.9 5.6-6'" /></svg>
+  } @else if (size() >= 40) { <span class="inside"><ng-content /></span> }
+  <i class="burst"></i>

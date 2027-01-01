@@ -478,11 +478,32 @@ impl Actor {
         let reply = self.tail.reply().map(|(item, text)| (item.to_string(), text));
         let (session, paused, busy) = (self.id, self.facts.paused, !self.work.is_empty());
         let ended = outcome.clone();
-        let callers = self
+        let settled = self
             .write(move |db| {
                 rest(db, session, paused, true)?;
                 complete(db, session, completion, &ended)?;
-                match ended {
+                let answer = match &ended {
+                    Outcome::Done => {
+                        reply.as_ref().map(|(_, text)| text.as_str()).unwrap_or_default()
+                    }
+                    Outcome::Interrupted => "The lead stopped before replying.",
+                    Outcome::Failed { message } => message,
+                };
+                let answered = matches!(ended, Outcome::Done) && !answer.trim().is_empty();
+                let preview = base::clip(answer, 4000);
+                let replies = db
+                    .prepare_cached(
+                        "UPDATE lead_reply SET state=?2, reply=?3, completed=?4, truncated=?5
+                     WHERE session_id=?1 AND state='replying'",
+                    )?
+                    .execute(params![
+                        session.get(),
+                        if answered { "answered" } else { "stopped" },
+                        preview.text,
+                        completion.at.0,
+                        preview.cut
+                    ])?;
+                let callers = match ended {
                     // Background work will wake the agent; that is not the end.
                     Outcome::Done if busy => {
                         reply.iter().try_for_each(|reply| ledger::note(db, session, reply))?;
@@ -490,9 +511,14 @@ impl Actor {
                     }
                     Outcome::Done => ledger::settle(db, session, Told::Done, reply.as_ref(), None),
                     outcome => settle_unfinished(db, session, &outcome, by),
-                }
+                }?;
+                Ok((callers, replies))
             })
             .await;
+        if settled.as_ref().is_some_and(|(_, count)| *count > 0) {
+            self.hub.bus.publish(base::Topic::Lead(self.facts.task));
+        }
+        let callers = settled.map(|(callers, _)| callers);
         // What was accepted needs no more proof. What joined it might still be
         // read, for example as the start of another turn.
         self.given.retain(|(_, accepted)| !accepted);

@@ -1,0 +1,21 @@
+:host { position: relative; display: inline-grid; flex: none; place-items: center; color: var(--ink-muted); }
+:host > * { grid-area: 1 / 1; }
+svg { display: block; width: 100%; height: 100%; overflow: visible; }
+circle { transform: rotate(-90deg); transform-origin: 50px 50px; }
+.part { stroke: color-mix(in oklab, var(--line-strong) 42%, transparent); transition: stroke var(--dur-slow) var(--ease-out), stroke-dasharray var(--dur-deliberate) var(--ease-glide), stroke-dashoffset var(--dur-deliberate) var(--ease-glide); }
+.part[data-state="passed"] { stroke: var(--accent); }
+.part[data-state="failed"] { stroke: var(--danger); }
+.part[data-state="running"] { stroke: color-mix(in oklab, var(--accent) 45%, transparent); }
+.blank { stroke: color-mix(in oklab, var(--line-strong) 60%, transparent); stroke-dasharray: 5 7; }
+.comet { stroke: var(--accent); stroke-dasharray: 11 89; stroke-linecap: round; }
+.tick { color: var(--accent); stroke: currentColor; }
+.tick path { stroke-dasharray: 1; }
+.inside { display: grid; place-items: center; }
+.burst { width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); opacity: 0; pointer-events: none; }
+:host([data-phase="asking"]) .part[data-state="running"] { stroke: var(--attention); }
+@media (prefers-reduced-motion: no-preference) {
+  .comet { animation: orbit 1.5s linear infinite; animation-play-state: var(--ex-live-play-state, running); }
+  .part[data-state="running"] { animation: breathe 1.2s ease-in-out infinite alternate; animation-play-state: var(--ex-live-play-state, running); }
+}
+@keyframes orbit { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
+@keyframes breathe { to { stroke: color-mix(in oklab, var(--accent) 75%, transparent); } }

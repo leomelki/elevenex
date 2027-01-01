@@ -62,11 +62,13 @@ function navigationLabel(exchange: ChatExchange): string {
   ],
   templateUrl: "./chat.component.html",
   styleUrl: "./chat.component.css",
-  host: { "[class.center-composer]": "centerComposer()" },
+  host: { "[class.center-composer]": "centerComposer()", "[class.composer-only]": "composerOnly()" },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ChatComponent {
   readonly centerComposer = input(false);
+  readonly composerOnly = input(false);
+  readonly taskId = input<number>();
   readonly historyBefore = input(false);
   readonly historyAfter = input(false);
   readonly historyLoading = input(false);
