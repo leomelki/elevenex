@@ -229,13 +229,13 @@ export class PhoneFixture {
       if (item === 'files') return json({ ...base, branch: row.branchName, base: 'main', head: 'a'.repeat(40),
         files: changes, total: changes.length, lineTotals: { add: 18, del: 4 } });
       return json({ ...base, path: query.get('path'), fileRevision: revision, lines: [
-        { id: '1', kind: 'context', text: 'async function pay(id) {' },
-        { id: '2', kind: 'del', text: '  return charge(id)' },
-        { id: '3', kind: 'add', text: '  const key = requestKey(id)' },
-        { id: '4', kind: 'add', text: '  return retryNetwork(' },
-        { id: '5', kind: 'add', text: '    () => charge(id, key),' },
-        { id: '6', kind: 'add', text: '    { delay: 2000 })' },
-        { id: '7', kind: 'context', text: '}' },
+        { id: '1', kind: 'context', oldNumber: 1, newNumber: 1, text: 'async function pay(id) {' },
+        { id: '2', kind: 'del', oldNumber: 2, text: '  return charge(id)' },
+        { id: '3', kind: 'add', newNumber: 2, text: '  const key = requestKey(id)' },
+        { id: '4', kind: 'add', newNumber: 3, text: '  return retryNetwork(' },
+        { id: '5', kind: 'add', newNumber: 4, text: '    () => charge(id, key),' },
+        { id: '6', kind: 'add', newNumber: 5, text: '    { delay: 2000 })' },
+        { id: '7', kind: 'context', oldNumber: 3, newNumber: 6, text: '}' },
       ] });
     }
     if (sub === 'git') return json({ taskId, branch: row.branchName, upstream: 'origin/main', ahead: 1, behind: 0,
