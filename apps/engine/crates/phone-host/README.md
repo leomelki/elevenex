@@ -66,14 +66,17 @@ directory for other purposes or expose it to WebView file access.
 
 The document has a fresh CSP nonce and a distinct 256-bit lowercase hex
 `<meta name="elevenex-connect" content="…">` proof. Angular must remove the
-meta element immediately and keep the proof only in memory. All API fetches
-use same-origin mode, omitted credentials, no redirects and the headers
-`X-Elevenex-Document` and `X-Elevenex-Phone: 1`. Writes must carry the exact
-Origin. Use an empty referrer with a strict-origin referrer policy to retain
-the Origin header. WebSockets use the same host and port over `ws:` with
+meta element immediately and keep the proof only in memory. Pin every API
+URL to the exact launch origin, including its loopback port. Omit credentials,
+reject redirects and send `X-Elevenex-Document` and `X-Elevenex-Phone: 1`.
+Use an empty referrer and `strict-origin` referrer policy. Reads use Fetch
+mode `same-origin`. Writes, including bodyless DELETEs, use `cors` on that
+same pinned URL so WebKit supplies the exact `Origin` without a `Referer`.
+The listener rejects missing or null origins on writes and WebSocket upgrades,
+and mismatched origins on every request. It grants no cross-origin access.
+WebSockets use the same host and port over `ws:` with
 `elevenex.<proof>` as their only subprotocol. The host echoes that protocol
-only to the WebView. Cookies, pairing, CORS and forwarded credentials are
-disabled.
+only to the WebView. Cookies, pairing and forwarded credentials are disabled.
 
 | Operation | Result |
 | --- | --- |
@@ -98,7 +101,11 @@ workspace grant. The engine validates domain payloads. Scope replacement
 retires the prior grant and work. Grants renew four minutes ahead with one
 overlapping credential. Failed renewal retires the scope. SSE forwards a
 validated Last-Event-ID and streams with per-frame limits. Reopen after
-`409 stale-scope`. There is no replay.
+`409 stale-scope`. After lease replacement, rebind the saved conversation
+to the authenticated workspace and read its lead ownership even when the
+workspace stream is quiet. Send stays disabled until ownership, the live
+chat and all other sending conditions are confirmed. Reconnecting never
+submits a draft or repeats a command.
 
 File, artefact, terminal, browser and app adapters validate their own inputs
 and project native replies. HTML stays JSON data. Browser state exposes only

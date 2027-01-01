@@ -26,7 +26,12 @@ export default async function* connect(capture) {
     window.dispatchEvent(new window.PopStateEvent('popstate'));
   });
   await capture.waitFor(() => document.querySelector('ex-phone-demo [data-focus=lead-12]'));
-  const fixture = await connectFixture(await capture.component('ex-phone-demo', connectSamples));
+  const samples = await capture.component('ex-phone-demo', connectSamples);
+  // Keep the gallery's other lead, but start thread 101 as ordinary work.
+  const roster = samples.leads;
+  const ordinary = { ...roster, items: roster.items.filter(card => card.task !== 11) };
+  samples.leads = ordinary;
+  const fixture = await connectFixture(samples);
   const { state, origin } = fixture;
   const phone = new BrowserWindow({ show: false, frame: false, webPreferences: {
     sandbox: true, contextIsolation: true, nodeIntegration: false, partition: 'phone-' + randomUUID(),
@@ -84,6 +89,16 @@ export default async function* connect(capture) {
     return { name, inspect: ['ex-phone', 'main', '.notice', 'textarea', 'nav', ':focus'] };
   };
   const field = 'ex-phone-chat textarea', draft = 'Check the retry delay before merging.';
+  const renew = () => capture.evaluate(() => {
+    window.dispatchEvent(new window.PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  const resumed = async scope => {
+    await until(() => state.chatScope === scope && state.leadScope === scope, 'chat and ownership on ' + scope);
+    await capture.waitFor(text => !document.querySelector('.notice') && document.querySelector('textarea')?.value === text, draft);
+    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
+  };
+  const ownership = Promise.withResolvers();
   try {
     const loading = fixture.open(page);
     await capture.initialize();
@@ -128,39 +143,70 @@ export default async function* connect(capture) {
     await screen(field);
     await capture.waitFor(text => document.querySelector('textarea')?.value === text, draft);
     await until(() => state.chatScope === 'lease-1', 'first authenticated chat stream');
+    await wait('[aria-label="Send message"]:enabled');
     await capture.reducedMotion(true);
     await capture.theme('dark');
     await capture.viewport(320, 660);
+    // No failure, no invalidation. Even a confirmed chat must wait for the
+    // new lease's roster. Refocusing Threads must reuse that answer.
+    state.holdLeads = ownership.promise;
+    await renew();
+    await resumed('lease-2');
+    await capture.waitFor(() => document.body.innerText.includes('Checking task ownership'));
+    await wait('[aria-label="Send message"]:disabled');
+    yield await frame('quiet-checking');
+    ownership.resolve();
+    state.holdLeads = null;
+    await wait('[aria-label="Send message"]:enabled');
+    assert.equal(state.closes, 1);
+    assert.equal(state.opens, 2);
+    assert.equal(state.cancelledOpens, 0);
+    yield await frame('quiet-reconnected');
+    await click('[data-tab=desk]');
+    await screen('[data-focus=lead-12]');
+    await click('[data-tab=threads]');
+    await screen(field);
+    await resumed('lease-2');
+    await wait('[aria-label="Send message"]:enabled');
+    assert.deepEqual(state.leadReads.filter(read => read.scope === 'lease-2'), [{ scope: 'lease-2', task: '11' }]);
+    yield await frame('quiet-refocused');
+
+    // The same task now belongs to another session. Keep the draft, never send.
+    samples.leads = { ...roster, items: roster.items.map(card => card.task === 11 ? { ...card, session: 201 } : card) };
+    samples['leads/11'].goal.session = 201;
+    await renew();
+    await resumed('lease-3');
+    await capture.waitFor(() => document.body.innerText.includes('An earlier conversation'));
+    await wait('[aria-label="Send message"]:disabled');
+    assert.equal(state.leadEvents, 0);
+    yield await frame('reserved-conversation');
+    samples.leads = ordinary;
     // Resume requires a new lease. Exercise the real 25s HTTP deadline and
     // cancellation, keeping the host unavailable until the offline checkpoint.
     state.stallOpen = true;
-    await capture.evaluate(() => {
-      window.dispatchEvent(new window.PageTransitionEvent('pagehide', { persisted: true }));
-      window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
-    });
+    await renew();
     await until(() => state.cancelledOpens === 1, 'host request deadline', 32000);
     await wait('.notice[role=status] button');
     await wait('[aria-label="Send message"]:disabled');
-    assert.equal(state.closes, 1);
-    assert.equal(state.opens, 1);
+    assert.equal(state.closes, 3);
+    assert.equal(state.opens, 3);
     yield await frame('offline-narrow');
     state.stallOpen = false;
     await click('.notice[role=status] button');
-    await capture.waitFor(text => !document.querySelector('.notice') && document.querySelector('textarea')?.value === text, draft);
-    await until(() => state.opens === 2 && state.chatScope === 'lease-2', 'reconnected chat stream');
-    await until(() => state.leadScope === 'lease-2', 'renewed lead ownership');
+    await resumed('lease-4');
     await wait('[data-tab=desk] [aria-label="2 need attention"]');
+    assert.equal(state.leadEvents, 1);
+    await until(() => state.leadReads.filter(read => read.scope === 'lease-4').length === 2, 'authenticated lead change refresh');
     await wait('[aria-label="Send message"]:enabled');
-    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
     yield await frame('reconnected-chat');
     // The handset tears down the old document before minting the next launch.
     await page.loadURL('data:text/html,' + encodeURIComponent('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'));
-    await until(() => state.closes === 2, 'previous lease retirement');
+    await until(() => state.closes === 4, 'previous lease retirement');
     await until(() => JSON.parse(state.snapshot.values['elevenex.phone.v1.studio.navigation']).tab === 'threads', 'saved stack');
     await fixture.open(page);
     await screen(field);
-    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
-    await capture.waitFor(text => document.querySelector('textarea')?.value === text, draft);
+    await resumed('lease-5');
+    await wait('[aria-label="Send message"]:enabled');
     yield await frame('restored-chat');
     state.failReceipt = true;
     await capture.fill(field, draft + ' Check twice.');
@@ -227,13 +273,15 @@ export default async function* connect(capture) {
     assert.equal(state.logouts, 1);
     assert.equal(state.launches, 2);
     assert.equal(state.viewers, 1);
-    assert.ok(state.streams >= 2 && state.opens >= 3);
+    assert.equal(state.opens, 5);
+    assert.equal(state.saves, 0);
     assert.ok(JSON.stringify(state.snapshot).includes(draft));
     assert.deepEqual(state.failures, []);
   } catch (issue) {
     console.error('Phone trial', state.launches, state.opens, state.streams, state.failures);
     throw issue;
   } finally {
+    ownership.resolve();
     Object.assign(capture, original);
     privateCapture.dispose();
     phone.destroy();

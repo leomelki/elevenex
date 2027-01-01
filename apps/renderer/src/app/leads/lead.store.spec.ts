@@ -28,7 +28,7 @@ function setup() {
   const selected = signal<{taskId:number; sessionId:number}|null>(null);
   const openSession = vi.fn(async (_scope:string, target:{taskId:number; sessionId:number}) => {selected.set(target);return target;});
   const workspace = { scopeId, deskQuestion, selected, openSession, activeProject:signal('all'), shownGit:signal(null), leadChanges:new Subject<WorkspaceChange>(),
-    taskChanges:new Subject<WorkspaceTask>(), projects:signal([]), offline:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
+    taskChanges:new Subject<WorkspaceTask>(), projects:signal([]), offline:signal(false), restoring:signal(false), closed:signal(false), pendingTask:signal(null), chatOpen:()=>!!selected(),
     showDesk:(id:string|null)=>{deskQuestion.set(id);selected.set(null);} };
   const task = workspaceTask(17), session = workspaceSession(24,17);
   const api = {
@@ -132,6 +132,77 @@ describe('Desk and lead ownership',()=>{
     await Promise.all([loading,again]);
     expect(api.workspaceLeads).toHaveBeenCalledTimes(2);
     expect(store.cards()[0]?.title).toBe('Second machine');
+  });
+
+  it('waits for a refocused workspace and keeps a renewed reservation until the assigned session is selected', async () => {
+    const { store, workspace, api } = setup();
+    await store.refresh();
+    workspace.selected.set({ taskId: 9, sessionId: 108 });
+    workspace.offline.set(true);
+    workspace.scopeId.set('renewed');
+    workspace.restoring.set(true);
+    api.workspaceLeads.mockClear().mockResolvedValue(ok({ items: [], more: true, pinned: [
+      { ...card(1, 1), children: [{ task: 9, session: 109, name: 'Task 9' }] },
+    ] }));
+    api.workspaceLead.mockClear().mockResolvedValue(ok({ goal: goal(1, { workers: [worker(9, 'assigned')] }), problem: null, live: [] }));
+    TestBed.tick();
+    workspace.restoring.set(false); TestBed.tick();
+    expect(store.known()).toBe(false);
+    expect(api.workspaceLeads).not.toHaveBeenCalled();
+    workspace.offline.set(false); TestBed.tick();
+    expect(store.reserved()).toContain('Checking');
+    await vi.waitFor(() => { TestBed.tick(); expect(store.reserved()).toContain('earlier conversation'); });
+    expect(store.canTake()).toBe(true);
+    store.write('reply', 'Unfinished');
+    workspace.selected.set({ taskId: 9, sessionId: 109 }); TestBed.tick();
+    workspace.offline.set(true); TestBed.tick();
+    workspace.offline.set(false); TestBed.tick();
+    expect(store.draft('reply')).toBe('Unfinished');
+    expect(store.reserved()).toBe('');
+    expect(api.workspaceLeads).toHaveBeenCalledExactlyOnceWith('renewed', undefined, 9, { project: undefined, keep: [] });
+    expect(api.workspaceLead).toHaveBeenCalledExactlyOnceWith('renewed', 1);
+    expect(api.sessionChatCommand).not.toHaveBeenCalled();
+    expect(api.workspaceChangeLead).not.toHaveBeenCalled();
+  });
+
+  it('checks a refocused ordinary task missing from an in-flight partial page and never treats failure as permission', async () => {
+    const { store, workspace, api } = setup();
+    await store.refresh();
+    let finish!: (page: BackendResult<LeadPage>) => void;
+    api.workspaceLeads.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ ok: false, error: { code: 'unavailable', message: 'Cannot read Desk' } });
+    workspace.scopeId.set('renewed'); TestBed.tick();
+    workspace.selected.set({ taskId: 17, sessionId: 24 }); TestBed.tick();
+    finish(ok({ items: [], more: true }));
+    await vi.waitFor(() => { TestBed.tick(); expect(store.error()).toBe('Cannot read Desk'); });
+    expect(store.reserved()).toContain('Desk');
+    expect(api.workspaceLeads).toHaveBeenCalledTimes(2);
+    api.workspaceLeads.mockResolvedValue(ok({ items: [], more: true }));
+    await store.retry(); TestBed.tick();
+    workspace.selected.set(null); TestBed.tick();
+    workspace.selected.set({ taskId: 17, sessionId: 24 }); TestBed.tick();
+    expect(store.reserved()).toBe('');
+    expect(api.workspaceLeads).toHaveBeenLastCalledWith('renewed', undefined, 17, expect.anything());
+    expect(api.workspaceLeads).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores a late roster and cancels queued change reads when destroyed', async () => {
+    const { store, workspace, api } = setup();
+    await store.refresh();
+    const cards = store.cards();
+    let finish!: (page: BackendResult<LeadPage>) => void;
+    api.workspaceLeads.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = store.refresh();
+    vi.useFakeTimers();
+    try {
+      workspace.leadChanges.next(workspaceChange({ leads: [1] }));
+      TestBed.resetTestingModule();
+      finish(ok({ items: [], more: false }));
+      await pending;
+      vi.advanceTimersByTime(100);
+      expect(store.cards()).toBe(cards);
+      expect(api.workspaceLeads).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
   });
 
   it('surfaces idle failures across projects, then gets out of the way while the team retries',async()=>{

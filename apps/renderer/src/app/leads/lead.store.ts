@@ -52,6 +52,17 @@ export class LeadStore {
   private first = new Set<number>();
   /** The first answer arrived, whatever it was. Until then nobody can tell whose a task is. */
   readonly known = signal(false);
+  // With no selection the Desk can load alongside the outline. On recovery
+  // the retained conversation still belongs to the old lease until reselected.
+  private readonly readyScope = computed(() => this.workspace.offline() || this.workspace.restoring() && this.workspace.selected()
+    ? null : this.workspace.scopeId());
+  // A partial Desk page pins the requested task's owner. Absence from that
+  // page says nothing about another task selected while it was in flight.
+  private readonly ownership = signal<{ scope: string; focus?: number; complete: boolean } | null>(null);
+  private readonly missingFocus = computed(() => {
+    const page = this.ownership(), task = this.workspace.selected()?.taskId;
+    return page && !page.complete && task !== page.focus && !this.current() ? task : undefined;
+  });
   /** Conversations at work, of every lead. Follows the workspace after the first read. */
   private readonly running = signal<ReadonlySet<number> | null>(null);
   readonly requests = signal<readonly DeskRequest[]>([]);
@@ -130,6 +141,11 @@ export class LeadStore {
   readonly assigned = computed(() => this.worker()?.session ?? this.current()?.session);
   /** Why nothing can be sent here now, in the words of the person who wants to. */
   readonly reserved = computed(() => {
+    if (this.workspace.selected() && typeof this.api.workspaceLeads === 'function') {
+      if (this.ownership()?.scope !== this.workspace.scopeId() || this.missingFocus()) {
+        return this.error() ? 'Check task ownership on the Desk' : 'Checking task ownership';
+      }
+    }
     if (!this.current()) return '';
     const goal = this.goal(), worker = this.worker();
     if (!goal) return 'Reading the plan';
@@ -232,7 +248,7 @@ export class LeadStore {
 
   constructor() {
     effect(() => {
-      const scope = this.workspace.scopeId();
+      this.workspace.scopeId();
       untracked(() => {
         this.listRequest++; this.planRequest++; this.listing = undefined; this.reading.clear();
         this.optionalLeadLimits.set(undefined);
@@ -240,11 +256,20 @@ export class LeadStore {
         this.refreshCards = this.refreshPlan = this.refreshAfterPage = false; this.tabs.clear(); this.loading.set(false);
         this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
         this.known.set(typeof this.api.workspaceLeads !== 'function');
+        this.ownership.set(null);
         this.running.set(null); this.starts.set({}); this.doing.set(null); this.sending.set(new Map()); this.answered.set(null); this.closed.set([]);
         this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
         this.requests.set([]); this.moreRequests.set(false);
         this.error.set(''); this.notice.set(''); this.changing.set(new Set()); this.phase.set(null); this.creating.set(false);
-        if (scope && typeof this.api.workspaceLeads === 'function') void this.refresh();
+      });
+    });
+    // Observe readiness separately from the reset. A quiet workspace may
+    // never emit a lead change after the new lease arrives.
+    effect(() => {
+      if (!this.readyScope()) return;
+      const focus = this.missingFocus();
+      untracked(() => {
+        if (focus || !this.known() && !this.listing) void this.refresh();
       });
     });
     effect(() => {
@@ -257,13 +282,10 @@ export class LeadStore {
       });
     });
     effect(() => {
-      const selection = this.workspace.selected();
+      this.workspace.selected();
       this.workspace.activeProject();
       this.notice.set('');
       this.preview.set(null); this.extra.set(null); this.creating.set(false);
-      if (selection) untracked(() => {
-        if (this.more() && !this.current()) void this.refresh();
-      });
     });
     let project = this.project();
     effect(() => {
@@ -328,7 +350,7 @@ export class LeadStore {
   }
 
   async refresh(older = false): Promise<void> {
-    const scope = this.workspace.scopeId();
+    const scope = this.readyScope();
     if (!scope || !this.valid(scope) || typeof this.api.workspaceLeads !== 'function') return;
     if (older && (this.paging() || !this.before)) return;
     // Transport shares identical GETs. An invalidation received during a slow
@@ -366,6 +388,7 @@ export class LeadStore {
       return;
     }
     this.optionalLeadLimits.set(reply.value.optionalLeadLimits ?? true);
+    if (!older) this.ownership.set({ scope, focus, complete: !reply.value.more });
     const items = reply.value.items;
     const cards = new Map<number, LeadCard>();
     if (older) {
