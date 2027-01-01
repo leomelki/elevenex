@@ -2,9 +2,10 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, li
 import type { LeadCard, LeadDetail, LeadMoment } from '@elevenex/shared';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { map, timer } from 'rxjs';
+import { NgTemplateOutlet } from '@angular/common';
 import { AgentMarkComponent } from '../conversation';
 import { FlipDirective, FoldComponent, IconComponent, TooltipDirective } from '../ui';
-import { ago, workerRow, type WorkerMark, type WorkerRow } from './lead-view';
+import { ago, repositories, workerRow, type WorkerMark, type WorkerRow } from './lead-view';
 import { LeadStore } from './lead.store';
 import { WorkerGlyphComponent } from './worker-glyph.component';
 import { DoingLineComponent } from './doing-line.component';
@@ -13,11 +14,26 @@ import { LiveClockComponent } from './live-clock.component';
 
 const NOW: readonly WorkerMark[] = ['running', 'you', 'yours', 'returned'];
 const RECENT = 5;
+/** A long plan shows what comes soon. More running agents than this take one line each. */
+const SOON = 6, CROWD = 6;
+/** Fewer tasks than this name their repository themselves. */
+const GROUPED = 5;
+
+interface Group { readonly repo: string; readonly rows: readonly WorkerRow[] }
+/** In the order of the plan, under the name of each repository when there are several. */
+function byRepository(rows: readonly WorkerRow[], names: readonly string[]): readonly Group[] {
+  const groups = new Map<string, WorkerRow[]>(names.map(name => [name, []]));
+  for (const row of rows) {
+    const group = groups.get(row.repo ?? '');
+    if (group) group.push(row); else groups.set(row.repo ?? '', [row]);
+  }
+  return [...groups].flatMap(([repo, rows]) => rows.length ? [{ repo, rows }] : []);
+}
 
 /** The work behind a goal, as one tool of the side panel: who is at it, what comes next, and how it got here. */
 @Component({
   selector: 'ex-lead-progress', changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AgentMarkComponent, DoingLineComponent, FlipDirective, FoldComponent, IconComponent, LiveClockComponent, TooltipDirective, WorkerGlyphComponent],
+  imports: [AgentMarkComponent, DoingLineComponent, FlipDirective, FoldComponent, IconComponent, LiveClockComponent, NgTemplateOutlet, TooltipDirective, WorkerGlyphComponent],
   templateUrl: './lead-progress.component.html',
   styleUrls: ['./lead-scroll.css', './lead-progress.component.css'],
 })
@@ -56,7 +72,8 @@ export class LeadProgressComponent {
   protected reload(): void { this.retry.update(value => value + 1); }
   protected readonly live = computed(() => working(this.view().phase));
   protected readonly stages = computed(() => stagesOf(this.view().phase, this.view().checks));
-  protected readonly finished = computed(() => this.view().phase === 'ready' || this.view().phase === 'done');
+  protected readonly planned = computed(() => !!this.view().checks.length || !!this.rows().length);
+  protected readonly finished = computed(() => ['ready', 'done', 'closing'].includes(this.view().phase));
   /** A task that failed and was done again is one task. The story still tells it. */
   protected readonly rows = computed(() => {
     const goal = this.goal();
@@ -69,12 +86,24 @@ export class LeadProgressComponent {
     return rows.filter(row => !hidden.has(row.worker.task) || row.worker.task === this.current());
   });
   protected readonly now = computed(() => this.rows().filter(row => NOW.includes(row.mark)));
-  protected readonly next = computed(() => this.rows().filter(row => row.mark !== 'done' && !NOW.includes(row.mark)));
+  private readonly names = computed(() => repositories(this.goal()).map(row => row.name));
+  protected readonly crowd = computed(() => this.now().length > CROWD);
+  protected readonly nowIn = computed(() => this.crowd() ? byRepository(this.now(), this.names()) : this.now().length ? [{ repo: '', rows: this.now() }] : []);
+  private readonly next = computed(() => this.rows().filter(row => row.mark !== 'done' && !NOW.includes(row.mark)));
+  protected readonly all = linkedSignal({ source: this.targetId, computation: () => false });
+  protected readonly rest = computed(() => this.next().length - SOON);
+  /** What an option would change stays in view, wherever it is in the plan. */
+  protected readonly soon = computed(() => {
+    const rows = this.next(), current = this.current();
+    if (rows.length < GROUPED) return rows.length ? [{ repo: '', rows }] : [];
+    return byRepository(this.all() || this.rest() <= 1 ? rows : rows.filter((row, index) => index < SOON || row.preview || row.mark === 'failed' || row.worker.task === current), this.names());
+  });
   protected readonly done = computed(() => this.rows().filter(row => row.mark === 'done'));
+  protected readonly finishedIn = computed(() => byRepository(this.done(), this.names()));
+  protected readonly branches = computed(() => { const goal = this.goal(); return goal ? repositories(goal).length ? repositories(goal) : [{ name: '', branch: goal.branch, task: goal.task }] : []; });
   protected readonly order = computed(() => [this.now(), this.next(), this.done()].map(rows => rows.map(row => row.worker.task).join()).join('/'));
   /** A check that found something is not over: it runs again after the fix. */
   protected readonly again = (row: WorkerRow) => row.mark === 'failed' && row.worker.role === 'verifier';
-  protected readonly agents = computed(() => new Set(this.goal()?.workers.map(worker => worker.session)).size + 1);
   protected readonly current = computed(() => this.leads.worker()?.task);
   protected readonly unfolded = linkedSignal({ source: this.targetId, computation: () => false });
   protected readonly whole = linkedSignal({ source: this.targetId, computation: () => false });

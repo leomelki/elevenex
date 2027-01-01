@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import type { LeadCard } from '@elevenex/shared';
 import { ProjectMarkComponent } from '../tasks';
 import { ButtonComponent, FlipDirective, IconComponent, KbdComponent, SkeletonComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
 import { LeadAnswerComponent } from './lead-answer.component';
@@ -12,10 +13,12 @@ import { LiveClockComponent } from './live-clock.component';
 import { LeadQuestionComponent } from './lead-question.component';
 import { ArriveDirective } from './lead-travel';
 import { LeadStore } from './lead.store';
-import { count, spelled, whyNow } from './lead-view';
+import { count, listed, spelled, whyNow } from './lead-view';
 
 /** The queue shows as marks up to here. The count beside it always has the total. */
 const MARKS = 7;
+/** Conversations to go on with while there is no goal. The sidebar has them all. */
+const RECENT = 4;
 
 /** What needs a person, in order; one question at full attention; or the quiet stretch until something does. */
 @Component({
@@ -48,7 +51,14 @@ export class DeskComponent {
   });
   protected readonly agents = computed(() => this.leads.cards().reduce((sum, card) => sum + this.leads.working(card), 0));
   protected readonly ready = computed(() => this.quiet().filter(card => ['ready', 'done'].includes(this.leads.summary(card).phase)));
-  protected readonly needsReview = computed(() => this.ready().some(card => this.leads.summary(card).phase === 'ready'));
+  protected readonly results = computed(() => (['ready', 'done'] as const).map(phase => ({ phase, title: phase === 'ready' ? 'Ready' : 'Accepted', cards: this.ready().filter(card => this.leads.summary(card).phase === phase) }))
+    .filter(part => part.cards.length));
+  /** Where a goal works, once that is more than one repository. */
+  protected where(card: LeadCard): string { return (card.repoNames?.length ?? 0) > 1 ? listed(card.repoNames!, 2) : ''; }
+  protected readonly recent = computed(() => this.leads.workspace.tasks().flatMap(task => {
+    const session = task.sessions.find(row => !row.local && row.kind !== 'native-agent');
+    return session && !task.workspace ? [{ task, session }] : [];
+  }).slice(0, RECENT));
   protected readonly going = computed(() => {
     const listed = new Set([...this.ready(), ...this.waiting().map(item => item.card)]);
     return this.quiet().filter(card => !listed.has(card) && !card.question?.deferred);
@@ -70,6 +80,10 @@ export class DeskComponent {
   });
 
   constructor() {
+    effect(() => {
+      const workspace = this.leads.workspace;
+      if (this.leads.blank() && !workspace.loading() && !workspace.offline() && !workspace.tasks().length) untracked(() => this.leads.offerStart());
+    });
     this.leads.keys.pipe(takeUntilDestroyed()).subscribe(event => {
       const key = event.key.toLowerCase(), open = this.deskId();
       if (key === 'o' && open) { event.preventDefault(); const card = this.leads.current(); if (card) void this.leads.open(card); }

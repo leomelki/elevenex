@@ -2,9 +2,20 @@
 
 Run `pnpm desktop:preview` and open [the goal walkthrough](http://127.0.0.1:4310/lead-next).
 The page mounts the production machine workspace. Use **Play the whole goal**,
-select a phase or ask the lead a question. The scripted replies, example
+select a moment or ask the lead a question. The scripted replies, example
 screenshots and state changes live here. The page never runs an agent or
 pushes to a remote.
+
+| Moment | What it is for |
+| --- | --- |
+| New goal | No plan yet, so the page is a plain chat |
+| Building, Checking, A check failed | A goal over two repositories, with a different agent on each task |
+| Ready, Accepted | The result over the composer, and one dialog that pushes both repositories |
+| Question | A goal of an older engine, which knows neither repositories nor models |
+| 64 tasks | Three repositories and long names |
+| No goals | The start, and the empty Desk behind it (Escape) |
+
+`fixture.leads.pushesBefore = 1` lets the next push stop after one repository.
 
 The [workspace guide](../../src/app/workspace/README.md#desk-leads-and-linked-tasks)
 describes the product controls. Keep the fixture on the shared lead types

@@ -1,7 +1,7 @@
 import type { LeadCard, LeadGoal, LeadLive, LeadWorker } from '@elevenex/shared';
 import { cardView, clock, goalView } from './goal-view';
 import { describe, expect, it } from 'vitest';
-import { aboutQuestion, aboutResult, ago, markOf, whyNow, withoutContext, workerRow } from './lead-view';
+import { aboutQuestion, aboutResult, ago, listed, markOf, repositories, whyNow, withoutContext, workerRow } from './lead-view';
 
 function worker(task: number, state: LeadWorker['state'], more: Partial<LeadWorker> = {}): LeadWorker {
   return { task, session: 100 + task, name: 'Task ' + task, group: 'Work', role: 'builder', agent: 'opus', state, branch: 'b' + task, brief: 'Do it', scope: ['.'], after: [], note: '', changed: 1, tip: null, ...more };
@@ -36,7 +36,44 @@ describe('how a task of a goal is doing', () => {
     expect(workerRow(first, plan, live('running', 'Editing a.ts'))).toMatchObject({ mark: 'running', line: 'Editing a.ts' });
     expect(workerRow(then, plan, undefined, plan.question!.choice.options[1])).toMatchObject({ line: 'Do that', preview: true });
   });
+  it('says who does a task, and no more than an older engine knows', () => {
+    const plan = goal([]);
+    const opus = worker(2, 'assigned', { harness: 'claude', model: 'anthropic/opus', effort: 'high', why: 'Reads closely' });
+    expect(workerRow(opus, plan)).toMatchObject({ harness: 'claude', agent: 'opus · High', who: 'Claude Code · opus · High\nReads closely' });
+    expect(workerRow(worker(3, 'planned', { harness: 'codex', model: null, effort: null }), plan)).toMatchObject({ harness: 'codex', agent: 'Codex' });
+    expect(workerRow(worker(4, 'assigned'), plan, { ...live('running'), harness: 'claude' })).toMatchObject({ harness: 'claude', agent: '', who: 'opus' });
+  });
+  it('names repositories only where there are several', () => {
+    const repo = (id: number, name: string) => ({ repo: id, name, path: '/' + name, task: id, branch: 'work', candidate: 'abc' });
+    const one = goal([worker(2, 'assigned')], { repos: [repo(1, 'app')] }), two = { ...one, repos: [repo(1, 'app'), repo(5, 'kit')] };
+    expect(repositories(goal([]))).toEqual([]);
+    expect(repositories(one)).toEqual([]);
+    expect(workerRow(worker(2, 'assigned', { repo: 1 }), one).repo).toBeUndefined();
+    expect(workerRow(worker(2, 'assigned', { repo: 5 }), two).repo).toBe('kit');
+    expect(workerRow(worker(2, 'assigned'), two).repo).toBe('app');
+    expect(listed(['app', 'kit', 'docs'])).toBe('app, kit and docs');
+    expect(listed(['app', 'kit', 'docs', 'web'])).toBe('app, kit and 2 more');
+  });
+});
 
+describe('where the work of a goal is', () => {
+  const checks = [{ criterion: 'Works', verdict: 'passed' as const, observation: 'It does.' }];
+  const proof = { task: 3, session: 103, candidate: 'abc', checker: 'A', stale: false, accepted: true, gaps: '', risk: '', undo: '', checks };
+  const repo = (id: number, name: string, pushed = false) => ({ repo: id, name, path: '/' + name, task: id, branch: 'work', candidate: 'c' + id,
+    ...(pushed ? { published: { candidate: 'c' + id, remote: 'origin' } } : {}) });
+  const headline = (repos?: LeadGoal['repos'], more: Partial<LeadGoal> = {}) => goalView(goal([], { criteria: ['Works'], proof, repos, ...more }), false, 0).headline;
+  it('says exactly what a push that stopped half way has pushed', () => {
+    expect(headline()).toBe('Saved on main-work');
+    expect(headline([repo(1, 'app'), repo(5, 'kit')])).toBe('Saved in app and kit');
+    expect(headline([repo(1, 'app', true), repo(5, 'kit'), repo(6, 'docs')])).toBe('Pushed app. Not pushed: kit and docs');
+    expect(headline([repo(1, 'app', true), repo(5, 'kit', true)])).toBe('Pushed app and kit');
+    // Work that was added after a push is not pushed.
+    expect(headline([{ ...repo(1, 'app', true), candidate: 'newer' }, repo(5, 'kit')])).toBe('Saved in app and kit');
+  });
+  it('names the outcomes that did not hold', () => {
+    const failed = { ...proof, accepted: false, checks: [{ ...checks[0]!, verdict: 'failed' as const }, { criterion: 'Fast', verdict: 'untested' as const, observation: '' }] };
+    expect(goalView(goal([], { criteria: ['Works', 'Fast'], proof: failed }), false, 0)).toMatchObject({ phase: 'failed', headline: 'Failed: Works. Not tested: Fast' });
+  });
 });
 
 describe('a goal in a list', () => {

@@ -1,13 +1,12 @@
 :host { display: block; container: choice / inline-size; color: var(--ink); overflow-wrap: anywhere; }
 h1 { margin: 0; max-width: 31em; text-wrap: balance; }
 h1:focus { outline: 0; }
-.compact h1, :host(.compact) h1 { font-size: 21px; line-height: 28px; font-weight: var(--text-title-weight); letter-spacing: -0.015em; }
 .why { margin: var(--space-2) 0 0; max-width: 86ch; color: var(--ink-muted); font-size: var(--text-body-size); line-height: var(--text-body-line); text-wrap: pretty; white-space: pre-line; }
-:host(.compact) .why { margin-top: var(--space-1); }
+:host(.compact) .why { margin: 0; font-size: var(--text-ui-size); line-height: var(--text-ui-line); }
 
 /* Labels once on the left, one column for each option, every value on the same line as its rival. */
 .options { display: grid; grid-template-columns: minmax(88px, 128px) repeat(var(--count), minmax(0, 1fr)); grid-template-rows: auto repeat(var(--rows), auto); column-gap: var(--space-3); margin-top: var(--space-6); }
-:host(.compact) .options { margin-top: var(--space-4); }
+:host(.compact) .options { grid-template-columns: minmax(0, .62fr) repeat(var(--count), minmax(0, 1fr)); column-gap: var(--space-2); margin-top: var(--space-2); }
 .labels, .option { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
 .labels { color: var(--ink-muted); font-size: 12.5px; }
 .labels span:not(.top) { padding: 10px 0 9px; line-height: 20px; }
@@ -29,6 +28,16 @@ h1:focus { outline: 0; }
 .ranked .cell.win { color: var(--ink); font-weight: var(--text-title-weight); }
 .cell.risk { color: var(--ink-muted); }
 .cell small { display: none; color: var(--ink-muted); font-size: var(--text-caption-size); font-weight: var(--text-caption-weight); }
+/* Over a composer every line counts. */
+:host(.compact) :is(.labels span:not(.top), .cell) { padding: 5px 0; font-size: 12.5px; line-height: 17px; }
+:host(.compact) .option { padding: 0 10px 2px; border-radius: var(--radius-sm); }
+:host(.compact) .option .top { gap: 7px; padding: 7px 0 5px; }
+:host(.compact) .name strong { font-size: var(--text-ui-size); line-height: 18px; }
+:host(.compact) .name em { font-size: 11.5px; line-height: 16px; overflow-wrap: normal; }
+:host(.compact) .radio { width: 14px; height: 14px; }
+:host(.compact) .more { margin-top: 2px; }
+:host(.compact) .evidence { padding-block: 2px; font-size: var(--text-ui-size); line-height: var(--text-ui-line); }
+:host(.compact) .waiting { margin: var(--space-2) 0; padding-left: calc(var(--space-4) + 2px); font-size: 12.5px; }
 
 .waiting { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-6); margin: var(--space-4) 0 0; font-size: var(--text-ui-size); line-height: var(--text-ui-line); }
 .waiting div { display: flex; gap: var(--space-2); min-width: 0; }
@@ -45,15 +54,32 @@ h1:focus { outline: 0; }
 .changes strong { font-weight: var(--text-ui-weight); }
 .changes span { color: var(--ink-muted); }
 
-/* Too narrow for a table: each option carries its own labels. */
+.picked { display: none; gap: 2px; margin: var(--space-2) 0 0; padding: 0 10px; font-size: 12.5px; line-height: 17px; }
+.picked div { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr); gap: var(--space-2); }
+.picked dt { color: var(--ink-muted); }
+.picked dd { margin: 0; }
+
+/* Too narrow for a table: each option carries its own labels. Two options over a composer still fit side by side. */
 @container choice (max-width: 600px) {
-  .options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); grid-template-rows: none; gap: var(--space-2); }
-  .labels { display: none; }
-  .option { grid-row: auto; grid-template-rows: none; padding-inline: var(--space-3); }
-  .cell { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr); gap: var(--space-2); padding: 7px 0; }
-  .cell small { display: block; line-height: 20px; }
+  :host(:not(.pair)) .options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); grid-template-rows: none; gap: var(--space-2); }
+  :host(:not(.pair)) .labels { display: none; }
+  :host(:not(.pair)) .option { grid-row: auto; grid-template-rows: none; padding-inline: var(--space-3); }
+  :host(:not(.pair)) .cell { display: grid; grid-template-columns: minmax(72px, 38%) minmax(0, 1fr); gap: var(--space-2); padding: 7px 0; }
+  :host(:not(.pair)) .cell small { display: block; line-height: 20px; }
+  /* Of several over a composer each takes one line, and the picked one is explained under them. */
+  :host(.compact:not(.pair)) .options { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  :host(.compact:not(.pair)) .option { padding-block: 0; }
+  :host(.compact:not(.pair)) .option .top { padding: 6px 0; }
+  :host(.compact:not(.pair)) .cell { display: none; }
+  .picked { display: grid; }
   .changes li { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+@container choice (max-width: 440px) {
+  :host(.pair) .option { padding-inline: var(--space-2); }
+  :host(.pair) .option .top { gap: 6px; }
+  :host(.pair) .option ex-kbd { display: none; }
+}
+@container choice (max-width: 340px) { :host(.pair) .name em { margin-left: -20px; } }
 @media (prefers-reduced-motion: no-preference) {
   .arrive { animation: arrive var(--dur-slow) var(--ease-out); }
   @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }

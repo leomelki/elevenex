@@ -18,17 +18,17 @@ export class LeadFormComponent {
   readonly presets = input<readonly SessionChatPreset[]>([]);
   readonly leaving = output<void>();
   protected readonly mac = /Mac/i.test(navigator.userAgent);
-  protected readonly titles: Readonly<Record<LeadExtra, string>> = { limits: 'Limits and agents', promote: 'Give this task to a lead' };
+  protected readonly titles: Readonly<Record<LeadExtra, string>> = { limits: 'Agents and limits', promote: 'Give this task to a lead' };
   protected readonly phases: Readonly<Record<StartPhase, string>> = { branch: 'Creating its branch', workspace: 'Setting up a workspace', brief: 'Handing over the brief' };
   protected readonly types = [
     { goal: false, name: 'One task', detail: 'One agent, one conversation. Best for a contained change.' },
     { goal: true, name: 'A goal with a lead', detail: 'Split into tasks, worked on in parallel, checked by another agent.' },
   ] as const;
   protected readonly roles: readonly { readonly id: LeadRole; readonly name: string }[] = [
-    { id: 'builder', name: 'Builds with' }, { id: 'investigator', name: 'Looks into with' }, { id: 'verifier', name: 'Checks with' }];
+    { id: 'builder', name: 'Building' }, { id: 'investigator', name: 'Research' }, { id: 'verifier', name: 'Checking' }];
   protected readonly showLimits = signal(false);
   protected readonly label = computed(() => this.leads.phase() ? 'Starting' : this.form() === 'limits' ? 'Save' : this.goal() ? 'Make a plan' : 'Start task');
-  protected readonly options = computed(() => [{ id:'', label:'Session default' }, ...this.presets().map(p => ({ id:p.id, label:p.name, detail:p.modelLabel }))]);
+  protected readonly options = computed(() => [{ id:'', label: this.leads.choosesAgents() ? 'Lead chooses' : 'Session default' }, ...this.presets().map(p => ({ id:p.id, label:p.name, detail:p.modelLabel }))]);
   protected readonly projects = computed(() => this.workspace.projects().map(p => ({ id:p.id, label:p.name })));
   protected readonly project = linkedSignal({
     source: computed(() => this.workspace.selectedProject()?.id.toString() ?? this.projects()[0]?.id ?? ''),
@@ -55,8 +55,8 @@ export class LeadFormComponent {
   protected readonly validLimits = computed(() => this.leads.validLimits(this.limits()));
   protected readonly limitSummary = computed(() => {
     if (!this.validLimits()) return 'Check limits';
-    const { parallel, assignments } = this.limits();
-    return [parallel && parallel + ' at a time', assignments && assignments + ' in total'].filter(Boolean).join(' · ') || 'Off';
+    const limits = this.limits(), { parallel, assignments } = limits, pinned = this.roles.filter(role => limits[role.id]).length;
+    return [pinned && pinned + ' pinned', parallel && parallel + ' at a time', assignments && assignments + ' in total'].filter(Boolean).join(' · ') || this.options()[0]!.label;
   });
   protected readonly valid = computed(() => {
     return !this.leads.disabled() && !this.leads.phase() && (this.form() !== 'new' || !!this.repo()) && (this.form() === 'limits' || !!this.brief().trim()) &&

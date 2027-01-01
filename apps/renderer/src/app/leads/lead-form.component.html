@@ -29,11 +29,17 @@
   @if (goal() || mode === 'limits') {
     @let rules = leads.limitRules();
     @if (mode !== 'limits') {
-      <button type="button" class="disclose" [attr.aria-expanded]="showLimits()" (click)="showLimits.set(!showLimits())"><ex-icon name="chevron-right" [size]="13" />Limits<span>{{ limitSummary() }}</span></button>
+      <button type="button" class="disclose" [attr.aria-expanded]="showLimits()" (click)="showLimits.set(!showLimits())"><ex-icon name="chevron-right" [size]="13" />Agents and limits<span>{{ limitSummary() }}</span></button>
     }
     <ex-fold [open]="mode === 'limits' || showLimits()">
       <div class="fields">
-        <div class="field">
+        <p class="about">{{ leads.choosesAgents() ? 'The lead picks an agent for each task.' : 'Tasks start with your session default.' }}{{ presets().length ? ' Pin a preset where you want to decide.' : '' }}</p>
+        @if (presets().length) {
+          @for (role of roles; track role.id) {
+            <div class="field"><span>{{ role.name }}</span><ex-dropdown [label]="role.name + ' with'" appearance="subtle" [options]="options()" [value]="limits()[role.id] ?? ''" (changed)="preset(role.id, $event)" /></div>
+          }
+        }
+        <div class="field parted">
           <span>Agents at once</span>
           <input #slots type="number" min="1" [max]="rules.parallel" [required]="!rules.optional" aria-label="Agents at once" [placeholder]="rules.optional ? 'No limit' : 'Required'" [value]="limits().parallel ?? ''" (input)="setLimit('parallel', slots)" />
           @if (rules.optional && limits().parallel !== null) { <button exButton size="sm" variant="ghost" aria-label="Remove parallel limit" (click)="patch({ parallel: null })">Clear</button> }
@@ -47,12 +53,7 @@
         @if (!validLimits()) {
           <small role="alert">{{ rules.guidance }}</small>
         }
-        <div class="field"><span>Combine work</span><ex-switch label="Let the lead combine finished work on its branch" [on]="limits().integrate" (changed)="patch({ integrate: $event })" /><small>{{ limits().integrate ? 'Only on this branch. Publishing stays with you.' : 'waits for you' }}</small></div>
-        @if (presets().length) {
-          @for (role of roles; track role.id) {
-            <div class="field"><span>{{ role.name }}</span><ex-dropdown [label]="role.name" appearance="subtle" [options]="options()" [value]="limits()[role.id] ?? ''" (changed)="preset(role.id, $event)" /></div>
-          }
-        }
+        <div class="field"><span>Combine work</span><ex-switch label="Let the lead combine finished work on its branch" [on]="limits().integrate" (changed)="patch({ integrate: $event })" /><small>{{ limits().integrate ? 'Only on this branch. Publishing stays with you.' : 'Waits for you.' }}</small></div>
       </div>
     </ex-fold>
   }

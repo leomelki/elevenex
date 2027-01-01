@@ -1,47 +1,53 @@
-@let v = view();
 @let g = goal();
 @let option = this.option();
+<ng-template #agent let-row><span class="agent"><ex-agent-mark [harness]="row.harness" mark="A" />@if (row.agent) { <span>{{ row.agent }}</span> }</span></ng-template>
 <div class="scroll" [exFlip]="order()">
   @if (problem()) { <p role="alert">{{ problem() }} <button type="button" class="all" (click)="reload()">Try again</button></p> }
   @else if (!g) { <p role="status">Reading the plan…</p> }
+  @else if (!planned()) { <p role="status" class="none">Tasks appear here once the lead has a plan.</p> }
   @else if (option) { <p class="preview-of" animate.enter="soft">If you choose <b>{{ option.title }}</b></p> }
-  @else if (finished()) {
-    <dl class="facts" animate.enter="soft">
-      <div><dd>{{ v.checks.length }}</dd><dt>{{ v.checks.length === 1 ? 'check' : 'checks' }}</dt></div>
-      <div><dd>{{ agents() }}</dd><dt>agents</dt></div>
-      <div><dd>{{ g.used }}</dd><dt>{{ g.used === 1 ? 'assignment' : 'assignments' }}</dt></div>
-    </dl>
-  } @else {
+  @else if (!finished()) {
     <ol class="stages" aria-label="Where it is">
       @for (stage of stages(); track stage.id) { <li [attr.data-state]="stage.state" [attr.aria-current]="stage.state === 'running' ? 'step' : null"><i></i>{{ stage.label }}</li> }
     </ol>
   }
 
-  @if (!rows().length && live()) { <div class="planning" role="status"><i></i><i></i><i></i></div> }
   @if (now().length) {
-    <section>
-      <h3 data-flip="h-now">Now</h3>
-      @for (row of now(); track row.worker.task) {
-        <button type="button" class="task" animate.enter="soft" [attr.data-flip]="row.worker.task" [attr.data-worker]="row.worker.task" [class.preview]="row.preview" [attr.data-mark]="row.mark" [attr.aria-current]="current() === row.worker.task ? 'page' : null" (click)="leads.open(row.worker)">
+    <section [class.crowd]="crowd()">
+      <h3 data-flip="h-now">Now @if (crowd()) { <span>{{ now().length }}</span> }</h3>
+      @for (group of nowIn(); track group.repo) {
+      @if (group.repo) { <h4 [attr.data-flip]="'w-' + group.repo"><ex-icon name="repo" [size]="12" />{{ group.repo }}</h4> }
+      @for (row of group.rows; track row.worker.task) {
+        <button type="button" class="task" animate.enter="soft" [attr.data-flip]="row.worker.task" [attr.data-worker]="row.worker.task" [class.preview]="row.preview" [attr.data-mark]="row.mark" [attr.aria-current]="current() === row.worker.task ? 'page' : null" [exTooltip]="row.who" (click)="leads.open(row.worker)">
           <ex-worker-glyph [mark]="row.mark" />
           <span class="name">{{ row.worker.name }}</span>
           @if (row.mark === 'running') { <ex-live-clock class="time" [since]="startOf(row.worker.session)" /> }
-          @if (row.harness) { <ex-agent-mark [harness]="row.harness" mark="A" [exTooltip]="row.worker.agent" /> }
-          @if (row.mark === 'running' && !row.preview) { <ex-doing-line class="line" [text]="row.line" /> } @else { <span class="line">{{ row.line }}</span> }
+          <span class="under">
+            @if (row.repo) { <span class="repo">{{ row.repo }}</span> }
+            @if (row.mark === 'running' && !row.preview) { <ex-doing-line class="line" [text]="row.line" /> } @else { <span class="line">{{ row.line }}</span> }
+            @if (row.harness) { <ng-container [ngTemplateOutlet]="agent" [ngTemplateOutletContext]="{ $implicit: row }" /> }
+          </span>
         </button>
+      }
       }
     </section>
   }
-  @if (next().length) {
+  @if (soon().length) {
     <section>
       <h3 data-flip="h-next">Next</h3>
-      @for (row of next(); track row.worker.task) {
-        <button type="button" class="task one" animate.enter="soft" [attr.data-flip]="row.worker.task" [attr.data-worker]="row.worker.task" [class.preview]="row.preview" [attr.data-mark]="row.mark" [attr.aria-current]="current() === row.worker.task ? 'page' : null" (click)="leads.open(row.worker)">
-          <ex-worker-glyph [mark]="row.mark" /><span class="name">{{ row.worker.name }}</span>
-          @if (again(row)) { <span class="again">Failed</span> }
-          @if (row.preview || row.mark === 'waiting') { <span class="line" [exTooltip]="row.line">{{ row.line }}</span> }
-        </button>
+      @for (group of soon(); track group.repo) {
+        @if (group.repo) { <h4 [attr.data-flip]="'n-' + group.repo"><ex-icon name="repo" [size]="12" />{{ group.repo }}</h4> }
+        @for (row of group.rows; track row.worker.task) {
+          <button type="button" class="task one" animate.enter="soft" [attr.data-flip]="row.worker.task" [attr.data-worker]="row.worker.task" [class.preview]="row.preview" [attr.data-mark]="row.mark" [attr.aria-current]="current() === row.worker.task ? 'page' : null" [exTooltip]="row.who" (click)="leads.open(row.worker)">
+            <ex-worker-glyph [mark]="row.mark" /><span class="name">{{ row.worker.name }}</span>
+            @if (row.harness) { <ng-container [ngTemplateOutlet]="agent" [ngTemplateOutletContext]="{ $implicit: row }" /> }
+            @let named = !group.repo && row.repo;
+            @let line = again(row) ? 'Failed. Runs again after the fix' : (row.preview || row.mark === 'waiting') && row.line !== row.worker.name ? row.line : '';
+            @if (named || line) { <span class="under">@if (named) { <span class="repo">{{ row.repo }}</span> } @if (line) { <span class="line">{{ line }}</span> }</span> }
+          </button>
+        }
       }
+      @if (rest() > 1) { <button type="button" class="all" (click)="all.set(!all())">{{ all() ? 'Show less' : rest() + ' more' }}</button> }
     </section>
   }
   @if (done().length) {
@@ -50,16 +56,18 @@
         <ex-worker-glyph mark="done" /><span class="name">{{ done().length }} finished</span><ex-icon name="chevron-right" [size]="12" />
       </button>
       <ex-fold [open]="unfolded()">
-        @for (row of done(); track row.worker.task) {
-          <button type="button" class="task one old" [attr.aria-current]="current() === row.worker.task ? 'page' : null" (click)="leads.open(row.worker)">
-            <ex-worker-glyph mark="done" /><span class="name">{{ row.worker.name }}</span>@if (row.harness) { <ex-agent-mark [harness]="row.harness" mark="A" [exTooltip]="row.worker.agent" /> }
-          </button>
+        @for (group of finishedIn(); track group.repo) {
+          @if (group.repo) { <h4><ex-icon name="repo" [size]="12" />{{ group.repo }}</h4> }
+          @for (row of group.rows; track row.worker.task) {
+            <button type="button" class="task one old" [attr.aria-current]="current() === row.worker.task ? 'page' : null" [exTooltip]="row.who" (click)="leads.open(row.worker)">
+              <ex-worker-glyph mark="done" /><span class="name">{{ row.worker.name }}</span>@if (row.harness) { <ng-container [ngTemplateOutlet]="agent" [ngTemplateOutletContext]="{ $implicit: row }" /> }
+            </button>
+          }
         }
       </ex-fold>
     </section>
   }
 
-  @if (g && !live() && !rows().length) { <p>{{ v.headline }}</p> }
   @if (moments().length) {
     <section class="story">
       <h3 data-flip="h-story">So far</h3>
@@ -79,4 +87,6 @@
     </section>
   }
 </div>
-@if (g) { <footer><ex-icon name="branch" [size]="13" /><code [exTooltip]="g.branch">{{ g.branch }}</code></footer> }
+@if (planned() && branches().length) {
+  <footer>@for (row of branches(); track row.task) { <span [exTooltip]="(row.name ? row.name + '\n' : '') + row.branch"><ex-icon [name]="row.name ? 'repo' : 'branch'" [size]="13" />@if (row.name) { {{ row.name }} } @else { <code>{{ row.branch }}</code> }</span> }</footer>
+}
