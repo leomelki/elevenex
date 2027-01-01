@@ -55,9 +55,12 @@
     <button class="ph-link" (click)="hub.nav.open({screen:'git',taskId:route().taskId})">Check Git status to resume writes</button>
   }
   @if (recovery()) { <p class="ph-note" role="status">{{ recovery() }}</p> }
-  @if ((screen === 'actions' || screen === 'copy') && item && (item.kind === 'folder' || item.kind === 'file')) {
+  @if (references.visit()) {
+    <ex-phone-reference-choice [owner]="references" />
+  } @else if ((screen === 'actions' || screen === 'copy') && item && (item.kind === 'folder' || item.kind === 'file')) {
     <ex-phone-file-actions [subject]="file?.base() ?? item" [busy]="writes().pending()" [editing]="!!file?.editing()"
       [copy]="screen === 'copy'" [dirty]="!!file?.unsaved()" [blocked]="hasDraft() || !!error()" [error]="actionError()"
+      [canReference]="!!reference()" (reference)="ask($event)"
       (submitIntent)="perform($event)" (closed)="close()" (discard)="discard()" (reload)="refresh()" (preview)="toggleEdit()" />
   } @else if (screen === 'discard') {
     <section class="ph-group">
@@ -89,7 +92,7 @@
     </section>
   } @else if (file) {
     <ex-phone-editor [doc]="file" [line]="route().line" [column]="route().column" [checked]="aligned()" [writable]="canSave()" [canManage]="canManage()"
-      (save)="save()" (manage)="manage()" (check)="refresh()" (compare)="panel.set('compare')" (folder)="open(parent(path()))" />
+      (save)="save()" (manage)="manage(false, $event)" (check)="refresh()" (compare)="panel.set('compare')" (folder)="open(parent(path()))" />
   } @else if (!hub.error() && !error()) {
     @if (!hub.scope()) { <p class="ph-empty" role="status">Reconnect to view files.</p> }
     @else if (busy() || !item || !checkout) { <p class="ph-empty" role="status">Opening {{ name() }}…</p> }

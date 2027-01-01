@@ -18,7 +18,7 @@
   <button class="ph-action" aria-label="Wrap lines" data-focus="wrap" [attr.aria-pressed]="file.wrapping()" (click)="file.wrapping.set(!file.wrapping())">
     <ex-icon name="wrap" [size]="20" />
   </button>
-  <button class="ph-action" aria-label="File actions" data-focus="file-actions" [disabled]="!canManage() || file.saving()" (click)="manage.emit()"><ex-icon name="more" [size]="20" /></button>
+  <button class="ph-action" aria-label="File actions" data-focus="file-actions" [disabled]="!canManage() || file.saving()" (pointerdown)="file.editing() || $event.preventDefault()" (click)="manage.emit(source()?.selection())"><ex-icon name="more" [size]="20" /></button>
 </div>
 @if (memoryOnly() && file.editing()) {
   <small class="ph-warning">Private file. Save before leaving. Edits stay in memory only.</small>

@@ -31,7 +31,8 @@ export class EditorComponent {
   readonly canManage = input(false);
   readonly save = output<void>();
   readonly check = output<void>();
-  readonly manage = output<void>();
+  readonly manage = output<SelectionRange | undefined>();
+  protected readonly source = viewChild(SourceComponent);
   readonly folder = output<void>();
   readonly compare = output<void>();
   private readonly hub = inject(PhoneWorkspace);

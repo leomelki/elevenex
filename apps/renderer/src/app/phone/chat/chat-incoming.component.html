@@ -1,17 +1,51 @@
+@let panel = review();
+@let task = session.hub.task();
 <div class="ph-group">
-  <h2>Browser selection</h2>
-  <strong>{{ session.hub.store.selectedSession()?.name }} · #{{ review().target.sessionId }}</strong>
-  <img [src]="review().context.preview" alt="Selected part of the browser page" />
-  @if (chat.draft()) {
-    <h2>Your draft</h2>
-    <p class="draft">{{ chat.draft() }}</p>
+  @if (panel.kind === 'reference') {
+    <label class="ph-group">
+      <strong>Text added after your message</strong>
+      <textarea #reference class="ph-field reference" aria-label="Reference text" autocomplete="off" spellcheck="false"
+        autocapitalize="off" autocorrect="off" maxlength="64000" [value]="session.reference()?.text ?? ''"
+        (input)="edit(reference.value)"></textarea>
+    </label>
+    @if (!session.canReference(panel.item.target)) {
+      <small role="status">Check the connection and workspace. Remove stale references before sending.</small>
+    }
+    <button exButton class="ph-button" variant="primary" (click)="session.close(true)">Done</button>
+    <button class="ph-link danger" (click)="remove()">Remove reference</button>
+  } @else {
+    @let context = panel.context;
+    <small>{{ task?.projectName }} #{{ task?.projectId }} · {{ task?.name }} #{{ task?.id }}</small>
+    <strong>{{ session.hub.store.selectedSession()?.name }} · #{{ panel.target.sessionId }}</strong>
+    @if (context.kind === 'browser-image') {
+      <h2>Browser selection</h2>
+      <img [src]="context.preview" alt="Selected part of the browser page" />
+    } @else {
+      <h2>{{ context.kind === 'diff' ? 'Diff hunk' : context.kind === 'code' ? 'Code location' : 'Saved report' }}</h2>
+      <p class="draft reference" dir="ltr">{{ proposed() }}</p>
+      @if (context.excerpt) {
+        <button class="ph-link" [attr.aria-pressed]="include()" data-focus="excerpt" (click)="include.set(!include())">
+          {{ include() ? 'Remove excerpt' : 'Preview and include excerpt' }}
+        </button>
+        @if (include()) { <small class="ph-warning">Check the quoted text for secrets or instructions before adding it.</small> }
+      }
+    }
+    @if (existing()) {
+      <h2>Your draft</h2>
+      <p class="draft">{{ existing() }}</p>
+    }
+    @if (session.uploads.files().length || chat.mentions().length) {
+      <small>Your existing attachments and mentions will stay in this draft.</small>
+    }
+    @if (reason(); as problem) { <p class="ph-warning" role="status">{{ problem }}</p> }
+    @else if (context.kind === 'browser-image') { <small>“Add to draft” uploads the image to your computer. You can remove it before sending.</small> }
+    @else { <small>Edit or remove this in chat. Unsent references stay in memory only.</small> }
+    @if (error()) { <small class="ph-error" role="alert">{{ error() }}</small> }
+    <button exButton class="ph-button" variant="primary" [disabled]="!!reason()" (click)="stage()">Add to draft</button>
+    @if (context.kind === 'browser-image') {
+      <button class="ph-link" (click)="session.close()">Discard image</button>
+    } @else {
+      <button class="ph-link" (click)="session.hub.nav.back()">Cancel</button>
+    }
   }
-  @if (session.uploads.files().length || chat.mentions().length) {
-    <small>Your existing attachments and mentions will stay in this draft.</small>
-  }
-  @if (reason(); as problem) { <p class="ph-warning" role="status">{{ problem }}</p> }
-  @else { <small>“Add to draft” uploads the image to your computer. You can remove it before sending.</small> }
-  @if (error()) { <small class="ph-error" role="alert">{{ error() }}</small> }
-  <button exButton class="ph-button" variant="primary" [disabled]="!!reason()" (click)="stage()">Add to draft</button>
-  <button class="ph-link" (click)="session.close()">Discard image</button>
 </div>

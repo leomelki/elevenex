@@ -31,6 +31,12 @@ from Desk stays in Desk. The separate Threads place and draft stay intact.
   period reviews a stop. Composition and repeated keydown cannot submit.
   Dictation uses the phone keyboard. Pasted text fits the selection or is
   refused intact. Clipboard files use the attachment uploader.
+- [Add to chat](../context/README.md) from Files, Changes or Artefacts
+  opens a preview in an existing conversation. **Edit reference** edits or
+  removes staged text independently of your message. It stays in memory with
+  the resident draft. **Send** or **Queue** appends it after your writing,
+  within the combined 64,000 character limit. Steering is unavailable
+  while a reference is staged.
 - **Add context** offers the native file and photo pickers. Selections upload
   to the paired machine. Review and remove them there before sending. Type
   `@` for a conversation from the loaded workspace, or `/` at the start for

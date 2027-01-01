@@ -1,5 +1,6 @@
 :host { min-width: 0; display: block; }
 .source {
+  user-select: text; -webkit-user-select: text;
   overflow: auto; margin: 0 calc(-1 * var(--phone-gutter));
   padding: var(--space-3) var(--phone-gutter);
   background: var(--surface-raised);

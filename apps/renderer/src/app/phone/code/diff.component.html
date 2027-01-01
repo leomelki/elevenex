@@ -28,7 +28,13 @@
       </div>
     } @else {
       <div class="hunk">
-        @if (hunk.heading) { <p class="heading">{{ hunk.heading }}</p> }
+        <div class="heading ph-row">
+          <span class="ph-grow">{{ hunk.heading }}</span>
+          @if (shareable() && changes().has(hunk)) {
+            <button #chat class="ph-press ph-accent" [attr.data-focus]="'ask-hunk-' + hunk.id"
+              (click)="ask.emit({hunk,button:chat})"><ex-icon name="chat" />Ask about hunk</button>
+          }
+        </div>
         <ng-container *ngTemplateOutlet="lines; context: { $implicit: hunk.lines }" />
       </div>
     }

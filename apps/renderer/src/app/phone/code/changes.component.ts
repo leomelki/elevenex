@@ -2,6 +2,9 @@ import {
   ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild,
 } from '@angular/core';
 import type { TaskReviewComparison } from '@elevenex/shared';
+import type { DiffHunk } from '../../views';
+import { ReferenceVisit, ReferenceChoiceComponent } from '../context/reference-choice.component';
+import { diffReference, shareableChange } from './code-reference';
 import { ReviewReader } from '../../task-review/review-reader';
 import { IconComponent } from '../../ui';
 import { PhonePageComponent } from '../navigation/phone-page.component';
@@ -15,7 +18,7 @@ import { caution, injectReviewHistory, ReviewSession, type ChangesRoute } from '
   selector: 'ex-phone-changes',
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [ReviewReader],
-  imports: [PhonePageComponent, IconComponent, DiffComponent],
+  imports: [ReferenceChoiceComponent, PhonePageComponent, IconComponent, DiffComponent],
   templateUrl: './changes.component.html',
   styleUrls: ['./code.component.css', './changes.component.css'],
   host: { '(keydown)': 'shortcut($event)' },
@@ -50,13 +53,28 @@ export class ChangesComponent {
     this.review.index() === 0 && this.review.previous().length > 0);
   private readonly scope = computed(() => currentCodeScope(this.hub, this.route()));
   protected composing = false;
+  protected readonly references = new ReferenceVisit();
+  protected readonly shareable = computed(() => this.canMark() && !!this.scope() &&
+    this.hub.task()?.state === 'ready' && shareableChange(this.review.selected()));
+
+  protected ask({ hunk, button }: { hunk: DiffHunk; button: HTMLButtonElement }): void {
+    const page = this.review.page(), file = this.review.selected(), content = this.review.content(), route = this.route();
+    if (!page || !file || !content || !this.shareable() || route.path !== file.path ||
+        route.revision && route.revision !== page.revision) return;
+    const context = diffReference(file, this.mode(), page.revision, content, hunk);
+    if (context) this.references.open(context, button);
+  }
 
   constructor() {
     effect(onCleanup => {
       const route = this.route(), scopeId = this.scope();
       if (!scopeId) return;
-      untracked(() => this.review.start({ scopeId, taskId: route.taskId }, route));
-      onCleanup(() => this.review.stop());
+      untracked(() => this.review.start({ scopeId, taskId: route.taskId }, route, this.hub.nav.motion() !== 'push'));
+      onCleanup(() => {
+        const next = this.hub.nav.route();
+        this.review.stop(!!this.references.visit() && next.screen === 'thread' && next.taskId === route.taskId &&
+          this.hub.scope() === scopeId);
+      });
     });
     afterRenderEffect(() => {
       if (this.filtering()) this.filterField()?.nativeElement.focus();
@@ -96,7 +114,7 @@ export class ChangesComponent {
   protected jump(): void { this.diff()?.jump(); }
 
   protected shortcut(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.isComposing || event.target instanceof HTMLInputElement ||
+    if (this.references.visit() || event.defaultPrevented || event.isComposing || event.target instanceof HTMLInputElement ||
         !this.review.path() || event.ctrlKey || event.metaKey) return;
     if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       const down = event.key === 'ArrowDown';

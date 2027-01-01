@@ -1,6 +1,8 @@
 import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild,
 } from '@angular/core';
+import { ReferenceChoiceComponent, ReferenceVisit } from '../context/reference-choice.component';
+import { fileReference } from './code-reference';
 import { IconComponent } from '../../ui';
 import { PhonePageComponent } from '../navigation/phone-page.component';
 import type { CodeRoute } from '../navigation/phone-route';
@@ -8,7 +10,7 @@ import { PhoneWorkspace } from '../phone-workspace';
 import { checkout, parentPath, readCode, sensitive, type Checkout, type FileView } from './code-read';
 import { currentCodeScope, injectCodeSession, uncertain } from './code-session';
 import { EditorComponent } from './editor.component';
-import { firstDifference } from './editor-commands';
+import { firstDifference, type SelectionRange } from './editor-commands';
 import { EditorDocument } from './editor-document';
 import { FileActionsComponent, type FileIntent } from './file-actions.component';
 import { inspectOperation, performFileOperation } from './file-operations';
@@ -19,7 +21,7 @@ import { SourceComponent } from './source.component';
 @Component({
   selector: 'ex-phone-files',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PhonePageComponent, IconComponent, FolderComponent, EditorComponent, FileActionsComponent, SourceComponent],
+  imports: [ReferenceChoiceComponent, PhonePageComponent, IconComponent, FolderComponent, EditorComponent, FileActionsComponent, SourceComponent],
   templateUrl: './files.component.html',
   styleUrl: './code.component.css',
   host: { '(keydown)': 'escape($event)' },
@@ -72,6 +74,20 @@ export class FilesComponent {
       doc.dirty() && !doc.saving() && !doc.needsCheck() && !doc.latest() && !this.editor()?.composing();
   });
   protected readonly canManage = computed(() => this.aligned() && !this.writes().blocked());
+  protected readonly references = new ReferenceVisit();
+  private readonly readerSelection = signal<SelectionRange | undefined>(undefined);
+  protected readonly reference = computed(() => {
+    const doc = this.doc(), route = this.route();
+    return this.panel() === 'actions' && this.canManage() && !this.error() && doc && doc.base().path === route.path
+      ? fileReference(doc, route.line, route.column, this.readerSelection()) : null;
+  });
+  private readingTop = 0;
+
+  protected ask(button: HTMLButtonElement): void {
+    const reference = this.reference();
+    if (reference) this.references.open(reference, button, { top: this.readingTop, focus: 'file-actions' });
+  }
+
   protected readonly hasDraft = computed(() => this.session.unsaved().some(doc => doc.taskId === this.route().taskId &&
     (doc.base().path === this.path() || doc.base().path.startsWith(this.path() + '/'))));
 
@@ -206,9 +222,11 @@ export class FilesComponent {
     this.refresh();
   }
 
-  protected manage(copy = false): void {
+  protected manage(copy = false, selection?: SelectionRange): void {
     if (!this.canManage()) return;
     this.actionError.set('');
+    this.readerSelection.set(selection);
+    this.readingTop = this.element.nativeElement.querySelector('main')?.scrollTop ?? 0;
     this.panel.set(copy ? 'copy' : 'actions');
     this.page().jumpToTop();
   }

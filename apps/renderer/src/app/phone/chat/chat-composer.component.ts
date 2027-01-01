@@ -41,14 +41,15 @@ export class ChatComposerComponent {
   });
   protected readonly intent = computed<Intent>(() => this.session.queue() ? 'queue' : 'send');
   protected readonly canSteer = computed(() => this.chat.state()?.phase === 'running' &&
-    this.chat.steeringEnabled() && !this.chat.state()?.queueHeld && !this.chat.dispatching() &&
+    !this.session.reference() && this.chat.steeringEnabled() && !this.chat.state()?.queueHeld && !this.chat.dispatching() &&
     !this.count() && !this.session.decision());
   protected readonly maxPending = computed(() => this.chat.retained().length >= SESSION_CHAT_RETAINED_SEND_LIMIT);
   protected readonly sendable = computed(() => this.session.writable() && !this.hub.connection.device?.issue() &&
     !this.chat.draftRestoring() && !this.chat.draftError() && !this.unsupported() &&
     !this.maxPending() && !this.composing() && !this.chat.submissionBlocked() && !this.session.blocked() &&
-    !this.session.decision() && !this.uploading() && !this.failed() && this.chat.draft().length <= this.limit &&
-    (!!this.chat.draft().trim() || !!this.uploads.files().length));
+    !this.session.decision() && !this.uploading() && !this.failed() && this.session.message().length <= this.limit &&
+    (!this.session.reference() || this.session.canReference(this.session.reference()!.target)) &&
+    (!!this.session.message().trim() || !!this.uploads.files().length));
   protected readonly suggestion = signal<'mentions' | 'commands' | null>(null);
   protected readonly running = computed(() => this.chat.running() && this.chat.state()?.canInterrupt);
   protected readonly requestLabel = computed(() => {
@@ -112,7 +113,12 @@ export class ChatComposerComponent {
     }
     this.suggestion.set(null);
     this.latest.emit();
-    void this.chat.submit({ text: this.chat.draft(), intent, context: this.chat.mentions() });
+    const writing = this.session.writing(), reference = writing?.reference();
+    // Only the explicit submission enters the delivery journal. A refused
+    // submit never consumes the reference. A failed send restores the full text.
+    void this.chat.submit({ text: this.session.message(), intent, context: this.chat.mentions() }, () => {
+      if (writing && reference && writing.reference() === reference) writing.reference.set(null);
+    });
   }
 
   protected shortcut(event: KeyboardEvent): void {

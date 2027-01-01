@@ -4,6 +4,11 @@
 @let request = session.decision();
 <div class="composer" [class.typing]="keyboard()" [class.tight]="tight()">
   <div class="notices">
+    @if (session.reference(); as item) {
+      <button class="ph-link" data-focus="review-reference" (click)="session.open({kind:'reference',item})">
+        <ex-icon name="link" /><span class="ph-clip">Edit reference · {{ item.text }}</span>
+      </button>
+    }
     @if (session.browserImages().length) {
       <button class="ph-link" [class.ph-error]="unsupported()" (click)="context()">
         <ex-icon name="target" />
@@ -20,7 +25,7 @@
         <button class="ph-link" (click)="chat.retryDraft()">Retry</button></div>
     }
     @if (chat.sendError()) { <small class="ph-error" role="alert">{{ chat.sendError() }}</small> }
-    @if (chat.draft().length > limit) { <small class="ph-error" role="alert">Shorten this message to 64,000 characters.</small> }
+    @if (session.message().length > limit) { <small class="ph-error" role="alert">Shorten this message to 64,000 characters.</small> }
     @if (hub.leads.reserved()) { <small class="ph-warning">{{ hub.leads.reserved() }}</small> }
     @if (state?.fullAutoUntilTurnEnd) { <small class="ph-warning">Full auto until this turn ends. New permissions apply next turn.</small> }
     @if (session.feedback()) { <small role="status">{{ session.feedback() }}</small> }

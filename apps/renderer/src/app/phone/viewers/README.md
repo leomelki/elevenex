@@ -13,7 +13,7 @@ Tools opens Browser, Apps and Artefacts for one task. Each destination is a full
 
 The list and restored links read the passive initial state. Opening a live viewer can replace another viewer of this task. A tap carries a single opening intent across the route change. When switching or creating tabs, `BrowserVisits` transfers the existing live connection to the exact new route and requests fresh state. Only the same workspace, lease and task can accept that transfer. An interrupted transfer expires and closes the socket. Restoring a URL, regaining the network or leaving another viewer in control never claims the WSS channel automatically.
 
-The task browser runs on the computer. Its address field accepts HTTP and HTTPS and offers the task's local servers on blank tabs. A tab owned by an agent stays passive. Even selecting or resizing it could change its driver on the host. **Take control** and **Allow agent access** require confirmation. Pending agent requests have their own completion or cancellation actions. File transfer, authenticators and sharing a picked element require desktop support.
+The task browser runs on the computer. Its address field accepts HTTP and HTTPS and offers the task's local servers on blank tabs. A tab owned by an agent stays passive. Even selecting or resizing it could change its driver on the host. **Take control** and **Allow agent access** require confirmation. Pending agent requests have their own completion or cancellation actions. Use **Select part of page for chat** to [review a local crop](../context/README.md#share-part-of-the-task-browser) and choose a conversation in this task. Only **Add to draft** uploads the reviewed image. File transfer, authenticators, live element pins and agent-requested element sharing still require desktop support.
 
 `browser-link.ts` correlates increasing request IDs, bounds pending calls and cancels outstanding JPEG waits. Panel layouts deliberately omit a detached tab ID. `browser-display.ts` checks logical dimensions and display epochs, acknowledges H.264 frames after painting, and falls back to one JPEG at a time. Input goes through the shared browser input lane with the painted generation. A text draft clears only on a matching receipt if it has remained unchanged. Replacing the page or changing control retires old decoders, frames and gestures.
 
@@ -28,6 +28,8 @@ Output uses the host's UTF-8 byte cursor. Only the selected, visible run follows
 ## Artefacts
 
 The catalog and Versions use bounded host pages, grouped by saved folder in the catalog. A proof or chat link may pin an ID, revision, bundled page and part. Missing versions or pages are reported without substituting the latest. Copy link includes the exact revision and current selection. Clipboard failure exposes selectable text.
+
+**Add to chat** proposes a [reference in an existing conversation](../context/README.md) pinned to the displayed revision, page and selected part. Select text in the reader for **Ask about selection**. The optional quote previews up to 320 UTF-16 units with whitespace collapsed. A missing section must be cleared or changed first. The reader sends no report file or executable content to a viewer.
 
 Markdown uses the shared inert renderer. Chart steps, series and All values expose the underlying data. Only confined PNG, JPEG, GIF and WebP data can reach an image element. The phone checks the compressed size and advertised dimensions before decoding, with a ceiling of 4096 per side and eight million pixels.
 

@@ -44,6 +44,28 @@ describe('phone comparison navigation', () => {
     expect(review.content()).toBeUndefined();
   });
 
+  it('returns to the same pinned patch page after chat with the new page owning navigation', async () => {
+    const { review, read, list, cancel } = setup();
+    const detail = { ...route, path: file.path, revision };
+    review.start(target, detail);
+    await vi.waitFor(() => expect(review.content()?.state).toBe('ready'));
+    review.read('more');
+    await vi.waitFor(() => expect(review.content()?.hasPreviousLines).toBe(true));
+    review.stop(true);
+    const reveal = vi.fn();
+    const next = new ReviewSession({ list, file: read, cancel }, review.history, vi.fn(), reveal);
+    next.start(target, detail, true);
+    expect(next.content()?.hasPreviousLines).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    next.read('previous');
+    await vi.waitFor(() => expect(reveal).toHaveBeenCalledOnce());
+    expect(next.content()?.hasPreviousLines).toBe(false);
+    next.stop(true);
+    next.start({ ...target, scopeId: 'other' }, detail, true);
+    expect(next.content()).toBeUndefined();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(4));
+  });
+
   it('waits for only one exact count and scopes Viewed to task, comparison, lease and revision', async () => {
     const { review, list } = setup();
     list.mockResolvedValueOnce(ok({ ...start, unsettled: true }));

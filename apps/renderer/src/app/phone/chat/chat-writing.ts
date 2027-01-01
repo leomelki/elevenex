@@ -1,5 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 import type { SessionChatAction, SessionChatPreset, SessionChatState } from '@elevenex/shared';
+import type { DraftDestination } from '../context/draft-context';
 import type { SessionDraft } from '../../session-chat/session-chat-draft';
 
 export interface QuestionDraft {
@@ -23,7 +24,17 @@ export interface PresetForm {
 }
 export type PresetUndo = Extract<SessionChatAction, { type: 'preset-default-restore' | 'preset-restore' }>;
 
+export interface StagedReference {
+  readonly target: DraftDestination;
+  readonly text: string;
+}
+
+export function withReference(draft: string, reference?: string): string {
+  return reference ? (draft ? draft + '\n\n' : '') + reference : draft;
+}
+
 export class ChatWriting {
+  readonly reference = signal<StagedReference | null>(null);
   readonly preset = signal<PresetForm | null>(null);
   readonly undo = signal<PresetUndo | null>(null);
   readonly creation = signal<NewChat | null>(null);

@@ -1,6 +1,8 @@
 :host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .patch { margin-inline: calc(-1 * var(--phone-gutter)); border-block: 1px solid var(--line); background: var(--surface-raised); }
 .hunk, .context { min-width: 0; }
+.heading.ph-row { flex-wrap: wrap; padding-block: 0; }
+.heading .ph-press { border-radius: var(--radius-md); font: 560 .875rem/1.4 var(--font-sans); }
 .heading {
   font: .8125rem/1.5 var(--font-mono); color: var(--ink-muted);
   background: var(--surface-sunken); padding: var(--space-2) var(--phone-gutter);

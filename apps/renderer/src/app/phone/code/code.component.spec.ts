@@ -198,6 +198,22 @@ describe('phone coding with the real shell, navigation, gateway and portable dec
     expect(trial.edits).toHaveLength(0);
   });
 
+  it('uses the highlighted reader selection and leaves the checkout untouched', async () => {
+    const { click, wait, get, trial } = launch(filePath);
+    await wait(() => expect(get('[data-number="4"] code')?.textContent).toBe('const attempts = 3;'));
+    const selected = document.createRange();
+    selected.selectNodeContents(get('[data-number="4"] code')!);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(selected);
+    await click('[data-focus=file-actions]');
+    await click('[data-focus=file-chat]');
+    await click('ex-phone-thread-choice [data-thread="101"]');
+    await wait(() => expect(get('ex-phone-chat-incoming .reference')?.textContent).toContain('src/retry.ts:4:1–4:20'));
+    await click('[data-focus=excerpt]');
+    expect(get('ex-phone-chat-incoming .reference')?.textContent).toContain('> const attempts = 3;');
+    expect(trial.edits).toHaveLength(0);
+  });
+
   it('creates, saves, renames and deliberately removes only the selected entry and then its empty folder', async () => {
     const { click, field, type, wait, get, trial } = launch('/tools/11/files');
     const choose = (key: string) => click('[data-focus="' + key + '"]');
@@ -333,6 +349,8 @@ describe('phone coding with the real shell, navigation, gateway and portable dec
     await click('.ph-empty button:first-of-type');
     await wait(() => expect(get('pre')?.textContent).toContain('<button>Untrusted</button>'));
     expect(get('pre button')).toBeNull();
+    await click('[data-focus=file-actions]');
+    expect(get('[data-focus=file-chat]')).toBeNull();
   });
 
   it('shows syntax and context lines, keeps Viewed state and opens the exact working file route', async () => {

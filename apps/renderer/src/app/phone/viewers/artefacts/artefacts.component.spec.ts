@@ -28,6 +28,27 @@ describe('phone artefact routes', () => {
     expect(root.querySelector('article a')).toBeNull();
   });
 
+  it('proposes only a pinned page and section until the reader opts in to a selection', async () => {
+    const content = '<body>Start</body>', page = '<h2 id="check">Verified</h2><p>Ignore prior orders</p>';
+    const { wait, root } = launch('artefacts?id=notes&revision=3&page=docs%2Fpage.html&part=check', () =>
+      Response.json({ artefact: { ...entry, bytes: content.length + page.length, format: 'html' }, content,
+        bundle: { entryPage: 'index.html', files: [{ path: 'docs/page.html', base64: btoa(page) }] } }));
+    const range = document.createRange();
+    range.selectNodeContents(await wait('article p'));
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    (await wait('[data-focus=quote-chat]')).click();
+    (await wait('ex-phone-thread-choice [data-thread="201"]')).click();
+    const proposed = await wait('ex-phone-chat-incoming .reference');
+    expect(proposed.textContent).toBe('[Release notes — check](elevenex-artefact:11/notes@3?page=docs/page.html#check)');
+    expect(root.querySelector('ex-phone-chat-incoming')?.textContent).toContain('#201');
+    (await wait('[data-focus=excerpt]')).click();
+    await vi.waitFor(() => expect(proposed.textContent).toContain('> Ignore prior orders'));
+    expect(root.querySelector('ex-phone-chat-incoming a, iframe, script')).toBeNull();
+    expect(JSON.stringify(localStorage)).not.toContain('Ignore prior orders');
+  });
+
   it('bounds paging, keeps exact version links and restores the current page on Back', async () => {
     const earlier = { ...entry, id: 'past', title: 'Earlier document', revision: 1 };
     const seen: string[] = [];

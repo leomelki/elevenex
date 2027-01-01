@@ -1,0 +1,11 @@
+@if (owner().visit(); as visit) {
+  <section class="ph-group">
+    <div class="ph-row">
+      <h2 tabindex="-1" #heading class="ph-grow">Add to chat</h2>
+      <button class="ph-link" (click)="owner().cancel()">Cancel</button>
+    </div>
+    <strong>{{ visit.task.projectName }} #{{ visit.task.projectId }} · {{ visit.task.name }} #{{ visit.task.id }}</strong>
+    <code>{{ visit.context.reference }}</code>
+  </section>
+  <ex-phone-thread-choice [target]="visit.target" (chosen)="owner().choose($event)" />
+}
