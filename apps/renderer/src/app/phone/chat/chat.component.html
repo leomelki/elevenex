@@ -90,6 +90,7 @@
       @if (!current()) { <p role="status">Waiting for the conversation…</p> }
       @else {
         @switch (local.kind) {
+          @case ('incoming') { <ex-phone-chat-incoming [review]="local" /> }
           @case ('settings') { <ex-phone-chat-settings /> }
           @case ('presets') { <ex-phone-chat-presets /> }
           @case ('queue') { <ex-phone-chat-queue /> }

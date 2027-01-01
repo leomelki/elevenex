@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionChatState } from '@elevenex/shared';
 import { ChatFixture, failure, providers, running, savedActivity } from '../../../../preview/phone/chat/chat-fixture';
@@ -6,6 +7,8 @@ import { revision } from '../../../../preview/phone/phone-data';
 import { chatItem, workspaceSession } from '../../testing/samples';
 import { PHONE_FETCH } from '../host/phone-gateway';
 import { PhoneComponent } from '../phone.component';
+import { PhoneWorkspace } from '../phone-workspace';
+import { DraftHandoff } from '../context/draft-context';
 import { fileNames } from './chat-context.component';
 import { queuePreviews } from './chat-queue.component';
 import { fileRoute } from './chat-session';
@@ -97,6 +100,65 @@ afterEach(() => {
 });
 
 describe('phone conversation delivery', () => {
+  async function reviewImage(images = true) {
+    const trial = await mount({ images });
+    await trial.write('Keep these notes');
+    const hub = trial.app.debugElement.query(By.css('ex-phone-shell')).injector.get(PhoneWorkspace);
+    const target = hub.selection()!;
+    await trial.click('Task tools');
+    await trial.wait('[data-tool=browser]');
+    const context = { kind: 'browser-image', file: new File(['image'], 'Selection.jpg', { type: 'image/jpeg' }),
+      preview: 'data:image/jpeg;base64,/9j/2Q==' } as const;
+    const handoff = TestBed.inject(DraftHandoff);
+    handoff.review(hub, { ...target, scopeId: 'stale' }, context);
+    handoff.review(hub, { ...target, taskId: 12 }, context);
+    expect(hub.nav.route().screen).toBe('tools');
+    handoff.review(hub, target, context);
+    await trial.wait('ex-phone-chat-incoming');
+    return trial;
+  }
+
+  it('refuses image staging for a text-only agent and keeps the existing draft', async () => {
+    const { trial, click, draft, says, find } = await reviewImage(false);
+    await says('can’t receive images');
+    expect(find('ex-phone-chat-incoming .ph-button')?.matches(':disabled')).toBe(true);
+    await click('Discard image');
+    expect(draft()).toBe('Keep these notes');
+    expect(trial.uploads).toEqual([]);
+    expect(trial.commands).toEqual([]);
+  });
+
+  it('keeps a staged crop in its own draft and blocks submission if image support disappears', async () => {
+    const { trial, click, draft, open, settled, find, wait } = await reviewImage();
+    await click('Add to draft');
+    await wait('[aria-label="Send message"]:enabled');
+    expect(trial.uploads.map(upload => upload.name)).toEqual(['Selection.jpg']);
+    trial.update({ images: false });
+    await settled(() => !!find('[aria-label="Send message"]:disabled'));
+    expect(draft()).toBe('Keep these notes');
+    await open(201);
+    expect(draft()).toBe('');
+    expect(find('[data-focus=add] .count')).toBeNull();
+    await open(101);
+    expect(find('ex-phone-chat-incoming')).toBeNull();
+    await click('Add context');
+    await click('Remove Selection.jpg');
+    await click(back);
+    expect(draft()).toBe('Keep these notes');
+    expect(trial.commands).toEqual([]);
+  });
+
+  it('forgets unconfirmed images on a switch, even on a return to the same conversation', async () => {
+    const { open, trial, find, draft } = await reviewImage();
+    await open(201);
+    expect(find('ex-phone-chat-incoming')).toBeNull();
+    await open(101);
+    expect(find('ex-phone-chat-incoming')).toBeNull();
+    expect(draft()).toBe('Keep these notes');
+    expect(trial.uploads).toEqual([]);
+    expect(trial.commands).toEqual([]);
+  });
+
   it('keeps multiline composition, dictation and repeated keys local until an explicit send', async () => {
     const { trial, write, click, settled, draft, app } = await mount();
     const field = await write('Try\n再試行');

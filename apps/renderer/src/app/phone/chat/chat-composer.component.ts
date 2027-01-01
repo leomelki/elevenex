@@ -29,6 +29,7 @@ export class ChatComposerComponent {
   protected readonly count = computed(() => this.uploads.files().length + this.chat.mentions().length);
   protected readonly uploading = computed(() => this.uploads.files().find(file => file.status === 'uploading'));
   protected readonly failed = computed(() => this.uploads.files().some(file => file.status === 'error'));
+  protected readonly unsupported = computed(() => !!this.session.browserImages().length && !this.chat.state()?.images);
   protected readonly model = computed(() => {
     const state = this.chat.state();
     return state?.models.find(model => model.id === state.model)?.label || state?.model;
@@ -44,7 +45,7 @@ export class ChatComposerComponent {
     !this.count() && !this.session.decision());
   protected readonly maxPending = computed(() => this.chat.retained().length >= SESSION_CHAT_RETAINED_SEND_LIMIT);
   protected readonly sendable = computed(() => this.session.writable() && !this.hub.connection.device?.issue() &&
-    !this.chat.draftRestoring() && !this.chat.draftError() &&
+    !this.chat.draftRestoring() && !this.chat.draftError() && !this.unsupported() &&
     !this.maxPending() && !this.composing() && !this.chat.submissionBlocked() && !this.session.blocked() &&
     !this.session.decision() && !this.uploading() && !this.failed() && this.chat.draft().length <= this.limit &&
     (!!this.chat.draft().trim() || !!this.uploads.files().length));

@@ -14,6 +14,7 @@ import { ChatChangesComponent } from './chat-changes.component';
 import { ChatComposerComponent } from './chat-composer.component';
 import { ChatContentComponent } from './chat-content.component';
 import { ChatContextComponent } from './chat-context.component';
+import { ChatIncomingComponent } from './chat-incoming.component';
 import { ChatDecisionComponent } from './chat-decision.component';
 import { ChatMediaComponent } from './chat-media.component';
 import { ChatPresetsComponent } from './chat-presets.component';
@@ -26,6 +27,7 @@ import { ChatTurnComponent } from './chat-turn.component';
 import { ChatWorkComponent } from './chat-work.component';
 
 const titles: Record<ChatPanel['kind'], string> = {
+  incoming: 'Review draft',
   settings: 'Agent settings', presets: 'Presets', queue: 'Message queue', history: 'History',
   agents: 'Agents and activity', native: 'Agent history', context: 'Add context', decision: 'Needs you',
   stop: 'Stop turn', turn: 'Message actions', work: 'Activity', content: 'Original output',
@@ -38,7 +40,7 @@ const titles: Record<ChatPanel['kind'], string> = {
   providers: [SessionChatStore, SessionChatAttachments, SessionChatMedia, ChatSession],
   imports: [
     PhonePageComponent, IconComponent, StatusGlyphComponent, ButtonComponent, ChatReadingDirective, ChatTurnComponent,
-    ChatComposerComponent, ChatSettingsComponent, ChatPresetsComponent, ChatContextComponent, ChatDecisionComponent,
+    ChatComposerComponent, ChatSettingsComponent, ChatPresetsComponent, ChatContextComponent, ChatDecisionComponent, ChatIncomingComponent,
     ChatQueueComponent, ChatMediaComponent, ChatPromptComponent, ChatWorkComponent, ChatChangesComponent, ChatContentComponent, ChatAgentsComponent,
   ],
   host: { '(keydown)': 'key($event)' },
@@ -80,6 +82,18 @@ export class ChatComponent {
   private destination?: string;
 
   constructor() {
+    effect(() => {
+      const route = this.route(), panel = this.panel();
+      if (panel?.kind === 'incoming') {
+        if (!this.current() || !this.session.matches(panel.target) || this.hub.error()) this.session.close();
+        return;
+      }
+      if (!this.current() || !this.session.connected()) return;
+      const transfer = this.session.handoff.take(this.hub, route);
+      if (transfer && !panel && this.session.matches(transfer.target)) {
+        this.session.open({ kind: 'incoming', target: transfer.target, context: transfer.context });
+      }
+    });
     effect(() => {
       const selection = this.hub.selection(), task = this.hub.task(), row = this.row(), place = this.route();
       if (!selection || !row || !task || selection.taskId !== place.taskId || selection.sessionId !== place.sessionId ||

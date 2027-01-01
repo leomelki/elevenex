@@ -24,21 +24,14 @@ fn command(b: &Value) -> Result<()> {
             url(&b["url"])?;
         }
         "pick" | "feedback" => {
-            keys(b, if kind == "pick" { "kind enabled visual" } else { "kind enabled" })?;
-            flag(&b["enabled"])?;
-            check(b.get("visual").is_none_or(|s| s == 1))?;
+            keys(b, "kind enabled")?;
+            let enabled = flag(&b["enabled"])?;
+            // Only dismissal is safe. Broadcast picker state cannot identify its initiating viewer.
+            check(kind != "pick" || !enabled)?;
         }
-        "agent-request-complete" | "agent-request-cancel" | "agent-request-pick" => {
-            keys(
-                b,
-                if kind == "agent-request-pick" {
-                    "kind requestId visual"
-                } else {
-                    "kind requestId"
-                },
-            )?;
+        "agent-request-complete" | "agent-request-cancel" => {
+            keys(b, "kind requestId")?;
             id(&b["requestId"])?;
-            check(b.get("visual").is_none_or(|s| s == 1))?;
         }
         _ => {
             id(&b["tabId"])?;

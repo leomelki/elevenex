@@ -110,6 +110,20 @@ export class ViewerScreenComponent {
     canvas.width = canvas.height = 0;
   }
 
+  /** Freeze only the pixels the person chose to work with. Never capture the surrounding UI. */
+  freeze(scene: DisplayedScene): HTMLCanvasElement | null {
+    const source = this.canvas().nativeElement;
+    if (scene !== this.scene() || !this.interactive() || !source.width || !source.height || this.gesture) return null;
+    const copy = source.ownerDocument.createElement('canvas');
+    const scale = Math.min(1, 1600 / Math.max(source.width, source.height));
+    copy.width = Math.round(source.width * scale);
+    copy.height = Math.round(source.height * scale);
+    const context = copy.getContext('2d', { alpha: false });
+    if (!context) return null;
+    context.drawImage(source, 0, 0, copy.width, copy.height);
+    return copy;
+  }
+
   private send(scene: DisplayedScene, ...events: ScreenEvent[]): void {
     if (this.interactive() && this.scene()?.key === scene.key) this.sent.emit({ scene, events });
   }

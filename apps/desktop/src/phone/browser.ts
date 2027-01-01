@@ -7,7 +7,21 @@ import { uuid } from './routes';
 /** A phone viewer is never a desktop authenticator or a native file picker. */
 export function browserState(value: unknown, scope: string, task: number) {
   const state = remoteBrowserState(value, scope, task);
-  return { ...state, webAuthnRequest: undefined, webAuthn: undefined, canDetach: undefined, workflows: undefined };
+  // A picked snapshot is broadcast state, with no identity tying it to this viewer's input.
+  // Mirror the native projection even for passive reads and unsolicited updates.
+  const { scopeId, taskId, revision, privacy, active, ports, videoStream } = state;
+  return {
+    scopeId, taskId, revision, privacy, active, ports, videoStream,
+    picking: state.picking || !!state.picked, picked: null,
+    attention: state.attention && { message: state.attention.message },
+    tabs: state.tabs.map(({ id, url, title, driver, agentSessionId, generation, displayEpoch, loading, ready,
+      canGoBack, canGoForward, error, waiting, workflows }) => ({
+      id, url, title, driver, agentSessionId, generation, displayEpoch, loading, ready, canGoBack, canGoForward, error,
+      waiting, workflows,
+    })),
+    agentRequests: state.agentRequests?.map(({ id, tabId, sessionId, message, kind, status }) =>
+      ({ id, tabId, sessionId, message, kind, status })),
+  };
 }
 
 function viewerBody(method: string, value: unknown): unknown {
@@ -16,6 +30,7 @@ function viewerBody(method: string, value: unknown): unknown {
   if (method === 'command') {
     const action = command(value);
     if (action.kind === 'outside' || action.kind === 'choose-files' || action.kind === 'save-download' ||
+        action.kind === 'agent-request-pick' || action.kind === 'pick' && (action.enabled || action.visual !== undefined) ||
         action.kind === 'new-tab' && action.location !== undefined ||
         action.kind === 'theme' && typeof action.theme !== 'string') invalid();
     if ('tabId' in action) uuid(action.tabId);

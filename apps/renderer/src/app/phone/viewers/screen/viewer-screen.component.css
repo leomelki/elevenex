@@ -16,7 +16,7 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   overflow: auto; scrollbar-width: none;
 }
 .toolbar, .keys, .entry { display: flex; gap: var(--space-1); align-items: center; }
-.toolbar { justify-content: space-between; }
+.toolbar { justify-content: space-between; flex-wrap: wrap; }
 .toolbar button[aria-pressed] { padding-inline: var(--space-2); color: var(--ink-muted); font-size: .875rem; white-space: nowrap; }
 .toolbar button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
 .keys { overflow-x: auto; padding: var(--space-1) 0; scrollbar-width: thin; }
@@ -33,6 +33,7 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 :host-context(ex-phone.keyboard) .keys { scrollbar-width: none; }
 @media (max-height: 530px) { .viewport { min-height: 116px; } }
 @media (max-width: 350px) {
+  .toolbar { gap: 0; margin-inline: calc(-1 * var(--space-1)); }
   .toolbar button[aria-pressed] { padding-inline: var(--space-1); gap: var(--space-1); }
   .toolbar button[aria-pressed] ex-icon { display: none; }
 }

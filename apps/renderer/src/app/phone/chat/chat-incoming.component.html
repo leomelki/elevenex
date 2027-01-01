@@ -1,0 +1,17 @@
+<div class="ph-group">
+  <h2>Browser selection</h2>
+  <strong>{{ session.hub.store.selectedSession()?.name }} · #{{ review().target.sessionId }}</strong>
+  <img [src]="review().context.preview" alt="Selected part of the browser page" />
+  @if (chat.draft()) {
+    <h2>Your draft</h2>
+    <p class="draft">{{ chat.draft() }}</p>
+  }
+  @if (session.uploads.files().length || chat.mentions().length) {
+    <small>Your existing attachments and mentions will stay in this draft.</small>
+  }
+  @if (reason(); as problem) { <p class="ph-warning" role="status">{{ problem }}</p> }
+  @else { <small>“Add to draft” uploads the image to your computer. You can remove it before sending.</small> }
+  @if (error()) { <small class="ph-error" role="alert">{{ error() }}</small> }
+  <button exButton class="ph-button" variant="primary" [disabled]="!!reason()" (click)="stage()">Add to draft</button>
+  <button class="ph-link" (click)="session.close()">Discard image</button>
+</div>
