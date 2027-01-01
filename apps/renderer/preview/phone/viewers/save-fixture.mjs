@@ -21,7 +21,10 @@ export function installSaves(phone) {
       return 'pending';
     }
     if (body.requestId !== trial.operations.at(-1)) throw new Error('Wrong operation');
-    if (body.action === 'cancel') return 'cancelled';
+    if (body.action === 'cancel') {
+      if (trial.holdCancel) await new Promise(resolve => { phone.trial.releaseCancel = resolve; });
+      return 'cancelled';
+    }
     if (trial.lose) throw new Error('Missing receipt');
     return trial.status;
   };

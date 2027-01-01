@@ -33,7 +33,8 @@ export class DownloadComponent {
     this.browser.session.hub.task()?.state === 'ready' && this.browser.download()?.request.id === this.item.request.id;
   protected readonly source = computed(() => ({
     reviewId: this.review()!.reviewId, link: this.link, current: this.current,
-    interrupted: () => this.browser.notice.set('Save interrupted. Check Files before trying again.'),
+    started: () => this.browser.saveInterrupted.set(false),
+    interrupted: () => this.browser.saveInterrupted.set(true),
   }));
 
   constructor() {

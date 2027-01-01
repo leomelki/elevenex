@@ -1,5 +1,10 @@
 @let state = browser.state();
-@if (browser.notice(); as notice) { <p class="ph-note ph-warning" role="status">{{ notice }}</p> }
+@if (browser.notice() || browser.saveInterrupted()) {
+  <p class="ph-note ph-warning" role="status">
+    {{ browser.notice() }}
+    @if (browser.saveInterrupted()) { Save interrupted. Check Files before trying again. }
+  </p>
+}
 @if (browser.problem(); as error) {
   <div class="ph-row" role="alert">
     <small class="ph-grow ph-error">{{ error }}</small>

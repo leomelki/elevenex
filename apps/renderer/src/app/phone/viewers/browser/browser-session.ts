@@ -26,6 +26,9 @@ export class BrowserSession {
   readonly busy = signal(false);
   readonly problem = signal('');
   readonly notice = signal('');
+  // The download view is recreated on generation changes. Its interruption
+  // survives reinspection, independently of other browser notices.
+  readonly saveInterrupted = signal(false);
   readonly selected = signal<string | null>(null);
   readonly selecting = signal<BrowserTab | null>(null);
   readonly tab = computed(() => this.state()?.tabs.find(tab => tab.id === this.selected()));
@@ -97,6 +100,7 @@ export class BrowserSession {
       return;
     }
     this.notice.set('');
+    this.saveInterrupted.set(false);
     this.problem.set('');
     if (this.link()) { void this.select(tabId); return; }
     this.connect(tabId);
@@ -214,6 +218,7 @@ export class BrowserSession {
     this.busy.set(true);
     this.problem.set('');
     this.notice.set('');
+    this.saveInterrupted.set(false);
     try {
       const result = await link.command(command);
       if (this.link() !== link || !this.session.current()) return null;

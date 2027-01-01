@@ -23,6 +23,13 @@ export default async function* phoneSave(c) {
   const route = (screen, detail = {}) => c.component('ex-phone-shell', (app, value) => app.nav.open(value),
     { screen, taskId: 11, ...detail });
   const trial = () => c.component('ex-phone', phone => phone.trial.saves);
+  const changeGeneration = () => c.component('ex-phone', phone => {
+    const { browser, sockets } = phone.trial;
+    browser.tabs[0].generation++;
+    browser.revision++;
+    sockets.at(-1).reply({ event: 'state', state: browser });
+  });
+  const interrupted = () => c.evaluate(() => document.querySelector('ex-phone-browser')?.innerText.includes('Save interrupted.'));
   const set = data => c.component('ex-phone', (phone, data) => { Object.assign(phone.trial.saves, data); }, data);
   const frame = async name => {
     await c.motion.finish();
@@ -111,19 +118,32 @@ export default async function* phoneSave(c) {
     document.dispatchEvent(new window.Event('visibilitychange'));
   });
   await settle(key('cancel-save'));
+  // Hold the retired operation's cancellation through the new receipt.
+  await set({ holdCancel: true });
+  await changeGeneration();
+  await settle(review + ':enabled');
+  assert.equal(await interrupted(), true);
+  yield await frame('interrupted');
+  await click('review-download');
+  await settle(save);
+  assert.equal(await interrupted(), true);
+  assert.equal((await trial()).actions.filter(a => a === 'saveDownload').length, 1);
+  assert.equal((await trial()).operations.length, 3);
+  await click('save-files');
+  await settle(key('cancel-save'));
+  assert.equal(await interrupted(), false);
   await set({ status: 'saved' });
   await c.waitFor(() => document.querySelector('ex-phone-save')?.textContent.includes('Saved to Files'));
+  await c.component('ex-phone', phone => phone.trial.releaseCancel());
+  await settle(key('leave-review'));
+  assert.equal(await interrupted(), false);
+  assert.equal(await c.evaluate(() => document.querySelector('ex-phone-save')?.innerText.trim()), 'Saved to Files.');
   yield await frame('saved');
   await click('leave-review');
   await c.waitFor(css => document.activeElement.matches(css), review);
   await click('review-download');
   await settle(save);
-  await c.component('ex-phone', phone => {
-    const { browser, sockets } = phone.trial;
-    browser.tabs[0].generation++;
-    browser.revision++;
-    sockets.at(-1).reply({ event: 'state', state: browser });
-  });
+  await changeGeneration();
   await settle(review);
   assert.equal(await c.evaluate(css => !!document.querySelector(css), save), false);
   await set({ origin: null, size: 0 });
@@ -136,7 +156,8 @@ export default async function* phoneSave(c) {
   await settle(key('confirm-discard'));
   yield await frame('discard-review');
   const end = await trial();
-  assert.equal(end.operations.length, 3);
-  assert.equal(end.actions.filter(a => a === 'saveDownload').length, 1);
+  assert.equal(end.operations.length, 4);
+  assert.equal(end.actions.filter(a => a === 'saveDownload').length, 2);
+  assert.equal(end.actions.filter(a => a === 'cancel').length, 3);
   assert.equal(end.actions.some(a => ['download', 'transfer', 'command'].includes(a)), false);
 }

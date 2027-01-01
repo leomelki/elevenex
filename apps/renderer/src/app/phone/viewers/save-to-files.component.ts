@@ -9,6 +9,7 @@ interface Download {
   readonly reviewId: string;
   readonly link: BrowserLink;
   current(): boolean;
+  started(): void;
   interrupted(): void;
 }
 
@@ -77,7 +78,10 @@ export class SaveToFilesComponent {
     this.phase.set('preparing');
     this.expires = Date.now() + 185_000;
     const release = this.connection.filesPicker(this.scope);
-    if ('reviewId' in source) source.link.choosing(true, true);
+    if ('reviewId' in source) {
+      source.started();
+      source.link.choosing(true, true);
+    }
     this.release = () => {
       release();
       if ('reviewId' in source) source.link.choosing(false);
