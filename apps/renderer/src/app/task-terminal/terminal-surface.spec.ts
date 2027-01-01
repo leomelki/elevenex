@@ -73,8 +73,8 @@ describe('Command navigation', () => {
 });
 
 describe('Terminal accessibility selection', () => {
-  it('ignores a page selection spanning a reopened terminal and accepts selection from its accessible rows', async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  it.each([undefined, 'dom'] as const)('keeps selection scoped to accessible rows after reopening (renderer %s)', async renderer => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const resizeObserver = globalThis.ResizeObserver;
     vi.stubGlobal('ResizeObserver', class {
       observe() {}
@@ -83,7 +83,7 @@ describe('Terminal accessibility selection', () => {
     const surface = new TerminalSurface(() => {}, () => {}, () => ({
       open: operation => operation(),
       release: () => {},
-    }));
+    }), { renderer });
     vi.spyOn(surface, 'fit').mockImplementation(() => {});
     const before = document.createTextNode('Before the panel');
     const after = document.createTextNode('After the panel');
@@ -105,6 +105,7 @@ describe('Terminal accessibility selection', () => {
       selection.setBaseAndExtent(before, 0, after, after.length);
       surface.attach(host);
       notifySelection();
+      expect(context.mock.calls.some(([kind]) => kind.startsWith('webgl'))).toBe(renderer === undefined);
       expect(surface.terminal.getSelection()).toBe('');
       expect(selection.anchorNode).toBe(before);
       expect(selection.focusNode).toBe(after);

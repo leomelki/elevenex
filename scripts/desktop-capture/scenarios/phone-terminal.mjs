@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { installTerminalCapture } from '../../../apps/renderer/preview/phone/terminal/capture-fixture.mjs';
+
+const { nativeImage } = createRequire(new URL('../../../apps/desktop/package.json', import.meta.url))('electron');
 
 /** Run on the loopback component preview. Only this disposable document has synthetic terminal I/O. */
 export default async function* phoneTerminal(capture) {
@@ -48,8 +51,10 @@ export default async function* phoneTerminal(capture) {
       window.visualViewport.dispatchEvent(new window.Event('resize'));
     }, height);
     await capture.waitFor(height => document.querySelector('ex-phone')?.classList.contains('keyboard') === !!height, height);
-    // The computer acknowledges the proposed size in a later output frame.
-    // Wait for that grid to be drawn, including after the keyboard retracts.
+    await fitted();
+  };
+  // The computer acknowledges the proposed size in a later output frame.
+  const fitted = async () => {
     await capture.waitFor(() => {
       const host = document.querySelector('.screen'), grid = host?.querySelector('.xterm-screen');
       if (!grid || !grid.clientHeight) return false;
@@ -57,6 +62,30 @@ export default async function* phoneTerminal(capture) {
       return free >= -1 && free < 32 && grid.clientWidth <= host.clientWidth + 1;
     });
     await capture.settle();
+  };
+  const outputFrame = async name => {
+    await fitted();
+    const shot = await frame(name);
+    // A drawn receipt and the screen reader mirror can both succeed on a blank
+    // screen. Check actual ink across several cells, excluding the toolbar.
+    const clip = await preview(() => {
+      const { x, y, width, height } = document.querySelector('.screen').getBoundingClientRect();
+      return { x, y, width, height, scale: 1 };
+    });
+    const { data } = await capture.cdp('Page.captureScreenshot', { format: 'png', clip });
+    const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'));
+    const pixels = image.toBitmap(), { width, height } = image.getSize();
+    let columns = 0;
+    for (let x = 0; x < width; x++) {
+      for (let y = 0; y < height; y++) {
+        const offset = (y * width + x) * 4;
+        // Compare green to the blank top-left pixel in either theme.
+        if (Math.abs(pixels[offset + 1] - pixels[1]) > 48) { columns++; break; }
+      }
+    }
+    assert.ok(columns > 40, 'Expected visible terminal text at ' + name);
+    shot.metadata.inkColumns = columns;
+    return shot;
   };
   const frame = async name => {
     await capture.motion.finish();
@@ -145,7 +174,7 @@ export default async function* phoneTerminal(capture) {
   await capture.waitFor(() => window.terminalPreview.messages.some(msg => msg.type === 'drawn'));
   assert.equal(await preview(css => document.querySelector(css).getAttribute('aria-current'), page + run(1)), 'true');
   assert.equal(await preview(() => new window.URLSearchParams(location.search).get('runId')), '00000000-0000-4000-8000-000000000001');
-  yield await frame('terminal-light');
+  yield await outputFrame('terminal-light');
   await click(key);
   await capture.press('c', 2);
   await settle(confirm);
@@ -160,7 +189,7 @@ export default async function* phoneTerminal(capture) {
   assert.equal(await input(), 'printf "été"\r');
   await keyboard(345);
   await capture.waitFor(() => document.querySelector('.receipt')?.textContent.includes('Received'));
-  yield await frame('typing');
+  yield await outputFrame('typing');
   await touch('button[aria-label=Control]');
   await capture.waitFor(() => document.querySelector('button[aria-label=Control]').getAttribute('aria-pressed') === 'true');
   await capture.cdp('Input.insertText', { text: 'a' });
@@ -170,9 +199,9 @@ export default async function* phoneTerminal(capture) {
   assert.ok((await input()).endsWith('\x01\x1b[A\x1b\t'), 'touch controls and Ctrl');
   await keyboard(0);
   await capture.theme('dark');
-  await sizing(320, 650);
+  await sizing(320, 660);
   await settle(key);
-  yield await frame('narrow-dark');
+  yield await outputFrame('narrow-dark');
   await keyboard(264);
   yield await frame('narrow-keyboard');
   await keyboard(0);
@@ -183,9 +212,14 @@ export default async function* phoneTerminal(capture) {
   const beforeComposition = await input();
   await capture.cdp('Input.insertText', { text: '東京' });
   assert.equal(await input(), beforeComposition + '東京', 'committed composition is delivered once');
+  await capture.waitFor(() => window.terminalPreview.messages.some(msg =>
+    msg.type === 'drawn' && msg.at === window.terminalPreview.after));
   await click('[aria-label="Hide keyboard"]');
   await click('button[aria-label="Output history and copy"]');
   await settle('[aria-label="Terminal output"][readonly]');
+  const output = await preview(() => document.querySelector('ex-phone-terminal-text textarea').value);
+  assert.match(output, /pnpm test.+34 tests passed.+printf "été".+東京/s);
+  yield await frame('output-history');
   await capture.fill('ex-phone-terminal-text input[type=search]', 'payments');
   await action('Next');
   await action('Copy');
@@ -217,16 +251,16 @@ export default async function* phoneTerminal(capture) {
   await capture.reducedMotion(true);
   await sizing(740, 330);
   await settle(key);
-  yield await frame('landscape');
+  yield await outputFrame('landscape');
   await click(key);
   await keyboard(185);
   await capture.waitFor(() => window.terminalPreview.messages.some(msg => msg.type === 'resize' && msg.size.cols > 60 && msg.size.rows < 5));
-  yield await frame('landscape-keyboard');
+  yield await outputFrame('landscape-keyboard');
   await keyboard(0);
   await sizing(568, 320);
   await click(key);
   await keyboard(165);
-  yield await frame('small-landscape-keyboard');
+  yield await outputFrame('small-landscape-keyboard');
   await keyboard(0);
   const sizes = (await messages()).filter(m => m.type === 'resize').map(m => m.size);
   assert.ok(new Set(sizes.map(s => s.cols)).size >= 3 && new Set(sizes.map(s => s.rows)).size >= 3);
@@ -332,6 +366,7 @@ export default async function* phoneTerminal(capture) {
   assert.notEqual(await preview(() => document.activeElement?.getAttribute('aria-label')), 'Type in terminal');
   await preview(() => window.terminalPreview.snapshot('Restored terminal\r\n$ '));
   await capture.waitFor(() => document.querySelector('.xterm-accessibility-tree')?.textContent.includes('Restored terminal'));
+  yield await outputFrame('restored');
   await preview(() => window.terminalPreview.print(Array.from({ length: 2100 }, (_, i) => 'check ' + (i + 1) + '\r\n').join('')));
   await capture.waitFor(() => window.terminalPreview.messages.at(-1)?.at === window.terminalPreview.after);
   const position = await preview(() => {
@@ -343,8 +378,9 @@ export default async function* phoneTerminal(capture) {
       [{ x: position.x, y: position.y + y }] });
   }
   await capture.waitFor(() => document.querySelector('.toolbar')?.textContent.includes('Latest'));
-  yield await frame('reading-history');
+  yield await outputFrame('reading-history');
   await action('Latest');
+  yield await outputFrame('latest');
   await click('button[aria-label="Output history and copy"]');
   await settle('ex-phone-terminal-text textarea[readonly]');
   const history = await preview(() => document.querySelector('ex-phone-terminal-text textarea').value);

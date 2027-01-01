@@ -108,7 +108,8 @@ export function installTerminalCapture(phone) {
     state.row = row;
     state.views.push(view);
     const socket = new window.EventTarget();
-    let size = { cols: 44, rows: 22 };
+    // Replay the computer's grid until the phone's first resize is acknowledged.
+    let size = { cols: 120, rows: 40 };
     let at = view.after;
     const frame = (header, data = '') => {
       if (signal.aborted) return;
