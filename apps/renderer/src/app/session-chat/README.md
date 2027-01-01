@@ -726,6 +726,17 @@ window, hover and keyboard disclosure, low/exhausted states, dismissal focus,
 missing/API-key data and narrow reduced-motion layouts in both themes.
 
 
+`SessionWelcomeComponent` is what a conversation opens on: the question, the presets and a note. It
+takes everything as inputs, and the [start chat](../start/README.md) shows the same one before there
+is a session. Without `manageable` presets can only be chosen, and `pending` keeps their place with
+blank cards. `session-start-layout.css` has the layout around the composer that both share.
+
+`firstMessage` is a message that the task still holds (`WorkspaceTask.start`). It shows as the first
+turn with one line for what happens, or an error with one action (`firstMessageAction`). Writing goes
+on meanwhile and sending waits. When the transcript has the message, its turn takes over the mounted
+bubble and reply line, so nothing enters a second time. `chat-files.ts` has the limits of files and
+their upload in parts, for messages and the start chat.
+
 The component-owned `SessionChatPresets` controller owns preset view models, stable chosen identities, the retained creator draft and stale/disposed reply checks. Transcript state remains in `SessionChatStore`.
 
 Starting presets use the optional bounded `SessionChatState.presets` capability.

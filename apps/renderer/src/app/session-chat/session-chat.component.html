@@ -28,7 +28,7 @@
   (historyCancelled)="store.cancelHistory()"
   (latestRequested)="latest()"
   [stoppable]="!archived() && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
-  [retryable]="!blocked()"
+  [retryable]="!blocked() || waitingToStart()"
   [copiedCode]="copiedCode()"
   (stop)="store.perform({ type: 'stop' })"
   (retry)="continue()"
@@ -67,6 +67,8 @@
     @if (agentNavigationError()) { <p class="feedback error" role="alert">{{ agentNavigationError() }}</p> }
   </div>
   <div chatContent>
+    <!-- The line under the message is part of its turn, which readers do not announce. -->
+    @if (waitingToStart() && firstMessage(); as message) { <p class="visually-hidden" role="status">{{ message.error || message.activity }}</p> }
     @if (store.turnHistoryError(); as error) {
       <div class="feedback error">
         <span role="alert">{{ error }}</span>
@@ -209,67 +211,24 @@
       </div>
     }
     @if (showWelcome()) {
-      <section class="start" [class.preset-editing]="presetEditing()">
-        <div class="start-content">
-        <h1>What should we work on?</h1>
-        @if (store.starting()) {
-          <p role="status">{{ creation()?.status === 'creating' ? 'Creating session… You can start writing.' : creation() ? 'Your draft stays here while you finish creating the session.' : 'Getting your agent ready… You can keep writing.' }}</p>
-        } @else {
-          <div class="preset-heading">
-            @if (presetEditing()) {
-              <span>Edit presets</span>
-            } @else if (presetFlow.defaultPreset() && presetFlow.presets().length) {
-              <ex-dropdown
-                class="default-preset"
-                label="Default preset for new chats"
-                prefix="Default:"
-                appearance="quiet"
-                [options]="presetFlow.defaultOptions()"
-                [value]="presetFlow.defaultPreset()?.id || ''"
-                placeholder="Choose preset"
-                [disabled]="blocked() || store.loading()"
-                (changed)="presetFlow.setDefault($event)"
-              />
-            } @else {
-              <span>{{ presetFlow.presets().length ? 'Start with a preset' : 'Agent setup' }}</span>
-            }
-            @for (action of presetHeadingActions(); track action) {
-              @if (action === 'edit') {
-                <button exButton [variant]="presetEditing() ? 'primary' : 'ghost'" size="sm"
-                  data-preset-edit [disabled]="!presetEditing() && (blocked() || store.loading())"
-                  [attr.aria-pressed]="presetEditing()"
-                  [attr.aria-keyshortcuts]="presetEditing() ? 'Escape' : null"
-                  (click)="setPresetEditing(!presetEditing())">
-                  <ex-icon [name]="presetEditing() ? 'check' : 'pencil'" [size]="13" />
-                  {{ presetEditing() ? 'Done' : 'Edit' }}
-                </button>
-              } @else {
-                <button exButton variant="ghost" size="sm" data-preset-new
-                  [disabled]="blocked() || store.loading() || presetFlow.presets().length >= 24"
-                  [title]="presetFlow.presets().length >= 24 ? 'You can save up to 24 presets' : 'Save a starting configuration'"
-                  (click)="presetFlow.openPresetCreator()">
-                  <ex-icon name="plus" [size]="13" />New preset
-                </button>
-              }
-            }
-          </div>
-          <ex-preset-picker
-            [adaptive]="true"
-            [presets]="presetFlow.presets()"
-            [value]="presetPickerValue()"
-            [editedPreset]="showPresetChanges ? editedPreset() : undefined"
-            [editing]="presetEditing()"
-            [disabled]="blocked() || store.loading()"
-            (selected)="presetFlow.selectPreset($event)"
-            (editRequested)="presetFlow.openPresetEditor($event)"
-            (removed)="presetFlow.removePreset($event)"
-            (moved)="presetFlow.movePreset($event.id, $event.target, $event.restoreFocus)"
-          />
-          @if (!presetFlow.presets().length && !presetEditing()) {
-            <p>Choose your agent below, or save your own starting point.</p>
-          }
-        }
-      </div></section>
+      <ex-session-welcome class="start"
+        [status]="welcomeStatus()"
+        [presets]="presetFlow.presets()"
+        [value]="presetPickerValue()"
+        [editedPreset]="showPresetChanges ? editedPreset() : undefined"
+        [editing]="presetEditing()"
+        [disabled]="blocked() || store.loading()"
+        [defaultOptions]="presetFlow.defaultPreset() ? presetFlow.defaultOptions() : []"
+        [defaultPreset]="presetFlow.defaultPreset()?.id || ''"
+        [note]="presetFlow.presets().length || presetEditing() ? '' : 'Choose your agent below, or save your own starting point.'"
+        (selected)="presetFlow.selectPreset($event)"
+        (defaultChanged)="presetFlow.setDefault($event)"
+        (editingChanged)="setPresetEditing($event)"
+        (presetRequested)="presetFlow.openPresetCreator()"
+        (editRequested)="presetFlow.openPresetEditor($event)"
+        (removed)="presetFlow.removePreset($event)"
+        (moved)="presetFlow.movePreset($event.id, $event.target, $event.restoreFocus)"
+      />
     }
 
     @if (creation(); as starting) {
@@ -416,9 +375,9 @@
       (draftChange)="store.setDraft($event, leadContext())"
       [running]="store.running()"
       [steeringEnabled]="store.steeringEnabled()"
-      [disabled]="!!reserved() || archived() || workspaceUnavailable()"
+      [disabled]="!!reserved() || archived() || workspaceUnavailable() && !waitingToStart()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
-      [submissionDisabled]="store.submissionBlocked()"
+      [submissionDisabled]="store.submissionBlocked() || waitingToStart() && (workspaceUnavailable() || !firstMessage()?.error)"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
       [waiting]="store.waitingMessages()"
@@ -484,11 +443,11 @@
       [queue]="store.queue()"
       [queueDisabled]="queueDisabled()"
       [placeholder]="
-        workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
+        waitingToStart() ? 'Write the next message…' : workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : composerOnly() ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
+            : composerOnly() || destination() === 'the lead' ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

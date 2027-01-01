@@ -50,6 +50,8 @@ export class PresetPickerComponent {
   readonly disabled = input(false);
   readonly adaptive = input(false);
   readonly editing = input(false);
+  /** Cards can also be changed from here. Without it they are only chosen. */
+  readonly manageable = input(true);
   readonly editedPreset = input<AgentConfig>();
   readonly selected = output<string>();
   readonly editRequested = output<string>();
@@ -71,7 +73,7 @@ export class PresetPickerComponent {
     else this.selected.emit(id);
   }
   protected edit(event: Event, id: string): void {
-    if (this.disabled()) return;
+    if (this.disabled() || !this.manageable()) return;
     event.preventDefault();
     this.editRequested.emit(id);
   }

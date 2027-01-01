@@ -1,13 +1,14 @@
 import { LeadFixture } from './lead-fixture';
 import { reviewList, reviewFile } from './task-review-fixture';
 import { DestroyRef, Injectable, inject } from '@angular/core';
-import type { BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
+import type { BackendApi, BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
 import { MachineStartupFixture } from './machine-startup-fixture';
 import { SessionChatFixture } from './session-chat-fixture';
 import { WorkspaceRowsFixture, previewSession, previewStamp as stamp, previewTask } from './workspace-rows-fixture';
 import { seedDelegation, type DelegationScene } from './session-delegation-fixture';
 import { ArtefactsFixture } from './artefacts-fixture';
 import type { TaskArtefactAddress } from '@elevenex/shared';
+import { StartEngineFixture } from './start/start-engine-fixture';
 
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
 const page = <T>(items: readonly T[]): WorkspacePage<T> => ({ items, nextCursor: null });
@@ -50,7 +51,11 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     if (result.ok && input.action.type === 'mark-seen' && !this.chat.unseenCompletionAt(input.sessionId)) this.rows.patchSession(input.sessionId, { status: 'done' });
     return result;
   };
-  sessionChatUpload = (_scope: string, input: import("@elevenex/shared").ChatAttachmentUpload) => this.chat.upload(input);
+  sessionChatUpload = async (_scope: string, input: import("@elevenex/shared").ChatAttachmentUpload) => {
+    const reply = await this.chat.upload(input);
+    if (reply.ok && reply.value.path) this.starts.uploaded(input.id);
+    return reply;
+  };
   sessionChatMedia = (_scope: string, input: import('@elevenex/shared').SessionChatMediaRead) => this.chat.media(input);
   sessionChatContent = (_scope: string, input: import('@elevenex/shared').SessionChatContentRead) => this.chat.content(input);
   sessionChatPromptEdit = (_scope: string, input: import('@elevenex/shared').SessionChatPromptEditRead) => this.chat.promptEdit(input);
@@ -64,6 +69,13 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   workspaceLeads = this.leads.page;
   workspaceLead = this.leads.detail;
   workspaceChangeLead = this.leads.change;
+  /** First messages, as an engine with `workspaceStart` takes them. */
+  readonly starts = new StartEngineFixture(this.rows, this.chat, this.leads, {
+    list: () => this.projectRows,
+    add: (name) => { const project = { id: Math.max(0, ...this.projectRows.map(row => row.id)) + 1, name, agentInstructions: '' }; this.projectRows = [...this.projectRows, project]; this.rows.announce({ projects: true }); return project; },
+  });
+  workspaceStartOptions: BackendApi['workspaceStartOptions'] = (_scope, query) => this.starts.options(query);
+  workspaceStart: BackendApi['workspaceStart'] = (_scope, request) => this.starts.start(request);
   protected get taskRows(): readonly WorkspaceTask[] { return this.rows.tasks; }
   protected set taskRows(rows: readonly WorkspaceTask[]) { this.rows.tasks = rows; }
   protected get sessionRows(): readonly WorkspaceSession[] { return this.rows.sessions; }
@@ -162,6 +174,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     ];
     this.rows.git = taskId => this.summary(taskId);
     this.ready();
+    inject(DestroyRef).onDestroy(() => this.starts.dispose());
     inject(DestroyRef).onDestroy(() => this.artefacts.setMode('ready'));
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingFolderReads) finish(); });
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingTaskReads) finish(); for (const finish of this.pendingSessionCreates.values()) finish('unknown'); this.pendingSessionCreates.clear(); });
@@ -258,7 +271,10 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     const separator = query.lastIndexOf('/'), parent = query.slice(0, separator + 1), prefix = query.slice(separator + 1);
     return success(entries.filter(entry => entry.path.slice(0, entry.path.lastIndexOf('/') + 1) === parent && entry.name.startsWith(prefix)));
   };
+  /** A clone takes its time. */
+  protected beforeProject(): Promise<void> { return Promise.resolve(); }
   workspaceCreateProject = async (_scope: string, input: WorkspaceCreateProject) => {
+    await this.beforeProject();
     if (this.createFailure) return { ok: false as const, error: { code: this.createFailure === 'uncertain' ? 'outcome-unknown' as const : 'http' as const, status: 400, message: 'Project could not be created. Check the repository folders and Git access.' } };
     const project = { id: Math.max(0, ...this.projectRows.map(project => project.id)) + 1, name: input.name, appearance: input.appearance, agentInstructions: '' };
     this.projectRows = [...this.projectRows, project]; return success(this.detail(project.id));

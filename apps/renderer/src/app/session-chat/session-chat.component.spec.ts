@@ -162,6 +162,43 @@ function setup(items: readonly SessionChatItem[] = [], opened = state, initialRe
   };
 }
 
+describe('a first message that the task still holds', () => {
+  const waiting = { key: 'start:1', text: 'Add dark mode', activity: 'Preparing the workspace' };
+
+  it('is the first turn, and the real one goes on with the same bubble', async () => {
+    const { fixture, root, publish } = setup();
+    fixture.componentRef.setInput('firstMessage', waiting); fixture.componentRef.setInput('workspaceUnavailable', true);
+    await settle(fixture);
+    const bubble = root.querySelector('ex-message'), turn = root.querySelector('ex-turn');
+    expect(bubble?.textContent).toContain('Add dark mode');
+    expect(turn?.querySelector('.work-label')?.textContent?.trim()).toBe('Preparing the workspace');
+    expect(root.querySelector('ex-session-welcome')).toBeNull();
+    // Writing goes on, sending waits.
+    const field = root.querySelector('textarea')!;
+    expect(field.disabled).toBe(false);
+    field.value = 'And a switch'; field.dispatchEvent(new Event('input')); await settle(fixture);
+    expect(root.querySelector<HTMLButtonElement>('ex-composer .send')?.disabled).toBe(true);
+    // The task lets go of it a moment before the transcript has it.
+    fixture.componentRef.setInput('firstMessage', null); fixture.componentRef.setInput('workspaceUnavailable', false); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBe(bubble);
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, providerLocked: true, phase: 'running' } }); await settle(fixture);
+    expect(root.querySelectorAll('ex-message')).toHaveLength(1);
+    expect(root.querySelector('ex-message')).toBe(bubble); expect(root.querySelector('ex-turn')).toBe(turn);
+    expect(turn?.querySelector('.work-label')?.textContent).toContain('Working');
+  });
+
+  it('says what stopped it with one action, and lets go of it when that was taken', async () => {
+    const { fixture, root } = setup(), act = vi.fn();
+    fixture.componentInstance.firstMessageAction.subscribe(act);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, error: 'Claude Code is signed out.', action: 'Edit and send' }); await settle(fixture);
+    const actions = [...root.querySelectorAll<HTMLButtonElement>('ex-turn .error button')];
+    expect(actions.map(button => button.textContent?.trim())).toEqual(['Edit and send']);
+    actions[0]!.click(); expect(act).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBeNull(); expect(root.querySelector('ex-session-welcome')).not.toBeNull();
+  });
+});
+
 describe('delegated result inspection', () => {
   it('shows a provider failure once at the live tail and retains an accessible announcement', async () => {
     const error = 'This account cannot use the selected model.';

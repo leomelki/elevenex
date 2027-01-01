@@ -1,9 +1,9 @@
 :host { display: block; position: relative; width: 100%; height: 100%; min-width: 0; }
-.new-work { margin-block:auto; }
+/* It stays over the conversation that takes its place until that shows the same message. */
+ex-start-chat.over { position: absolute; z-index: 2; inset: 0; }
 .workspace-frame { width: 100%; height: 100%; min-height: 0; }
 .panel-task { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-muted); font-size: var(--text-caption-size); font-weight: var(--text-caption-weight); }
-.workspace-frame.onboarding { opacity: .5; filter: blur(12px) saturate(.6); transform: scale(.96); }
-.main-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.main-content { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* Beside a plan the page and its Progress have surfaces of their own, so a notice above them needs one too. */
 .task-bar { flex: none; }
 .workspace-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--ink-muted); background: var(--surface-sunken); font-size: var(--text-caption-size); }
@@ -16,12 +16,6 @@
 h1 { margin: var(--space-4) 0 var(--space-2); font-size: var(--text-title-size); line-height: var(--text-title-line); font-weight: var(--text-title-weight); letter-spacing: var(--text-title-tracking); }
 p { max-width: 40ch; margin: 0 0 var(--space-6); color: var(--ink-muted); font-size: var(--text-body-size); line-height: var(--text-body-line); }
 ex-skeleton { width: min(100%, 360px); }
-.onboarding-layer { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: calc(var(--space-8) * 2) var(--space-4) var(--space-8); }
-.onboarding-layer.flying { pointer-events: none; }
-.onboarding-layer.flying ex-workspace-onboarding { animation: project-depart var(--dur-deliberate) var(--ease-out) both; }
-@keyframes project-depart { to { opacity: 0; transform: translateY(calc(-1 * var(--space-2))) scale(.98); } }
-@media (max-height: 640px) { .onboarding-layer { padding-top: var(--space-6); } }
-@media (prefers-reduced-motion: reduce) { .workspace-frame.onboarding { transform: none; } .onboarding-layer.flying ex-workspace-onboarding { animation: none; opacity: 0; } }
 
 .review-hint { margin: var(--space-6); color: var(--ink-muted); font-size: var(--text-body-size); }
 

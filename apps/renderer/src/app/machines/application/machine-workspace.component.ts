@@ -9,7 +9,6 @@ import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-bro
 import { TaskTerminalComponent, type TerminalQuestion, type TerminalBrowserState } from '../../task-terminal';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import type { TerminalBrowserIntent } from '@elevenex/shared';
-import { jumpHome, settleMark, type CreateProjectIntent } from '../../projects';
 import { AppShellComponent } from '../../shell/app-shell.component';
 import { AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspacePanelsComponent } from '../../workbench/workspace-panels.component';
@@ -22,7 +21,7 @@ import { WorkspaceToolAccess } from '../../workspace/workspace-tool-access';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
 import { workspaceTaskStage } from '../../workspace/workspace.models';
 import { ReviewViewedFiles } from '../../task-review/review-viewed-files';
-import { WorkspaceDialogsComponent, WorkspaceNavigationComponent, WorkspaceOnboardingComponent, WorkspaceProjectRailComponent, WorkspaceStore, WorkspaceTaskSetupComponent, WorkspaceTaskHeaderComponent, workspaceTaskSignal } from '../../workspace';
+import { WorkspaceDialogsComponent, WorkspaceNavigationComponent, WorkspaceProjectRailComponent, WorkspaceStore, WorkspaceTaskSetupComponent, WorkspaceTaskHeaderComponent, workspaceTaskSignal } from '../../workspace';
 import { OpensWhenBackComponent, type Machine } from '../index';
 import { SessionChatReviewComponent, type ChatReviewTarget } from '../../session-chat/session-chat-review.component';
 import { SessionChatComponent, type AgentChatFocus } from '../../session-chat/session-chat.component';
@@ -37,15 +36,15 @@ import { SessionChatClient } from '../../backend/session-chat-client.service';
 import { LeadProgressComponent } from '../../leads/lead-progress.component';
 import { LeadStore } from '../../leads/lead.store';
 import { LeadTravel } from '../../leads/lead-travel';
-import { LeadFormComponent } from '../../leads/lead-form.component';
 import { LeadPlaceComponent } from '../../leads/lead-place.component';
 import { DeskComponent } from '../../leads/desk.component';
+import { StartChatComponent, StartHandover, StartStore } from '../../start';
 
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [LeadPlaceComponent, LeadProgressComponent, LeadFormComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles, StartStore],
+  imports: [LeadPlaceComponent, LeadProgressComponent, StartChatComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -64,6 +63,9 @@ export class MachineWorkspaceComponent {
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
   readonly leads = inject(LeadStore);
+  readonly start = inject(StartStore);
+  /** A conversation was open here last time and comes back. */
+  readonly returning = input(false);
   protected readonly chatPresets = computed(() => this.chat()?.store.state()?.presets ?? []);
   protected readonly destination = computed(() => {
     const worker = this.leads.worker();
@@ -88,6 +90,36 @@ export class MachineWorkspaceComponent {
   protected readonly palette = signal<'all' | 'recent' | null>(null);
   /** Lifecycle of the open session's workspace while it isn't simply ready. */
   protected readonly workspaceNotice = computed(() => { const task = this.store.selectedTask(); return task ? workspaceTaskSignal(task) : null; });
+  /** The first message of the open conversation, until its transcript has it. */
+  protected readonly firstMessage = computed(() => this.start.messageOf(this.store.selectedTask(), this.store.selected()?.sessionId));
+  /** Somebody wrote before the machine was there. What it brings back does not take the field away. */
+  private readonly kept = signal(false);
+  /** Where somebody lands who has nothing here yet. Once for each machine, so that leaving it leads to the Desk. */
+  private readonly offered = linkedSignal({ source: () => this.machine().id, computation: () => false });
+  /** A Desk without goals has nothing to show. What was closed can still be undone there. */
+  private readonly goalless = computed(() => this.leads.known() && !this.leads.error() && !this.leads.cards().length && !this.leads.requests().length &&
+    !this.leads.closed().length && !this.leads.more());
+  readonly starting = computed(() => {
+    if (this.leads.creating() || this.kept()) return true;
+    const fresh = !this.returning() && !this.start.hadGoals(), elsewhere = this.store.chatOpen() || !!this.store.pendingTask() || this.store.closed();
+    if (this.store.opening()) return this.start.written() || fresh && !elsewhere;
+    if (elsewhere) return false;
+    if (!this.store.projects().length) return !this.returning() || !this.store.loading();
+    return !this.offered() && (this.leads.known() ? this.goalless() : fresh);
+  });
+  /** The conversation is open behind the start view, which still shows its message. */
+  protected readonly handing = computed(() => {
+    const receipt = this.start.receipt();
+    return !!receipt && !this.start.message()?.error && this.store.selected()?.sessionId === receipt.session;
+  });
+  /** Tools belong to a task. Coming with the first one, they would push aside what is being read, so they wait for
+   * its conversation. Once there, they stay. */
+  protected readonly toolsShown = linkedSignal<{ readonly ready: boolean; readonly start: boolean }, boolean>({
+    source: () => ({ ready: !!this.store.scopeId() && this.store.projects().length > 0, start: this.starting() || this.handing() }),
+    computation: (now, before) => now.ready && (!now.start || !!before?.value),
+  });
+  private readonly startView = viewChild(StartChatComponent);
+  private readonly startMotion = new StartHandover();
   readonly outbox = inject(SessionChatOutbox);
   readonly writingJournal = inject(WorkspaceWritingJournal);
   readonly browserWindowContext = computed<TaskBrowserWindowContext | null>(() => {
@@ -123,7 +155,13 @@ export class MachineWorkspaceComponent {
   });
   protected readonly progressCard = computed(() => {
     const task = this.nav.taskId();
-    return this.leads.cards().find(c => c.task === task || c.children.some(w => w.task === task));
+    return this.leads.cards().find(c => c.task === task || c.children.some(w => w.task === task))
+      // The branch of a goal in another repository has a task of its own.
+      ?? (this.leads.goal()?.repos?.some(r => r.task === task) ? this.leads.current() : undefined);
+  });
+  protected readonly panelName = computed(() => {
+    const task = this.panelTask();
+    return task && (this.leads.goal()?.repos?.length ?? 0) > 1 ? `${task.name} · ${task.repoName}` : task?.name;
   });
   protected readonly tools = computed<readonly PanelToolItem[]>(() => {
     const tools = PANEL_TOOLS.filter(item =>
@@ -314,22 +352,16 @@ export class MachineWorkspaceComponent {
       }
     }
   }
-  readonly launch = signal<'idle' | 'creating' | 'flying'>('idle');
-  private readonly setupStarted = signal(false);
-  readonly onboarding = computed(() => this.launch() !== 'idle' || (!!this.store.scopeId() && !this.store.loading() && !this.store.projects().length && (!this.store.error() || this.setupStarted())));
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
-  private source: CreateProjectIntent | null = null;
-  private flights: Animation[] = [];
-  private disposers: (() => void)[] = [];
-  private launchRevision = 0;
   private readonly preparationMachineId = computed(() => this.machine().id);
 
   constructor() {
     effect(() => {
       const current = this.leads.current(), task = this.store.taskSelection()?.taskId;
-      if (current && task && this.store.chatOpen() && !this.leads.creating() && this.shell()?.compact() === false &&
-        !this.nav.pinned() && this.toolPreferences.shown('progress') && !this.store.restoring()) {
+      // Before there is a plan it would only be an empty panel beside the conversation.
+      if (current && (current.children.length || current.checks?.length) && task && this.store.chatOpen() && !this.leads.creating() && !this.handing() &&
+        this.shell()?.compact() === false && !this.nav.pinned() && this.toolPreferences.shown('progress') && !this.store.restoring()) {
         untracked(() => this.store.offerProgress(task));
       }
     });
@@ -429,61 +461,101 @@ export class MachineWorkspaceComponent {
       });
       onCleanup(() => { if (frame !== undefined) cancelAnimationFrame(frame); });
     });
-    effect(() => { if (!this.active()) this.stopLaunch(); });
-    effect(() => { if (!this.store.scopeId()) this.stopLaunch(); });
-    afterRenderEffect(() => {
-      if (this.launch() !== 'creating' || this.store.busy()) return;
-      if (this.store.projects().length) this.flyHome();
-      else if (this.store.error()) { this.source = null; this.launch.set('idle'); }
-    });
+    // A new project is there to start something in.
     afterRenderEffect(() => {
       const projectId = this.store.projectCreated();
-      if (!projectId || this.onboarding() || this.store.dialogOpen() || this.store.loading() || this.store.activeProject() !== String(projectId)) return;
-      const action = this.root.querySelector<HTMLButtonElement>('[data-new-task]');
-      if (!action || action.disabled) return;
-      action.focus({ preventScroll: true });
-      this.store.projectCreated.set(null);
+      if (!projectId || this.store.dialogOpen() || this.store.loading() || this.store.activeProject() !== String(projectId)) return;
+      untracked(() => { this.store.projectCreated.set(null); this.startWriting(); });
     });
+    this.followStart();
     inject(DestroyRef).onDestroy(() => {
       this.terminalBrowserOpening = undefined;
       clearTimeout(this.terminalCopyTimer);
       clearTimeout(this.artefactCopyTimer);
-      this.stopLaunch();
+      this.startMotion.dispose();
       if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
     });
   }
 
-  projectSubmitted(intent: CreateProjectIntent): void { this.setupStarted.set(true); this.source = intent; this.launch.set('creating'); }
-
-  private flyHome(): void {
-    const intent = this.source;
-    this.launch.set('flying');
-    const revision = ++this.launchRevision;
-    const from = intent?.card.querySelector<HTMLElement>('[data-np="face"] ex-project-mark');
-    const to = this.root.querySelector<HTMLElement>('[data-project-id] ex-project-mark');
-    const finish = () => { if (revision === this.launchRevision) { this.launch.set('idle'); this.source = null; this.setupStarted.set(false); } };
-    if (!intent || !from || !to) { finish(); return; }
-    // Keep flight copies outside the modal's receding/blurred background. This
-    // owner still cancels every copy when its workspace or scope goes away.
-    const flightRoot = this.root.ownerDocument.body;
-    const flight = jumpHome(flightRoot, from, to, { landed: element => {
-      if (revision === this.launchRevision) this.disposers.push(settleMark(flightRoot, element, intent.project.hue));
-    } });
-    const name = intent.card.querySelector<HTMLElement>('[data-np="name"]');
-    const heading = this.root.querySelector<HTMLElement>('ex-workspace-navigation h1');
-    if (name && heading) {
-      const nameFlight = jumpHome(flightRoot, name, heading, { text: intent.project.name, grow: .06, shadow: false, dur: 940, delay: 50, peak: 62, scale: heading.offsetHeight / Math.max(1, name.offsetHeight) });
-      if (nameFlight) this.flights.push(nameFlight);
-    }
-    if (flight) { this.flights.push(flight); void flight.finished.then(finish, finish); }
-    else finish();
+  private followStart(): void {
+    // Opening and reconnecting both start from an empty selection. Writing holds its place through them.
+    let before = { scope: this.store.scopeId(), project: this.store.activeProject(), asked: false };
+    effect(() => {
+      const scope = this.store.scopeId(), project = this.store.activeProject(), settling = !scope || this.store.restoring(), shown = this.starting();
+      const elsewhere = this.store.chatOpen() || !!this.store.pendingTask();
+      this.leads.creating();
+      untracked(() => {
+        if (scope !== before.scope && (before.asked || shown && this.start.written())) this.kept.set(true);
+        if (!settling && (this.kept() || shown && this.start.written() && !this.store.selected())) { this.leads.creating.set(true); this.kept.set(false); }
+        // Another project in the rail is another place to start, not a way out. A conversation in it is one.
+        else if (project !== before.project && before.asked && !settling && !elsewhere) this.leads.creating.set(true);
+        before = { scope, project, asked: this.leads.creating() || settling && before.asked };
+      });
+    });
+    effect(() => {
+      if (this.offered() || this.store.opening() || !this.leads.known() || !this.leads.desk() || !this.goalless()) return;
+      untracked(() => {
+        this.offered.set(true);
+        // A Desk that offers it as well must not do so a second time.
+        const leads = this.leads as LeadStore & { offerStart?: () => void };
+        if (leads.offerStart) leads.offerStart(); else leads.creating.set(true);
+      });
+    });
+    // A lead that has only begun has its conversation to show, and no result yet.
+    const seen = new Set<number>();
+    effect(() => {
+      const card = this.leads.current(), goal = this.leads.goal(), mine = this.start.receipt()?.task;
+      if (!card || !this.leads.lead() || seen.has(card.task) || card.task !== mine && !goal) return;
+      seen.add(card.task);
+      if (card.task === mine || !goal?.criteria.length && !goal?.workers.length && !goal?.question) untracked(() => this.leads.showTab('Conversation'));
+    });
+    // A lead brings a heading of its own. Waiting for it keeps the text from moving twice. It can come
+    // as late as the workspace, and until then there is nothing else to see.
+    const waited = signal(false), prepared = computed(() => this.handing() && this.store.selectedTask()?.state !== 'preparing');
+    effect(onCleanup => {
+      waited.set(false);
+      if (!prepared()) return;
+      const timer = setTimeout(() => waited.set(true), 1200);
+      onCleanup(() => clearTimeout(timer));
+    });
+    afterRenderEffect(() => {
+      const chat = this.chat();
+      if (!this.handing() || !chat?.store.state() || !chat.exchanges().length) return;
+      if (!waited() && !(this.leads.lead() && this.leads.goal() && this.leads.tab() === 'Conversation')) return;
+      untracked(() => this.finishStart(chat));
+    });
   }
-
-  private stopLaunch(): void {
-    this.launchRevision++;
-    for (const flight of this.flights) flight.cancel();
-    for (const dispose of this.disposers) dispose();
-    this.flights = []; this.disposers = []; this.source = null; this.launch.set('idle'); this.setupStarted.set(false);
+  /** The same words stay where they were read, and settle under the heading that arrives above them. */
+  private finishStart(chat: SessionChatComponent): void {
+    const view = this.startView(), selected = this.store.selected(), from = view?.messageTop(), caret = view?.caret();
+    const part = (selector: string) => this.root.querySelector<HTMLElement>('.main-content ' + selector);
+    const to = part('ex-session-chat ex-message')?.getBoundingClientRect().top;
+    const rest = this.start.release();
+    if (selected && rest) this.chatDrafts.entry(selected).setText(rest);
+    if (from !== undefined && to !== undefined) this.startMotion.glide(part('ex-session-chat ex-chat-scroll'), from - to);
+    for (const heading of ['ex-lead-place .path', 'ex-lead-place .intro', 'ex-lead-place .record', 'ex-workspace-task-header']) this.startMotion.appear(part(heading));
+    if (!caret) return;
+    afterNextRender(() => {
+      if (!this.active() || this.store.selected() !== selected) return;
+      chat.focusComposer();
+      chat.composer()?.textarea()?.nativeElement.setSelectionRange(...caret);
+    }, { injector: this.injector });
+  }
+  private startWriting(): void {
+    this.leads.creating.set(true);
+    afterNextRender(() => this.startView()?.write(), { injector: this.injector });
+  }
+  protected leaveStart(): void {
+    this.leads.creating.set(false);
+    afterNextRender(() => this.focusWriting(), { injector: this.injector });
+  }
+  protected async actOnFirstMessage(): Promise<void> {
+    const task = this.store.selectedTask(), selected = this.store.selected();
+    const text = task && await this.start.actOn(task);
+    if (!text || !selected || this.store.selected() !== selected) return;
+    const entry = this.chatDrafts.entry(selected), rest = entry.text();
+    entry.setText(text + (rest ? '\n\n' + rest : ''));
+    this.focusWriting();
   }
 
   private readonly taskBrowser = viewChild(TaskBrowserComponent);
@@ -675,16 +747,16 @@ export class MachineWorkspaceComponent {
       if (control && (event.key === ' ' || event.key === 'Enter' && !control.matches('.option[aria-checked="true"], [aria-current="page"]'))) return false;
     }
     this.leads.keys.next(event);
-    if (!event.defaultPrevented && event.key.toLowerCase() === 'n' && !event.repeat && !this.leads.disabled() && this.store.projects().length) {
+    if (!event.defaultPrevented && event.key.toLowerCase() === 'n' && !event.repeat) {
       event.preventDefault();
-      this.leads.creating.set(true);
+      this.startWriting();
     }
     return event.defaultPrevented;
   }
 
   shortcut(event: KeyboardEvent): void {
     if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
-      this.palette() || this.store.dialogOpen() || this.onboarding() ||
+      this.palette() || this.store.dialogOpen() ||
       document.querySelector('.cdk-overlay-container :is([role="dialog"], [role="menu"]), ex-commit-panel [role="dialog"]')) return;
     const key = event.key.toLowerCase();
     const modifier = event.metaKey || event.ctrlKey;
@@ -725,7 +797,7 @@ export class MachineWorkspaceComponent {
       event.preventDefault(); this.access.tool('changes'); this.nav.setWide(!this.nav.wide());
     } else if (/^[0-9]$/.test(key) && !event.shiftKey && !event.altKey && !this.store.busy()) {
       const projectId = key === '0' ? 'all' : this.store.projects()[Number(key) - 1]?.id;
-      if (projectId) { event.preventDefault(); void this.store.selectProject(projectId); }
+      if (projectId) { event.preventDefault(); void this.store.selectProject(projectId, this.leads.creating() ? { restoreSession: false } : {}); }
     }
   }
 }

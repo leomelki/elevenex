@@ -25,7 +25,10 @@ export class MachineLauncherService {
   private readonly openedHere = signal(false);
   private readonly selecting = signal(false);
   private readonly request = signal(0);
-  private settle = false;
+  /** The app opened this machine by itself, so there is no card to launch from. */
+  readonly direct = signal(false);
+  /** A machine whose first connection was announced. A later reconnect is not another opening. */
+  private reached: string | null = null;
   private initialRequestConsumed = false;
   readonly firstRun = computed(() => !this.openedHere() && !this.connection.state()?.hasOpenedMachine);
   readonly machines = linkedSignal<readonly Machine[], readonly Machine[]>({
@@ -75,11 +78,21 @@ export class MachineLauncherService {
     const selection = this.connection.state()?.environment.selection;
     return selection ? machineId(selection) : null;
   });
-  private readonly readyId = computed(() => {
+  /** Its workspace was painted once, so that nothing is built during the launch. Writing can begin. */
+  private readonly paintedId = computed(() => {
     const pending = this.pendingId();
-    const machine = this.machines().find(machine => machine.id === pending);
+    return pending && this.preparedWorkspaceId() === pending && this.selectedId() === pending ? pending : null;
+  });
+  private readonly readyId = computed(() => {
+    const id = this.open() ? this.currentId() : null;
+    const machine = this.machines().find(machine => machine.id === id);
     const scope = this.client.state().scope;
-    return !this.selecting() && this.preparedWorkspaceId() === pending && machine?.conn === 'live' && !machine.busy && scope && machineId(scope.environment) === pending && this.selectedId() === pending ? pending : null;
+    return !this.selecting() && machine?.conn === 'live' && !machine.busy && scope && machineId(scope.environment) === id && this.selectedId() === id ? id : null;
+  });
+  /** The open workspace resumes a conversation once its machine is there. */
+  readonly returning = computed(() => {
+    const environment = this.connection.state()?.environment;
+    return !!environment && this.workspace()?.id === machineId(environment.selection) && !!(environment.context.sessionId ?? environment.context.taskId);
   });
 
   constructor() {
@@ -92,25 +105,31 @@ export class MachineLauncherService {
         untracked(() => { this.home(); if (!machine) this.currentId.set(null); });
       }
     });
-    effect(onCleanup => {
-      const id = this.readyId();
+    effect(() => {
+      // Going Home and picking it again can happen between two renders. Only `open` tells the two apart.
+      const id = this.paintedId(), open = this.open();
+      if (id && (!open || this.currentId() !== id)) untracked(() => { this.currentId.set(id); this.open.set(true); });
+    });
+    effect(() => {
+      const id = this.readyId(), pending = this.pendingId();
       if (!id) return;
-      const request = this.request();
-      const timer = setTimeout(() => {
-        if (this.destroy.destroyed || this.request() !== request || this.readyId() !== id) return;
-        this.pendingId.set(null); this.currentId.set(id); this.open.set(true); this.openedHere.set(true);
+      untracked(() => {
+        if (pending === id) this.pendingId.set(null);
+        if (this.reached === id) return;
+        this.reached = id; this.openedHere.set(true);
         void this.connection.opened(machineSelection(id)).catch(() => {
           if (!this.destroy.destroyed) this.error.set('The machine opened, but first-run preferences could not be saved.');
         });
-      }, this.settle ? 450 : 0);
-      onCleanup(() => clearTimeout(timer));
+      });
     });
     effect(() => {
       const state = this.connection.state();
       if (!state || this.initialRequestConsumed) return;
       this.initialRequestConsumed = true;
       const selection = state.launchSelection;
-      if (selection) untracked(() => { void this.choose(machineId(selection)); });
+      // Nobody has to pick a machine before they know what one is. The others are behind the island.
+      if (!selection && !state.hasOpenedMachine) this.direct.set(true);
+      if (selection || !state.hasOpenedMachine) untracked(() => { void this.choose(selection ? machineId(selection) : 'local'); });
     });
     effect(() => {
       const id = this.pendingId();
@@ -162,7 +181,6 @@ export class MachineLauncherService {
       this.workspaceGeneration.update(value => value + 1);
     }
     this.error.set(''); this.pendingId.set(id); this.selecting.set(true);
-    this.settle = this.machines().find(machine => machine.id === id)?.conn !== 'live';
     try {
       const current = this.connection.state();
       if (this.selectedId() !== id || (id === 'local' && current?.localBackend.phase === 'idle')) await this.connection.select(machineSelection(id));
@@ -188,7 +206,7 @@ export class MachineLauncherService {
     if (!this.destroy.destroyed && this.workspace()?.id === id && generation === this.workspaceGeneration()) this.preparedWorkspaceId.set(id);
   }
 
-  home(): void { this.request.update(value => value + 1); this.pendingId.set(null); this.selecting.set(false); this.open.set(false); }
+  home(): void { this.request.update(value => value + 1); this.reached = null; this.direct.set(false); this.pendingId.set(null); this.selecting.set(false); this.open.set(false); }
   async newWindow(): Promise<void> {
     try { await this.connection.newWindow(null); }
     catch { if (!this.destroy.destroyed) this.error.set('A new window could not be opened. Try again.'); }

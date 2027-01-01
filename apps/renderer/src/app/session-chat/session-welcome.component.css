@@ -1,0 +1,50 @@
+:host {
+  position: relative;
+  display: block;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--space-1) var(--space-1) var(--space-6);
+}
+/* Leave room for the badges that sit on the upper-start edges of the cards. */
+:host.preset-editing { padding-inline: var(--space-2); }
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+h1 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-display-size);
+  line-height: var(--text-display-line);
+  font-weight: var(--text-display-weight);
+  letter-spacing: var(--text-display-tracking);
+}
+p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.preset-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.preset-heading > :first-child { margin-inline-end: auto; }
+.preset-heading button[data-variant="ghost"] { color: var(--ink-muted); }
+.default-preset { min-width: 0; }
+.pending { opacity: .5; }
+@media (prefers-reduced-motion: no-preference) {
+  .pending { animation: pending-in var(--dur-base) var(--ease-out) 150ms backwards; }
+}
+@keyframes pending-in { from { opacity: 0; } }
+@container session-chat (max-height: 475px) {
+  :host { padding-block-end: var(--space-3); }
+  .content { gap: var(--space-2); }
+  h1 { margin: 0; font-size: var(--text-title-size); line-height: var(--text-title-line); }
+}

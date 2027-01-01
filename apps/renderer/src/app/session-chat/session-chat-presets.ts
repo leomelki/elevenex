@@ -7,6 +7,7 @@ import type {
   AgentModel,
 } from "../conversation";
 import type { SessionChatClient } from "../backend/session-chat-client.service";
+import { savedPreset, type SavedChatPreset } from './chat-agents';
 import type { ChatSelection, SessionChatStore } from "./session-chat.store";
 
 interface PresetOwner {
@@ -24,7 +25,6 @@ interface PresetOwner {
   readonly focusPreset: (id?: string) => void;
 }
 
-type SavedChatPreset = AgentConfig & { readonly id: string; readonly preset: string };
 
 export interface PresetChanges {
   readonly saved: SavedChatPreset;
@@ -85,24 +85,8 @@ export class SessionChatPresets {
   );
 
   readonly presets = computed<readonly SavedChatPreset[]>(() =>
-    (this.owner.store.state()?.presets ?? []).map((preset) => ({
-      id: preset.id,
-      default: preset.id === this.defaultPreset()?.id,
-      preset: preset.name,
-      harness: preset.provider,
-      harnessLabel: preset.providerLabel,
-      mark:
-        this.owner.harnesses().find((h) => h.id === preset.provider)?.mark ??
-        preset.providerLabel.slice(0, 2),
-      model: preset.model ?? "",
-      modelLabel:
-        preset.provider === this.owner.store.state()?.provider
-          ? this.owner.models().find((m) => m.id === preset.model)?.label ||
-            preset.modelLabel
-          : preset.modelLabel,
-      thinking: preset.reasoning ?? undefined,
-      fast: preset.fast,
-    })),
+    (this.owner.store.state()?.presets ?? []).map(preset =>
+      savedPreset(preset, this.owner.harnesses(), preset.id === this.defaultPreset()?.id)),
   );
   readonly presetNames = computed(() =>
     this.presets().filter(preset => preset.id !== this.presetDraft()?.editing?.id)
