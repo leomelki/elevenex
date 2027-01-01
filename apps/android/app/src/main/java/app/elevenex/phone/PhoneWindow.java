@@ -1,5 +1,6 @@
 package app.elevenex.phone;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.graphics.Insets;
 import android.os.Build;
@@ -8,6 +9,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 
 /** The opaque privacy layer always sits above both the native page and the web surface. */
 final class PhoneWindow {
@@ -30,7 +32,7 @@ final class PhoneWindow {
         ViewGroup root = activity.findViewById(android.R.id.content);
         root.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         root.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
-        // Keep the address, transient errors and WebView history out of saved instance state.
+        // Keep comparison codes, account details and WebView history out of saved instance state.
         root.setSaveFromParentEnabled(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
@@ -67,6 +69,10 @@ final class PhoneWindow {
         if (window.getInsetsController() != null) {
             window.getInsetsController().hide(WindowInsets.Type.ime());
         }
+        workspace.animate().cancel();
+        workspace.setScaleX(1);
+        workspace.setScaleY(1);
+        workspace.setAlpha(1);
         workspace.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         workspace.clearFocus();
         workspace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -85,5 +91,12 @@ final class PhoneWindow {
         nativePage.setVisibility(View.GONE);
         workspace.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         workspace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if (content.isShown() && ValueAnimator.areAnimatorsEnabled()) {
+            workspace.setScaleX(0.975f);
+            workspace.setScaleY(0.975f);
+            workspace.setAlpha(0.72f);
+            workspace.animate().scaleX(1).scaleY(1).alpha(1).setDuration(280)
+                    .setInterpolator(new PathInterpolator(0.32f, 0.72f, 0f, 1f)).start();
+        }
     }
 }

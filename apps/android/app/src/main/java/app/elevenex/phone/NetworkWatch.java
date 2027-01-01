@@ -8,7 +8,7 @@ import android.os.Looper;
 
 import java.util.function.Consumer;
 
-/** A LAN-only network is useful. Internet validation is not a requirement for a machine. */
+/** A network change is a refresh hint. Connect owns authenticated presence. */
 final class NetworkWatch extends ConnectivityManager.NetworkCallback {
     private final ConnectivityManager manager;
     private final Consumer<Boolean> changed;

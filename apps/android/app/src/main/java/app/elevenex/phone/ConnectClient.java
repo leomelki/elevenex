@@ -1,0 +1,80 @@
+package app.elevenex.phone;
+
+import org.json.JSONException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+
+/** The worker owns the handle and all persistence. Only send() also runs on the UI thread. */
+final class ConnectClient implements Runnable, AutoCloseable {
+    private final Path profile;
+    private final EncryptedVault vault;
+    private final Executor main;
+    private final Consumer<ConnectProtocol.Event> events;
+    private final Runnable unavailable;
+    private volatile long handle;
+    private volatile boolean closed;
+
+    ConnectClient(Path profile, EncryptedVault vault, Executor main,
+                  Consumer<ConnectProtocol.Event> events, Runnable unavailable) {
+        this.profile = profile;
+        this.vault = vault;
+        this.main = main;
+        this.events = events;
+        this.unavailable = unavailable;
+    }
+
+    @Override public void run() {
+        if (closed) return;
+        try {
+            Files.createDirectories(profile);
+            handle = NativeMobile.create(NativeMobile.utf8(profile.toString()), NativeMobile.utf8(vault.read()));
+            if (handle == 0) return;
+            while (!closed) {
+                byte[] bytes = NativeMobile.next(handle, 250);
+                if (bytes == null || closed) continue;
+                ConnectProtocol.Event event = ConnectProtocol.parse(bytes);
+                if (event instanceof ConnectProtocol.Store store) {
+                    boolean ok;
+                    try {
+                        vault.write(store.value());
+                        ok = true;
+                    } catch (IOException | GeneralSecurityException | RuntimeException failed) {
+                        ok = false;
+                    }
+                    if (!send(ConnectProtocol.stored(store.id(), ok)) || !ok) return;
+                } else {
+                    main.execute(() -> {
+                        if (!closed) events.accept(event);
+                    });
+                }
+            }
+        } catch (IOException | JSONException | GeneralSecurityException | RuntimeException | LinkageError failed) {
+            // No raw diagnostics: malformed replies and Keystore exceptions can contain private data.
+        } finally {
+            long previous;
+            synchronized (this) {
+                previous = handle;
+                handle = 0;
+            }
+            if (previous != 0) NativeMobile.close(previous);
+            main.execute(() -> {
+                if (!closed) unavailable.run();
+            });
+        }
+    }
+
+    synchronized boolean send(String command) {
+        long active = handle;
+        return !closed && active != 0 && NativeMobile.send(active, NativeMobile.utf8(command));
+    }
+
+    @Override public void close() {
+        // next() is bounded. The worker also closes a handle created during cancellation.
+        closed = true;
+    }
+}

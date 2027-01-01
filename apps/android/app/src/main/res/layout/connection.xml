@@ -7,7 +7,7 @@
         android:background="@drawable/accent_badge" android:padding="8dp"
         android:contentDescription="@null" android:src="@drawable/ic_machine" />
     <TextView
-        android:id="@+id/host" style="@style/Text.Address"
+        android:id="@+id/host" style="@style/Text.Title"
         android:layout_width="0dp" android:layout_weight="1" android:layout_marginStart="12dp" />
     <ProgressBar
         android:id="@+id/progress" style="?android:attr/progressBarStyleSmall"

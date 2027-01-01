@@ -1,73 +1,79 @@
 # Elevenex for Android
 
-Open **`apps/android`** as an Android Studio project. The launcher is **Elevenex** (`app.elevenex.phone`). It supports Android 11 and later, with an enabled, current system WebView. The machine picker works without a network or a configured computer. There is no dependency on another checkout, a desktop build, a JavaScript toolchain or an app runtime library.
+Open `apps/android` in Android Studio. Elevenex (`app.elevenex.phone`) supports Android 11 and later, with a default HTTPS browser and an enabled, current Android System WebView. This phone is an access-only Connect device. It cannot publish a workspace.
 
-## Build locally
+## Machines and Account
 
-Use a JDK, preferably 21. Java sources target 17. The project pins [Android Gradle Plugin 9.5.3](https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/9.5.3/gradle-9.5.3.pom) and the [Gradle 9.9.4 wrapper](https://docs.gradle.org/9.9.4/userguide/gradle_wrapper.html), including the distribution SHA-256. See Google's [AGP compatibility table](https://developer.android.com/build/releases/agp-9-5-0-release-notes) and [Gradle's JVM matrix](https://docs.gradle.org/9.9.4/userguide/compatibility.html). Use an Android Studio version that supports AGP 9.5 and select the wrapper and matching Gradle JDK.
+1. On **Machines**, choose the same provider as on your computer. Google and GitHub create separate accounts even for the same email address.
+2. Check the sign-in code **before** tapping **Open browser**. Continue at `connect.elevenex.app` only if the codes match, then return to Elevenex.
+3. When asked to confirm this phone, open **Account** on an approved device. Select the request from **Android phone**. Check the second code on both devices, approve it there and confirm it here. A device name alone is insufficient. Cancel sign-in if anything looks wrong. The first device may go straight to Machines.
+4. Choose an online shared desktop or server. To share a computer, use **Add this computer** on that computer. Private and pending devices appear only in **Account**. Selecting a device there opens a review before approval, rejection or revocation. An approved device can run commands on shared computers and approve more devices.
+5. To switch, use **Change machine**, Back through the workspace history, Ctrl+M or the **Machines** launcher shortcut. Leaving closes that connection and clears the local web session. Unsent drafts may be lost. Retry and reload request a fresh connection. After process loss, unlock and choose a machine again.
 
-In an SDK you have licensed, install **Android SDK Platform 37.0** (`platforms;android-37.0`), **Build Tools 36.0.0** and stable **Platform Tools**. Use Studio's SDK Manager or the [Android CLI](https://developer.android.com/tools/agents/android-cli/commands/sdk). Review any license prompts yourself. Set `ANDROID_HOME` to the SDK root or use Studio's ignored `local.properties`. The first build needs access to Gradle's distribution service, Google Maven and Maven Central. Subsequent builds can use `--offline` once the artifacts are cached.
+The shield opens **Privacy**. Enable **App lock** to require a strong biometric or device credential on return, including after the browser or document picker. Pausing hides content. Secure windows protect screenshots and Recents. **Account → Sign out** retires this phone’s enrollment. Check removal from another approved device after an offline sign-out. **Clear private data** erases this app’s local data and closes the app. It cannot revoke a remote enrollment by itself.
 
-From this directory, in a PowerShell session with `JAVA_HOME` pointing to the JDK and `ANDROID_HOME` pointing to the SDK, run
+## Build the native app
+
+Use the repository’s pnpm workspace, JDK 21 (Java 17 sources), the pinned Gradle 9.9.4 wrapper and Android Gradle Plugin 9.5.3. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME` to an existing licensed installation with Platform 37.0, Build Tools 36.0.0 and NDK r30. Use the engine workspace’s Rust toolchain with the Android standard libraries for the chosen targets. Cache wrapper, Gradle and Cargo dependencies before offline builds. With the Android CLI use `--no-metrics` from its first invocation.
+
+Build the phone assets first, then the **mobile** crate as a release cdylib for each ABI. This PowerShell example starts in the repository root on Windows x64.
 
 ```powershell
+pnpm phone:build
+if ($LASTEXITCODE) { throw 'Phone build failed' }
+$bin = Join-Path $env:ANDROID_NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin'
+$env:CARGO_TARGET_DIR = Join-Path $PWD 'apps/android/artifacts/rust'
+Push-Location apps/engine
+try {
+    foreach ($target in 'aarch64-linux-android', 'x86_64-linux-android') {
+        $suffix = $target.Replace('-', '_')
+        $prefix = 'CARGO_TARGET_' + $suffix.ToUpperInvariant()
+        Set-Item "Env:${prefix}_LINKER" "$bin/clang.exe"
+        Set-Item "Env:${prefix}_RUSTFLAGS" "-Clink-arg=--target=${target}30 -Clink-arg=-Wl,-z,max-page-size=16384"
+        Set-Item "Env:CC_$suffix" "$bin/${target}30-clang.cmd"
+        Set-Item "Env:AR_$suffix" "$bin/llvm-ar.exe"
+        cargo build --locked --offline --release -p mobile --target $target
+        if ($LASTEXITCODE) { throw "Mobile build failed for $target" }
+    }
+} finally { Pop-Location }
+
+Set-Location apps/android
 $env:ANDROID_USER_HOME = Join-Path $PWD '.android'
-.\gradlew.bat --no-daemon :app:check :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:bundleRelease
+.\gradlew.bat --offline --no-daemon "-PmobileTargetDir=$env:CARGO_TARGET_DIR" :app:bundleRelease
 ```
 
-On macOS or Linux with the same prerequisites, run
+On Linux and macOS use the matching `linux-x86_64` or `darwin-x86_64` NDK prebuilt directory, the `<target>30-clang` wrapper for linker and CC, `llvm-ar` and `-Clink-arg=-Wl,-z,max-page-size=16384` for the target Rust flags. Invoke the wrapper with `sh ./gradlew`.
 
-```sh
-ANDROID_USER_HOME="$PWD/.android" sh ./gradlew --no-daemon \
-  :app:check :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest :app:bundleRelease
-```
+Gradle expects `<mobileTargetDir>/<target>/release/libelevenex_mobile.so`. The default root is `apps/engine/target`. Both `arm64-v8a` and `x86_64` build by default. Supply `-PphoneAbis=arm64-v8a` for an arm64-only build. The variant’s generated JNI directory contains that library and `libelevenex_jni.so`, compiled with the NDK for API 30. The adapter links all five ABI symbols. Missing libraries fail the build.
 
-The commands isolate the automatic development key under the ignored `.android/` directory. They do not connect to a device. Choose individual tasks as needed.
-
-Git checks out `gradlew` with LF and `gradlew.bat` with CRLF. If an older Windows checkout gives a shell syntax error in WSL, save only `gradlew` with LF and check it with `sh -n ./gradlew`.
-
-| Task | Result |
-| --- | --- |
-| `:app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` for local development |
-| `:app:bundleRelease` | `app/build/outputs/bundle/release/app-release.aab` with no signing configuration |
-| `:app:assembleDebugAndroidTest` | `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` |
-| `:app:checkPolicies` | Runs the Java trust and navigation checks directly on the build JDK |
-| `:app:check :app:lintRelease` | Includes policy checks and Android lint for both build types |
-
-Keep keys, SDK paths, IDE settings, build products and local evidence out of source control. The unsigned bundle is for a subsequent owner-controlled release process. Store submission requires the owner's signing and Play Console setup, version management, privacy and data safety disclosures, device testing and review. A bundle is not directly installable.
-
-## Connect a machine
-
-1. On the computer, start Elevenex phone access. Keep the computer awake and reachable over the network or VPN.
-2. On the phone, enter the HTTPS address of that trusted machine, such as `https://studio.example:8443`. Use a DNS name in ASCII, standard dotted IPv4 or a bracketed IPv6 literal. Include any nondefault port. Credentials, paths other than `/`, fragments and query strings are rejected. The certificate must match the host and chain to a system trust anchor on Android.
-3. Choose **Save and connect**. The host serves the workspace and pairing at `/`. When prompted, use the 8-digit code and confirm the phone on the computer. The native app never requests the code, imports an engine key or constructs a session token.
-4. On Android 17 and later, a machine on the LAN may require [local network access](https://developer.android.com/privacy-and-security/local-network-permission). Choose **Allow local network access** on the connection error page to request the system permission. A public HTTPS host needs no such prompt.
-
-The native picker saves up to 12 normalized origins. Back uses the web history, then opens Machines. A direct, top-level, same-origin GET to exactly `/phone/machines` opens Machines too. Use **Ctrl+M** on a hardware keyboard or the **Machines** launcher shortcut if the workspace is unresponsive. While offline, the workspace keeps its page and exposes a native way back. A failed load offers retry, address editing and machine selection. A network recovery may retry the root GET once. Native code never resubmits a form or replays work.
-
-Reopening the current live workspace preserves the WebView and its history. After process loss, an open workspace returns through the saved origin's root and the site's session. A deliberate return to Machines stays there. Private page URLs, form contents and navigation history are excluded from Android saved state.
-
-**One site can stay signed in at a time.** Platform WebView cookies can span ports. A change of origin asks first, closes the old page, clears its web storage and cache and waits for cookie removal. Remaining addresses stay available. Switching can discard local drafts and require pairing again. Removing an inactive entry forgets only its address. Removing the active entry also clears site data.
+`:app:bundleRelease` produces an unsigned `app/build/outputs/bundle/release/app-release.aab`. Keep release signing and distribution separate. Inspect each library with the NDK’s `llvm-readelf -lWd`. Each LOAD must have alignment of at least `0x4000`, and the JNI adapter must depend on `libelevenex_mobile.so` by basename. For an APK also check `zipalign -c -P 16 -v 4 <apk>` using Build Tools. Keep native outputs, keys, SDK settings and per-run evidence out of Git.
 
 ## Native boundaries
 
-- `MainActivity`, `PhoneWindow` and `PhonePage` own navigation, insets, the keyboard and accessible native controls. `DeviceLock` uses Android's system prompt with a strong biometric or device credential. The shield button opens **Privacy**. Pausing hides content, and secure windows protect screenshots and Recents. When lock is enabled, returning from an external app or document picker requires verification.
-- **Clear private data** asks Android to erase this app's storage, settings, sessions and grants and close the app. It has no effect on work on the computer. Revoke a paired phone on that computer as well if it should lose access.
-- `MachineOrigin` validates the scheme, exact host and effective port. `MachineStore` owns the private address list and return preference. A pending cleanup blocks opening another origin even after a restart. `NetworkWatch` observes the default network only during the activity's started lifetime.
-- `Workspace` uses Android System WebView. The normal user agent gains the token `ElevenexPhone/1` for interface discovery only. It conveys no authority. JavaScript and DOM storage support the trusted web app. There is no native JavaScript interface. Local URLs, mixed content, cross-origin navigations, popups, TLS exceptions, client certificates, HTTP authentication, downloads and page permission requests are denied. A deliberate, same-frame external HTTPS link can open outside the app after confirmation. Use ordinary same-frame links for this handoff.
-- The HTTPS gateway must authenticate requests, enforce same-origin policy and serve a restrictive CSP covering scripts, connections, frames, base URLs and forms. Keep code, previews and terminal data inert or isolated. [WebView request interception](https://developer.android.com/reference/android/webkit/WebViewClient#shouldInterceptRequest(android.webkit.WebView,%20android.webkit.WebResourceRequest)) cannot inspect every redirect hop, WebSocket or browser-internal URL. Keep the host dedicated to trusted Elevenex content.
-- `AttachmentPicker` uses the system document picker for up to eight documents. Only readable document URIs from that result reach the original live page. No storage, camera or microphone permission is requested. The app does not take persistent URI grants.
+- `ConnectPages` owns the native flow. `ConnectState` checks the current account, membership, code and presence when acting. Only a user tap during an active login opens the canonical browser start URL, in the default browser. A domain-specific deep link cannot receive that handoff.
+- `PhoneApplication` serializes `ConnectClient` lifetimes across activity recreation. One worker consumes UTF-8 events through `mobile_jni.c`. Each returned string is freed. The engine is expected to emit an initial state, serialize disconnect before a subsequent open and supply the desktop comparison format of four uppercase hexadecimal groups. A refusal, invalid event or inaccessible vault fails closed. No mutation is replayed.
+- The engine profile and vault live in the app’s private no-backup directory. `EncryptedVault` seals opaque values with AES-256-GCM and a non-exportable Android Keystore key. A store acknowledgment follows atomic replacement or deletion. Unreadable state never silently becomes a new enrollment. Android backup and device transfer are excluded.
+- `LaunchRequest` performs one direct native GET to `http://127.0.0.1:<port>/phone/` with `X-Elevenex-Launch`, no proxy and no redirects. Both clients append `ElevenexPhone/1 ElevenexConnect/1` to the WebView user agent. The mobile gateway must return HTTP 200, UTF-8 HTML (at most 2 MiB), applicable Set-Cookie headers and a restrictive CSP. Native code installs cookies and supplies the HTML once. The launch value never enters a URL, page, JavaScript interface or persistent WebView header.
+- `Workspace` confines navigation and intercepted resources to this exact literal origin and port. A top-level GET to `/phone/machines` returns to Machines and disconnects. Popups, file and content URLs, downloads, TLS exceptions, HTTP auth, permission requests and service worker networking are disabled. The gateway must enforce same-origin, authenticated requests and a CSP covering scripts, WebSockets, frames, base URLs and forms. WebView cannot intercept all redirect hops or WebSocket requests. Cookies span ports, so opening waits for web storage cleanup and successful cookie deletion.
+- `AttachmentPicker` uses Android’s system document picker for up to eight documents. Only readable document URIs from that result reach the original live, unlocked page. No persistent URI grants or storage, camera, microphone or LAN permissions are requested.
 
 The launcher vector preserves the paths from `elevenex-logo.svg`. Light and dark values follow the project's design tokens. Local variable TTFs match desktop's pinned [Instrument Sans](https://github.com/Instrument/instrument-sans/tree/7fa22308a3d0c94ee2b3cd537a1196b65db34a3e/fonts/variable) and [Geist Mono](https://github.com/vercel/geist-font/tree/1d6dfdb6e58c0ddd841c1e24e59aef01ec3916e4/fonts/GeistMono/variable) sources. Both SIL Open Font Licenses ship under `app/src/main/assets/licenses/`.
 
-## Device checks
+## Offline verification
 
-On an authorized, clean Android test installation, install both debug APKs from the same build. The platform instrumentation runner needs no external test framework. To run it on a chosen test target, use
+From `apps/android` with the SDK, JDK and caches configured, run these checks without a device or engine build.
+
+```powershell
+.\gradlew.bat --offline --no-daemon :app:check :app:lintRelease :app:compileDebugAndroidTestJavaWithJavac
+.\app\src\checks\host\check.ps1 -Layoutlib 'C:\path\to\layoutlib'
+```
+
+The first command includes host policy, authenticated storage and navigation tests, plus Android compilation and lint. The Windows x64 script uses NDK Clang, JDK 21 and a local Android Layoutlib directory containing the framework `org.json` classes. It builds a host-only DLL under `artifacts/binding`, exercises JNI with `-Xcheck:jni`, verifies UTF-8, handle width, free/close, store acknowledgments and cancellation, and runs an ephemeral loopback HTTP test. Fixtures never go into the app.
+
+For a separate device trial, use only a disposable offline emulator and fresh app data. Build `:app:assembleDebug :app:assembleDebugAndroidTest` with the real release libraries and the same Gradle properties as above. Install both debug APKs from `app/build/outputs/apk` on that test target. Run the framework instrumentation runner with the chosen serial.
 
 ```sh
 adb -s "$TEST_SERIAL" shell am instrument -w -r app.elevenex.phone.test/app.elevenex.phone.PhoneChecks
 ```
 
-Use `-w` to wait for completion and `-r` for raw output so API 37 prints the numeric result. Look for the pass summary and `INSTRUMENTATION_CODE: -1`. The runner checks first launch, untrusted intent data, form validation, pause shielding, Privacy, the site-switch barrier, document picker flags and a real system WebView's configuration. It does not open a workspace.
-
-Before distribution, test with a real trusted machine. Exercise pairing, expired sessions, denial of a bad certificate, a blocked redirect, an explicit HTTPS link, file selection and cancellation, Back through a task, screen rotation, network loss and return, locking with a device credential and biometrics, switching and private-data removal. Check TalkBack, hardware and software keyboards, large text, narrow landscape, both themes, reduced motion and Recents. Test the oldest supported Android version and Android 17's local network permission flow.
+Look for the pass summary and `INSTRUMENTATION_CODE: -1`. The runner checks first launch, untrusted intent data, privacy, pause shielding, picker flags and WebView configuration. `PageChecks` drives isolated native pages with synthetic directory updates and records button intents locally. No real sign-in, grant or machine is needed. Inspect both themes, large text, narrow landscape, keyboard and TalkBack focus, interrupted transitions, reduced motion, app lock and Recents. Real device Keystore, system browser handoff and a complete gateway session require separate integration verification.
