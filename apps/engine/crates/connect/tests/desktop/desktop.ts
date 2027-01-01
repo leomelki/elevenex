@@ -1,20 +1,23 @@
 // Elevenex Connect as far as a server can tell, and an approved desktop with the
 // desktop's own identity, directory and TLS. It does what its input says, one
 // word a line, and prints what a person would read.
-import { X509Certificate, createHash, verify } from 'node:crypto';
+import { X509Certificate, createHash, randomBytes, verify } from 'node:crypto';
 import { once } from 'node:events';
 import { connect } from 'node:net';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
 import { WebSocket, WebSocketServer, createWebSocketStream } from 'ws';
 import { directory } from '../../../../../desktop/src/connect/directory';
-import { approveDevice, newIdentity, pairingCode } from '../../../../../desktop/src/connect/identity';
+import { approveDevice, comparison, newIdentity, pairingCode } from '../../../../../desktop/src/connect/identity';
 import { authenticate } from '../../../../../desktop/src/connect/relay';
 
 interface Device { id: string; name: string; host: 'server' | 'desktop' | null; grant: string | null; pending: boolean; online: boolean }
 let account = 'github:123', bridge = 0, wrongHost = false, wrongViewer = false, first = false, badUrl = false;
 const token = 't'.repeat(43);
 const desktop = newIdentity(), stranger = newIdentity();
+const ticket = process.env['PHONE_TEST_TICKET'];
+const loginId = ticket ? randomBytes(32).toString('base64url') : 'l'.repeat(43);
+let consent = !ticket, dials = 0;
 let devices: Device[] = [{ id: desktop.id, name: 'Desktop', host: null, grant: null, pending: false, online: true }];
 let challenge = '', claims = 0, watch: WebSocket | undefined, removed = false;
 const say = (line: string) => console.log(line);
@@ -30,10 +33,10 @@ const web = createServer((request, response) => {
       account = data.provider + ':123';
       if (first) devices = [];
       devices.push({ id: data.id, name: data.name, host: null, grant: null, pending: !first, online: false });
-      answer(200, { url: 'https://connect.elevenex.app/auth/start/' + 'l'.repeat(43) + (badUrl ? '?redirect' : '') });
+      answer(200, { url: 'https://connect.elevenex.app/auth/start/' + loginId + (badUrl ? '?redirect' : '') });
     } else if (path === 'claim') {
       if (createHash('sha256').update(data.verifier).digest('base64url') !== challenge) answer(403, {});
-      else if (++claims < 2) answer(200, { pending: true });
+      else if (!consent || ++claims < 2) answer(200, { pending: true });
       else { challenge = ''; answer(200, { token, account }); }
     } else if (request.headers.authorization !== 'Bearer ' + token || removed) answer(401, {});
     else if (path === 'devices') answer(200, listed());
@@ -66,21 +69,32 @@ sockets.on('connection', (socket, request) => {
   if (kind === 'dial') {
     if (name !== desktop.id || request.headers.authorization !== 'Bearer ' + token || !bridge)
       throw new Error('Unexpected dial');
+    dials++;
     const peer = devices.find(device => device.id !== desktop.id)!;
     const stream = createWebSocketStream(socket);
     stream.on('error', () => socket.terminate());
+    // authenticate keeps the signal for the entire tunnel lifetime. Bound the
+    // handshake alone so a live workspace can outlast the five-second dial.
+    const lifetime = new AbortController();
+    const timer = setTimeout(() => lifetime.abort(), 5000);
     void authenticate(stream, true, wrongHost ? stranger : desktop, wrongViewer ? stranger.id : peer.id,
-      AbortSignal.timeout(5000)).then(tls => {
+      lifetime.signal).then(tls => {
       if (tls.getProtocol() !== 'TLSv1.3') throw new Error('Wrong TLS version');
       const engine = connect(bridge, '127.0.0.1');
+      if (ticket) engine.write(ticket);
       tls.on('close', () => engine.destroy());
       engine.on('error', () => tls.destroy()).on('close', () => tls.destroy());
       tls.pipe(engine).pipe(tls);
-    }, () => socket.terminate());
+    }, () => socket.terminate()).finally(() => clearTimeout(timer));
     return;
   }
   if (kind === 'accept') { waiting.get(name!)?.(socket); return; }
   watch = socket;
+  if (ticket) {
+    if (kind !== 'watch' || request.headers.authorization !== 'Bearer ' + token) throw new Error('Unexpected watch');
+    const timer = setInterval(() => socket.ping(), 15_000);
+    socket.once('close', () => clearInterval(timer));
+  }
   const nonce = 'n'.repeat(43);
   socket.on('message', data => {
     const { host, sequence, cert, signature } = JSON.parse(data.toString());
@@ -121,6 +135,12 @@ createInterface(process.stdin).on('close', () => process.exit(0)).on('line', asy
     return;
   }
   switch (line) {
+    case 'login':
+      if (!server || !/^[\w-]{43}$/.test(challenge)) throw new Error('Missing login challenge');
+      say(JSON.stringify({ loginId, code: comparison(server.id), id: server.id, desktop: desktop.id }));
+      break;
+    case 'consent': consent = true; say('ok'); break;
+    case 'audit': say(JSON.stringify({ claimed: !challenge && claims === 2, dials })); break;
     case 'first': first = true; say('ok'); break;
     case 'bad url': badUrl = true; say('ok'); break;
     case 'wrong host': wrongHost = true; say('ok'); break;

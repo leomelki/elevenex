@@ -9,12 +9,22 @@ const chat = ({ task, session }) => '/api/desktop-workspace/tasks/' + task + '/s
 const composer = screen('thread') + '[data-focus=composer]';
 const send = screen('thread') + '[aria-label="Send message"]';
 
-async function newTask({ page, fill, click, wait }, { first, second }) {
+async function route({ page, evaluate, traffic }) {
+  const url = new URL(page.getURL());
+  if (!traffic.proof) return url;
+  assert.equal(url.href, url.origin + '/phone/');
+  const path = await evaluate(doc => doc.defaultView.history.state.phone.path);
+  assert.ok(path.startsWith('/'));
+  return new URL(path, url);
+}
+
+async function newTask(browser, { first, second }) {
+  const { fill, click, wait } = browser;
   await click(screen('desk') + '[aria-label="New work"]');
   await fill(screen('new') + '[data-focus=brief]', second.brief);
   await click(screen('new') + 'footer button[data-variant=primary]');
   await wait(screen('thread') + 'ex-markdown', second.brief);
-  const match = /^\/threads\/(\d+)\/(\d+)$/.exec(new URL(page.getURL()).pathname);
+  const match = /^\/threads\/(\d+)\/(\d+)$/.exec((await route(browser)).pathname);
   assert.ok(match, 'Expected the new conversation to open.');
   const task = Number(match[1]), session = Number(match[2]);
   assert.notEqual(task, first.task);
@@ -36,7 +46,7 @@ async function conversations(browser, work) {
   const open = async (target, text) => {
     await click(row(target));
     await wait(composer);
-    assert.equal(new URL(page.getURL()).pathname, '/threads/' + target.task + '/' + target.session);
+    assert.equal((await route(browser)).pathname, '/threads/' + target.task + '/' + target.session);
     await draft(text);
     await until('one workspace stream and the selected chat stream', () => {
       const active = [...traffic.streams.values()];
@@ -71,17 +81,19 @@ async function conversations(browser, work) {
     await directory();
     await wait(row(target), target.prompt);
   }
-  // A real document navigation must use the cookie, rotate the scope and
-  // restore both local drafts without submitting either one.
-  await page.loadURL(page.getURL());
-  for (const target of [first, second]) await wait(row(target), target.prompt);
-  assert.deepEqual(traffic.statuses('/phone/open'), [401, 200, 200]);
-  assert.equal(traffic.documents.size, 2);
-  assert.equal(traffic.scopes.size, 2);
-  assert.notEqual(traffic.scope(), scope);
+  // Only the HTTPS invitation supports reload. Connect re-enters through
+  // Machines with a new native launch after exercising the task tools.
+  if (!traffic.proof) {
+    await page.loadURL(page.getURL());
+    for (const target of [first, second]) await wait(row(target), target.prompt);
+    assert.deepEqual(traffic.statuses('/phone/open'), [401, 200, 200]);
+    assert.equal(traffic.documents.size, 2);
+    assert.equal(traffic.scopes.size, 2);
+    assert.notEqual(traffic.scope(), scope);
+    await probe(browser, first.task, scope, true);
+    console.log('Task, preview and WSS used the Angular lease. Reload retired it and restored both drafts.');
+  }
   assert.deepEqual(traffic.sends, [chat(second)], 'Only the initial task brief may have been sent.');
-  await probe(browser, first.task, scope, true);
-  console.log('Task, preview and WSS used the Angular lease. Reload retired it and restored both drafts.');
 
   const firstDraft = 'First unsent follow-up', secondDraft = 'Second unsent follow-up';
   await start(first, firstDraft);
@@ -96,14 +108,14 @@ async function conversations(browser, work) {
   await completed(first, firstDraft);
   assert.deepEqual(traffic.sends, [chat(second), chat(first), chat(second)]);
   console.log('Each explicit send streamed into its own thread and left its follow-up intact.');
-  return terminal;
+  return { terminal, drafts: [{ ...first, draft: firstDraft }, { ...second, draft: secondDraft }] };
 }
 
 async function taskTools(browser, { first, branch, app }, terminal) {
-  const { page, click, wait, traffic } = browser;
+  const { click, wait, traffic } = browser;
   const root = '/tools/' + first.task;
-  const resource = (name, query) => {
-    const current = new URL(page.getURL());
+  const resource = async (name, query) => {
+    const current = await route(browser);
     assert.equal(current.pathname, root + '/' + name);
     for (const [key, value] of Object.entries(query)) assert.equal(current.searchParams.get(key), value);
     return current.searchParams;
@@ -112,39 +124,39 @@ async function taskTools(browser, { first, branch, app }, terminal) {
     await click(tab('tools'));
     const control = screen('tools') + '[data-tool="' + name + '"]';
     await wait(control);
-    assert.equal(new URL(page.getURL()).pathname, root);
+    assert.equal((await route(browser)).pathname, root);
     await click(control);
   };
   await click(screen('thread') + '[aria-label="Review task changes"]');
   await click(screen('changes') + '[data-focus="diff-edited.txt"]');
   await wait(screen('changes') + '[data-kind=add]', 'edited');
-  const diff = resource('changes', { comparison: 'uncommitted', path: 'edited.txt' });
+  const diff = await resource('changes', { comparison: 'uncommitted', path: 'edited.txt' });
   assert.match(diff.get('revision'), /^[0-9a-f]{64}$/);
   await click(screen('changes') + '[data-focus=open-file]');
   await wait(screen('files') + 'pre', 'edited');
-  resource('files', { path: 'edited.txt' });
+  await resource('files', { path: 'edited.txt' });
   await tool('files');
   await click(screen('files') + '[data-focus="entry-src"]');
   await click(screen('files') + '[data-focus="entry-src/main.rs"]');
   await wait(screen('files') + 'pre', 'fn main() {}');
-  resource('files', { path: 'src/main.rs' });
+  await resource('files', { path: 'src/main.rs' });
   await checkEditor(browser, first.task);
   await tool('git');
   await wait(screen('git') + 'main', branch);
-  resource('git', {});
+  await resource('git', {});
   console.log('The revision-bound diff, edited file, tracked source and Git branch matched the task.');
 
   await tool('terminal');
   const shell = screen('terminal') + '[data-focus="terminal-' + terminal.id + '"]';
   await click(shell);
   await wait(shell + '[aria-current=true]');
-  resource('terminal', { runId: terminal.generation });
+  await resource('terminal', { runId: terminal.generation });
   await checkShell(browser, first.task, terminal);
   const viewer = async (name, query, destination) => {
     await tool(name);
     await click(screen(name) + '[data-focus^=viewer-]');
     await wait(screen(name) + destination);
-    resource(name, query);
+    await resource(name, query);
   };
   await viewer('apps', { runId: app }, 'ex-phone-apps .title h2');
   await wait(screen('apps') + '.title [role=status]', 'Running');
@@ -170,7 +182,7 @@ async function disconnect({ click, wait, evaluate, traffic }) {
 }
 
 async function workspace(browser, work) {
-  const terminal = await conversations(browser, work);
+  const { terminal, drafts } = await conversations(browser, work);
   // Exercise the same touch controls with full motion after the reduced-motion
   // pairing and reload. A moving control must settle before a real tap.
   await browser.page.debugger.sendCommand('Emulation.setEmulatedMedia', {
@@ -178,7 +190,8 @@ async function workspace(browser, work) {
   });
   await taskTools(browser, work, terminal);
   await planForLater(browser);
-  await disconnect(browser);
+  if (!browser.traffic.proof) await disconnect(browser);
+  return drafts;
 }
 
 module.exports = { workspace };

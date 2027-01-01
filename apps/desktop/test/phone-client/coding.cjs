@@ -8,16 +8,17 @@ const tab = name => 'button[data-tab="' + name + '"]';
 async function checkEditor({ click, wait, fill, evaluate, traffic }, task) {
   const file = control => active('files') + '[data-focus="' + control + '"]';
   const base = '/phone/' + traffic.scope() + '/api/code-workspaces/' + task;
-  const request = (path, body = null) => evaluate(async (doc, path, body) => {
+  const request = (path, body = null) => evaluate(async (doc, path, body, proof) => {
     const reply = await fetch(path, {
-      method: body ? 'POST' : 'GET', mode: 'same-origin', credentials: 'same-origin',
+      method: body ? 'POST' : 'GET', mode: 'same-origin', credentials: proof ? 'omit' : 'same-origin',
       referrer: '', referrerPolicy: 'strict-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'X-Elevenex-Phone': '1', ...(body && { 'Content-Type': 'application/json' }) },
+      headers: { 'X-Elevenex-Phone': '1', ...(proof && { 'X-Elevenex-Document': proof }),
+        ...(body && { 'Content-Type': 'application/json' }) },
       body: body ? JSON.stringify(body) : undefined,
     });
     if (!reply.ok) throw new Error('Unexpected file operation status ' + reply.status);
     return reply.json();
-  }, base + path, body);
+  }, base + path, body, traffic.proof);
   const target = await request('');
   assert.equal(target.taskId, task);
   const address = { identity: target.identity, path: '/src/main.rs' };
@@ -78,13 +79,13 @@ async function checkShell({ page, click, wait, until, evaluate, traffic }, task,
   // freezes on open. Wait for the command result, not just its echoed input.
   const path = '/phone/' + traffic.scope() + '/api/desktop-workspace/tasks/' + task +
     '/terminals/' + terminal.id + '/context?generation=' + terminal.generation;
-  await until('shell output', () => evaluate(async (doc, path) => {
+  await until('shell output', () => evaluate(async (doc, path, proof) => {
     const response = await fetch(path, {
-      credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'X-Elevenex-Phone': '1' }, referrer: '',
+      credentials: proof ? 'omit' : 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+      headers: { 'X-Elevenex-Phone': '1', ...(proof && { 'X-Elevenex-Document': proof }) }, referrer: '',
     });
     return response.ok && (await response.json()).text.split(/\r?\n/).some(line => line.trim() === 'PhoneRun98');
-  }, path));
+  }, path, traffic.proof));
   await click(area + 'button[aria-label="Output history and copy"]');
   const history = area + 'textarea[aria-label="Terminal output"]';
   await wait(history);
