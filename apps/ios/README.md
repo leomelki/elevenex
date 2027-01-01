@@ -11,32 +11,21 @@ The native **Machines** screen uses [Elevenex Connect](../desktop/src/connect/RE
 5. Returning to Machines disconnects and discards the web session. A fresh open or retry may lose unsaved page state. Check durable work before repeating an interrupted action. When offline, check the network and refresh. Check sharing on the host if it stays offline. A stalled workspace can be closed from the Home Screen shortcut and reopened.
 6. In **Account**, enable **Lock Elevenex** to require device authentication after backgrounding or a cold launch. Changing the setting requires authentication. An opaque window covers interruptions even with the lock off. Sign out from Account and check removal on another approved device if connectivity was interrupted.
 
-## Release inputs and linking
+## Build the native app
 
-Use Xcode 16.3 or later and the iOS 18.4 SDK or later. This deployment target provides the WebKit Files panel delegate. The shared scheme is **Elevenex** and the bundle ID is `app.elevenex.phone`. The workspace must include the matching `apps/engine/crates/mobile` implementation, the pnpm dependencies and the Rust target for each build. Use the existing toolchain. The simulator script targets the Mac's native architecture.
-
-From the repository root, build the production phone assets **before** compiling the engine. This example builds the simulator library and the arm64 device library on a Mac. Repeat after changing phone assets or the engine.
+On a Mac with Xcode 16.3 or later and iOS 18.4 or newer device and simulator SDKs, follow the [local phone build guide](../../docs/phone-build.md) for the offline cache and Rust targets. From the repository root run
 
 ```sh
-pnpm phone:build
-cd apps/engine
-case "$(uname -m)" in
-  arm64) sim=aarch64-apple-ios-sim ;;
-  x86_64) sim=x86_64-apple-ios ;;
-  *) exit 1 ;;
-esac
-export IPHONEOS_DEPLOYMENT_TARGET=18.4
-for target in "$sim" aarch64-apple-ios; do
-  cargo build --locked --release -p mobile --target "$target" --target-dir target
-  xcrun nm -gU "target/$target/release/libelevenex_mobile.a" | grep ' _ex_mobile_'
-done
-cd ../ios
-sh scripts/ios.sh build
+pnpm phone:ios
 ```
 
-Debug and Release link `apps/engine/target/<triple>/release/libelevenex_mobile.a` directly. The Xcode target selects the triple by SDK and architecture. Build both simulator triples for a universal simulator destination. The module map in `Elevenex/CMobile` exposes the five C declarations. A missing archive or symbol fails the app build. Xcode has no simulator substitute for the engine.
+The command builds the production phone assets, compiles the release engine for the Mac's simulator architecture and arm64 devices, checks all five C exports in each archive and calls `sh scripts/ios.sh build` from `apps/ios`. The unsigned simulator app is `apps/ios/artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`.
 
-The unsigned simulator build goes to `artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`. A Release archive is a separate, developer-authorized step on a Mac with existing signing assets. `sh scripts/ios.sh archive /absolute/path/to/private.xcconfig` writes an xcarchive under `artifacts/` and does not request provisioning changes, export or upload. Distribution requires a privacy and export review of the linked service and a device test.
+The shared scheme is **Elevenex** and the bundle ID is `app.elevenex.phone`. The 18.4 deployment target provides the WebKit Files panel delegate. Debug and Release link `apps/engine/target/<triple>/release/libelevenex_mobile.a` directly. The Xcode target selects the triple by SDK and architecture. A universal simulator destination needs both simulator triples. The module map in `Elevenex/CMobile` exposes the five C declarations.
+
+### Separate release signing
+
+Only with explicit authorization and existing signing assets, run `sh scripts/ios.sh archive /absolute/path/to/private.xcconfig` from `apps/ios` on a Mac. This writes an xcarchive under `apps/ios/artifacts/` without requesting provisioning changes, exporting or uploading. Distribution requires a privacy and export review of the linked service and a device test.
 
 ## Offline verification
 
@@ -50,14 +39,15 @@ sh scripts/portable.sh
 
 The Python check traces both Xcode targets, SDK and architecture choices, the shared scheme, plists, icon and font registration. SwiftPM exercises the actual Swift client with a deterministic, test-only C implementation under `Tests/Fixture`. It checks command encodings, memory ownership, store acknowledgements, fail-closed behavior, review freshness, browser and navigation limits, launch consumption, legacy lock settings and lifecycle. The C transcript alone checks the fixture and declarations. It cannot verify the Swift client or the Rust implementation.
 
-To run the hosted suite after linking the real simulator archive, use a **fresh disposable simulator** with no saved account. Keep it offline. The tests inject an in-memory command recorder, use a random Keychain service and cancel workspace preparation before network access. No provider, grants or real host are needed.
+For optional hosted tests, use an **already booted, disposable simulator** with no saved account. Keep it offline. From the repository root, select its UDID explicitly. The command rebuilds both libraries and the simulator app before checking the simulator state and running the hosted suite.
 
 ```sh
-xcodebuild -list -project Elevenex.xcodeproj
-xcrun simctl list devices available
-UDID='replace-with-an-installed-disposable-iPhone-simulator-UUID'
-sh scripts/ios.sh test "$UDID"
+xcrun simctl list devices booted
+UDID='replace-with-the-booted-disposable-iPhone-simulator-UUID'
+pnpm phone:ios --test "$UDID"
 ```
+
+The tests inject an in-memory command recorder, use a random Keychain service and cancel workspace preparation before network access. No provider, grants or real host are needed.
 
 The hosted cases exercise the scene model, stale callbacks, browser gating, offscreen SwiftUI sizing in both themes, local fonts, Keychain round trips, WebKit rules, UA and cookie isolation. Inspect Machines and Account on a disposable simulator at narrow widths in both themes with Dynamic Type, VoiceOver and Reduce Motion. Check that the lock and privacy curtain hide interruptions. Keep real enrollment and device trials separate from offline validation. A parse, host-side test or simulator build cannot establish a working signed launch or live Connect session.
 
