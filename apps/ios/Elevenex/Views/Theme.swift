@@ -14,6 +14,8 @@ enum Theme {
     static let onAccent = adaptive(0xffffff, 0x04201d)
     static let attention = adaptive(0x9a5200, 0xf2b34a)
     static let danger = adaptive(0xc0283a, 0xff8088)
+    static let providerFill = adaptive(0xffffff, 0x131314)
+    static let providerBorder = adaptive(0x747775, 0x8e918f)
 
     static let display = Font.custom("InstrumentSans-SemiBold", size: 28, relativeTo: .title)
     static let title = Font.custom("InstrumentSans-SemiBold", size: 17, relativeTo: .headline)
