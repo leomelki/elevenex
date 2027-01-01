@@ -25,6 +25,7 @@ export class ConnectDevice {
   private timer?: ReturnType<typeof setTimeout>;
   private base?: Snapshot;
   private readonly edits = new Map<string, string>();
+  private readonly deferred = new Set<() => void>();
   private uncertain?: Map<string, string>;
   private pending?: { promise: Promise<boolean>; resolve: (saved: boolean) => void };
   private running?: Promise<boolean>;
@@ -48,6 +49,17 @@ export class ConnectDevice {
     this.life.signal.throwIfAborted();
     if (this.getItem(key) === value) return;
     this.edits.set(key, value);
+    this.schedule();
+  }
+
+  /** Serialize large editor buffers once per batch, including lifecycle flushes. */
+  defer(prepare: () => void): void {
+    if (this.life.signal.aborted) return;
+    this.deferred.add(prepare);
+    this.schedule();
+  }
+
+  private schedule(): void {
     if (this.issue()) return;
     if (!this.pending) {
       let resolve!: (saved: boolean) => void;
@@ -63,20 +75,24 @@ export class ConnectDevice {
   }
 
   async flush(): Promise<boolean> {
-    clearTimeout(this.timer);
-    this.timer = undefined;
     if (this.running) return await this.running && this.flush();
     if (this.issue() || this.life.signal.aborted) return false;
-    if (!this.edits.size) return true;
+    for (const prepare of this.deferred) prepare();
+    this.deferred.clear();
+    clearTimeout(this.timer);
+    this.timer = undefined;
     const batch = this.pending;
     this.pending = undefined;
+    if (!this.edits.size) { batch?.resolve(true); return true; }
     const saved = await this.run(false);
     batch?.resolve(saved);
-    return saved && (!this.edits.size || this.flush());
+    return saved && (!this.edits.size && !this.deferred.size || this.flush());
   }
 
   async retry(): Promise<boolean> {
     if (!this.issue() || this.running || this.life.signal.aborted) return false;
+    for (const prepare of this.deferred) prepare();
+    this.deferred.clear();
     return await this.run(true) && this.flush();
   }
 
@@ -84,6 +100,7 @@ export class ConnectDevice {
     clearTimeout(this.timer);
     this.life.abort();
     this.pending?.resolve(false);
+    this.deferred.clear();
     this.edits.clear();
     this.uncertain = this.base = undefined;
   }

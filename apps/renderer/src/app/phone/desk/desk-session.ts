@@ -3,6 +3,7 @@ import type { BackendResult, LeadGoal, LeadLimits, LeadReceipt, LeadTarget, Sess
 import { routePath } from '../navigation/phone-route';
 import { PhoneWorkspace } from '../phone-workspace';
 import { leadKey, type DeskCommand, type LeadRoute, type Section } from './desk-model';
+import { readReply, replyKey } from './reply-writing';
 
 export type MessageContext =
   | { kind: 'reply'; id: string }
@@ -48,9 +49,10 @@ export interface DecisionDraft {
 type DeskAction = DeskCommand | { action: 'resume-queue' };
 type DeskReceipt = LeadReceipt | SessionChatCommandReply;
 
-export function messageKey(target: LeadTarget, context: MessageContext | null): string {
-  const part = !context ? 'lead' : context.kind === 'reply' ? 'reply/' + context.id :
-    ['result', context.task, context.candidate, context.checkedAt, context.subject].join('/');
+export function messageKey(target: LeadGoal, context: MessageContext | null): string {
+  if (!context) return replyKey(target, 'lead');
+  if (context.kind === 'reply') return replyKey(target, 'reply', context.id);
+  const part = ['result', context.task, context.candidate, context.checkedAt, context.subject].join('/');
   return leadKey(target) + '/' + part;
 }
 
@@ -115,7 +117,9 @@ export class DeskSession {
   private readonly places = new Map<string, LeadPlace>();
   private readonly working = signal<ReadonlySet<number>>(new Set());
   readonly notices = signal<readonly DeskNotice[]>([]);
-  constructor(private readonly hub: PhoneWorkspace) {}
+  constructor(private readonly hub: PhoneWorkspace) {
+    if (hub.writing) this.writing.set(new Map(hub.writing.restore('reply', readReply)));
+  }
 
   place(target: LeadTarget): LeadPlace {
     const key = leadKey(target), place = this.places.get(key) ?? new LeadPlace();
@@ -139,11 +143,17 @@ export class DeskSession {
   }
 
   draft(key: string): string { return this.writing().get(key) ?? ''; }
-  write(key: string, value: string): void {
+  full(key: string): boolean {
+    return !!this.hub.writing && this.writing().size >= 96 && !this.writing().has(key);
+  }
+
+  write(key: string, value: string, recover = false): void {
+    if (value && this.full(key)) return;
     const drafts = new Map(this.writing());
     drafts.delete(key);
     if (value) drafts.set(key, value);
     if (drafts.size > 96) drafts.delete(drafts.keys().next().value!);
+    if (recover || !value) this.hub.writing?.update('reply', key, value ? { key, text: value } : null);
     this.writing.set(drafts);
   }
 

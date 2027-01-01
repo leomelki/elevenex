@@ -3,7 +3,12 @@ import { invalidResponse } from '../../backend/http/transport';
 import { count, list, nullable, object, required, text } from '../../backend/http/workspace-values';
 import type { PhoneEngine, PhoneTarget } from '../host/phone-engine';
 
-export interface Checkout extends PhoneTarget { readonly identity: string }
+export interface FileWorkspace { readonly projectId: number; readonly repoId: number; readonly branchName: string }
+export interface Checkout extends PhoneTarget {
+  readonly identity: string;
+  readonly branch?: string;
+  readonly workspace?: FileWorkspace;
+}
 export interface FileEntry { readonly name: string; readonly path: string; readonly folder: boolean }
 export interface Folder {
   readonly kind: 'folder';
@@ -62,7 +67,7 @@ export function checkout(engine: PhoneEngine, target: PhoneTarget, signal: Abort
   return engine.request(target, { kind: 'code' }, value => {
     const raw = object(value), identity = required(raw['identity'], 64);
     if (raw['taskId'] !== target.taskId || !/^[\w-]+$/.test(identity)) throw invalidResponse();
-    return { ...target, identity };
+    return { ...target, identity, branch: raw['branch'] === undefined ? undefined : text(raw['branch'], 256) };
   }, { signal });
 }
 

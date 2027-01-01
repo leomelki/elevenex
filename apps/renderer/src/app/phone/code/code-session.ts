@@ -2,7 +2,9 @@ import { InjectionToken, computed, inject, signal } from '@angular/core';
 import type { BackendClientError, WorkspaceGitAction } from '@elevenex/shared';
 import { PhoneWorkspace } from '../phone-workspace';
 import type { CodeRoute } from '../navigation/phone-route';
-import type { EditorDocument } from './editor-document';
+import { EditorDocument } from './editor-document';
+import { FileWriting } from './file-writing';
+import type { NativeWriting } from '../host/native-writing';
 import type { CommitDraft } from './commit-selection';
 import type { Checkout, TextFile } from './code-read';
 
@@ -45,11 +47,19 @@ export class TaskWrites {
 
 /** One live machine shell, including lease renewals. No file data is stored in origin storage or history. */
 export class CodeSession {
+  private readonly files?: FileWriting;
   private readonly documents = signal<readonly EditorDocument[]>([]);
   readonly unsaved = computed(() => this.documents().filter(item => item.unsaved()));
   private readonly folders = new Map<string, DirectoryPosition>();
   private readonly writes = new Map<number, TaskWrites>();
   private editOnOpen?: { readonly taskId: number; readonly identity: string; readonly path: string };
+
+  constructor(writing?: NativeWriting) {
+    if (writing) {
+      this.files = new FileWriting(writing, doc => this.documents().includes(doc));
+      this.documents.set(this.files.restore());
+    }
+  }
 
   operations(taskId: number): TaskWrites {
     let task = this.writes.get(taskId);
@@ -87,18 +97,19 @@ export class CodeSession {
     return this.documents().find(doc => doc.taskId === taskId && doc.base().path === path);
   }
 
-  open(target: Checkout, file: TextFile, create: (file: TextFile) => EditorDocument): EditorDocument | null {
+  open(target: Checkout, file: TextFile, create?: (file: TextFile) => EditorDocument): EditorDocument | null {
     const previous = this.find(target.taskId, file.path);
     // A replacement checkout must never silently inherit a draft or its save revision.
-    if (previous && previous.identity !== target.identity && previous.unsaved()) return previous;
-    const existing = previous?.identity === target.identity ? previous : null;
+    if (previous && !previous.matches(target) && previous.unsaved()) return previous;
+    const existing = previous?.matches(target) ? previous : null;
     const list = this.documents().filter(doc => doc !== previous);
     if (list.length >= 12) {
       const oldest = list.findIndex(doc => !doc.unsaved());
       if (oldest < 0) return null;
       list.splice(oldest, 1);
     }
-    const document = existing ?? create(file);
+    const document = existing ?? create?.(file) ??
+      new EditorDocument(target.taskId, target.identity, file, target.workspace, this.files?.record);
     if (existing) document.reconcile(file);
     const edit = this.editOnOpen;
     if (edit?.taskId === target.taskId && edit.identity === target.identity && edit.path === file.path) {
@@ -112,6 +123,7 @@ export class CodeSession {
   forget(document: EditorDocument, discard = false): void {
     // Edits can arrive in a new view while an earlier rename or removal is pending.
     if (!document.saving() && (discard || !document.unsaved())) {
+      if (discard) this.files?.record(document, true);
       this.documents.update(list => list.filter(doc => doc !== document));
     }
   }
@@ -126,7 +138,7 @@ const sessionsByMachine = new InjectionToken('Phone code sessions', {
 export function injectCodeSession(): CodeSession {
   const hub = inject(PhoneWorkspace), sessions = inject(sessionsByMachine);
   let state = sessions.get(hub);
-  if (!state) sessions.set(hub, state = new CodeSession());
+  if (!state) sessions.set(hub, state = new CodeSession(hub.writing));
   return state;
 }
 

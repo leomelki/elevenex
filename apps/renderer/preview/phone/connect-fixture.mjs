@@ -24,7 +24,8 @@ function frame(header, text = '') {
 export async function connectSamples({ fixture }) {
   const base = '/phone/preview-' + fixture.opens + '/api/desktop-workspace/';
   const samples = {};
-  for (const path of ['projects', 'tasks', 'leads', 'leads/11', 'leads/12', 'tasks/11', 'tasks/11/sessions', 'tasks/11/sessions/101/chat']) {
+  for (const path of ['projects', 'projects/1', 'tasks', 'leads', 'leads/11', 'leads/12',
+    'tasks/11', 'tasks/11/git', 'tasks/11/sessions', 'tasks/11/sessions/101/chat']) {
     const reply = await fixture.fetch(base + path, { method: 'GET', cache: 'no-store', credentials: 'same-origin',
       redirect: 'error', headers: { 'X-Elevenex-Phone': '1' } });
     if (!reply.ok) throw new Error('Missing gallery data');
@@ -39,7 +40,8 @@ export async function connectFixture(samples) {
   const index = await readFile(new URL('index.html', directory), 'utf8');
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 65536 });
   const state = { opens: 0, closes: 0, logouts: 0, launches: 0, streams: 0, viewers: 0, drawn: false,
-    failLoad: true, failReceipt: false, snapshot: { revision: 0, values: {} }, failures: [] };
+    failLoad: true, failReceipt: false, snapshot: { revision: 0, values: {} }, failures: [],
+    disk: 'export const attempts = 3;', version: 1, saves: 0 };
   let launch, secret, scope, restored;
   const server = createServer((req, res) => {
     void handle(req, res).catch(issue => { state.failures.push(issue.message); res.destroy(); });
@@ -116,6 +118,24 @@ export async function connectFixture(samples) {
       }
       if (url === '/phone/logout') { state.logouts++; return res.writeHead(204).end(); }
       if (/^\/phone\/lease-\d+\/close$/.test(url)) { state.closes++; return res.writeHead(204).end(); }
+    }
+    const code = '/phone/' + scope + '/api/code-workspaces/11';
+    if (method === 'GET' && url === code) return json({ taskId: 11, identity: 'fixture', branch: 'fix/retries' });
+    if (method === 'POST' && url.startsWith(code + '/')) {
+      const request = JSON.parse(body);
+      if (request.identity !== 'fixture') return reject();
+      if (url === code + '/directory' && request.path === '/') return json({ entries: [{ type: 1, name: 'retry.ts' }], next: null });
+      if (url === code + '/changes') return json({ sequence: 1, paths: [], reset: false });
+      if (request.path !== '/retry.ts') return reject();
+      if (url === code + '/stat') return json({ type: 1, size: Buffer.byteLength(state.disk) });
+      const revision = String(state.version).repeat(64);
+      if (url === code + '/read') return json({ revision, content: Buffer.from(state.disk).toString('base64') });
+      if (url === code + '/write' && request.revision === revision) {
+        state.saves++;
+        state.disk = Buffer.from(request.content, 'base64').toString();
+        return json({ revision: String(++state.version).repeat(64) });
+      }
+      return reject();
     }
     const prefix = '/phone/' + scope + '/api/desktop-workspace/';
     if (method !== 'GET' || !url.startsWith(prefix)) return reject();

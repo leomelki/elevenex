@@ -88,9 +88,9 @@
                   } @else if (w.state === 'held' && w.role === 'builder' && open) {
                     <label class="ph-group">Note for {{ w.name }}
                       <textarea #message class="ph-field" [attr.data-focus]="'handoff-' + w.task" rows="3" maxlength="4000"
-                        [value]="note()" [readOnly]="p.pending()" [attr.aria-invalid]="invalid()" (input)="write(message.value)"
+                        [value]="note()" [readOnly]="p.pending() || full()" [attr.aria-invalid]="invalid()" (input)="write(message.value)"
                         (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
-                        placeholder="What changed? What should the builder do next?"></textarea>
+                        [placeholder]="full() ? 'Clear an earlier draft first' : 'What changed? What should the builder do next?'"></textarea>
                     </label>
                     @if (invalid()) { <small class="ph-error" role="alert">Use up to 4,000 bytes of plain text.</small> }
                     @if (block()) { <small class="ph-warning">{{ block() }}</small> }

@@ -6,6 +6,7 @@ import { LeadStore } from '../leads/lead.store';
 import { projectFace } from '../projects';
 import { WorkspaceStore } from '../workspace/workspace.store';
 import { PhoneConnection } from './host/phone-connection';
+import { PhoneDevice } from './host/phone-device';
 import { PhoneNavigation } from './navigation/phone-navigation';
 
 /** The route owns intent. A late workspace selection can never substitute a different conversation. */
@@ -14,6 +15,7 @@ export class PhoneWorkspace {
   readonly store = inject(WorkspaceStore);
   readonly leads = inject(LeadStore);
   readonly connection = inject(PhoneConnection);
+  readonly writing = inject(PhoneDevice).writing;
   readonly nav = inject(PhoneNavigation);
   readonly api = inject(BACKEND_API);
   readonly scope = computed(() => {

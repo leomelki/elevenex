@@ -96,8 +96,8 @@
     <label class="ph-group">
       <small>{{ mode === 'Ask lead' ? 'Ask a question and keep this decision open' :
         mode === 'My answer' ? 'Answer in your own words' : 'Add a condition to ' + option()?.title }}</small>
-      <textarea #message class="ph-field" [placeholder]="mode === 'Note' ? 'Optional' : 'Write a reply…'"
-        rows="2" maxlength="4000" [value]="text()" [readOnly]="plan().pending()" [attr.aria-invalid]="invalid()"
+      <textarea #message class="ph-field" [placeholder]="full() ? 'Clear an earlier draft first' : mode === 'Note' ? 'Optional' : 'Write a reply…'"
+        rows="2" maxlength="4000" [value]="text()" [readOnly]="plan().pending() || full()" [attr.aria-invalid]="invalid()"
         (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
         (input)="write(message.value)" [attr.data-focus]="'note-' + mode"></textarea>
     </label>

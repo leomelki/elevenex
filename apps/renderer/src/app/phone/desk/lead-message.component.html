@@ -10,11 +10,14 @@
   </div>
 }
 @if (invalid()) { <small class="ph-error" role="alert">Use up to 16,000 bytes of plain text.</small> }
+@if (plan().hub.writing && text() && ctx?.kind !== 'result') {
+  <small class="ph-note">On this phone until you send.</small>
+}
 <div class="ph-row composer">
-  <textarea class="ph-field ph-grow" rows="1" maxlength="16000" #field [value]="text()" [readOnly]="plan().pending()"
+  <textarea class="ph-field ph-grow" rows="1" maxlength="16000" #field [value]="text()" [readOnly]="plan().pending() || plan().desk.full(key())"
     [attr.data-focus]="ctx?.kind === 'reply' ? 'follow-' + ctx?.id : ctx ? 'result-message' : 'message'"
     [attr.aria-label]="ctx ? 'Follow up with the lead' : 'Message the lead'"
-    [placeholder]="goal().paused ? 'Team paused' : ctx ? 'Follow up…' : 'Message the lead…'"
+    [placeholder]="plan().desk.full(key()) ? 'Clear an earlier draft first' : goal().paused ? 'Team paused' : ctx ? 'Follow up…' : 'Message the lead…'"
     (compositionstart)="composing.set(true)" (compositionend)="composing.set(false)"
     (input)="write(field.value)" (keydown)="shortcut($event)"></textarea>
   <button class="ph-action ph-main" [attr.aria-label]="ctx ? 'Send follow-up' : 'Send to lead'" [disabled]="!enabled()"

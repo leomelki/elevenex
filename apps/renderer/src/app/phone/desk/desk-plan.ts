@@ -189,7 +189,9 @@ export class DeskPlan {
   }
 
   compose(context: MessageContext | null, suggestion = ''): void {
-    const key = messageKey(this.target(), context);
+    const goal = this.goal();
+    if (!goal) return;
+    const key = messageKey(goal, context);
     if (suggestion && !this.desk.draft(key)) this.desk.write(key, suggestion);
     this.place().context.set(context);
     this.place().section.set('Replies');
@@ -202,7 +204,7 @@ export class DeskPlan {
     if (command.action === 'limits' && (!this.limitsKnown() || !this.leads.validLimits(command.limits))) return false;
     const preflight = async () => {
       const fresh = await this.leads.readPlan(goal.task, true);
-      if (!this.owns(scope, route)) return false;
+      if (!this.owns(scope, route) || this.hub.writing && document.hidden) return false;
       if (!fresh.ok) { this.error.set(fresh.error.message); return false; }
       if (this.outdated() || this.goal()?.revision !== goal.revision || !sameDecision(detail, fresh.value, command) ||
           command.action === 'limits' && (!this.limitsKnown() || !this.leads.validLimits(command.limits)) ||

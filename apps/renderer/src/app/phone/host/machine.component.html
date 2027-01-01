@@ -4,7 +4,7 @@
       <section class="ph-group">
         <h2 #action tabindex="-1">Disconnect from {{ connection.machine()?.name }}?</h2>
         <p>You’ll stay signed in. Your drafts and recent places will be here when you return.</p>
-        <p class="ph-note">Save file edits before leaving. Unsent attachments won’t be kept.</p>
+        <p class="ph-note">Copy private file edits before leaving. Unsent attachments won’t be kept.</p>
       </section>
       <section class="ph-group">
         <button exButton variant="danger" class="ph-button" [disabled]="!connection.online() || leaving()" (click)="disconnect()">Disconnect</button>
@@ -23,9 +23,8 @@
         </a>
       </section>
       <section class="ph-group">
-        <h2>On this phone</h2>
-        <p>{{ device.drafts().length }} {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} for this machine</p>
-        <p class="ph-note">Drafts and recent places are private to your account on this phone.</p>
+        <h2>{{ device.drafts().length }} chat {{ device.drafts().length === 1 ? 'draft' : 'drafts' }} on this phone</h2>
+        <p class="ph-note">File edits, briefs and replies stay on this phone until you save or send them.</p>
         @if (device.storageError()) { <p class="ph-warning" role="alert">{{ device.storageError() }}</p> }
         @if (connection.device?.issue()) {
           <a class="ph-link ph-error" href="/phone/machines" target="_top">Leave without saving changes</a>

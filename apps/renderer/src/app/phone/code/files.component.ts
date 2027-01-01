@@ -40,7 +40,11 @@ export class FilesComponent {
   private readonly reload = signal(0);
   private readonly visible = signal(!document.hidden);
   private readonly scope = computed(() => currentCodeScope(this.hub, this.route()));
-  protected readonly revealed = signal(false);
+  private readonly workspace = computed(() => {
+    const task = this.hub.task();
+    return task && { projectId: task.projectId, repoId: task.repoId, branchName: task.branchName };
+  }, { equal: (a, b) => a?.projectId === b?.projectId && a?.repoId === b?.repoId && a?.branchName === b?.branchName });
+  protected readonly revealed = signal<Checkout | null>(null);
   protected readonly target = signal<Checkout | null>(null);
   protected readonly cursors = signal<readonly string[]>([]);
   protected readonly data = signal<FileView | null>(null);
@@ -60,7 +64,7 @@ export class FilesComponent {
   protected readonly aligned = computed(() => {
     const target = this.target();
     return !!target && this.current(target) && this.hub.task()?.state === 'ready' && !this.busy() &&
-      (!this.doc() || this.doc()?.identity === target.identity);
+      (!this.doc() || !!this.doc()?.matches(target));
   });
   protected readonly canSave = computed(() => {
     const doc = this.doc();
@@ -74,6 +78,7 @@ export class FilesComponent {
   constructor() {
     effect(onCleanup => {
       const route = this.route(), scope = this.scope();
+      const workspace = this.workspace();
       this.reload();
       this.writes().fileChanges();
       const reveal = this.revealed();
@@ -81,9 +86,13 @@ export class FilesComponent {
       onCleanup(() => controller.abort());
       untracked(() => {
         this.target.set(null);
+        if (sensitive(this.path()) && (!reveal || reveal.scopeId !== scope || !this.current(reveal))) {
+          this.doc.set(null);
+          this.data.set(null);
+        }
         this.busy.set(false);
         this.panel.set('main');
-        if (!scope || this.hub.nav.route() !== route) return;
+        if (!scope || !workspace || this.hub.nav.route() !== route) return;
         this.busy.set(true);
         this.error.set('');
         void this.read(scope, route.taskId, controller.signal, reveal).catch(() => {
@@ -124,22 +133,34 @@ export class FilesComponent {
   }
 
   private current(target: Checkout): boolean {
-    return !this.owner.destroyed && this.hub.scope() === target.scopeId && this.hub.task()?.id === target.taskId &&
+    const task = this.hub.task(), ws = target.workspace;
+    return !this.owner.destroyed && this.hub.scope() === target.scopeId && task?.id === target.taskId &&
+      (!ws || task.branchName === ws.branchName && task.repoId === ws.repoId && task.projectId === ws.projectId) &&
       this.hub.nav.route() === this.route() && this.route().taskId === target.taskId;
   }
 
-  private async read(scopeId: string, taskId: number, signal: AbortSignal, reveal: boolean): Promise<void> {
+  private async read(scopeId: string, taskId: number, signal: AbortSignal, permission: Checkout | null): Promise<void> {
     const path = this.path(), start = await checkout(this.engine, { scopeId, taskId }, signal);
     if (signal.aborted) return;
-    if (!start.ok) { this.error.set(start.error.message); return; }
-    const target = start.value;
+    const workspace = this.workspace();
+    if (!workspace || this.hub.scope() !== scopeId || this.hub.nav.route() !== this.route()) return;
+    const previous = this.session.find(taskId, path);
+    if (!start.ok || start.value.branch !== undefined && start.value.branch !== workspace.branchName) {
+      if (previous?.unsaved() && !sensitive(path)) {
+        this.doc.set(previous);
+        this.data.set(previous.base());
+      }
+      this.error.set(start.ok ? 'The task branch changed. Check Git before editing.' : start.error.message);
+      return;
+    }
+    const target = { ...start.value, workspace };
     if (!this.current(target)) return;
+    const reveal = !!permission && permission.identity === target.identity && this.current(permission);
     const cursors = this.session.folder(target, path)?.cursors ?? [];
     const result = await readCode(this.engine, target, path, signal, cursors.at(-1), reveal);
     if (signal.aborted || !this.current(target)) return;
     this.target.set(target);
     this.cursors.set(cursors);
-    const previous = this.session.find(taskId, path);
     if (!result.ok || result.value.kind !== 'file') {
       if (previous?.unsaved() && !reveal && sensitive(path)) {
         this.doc.set(null);
@@ -156,18 +177,26 @@ export class FilesComponent {
       return;
     }
     const file = result.value;
-    const doc = this.session.open(target, file, value => new EditorDocument(taskId, target.identity, value));
+    const doc = this.session.open(target, file);
     if (!doc) {
       this.error.set('Twelve files have unsaved drafts. Save or discard a draft before opening another file.');
       return;
     }
     this.doc.set(doc);
     this.data.set(file);
-    if (doc.identity !== target.identity) this.error.set('The checkout changed. This draft belongs to the previous checkout. Copy your work before discarding it.');
+    if (!doc.matches(target)) this.error.set('The checkout or branch changed. Copy your earlier draft before discarding it.');
   }
 
   protected refresh(): void {
     this.reload.update(n => n + 1);
+  }
+
+  protected async copyDraft(doc: EditorDocument): Promise<void> {
+    if (this.doc() !== doc || !this.error() || sensitive(this.path())) return;
+    try {
+      await navigator.clipboard.writeText(doc.text());
+      this.recovery.set('Draft copied.');
+    } catch { this.recovery.set('Select and copy the text in the editor.'); }
   }
 
   protected turn(): void {
@@ -224,7 +253,9 @@ export class FilesComponent {
     const doc = this.doc(), target = this.target(), writes = this.writes();
     if (!doc || !target || !this.canSave() || !this.current(target)) return;
     writes.pending.set(true);
-    try { await doc.save(this.engine, target); }
+    // The engine rechecks the checkout identity (including branch and start
+    // commit) and file revision on write. No repository status scan is needed.
+    try { await doc.save(this.engine, target, () => this.hub.scope() === target.scopeId); }
     finally { writes.pending.set(false); }
     if (!this.current(target) || this.doc() !== doc) return;
     if (doc.needsCheck()) this.refresh();

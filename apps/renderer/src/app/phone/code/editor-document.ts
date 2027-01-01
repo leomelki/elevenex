@@ -2,7 +2,7 @@ import { computed, signal } from '@angular/core';
 import type { BackendResult } from '@elevenex/shared';
 import { object } from '../../backend/http/workspace-values';
 import type { PhoneEngine } from '../host/phone-engine';
-import { encodeFile, maxFileBytes, revision, type Checkout, type TextFile } from './code-read';
+import { encodeFile, maxFileBytes, revision, type Checkout, type FileWorkspace, type TextFile } from './code-read';
 import { uncertain } from './code-session';
 import { at, type Edit, type SelectionRange } from './editor-commands';
 
@@ -27,7 +27,8 @@ export class EditorDocument {
   readonly base;
   readonly text;
   readonly selection = signal<SelectionRange>(at(0));
-  readonly dirty = computed(() => this.text() !== this.base().content);
+  private readonly withoutBase = signal(false);
+  readonly dirty = computed(() => this.withoutBase() || this.text() !== this.base().content);
   readonly wrapping = signal(true);
   readonly editing = signal(false);
   readonly latest = signal<TextFile | null>(null);
@@ -47,11 +48,29 @@ export class EditorDocument {
   private typedAt = 0;
   private unconfirmed?: string;
 
-  constructor(readonly taskId: number, readonly identity: string, file: TextFile) {
+  constructor(readonly taskId: number, readonly identity: string, file: TextFile,
+    readonly workspace?: FileWorkspace, private readonly changed?: (doc: EditorDocument) => void) {
     this.base = signal(file);
     this.text = signal(file.content);
     const indentation = /^(?:\t| {2,})/m.exec(file.content)?.[0];
     if (indentation) this.indent.set(indentation === '\t' ? '\t' : indentation.length % 4 === 0 ? '    ' : '  ');
+  }
+
+  matches(target: Checkout): boolean {
+    const workspace = this.workspace;
+    return target.identity === this.identity && target.taskId === this.taskId && (!workspace ||
+      workspace.projectId === target.workspace?.projectId && workspace.repoId === target.workspace.repoId &&
+      workspace.branchName === target.workspace.branchName);
+  }
+
+  /** The device has only the edited text and original revision. Even an empty
+   * buffer is an edit until a fresh read supplies an authoritative baseline. */
+  restore(text: string): void {
+    this.text.set(text);
+    this.withoutBase.set(true);
+    this.needsCheck.set(true);
+    this.editing.set(true);
+    this.notice.set('Restored on this phone. Only Save changes the file on the computer.');
   }
 
   update(edit: Edit, before = this.selection(), typing = false): void {
@@ -79,6 +98,7 @@ export class EditorDocument {
     this.text.set(edit.text);
     this.canUndo.set(!!this.undoStack.length);
     this.canRedo.set(false);
+    this.changed?.(this);
   }
 
   history(redo: boolean): void {
@@ -91,6 +111,7 @@ export class EditorDocument {
     this.typedAt = 0;
     this.canUndo.set(!!this.undoStack.length);
     this.canRedo.set(!!this.redoStack.length);
+    this.changed?.(this);
   }
 
   /** A read can confirm the snapshot that was sent even if typing continued during the save. */
@@ -107,21 +128,25 @@ export class EditorDocument {
       this.latest.set(file);
     } else if (file.revision === previous.revision || file.content === this.text() || confirmed) {
       this.base.set(file);
+      this.withoutBase.set(false);
       this.latest.set(null);
       if (file.readOnly) this.editing.set(false);
       if (pending !== undefined) this.notice.set(confirmed ? 'Checked disk. The submitted version was saved.' :
         'The submitted version wasn’t found on disk. Check your draft before saving again.');
     } else if (active || this.dirty() || this.latest()) this.latest.set(file);
     else this.useDisk(file);
+    this.changed?.(this);
   }
 
   useDisk(file: TextFile): void {
     this.base.set(file);
+    this.withoutBase.set(false);
     this.latest.set(null);
     this.update({ text: file.content, range: at(Math.min(this.selection().start, file.content.length)) });
     this.problem.set('');
     this.notice.set('');
     if (file.readOnly) this.editing.set(false);
+    this.changed?.(this);
   }
 
   /** Only following explicit comparison. This updates the baseline, never writes. */
@@ -129,14 +154,16 @@ export class EditorDocument {
     const disk = this.latest();
     if (!disk || disk.readOnly) return;
     this.base.set(disk);
+    this.withoutBase.set(false);
     this.latest.set(null);
     this.problem.set('');
     this.notice.set('Saving will replace the disk version you reviewed.');
+    this.changed?.(this);
   }
 
-  async save(engine: PhoneEngine, target: Checkout): Promise<void> {
+  async save(engine: PhoneEngine, target: Checkout, current = () => true): Promise<void> {
     const base = this.base(), content = this.text();
-    if (target.identity !== this.identity || target.taskId !== this.taskId || this.saving() ||
+    if (!this.matches(target) || this.saving() ||
         this.latest() || this.needsCheck() || base.readOnly || !this.dirty()) return;
     const encoded = encodeFile(base, content);
     if (encoded === null) {
@@ -156,8 +183,14 @@ export class EditorDocument {
       result = { ok: false, error: { code: 'outcome-unknown', message: 'Save not confirmed.' } };
     }
     this.saving.set(false);
+    if (!current()) {
+      this.needsCheck.set(true);
+      this.problem.set('The workspace changed. Check disk before saving again.');
+      return;
+    }
     if (result.ok) {
       this.base.set({ ...base, revision: result.value, content });
+      this.changed?.(this);
       return;
     }
     const error = result.error;

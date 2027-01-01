@@ -42,7 +42,7 @@ export class LeadMessageComponent {
     this.field().nativeElement.focus({ preventScroll: true });
   }
   protected write(value: string): void {
-    this.plan().desk.write(this.key(), value);
+    this.plan().desk.write(this.key(), value, this.context()?.kind !== 'result');
   }
   protected async send(): Promise<void> {
     if (!this.enabled()) return;

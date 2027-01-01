@@ -14,7 +14,9 @@ export interface StartRequest {
   readonly manual: boolean;
 }
 
-export interface SavedStart extends StartRequest {
+export interface SavedStart extends Omit<StartRequest, 'input'> {
+  readonly input: Omit<WorkspaceCreateTask, 'requestId'> & { readonly requestId?: string };
+  readonly taskBranch?: string;
   readonly taskId?: number;
   readonly sessionId?: number;
   /** A submitted delivery is inspected by its original ID, never repeated. */
@@ -25,6 +27,8 @@ export interface SavedStart extends StartRequest {
 }
 
 export class StartDraft {
+  readonly recovered = signal(false);
+  readonly review = signal(false);
   readonly text = signal('');
   readonly title = signal('');
   readonly project = signal<number | undefined>(undefined);
@@ -60,6 +64,8 @@ export class StartDraft {
   }
 
   complete(): void {
+    this.recovered.set(false);
+    this.review.set(false);
     this.pending.set(null);
     this.text.set('');
     this.title.set('');

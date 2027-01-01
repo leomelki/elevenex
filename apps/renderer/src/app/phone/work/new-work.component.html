@@ -39,6 +39,26 @@
     <textarea #message class="ph-field" rows="3" [value]="draft.text()" [disabled]="locked()" maxlength="8000"
       (input)="write(message.value)" placeholder="Describe the change" data-focus="brief"></textarea>
   </label>
+  @if (draft.review()) {
+    <section class="ph-group">
+      <strong>Brief restored on this phone</strong>
+      <small>Check Projects and chat for an earlier start or send. Review the branch and choose agent and team settings again.</small>
+      <button class="ph-link" data-focus="review-brief" (click)="draft.review.set(false)">I’ve checked</button>
+    </section>
+  }
+  @if (draft.recovered() && !locked()) {
+    @if (discarding()) {
+      <div class="ph-group">
+        <small>Remove the brief from this phone? Tasks on the computer won’t change.</small>
+        <div class="ph-row">
+          <button class="ph-link ph-error" data-focus="discard-brief" (click)="draft.complete(); discarding.set(false)">Discard brief</button>
+          <button class="ph-link" (click)="discarding.set(false)">Cancel</button>
+        </div>
+      </div>
+    } @else {
+      <button class="ph-link" data-focus="remove-brief" (click)="discarding.set(true)">Discard restored brief…</button>
+    }
+  }
   @if (!saved) {
     <section class="ph-group">
       <label class="ph-group">Project

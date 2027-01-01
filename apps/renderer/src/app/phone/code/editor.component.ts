@@ -3,7 +3,7 @@ import {
 } from '@angular/core';
 import { IconComponent } from '../../ui';
 import { PhoneWorkspace } from '../phone-workspace';
-import { maxFileBytes } from './code-read';
+import { maxFileBytes, sensitive } from './code-read';
 import { at, indent, insert, lineRange, matches, newLine, position, replaceEvery, wholeLines, type Edit, type SelectionRange } from './editor-commands';
 import type { EditorDocument } from './editor-document';
 import { SourceComponent } from './source.component';
@@ -35,6 +35,7 @@ export class EditorComponent {
   readonly folder = output<void>();
   readonly compare = output<void>();
   private readonly hub = inject(PhoneWorkspace);
+  protected readonly memoryOnly = computed(() => !!this.hub.writing && sensitive(this.doc().base().path));
   private readonly editor = viewChild<ElementRef<HTMLTextAreaElement>>('editor');
   private readonly probe = viewChild<ElementRef<HTMLElement>>('probe');
   private readonly field = viewChild<ElementRef<HTMLInputElement>>('field');
