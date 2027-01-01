@@ -2,6 +2,9 @@ use crate::world::{Events, World};
 use http::Method;
 use serde_json::{Value, json};
 
+#[path = "threads.rs"]
+mod threads;
+
 const ROOT: &str = "/api/desktop-workspace";
 
 impl World {
