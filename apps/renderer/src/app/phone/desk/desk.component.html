@@ -86,7 +86,7 @@
         @if (moreWaiting()) {
           <button class="ph-link" data-focus="more-waiting" (click)="desk.requestLimit.set(desk.requestLimit() + 10)">Show more requests</button>
         } @else if (otherRequests()) {
-          <button class="ph-link" (click)="nav.open({screen:'threads'})">See more requests in Threads</button>
+          <button class="ph-link" data-focus="desk-unread" (click)="threads.browse('Unread')">See more requests in Threads</button>
         }
       </section>
     }
@@ -190,13 +190,18 @@
         </div>
       </section>
     }
-    @if (empty() && !leads.error()) {
+    @if (threads.waiting.error() || threads.running.error()) {
+      <button class="ph-link" (click)="threads.browse(threads.waiting.error() ? 'Unread' : 'Running')">Check activity in Threads</button>
+    } @else if (!empty() && (threads.running.next() || hub.store.activity().running > threadsByState().working.length)) {
+      <button class="ph-link" data-focus="desk-running" (click)="threads.browse('Running')">See running threads</button>
+    }
+    @if (empty() && !leads.error() && !threads.waiting.error() && !threads.running.error()) {
       <div class="ph-empty" role="status">
         @if (!hub.scope()) { <strong>Reconnect to check your Desk</strong> }
-        @else if (hub.store.loading() || !leads.known()) { <strong>Reading your workspace…</strong> }
+        @else if (hub.store.loading() || !leads.known() || threads.waiting.loading() || threads.running.loading()) { <strong>Reading your workspace…</strong> }
         @else if (hub.store.activity().running) {
           <ex-status-glyph status="running" [size]="22" /><strong>Work is running in other conversations</strong>
-          <button class="ph-link" (click)="nav.open({screen:'threads'})">See Threads</button>
+          <button class="ph-link" (click)="threads.browse('Running')">See running threads</button>
         } @else {
           <ex-icon name="check" [size]="28" /><strong>Nothing waiting for you</strong>
           <span>Pick up a conversation or start something new.</span>

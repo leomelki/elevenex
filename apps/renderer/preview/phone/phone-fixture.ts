@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import type { WorkspaceSession, WorkspaceTaskRow } from '@elevenex/shared';
 import { archived, cards, changes, conversation, detail, projects, revision, startingTasks } from './phone-data';
 import { workspaceSession, workspaceTask } from '../../src/app/testing/samples';
+import { olderTasks, ThreadFixture } from './thread-fixture';
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 const failure = (status: number, message: string, code = 'unavailable') => json({ code, message }, status);
@@ -14,6 +15,7 @@ type Send = (name: string, id: string, data: unknown) => void;
 export class PhoneFixture {
   private scope = '';
   private paired = !new URLSearchParams(location.search).has('pair');
+  readonly threads = new ThreadFixture();
   private tasks = startingTasks();
   private answered = false;
   private unavailable = false;
@@ -29,6 +31,12 @@ export class PhoneFixture {
   opens = 0;
   holdConfirmation = false;
   failReview = false;
+
+  constructor() {
+    if (new URLSearchParams(location.search).has('threads')) this.manyThreads();
+  }
+
+  manyThreads(): void { this.tasks = [...startingTasks(), ...olderTasks()]; }
 
   approvePreview(): void { this.confirm?.(); }
 
@@ -104,11 +112,16 @@ export class PhoneFixture {
     if (!this.scope || !path.startsWith('/phone/' + this.scope + '/api/')) return failure(409, 'Open again', 'stale-scope');
     const route = path.slice(('/phone/' + this.scope + '/api').length).replace(/^\/desktop-workspace/, '');
     if (route === '/events') return this.stream('workspace', init.signal);
-    if (route === '/projects') return json({
-      items: projects, earlier: false, nextCursor: null, changes: 'preview:' + this.cursor,
-      activity: { attention: this.answered ? 0 : 1, running: 3, projects: { '1': { running: 1, attention: 0 },
-        '2': { running: 1, attention: this.answered ? 0 : 1 }, '3': { running: 1, attention: 0 } } },
-    });
+    if (route === '/threads') return this.threads.read(this.tasks, query, init.signal);
+    if (route === '/projects') {
+      const orbit = { running: 1 + Number(this.session(3002)?.status === 'running'),
+        attention: Number(!this.answered) + Number(this.session(3001)?.status === 'attention') };
+      return json({
+        items: projects, earlier: false, nextCursor: null, changes: 'preview:' + this.cursor,
+        activity: { attention: orbit.attention, running: 2 + orbit.running, projects: { '1': { running: 1, attention: 0 },
+          '2': orbit, '3': { running: 1, attention: 0 } } },
+      });
+    }
     if (route.startsWith('/projects/')) {
       const project = projects.find(p => p.id === Number(route.split('/')[2]));
       return project ? json({ project, repositories: { items: [
@@ -178,7 +191,8 @@ export class PhoneFixture {
     if (!row) return failure(404, 'This task does not exist.');
     if (!sub) return json(row);
     if (sub === 'sessions' && !item) {
-      const items = query.get('view') === 'archived' ? [archived].filter(s => s.taskId === taskId) : row.sessions.items;
+      const items = query.get('view') === 'archived' ? [archived].filter(s => s.taskId === taskId) :
+        row.sessions.items.filter(session => (session.parentSessionId ?? 0) === Number(query.get('parent')));
       return json({ items: items.slice(-Number(query.get('limit'))), nextCursor: null });
     }
     if (chat === 'chat') {

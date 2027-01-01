@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, viewChild } from '@angular/core';
 import type { SessionChatDraftTarget } from '@elevenex/shared';
 import { FittedHighlightDirective, IconComponent } from '../../ui';
 import { PhoneMarkComponent } from '../navigation/phone-mark.component';
@@ -22,6 +22,16 @@ export class ThreadsComponent {
   protected readonly directory = inject(ThreadDirectory);
   protected readonly search = inject(TaskSearch);
   protected readonly filters = filters;
+  protected readonly list = this.directory.list;
+  protected readonly global = computed(() => !this.directory.limited() && this.directory.filter() !== 'Drafts');
+  protected readonly visible = computed(() => this.global() ? this.directory.matches() : this.directory.matches().slice(0, this.directory.count()));
+  protected readonly archiveLinks = computed(() => {
+    const links = new Map<number, number>();
+    if (this.directory.archive()) {
+      for (const { task, session } of this.visible()) if (!links.has(task.id)) links.set(task.id, session.id);
+    }
+    return links;
+  });
   private readonly screen = viewChild(PhonePageComponent);
   protected readonly older = computed(() => {
     const groups = this.store.conversations(), archive = this.directory.archive();
@@ -38,27 +48,36 @@ export class ThreadsComponent {
   });
 
   constructor() {
-    this.search.state.set(this.directory.archive() ? 'finished' : 'active');
-    this.search.query.set(this.directory.filter() === 'All' ? this.directory.query() : '');
+    effect(() => {
+      this.search.state.set(this.directory.archive() ? 'finished' : 'active');
+      this.search.query.set(this.directory.limited() && this.directory.filter() === 'All' ? this.directory.query() : '');
+    });
   }
 
   protected filter(value: ThreadFilter): void {
     this.directory.filter.set(value);
     this.directory.count.set(40);
-    this.search.query.set(value === 'All' ? this.directory.query() : '');
+    this.screen()?.jumpToTop();
   }
 
   protected toggleArchive(): void {
     this.directory.archive.update(value => !value);
-    this.search.state.set(this.directory.archive() ? 'finished' : 'active');
     this.filter('All');
-    this.screen()?.jumpToTop();
   }
 
   protected find(value: string): void {
     this.directory.query.set(value);
     this.directory.count.set(40);
-    this.search.query.set(this.directory.filter() === 'All' ? value : '');
+    this.screen()?.jumpToTop();
+  }
+
+  protected async load(mode: 'latest' | 'more' | 'retry'): Promise<void> {
+    const scope = this.hub.scope(), route = this.nav.route();
+    if (!scope || this.list.loading()) return;
+    const top = mode === 'latest' || this.list.full();
+    if (await this.list.load(scope, this.directory.query().trim(), mode) && top && this.nav.route() === route) {
+      this.screen()?.jumpToTop();
+    }
   }
 
   protected resume(target: SessionChatDraftTarget): void {

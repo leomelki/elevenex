@@ -1,11 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { STATUS_LABELS, StatusGlyphComponent } from '../../ui';
+import { IconComponent, STATUS_LABELS, StatusGlyphComponent } from '../../ui';
 import { PhoneMarkComponent } from '../navigation/phone-mark.component';
 import { threadTime, type ThreadRow } from './thread-directory';
 
 @Component({
   selector: 'ex-phone-thread-row',
-  imports: [PhoneMarkComponent, StatusGlyphComponent],
+  imports: [PhoneMarkComponent, StatusGlyphComponent, IconComponent],
   templateUrl: './thread-row.component.html',
   styleUrl: './thread-row.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

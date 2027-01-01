@@ -77,7 +77,7 @@ export class DeskComponent {
   });
   protected readonly attention = computed(() => this.questions().length + this.leads.requests().length +
     this.concerns().length + this.held().length + this.threadsByState().attention.length);
-  protected readonly otherRequests = computed(() => this.leads.moreRequests() ||
+  protected readonly otherRequests = computed(() => this.leads.moreRequests() || !!this.threads.waiting.next() ||
     this.leads.known() && !this.hub.store.loading() && this.hub.store.activity().attention > this.attention());
   protected readonly attentionCount = computed(() => this.otherRequests() ?
     Math.max(this.attention(), this.hub.store.activity().attention) : this.attention());
