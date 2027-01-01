@@ -14,7 +14,8 @@ fn git(path: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-/// A goal in one repository, and another project whose repository it may use.
+/// A goal in one repository, and another project whose repository it may use. Its lead is in a
+/// turn until [`Two::rested`], as an agent is that calls a tool.
 struct Two {
     w: World,
     lead: Agent,
@@ -31,7 +32,7 @@ impl Two {
         let task = w.task(web, "Show the price").await;
         let session = w.session(task).await;
         let start = json!({"requestId":"start","task":task,"revision":0,"command":{"action":"start",
-            "session":session,"brief":"Show the price","limits":{"integrate":true}}});
+            "session":session,"brief":"Show the price, then wait","limits":{"integrate":true}}});
         w.post(API, start).await.ok();
         let lead = Agent::launched(&w, 1).await;
         let plan = json!({"requestId":"plan","revision":1,"criteria":["Price is shown"],
@@ -128,9 +129,49 @@ impl Two {
     async fn restart(&mut self) {
         let before = self.w.agent.launches().len();
         self.w.restart().await;
-        let hello = json!({"action":"tell","text":"Go on","mode":"queue"});
+        let hello = json!({"action":"tell","text":"Go on, then wait","mode":"queue"});
         self.say(&format!("hello-{before}"), hello).await.ok();
         self.lead = Agent::launched(&self.w, before + 1).await;
+    }
+    /// The lead ends its turn, hears what came meanwhile and rests.
+    async fn rested(&mut self) {
+        self.w.agent.go_on();
+        self.quiet().await;
+        self.lead = self.agent(self.task).await.0;
+    }
+    async fn quiet(&self) {
+        let session = json!(self.w.session(self.task).await);
+        let mut quiet = 0;
+        while quiet < 15 {
+            let running = self.w.get(API).await.ok()["running"].clone();
+            quiet = if running.as_array().unwrap().contains(&session) { 0 } else { quiet + 1 };
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    /// The latest process for a task, and the folders it has beside the uploads.
+    async fn agent(&self, task: i64) -> (Agent, Vec<PathBuf>) {
+        let session = self.w.session(task).await;
+        let launches = self.w.agent.launches();
+        let at = launches.iter().rposition(|l| l.session.get() == session).expect("it ran");
+        let (uploads, folders) = launches[at].extra_dirs.split_first().unwrap();
+        assert!(uploads.ends_with("attachments"), "{uploads:?}");
+        (Agent::launched(&self.w, at + 1).await, folders.to_vec())
+    }
+    async fn starts(&self, task: i64) -> usize {
+        let session = self.w.session(task).await;
+        self.w.agent.launches().iter().filter(|l| l.session.get() == session).count()
+    }
+    /// What the lead was last told about returned work.
+    fn told(&self) -> Value {
+        let mut notes = self.w.agent.prompts().into_iter().filter_map(|text| {
+            let prompt = session::Envelope::decode(&text);
+            prompt.note.filter(|note| note.starts_with("Goal update"))
+        });
+        let note = notes.next_back().expect("the lead heard of it");
+        serde_json::from_str(&note[note.find('{').unwrap()..]).unwrap()
+    }
+    async fn card(&self) -> Value {
+        self.w.get(API).await.ok()["items"][0].clone()
     }
 }
 
@@ -314,10 +355,12 @@ async fn one_proof_is_about_both_and_both_are_published() {
     let goal = two.goal().await;
     let children: Vec<_> =
         goal["workers"].as_array().unwrap().iter().map(|w| w["task"].clone()).collect();
+    let second = two.api;
     let close = |remote: Value| {
         json!({"action":"close","candidate":goal["candidate"],"remote":remote,
-            "remotes":[{"repo":two.api,"remote":"origin"}],"children":children})
+            "remotes":[{"repo":second,"remote":"origin"}],"children":children})
     };
+    two.rested().await;
     // The first verifier never answered. Nothing of it runs any more.
     let failed = two.say("close", close(json!("origin"))).await;
     assert_eq!((failed.status.as_u16(), &failed.json()["code"]), (409, &json!("push-incomplete")));
@@ -531,5 +574,185 @@ async fn a_plan_from_before_loads_and_can_grow() {
     let (_, note) = two.check("Check", json!({})).await;
     assert!(note.contains("alongside"));
     assert_eq!(two.goal().await["proof"]["stale"], false);
+    two.w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_return_names_the_candidate_of_its_repository_as_it_is_now() {
+    let mut two = Two::new().await;
+    let web = two.add("Web", "builder", json!({})).await.unwrap()["child"].as_i64().unwrap();
+    let api = two.add("Api", "builder", json!({"repo":two.api})).await.unwrap();
+    let docs = json!({"repo":two.api,"scope":["docs"]});
+    let docs = two.add("Docs", "builder", docs).await.unwrap()["child"].as_i64().unwrap();
+    let before = api["repo"]["candidate"].clone();
+    let (writer, docs_ticket, _) = two.dispatch(docs).await;
+    let (maker, web_ticket, _) = two.dispatch(web).await;
+    // While both are at work another result joins the second repository.
+    two.build(api["child"].as_i64().unwrap(), "api\n").await;
+    for (child, agent, ticket, file) in
+        [(docs, writer, docs_ticket, "docs/price.md"), (web, maker, web_ticket, "src/main.rs")]
+    {
+        let path = two.folder(&json!(child)).await.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "new\n").unwrap();
+        let report = json!({"requestId":format!("ready {child}"),"ticket":ticket,"status":"ready",
+            "note":"Built","files":[file]});
+        agent.call(&two.w, "worker_report", report).await.unwrap();
+        two.rest(child).await;
+    }
+    two.rested().await;
+
+    // What woke the lead is enough to integrate both, without a refused try.
+    let (goal, told) = (two.goal().await, two.told());
+    let now = &goal["repos"][1]["candidate"];
+    assert_ne!(*now, before);
+    assert_eq!(told["candidate"], goal["candidate"]);
+    for (child, id, name, candidate) in
+        [(docs, two.api, "Api-files", now), (web, two.web, "Web-files", &goal["candidate"])]
+    {
+        let back = find(&told["returns"], "task", &json!(child));
+        assert_eq!(back["repo"], json!({"repo":id,"name":name,"candidate":candidate}));
+        let join = json!({"requestId":format!("join {child}"),"revision":two.goal().await["revision"],
+            "child":child,"tip":back["tip"],"candidate":back["repo"]["candidate"]});
+        two.lead.call(&two.w, "lead_integrate", join).await.unwrap();
+    }
+    two.w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_agent_gets_the_folders_of_its_own_part_and_no_others() {
+    let mut two = Two::new().await;
+    let nothing: [PathBuf; 0] = [];
+    let web = two.add("Web", "builder", json!({})).await.unwrap()["child"].as_i64().unwrap();
+    let made = two.add("Api", "builder", json!({"repo":two.api})).await.unwrap();
+    let api = made["child"].as_i64().unwrap();
+    let checkout = PathBuf::from(made["repo"]["checkout"].as_str().unwrap());
+
+    // The agent of the lead started before. It is told so, in the answer and when it tries.
+    assert!(made["repo"]["access"].as_str().unwrap().contains("from your next turn"), "{made}");
+    let repo = two.api;
+    let commit = |candidate: &Value| {
+        json!({"files":["README.md"],"message":"docs: price",
+        "repo":repo,"candidate":candidate})
+    };
+    let early = two.act("lead_commit", "early", commit(&made["repo"]["candidate"])).await;
+    let early = early.unwrap_err();
+    assert_eq!(early["code"], "folder-pending");
+    assert!(early["message"].as_str().unwrap().contains("to a builder"), "{early}");
+    assert_eq!((two.agent(two.task).await.1, two.starts(two.task).await), (nothing.to_vec(), 1));
+    two.build(api, "api\n").await;
+    two.build(web, "web\n").await;
+    for builder in [web, api] {
+        assert_eq!(two.agent(builder).await.1, nothing, "a builder has its checkout only");
+    }
+
+    // The turn goes on to its end. After it the same conversation has the folder, and a message
+    // that waited is not lost.
+    two.say("more", json!({"action":"tell","text":"Also wait","mode":"queue"})).await.ok();
+    assert_eq!(two.starts(two.task).await, 1, "nothing is cut off");
+    two.w.agent.go_on();
+    let agents = two.w.agent.clone();
+    let asked = |text: &str| {
+        let prompts = agents.prompts();
+        prompts.iter().filter(|p| session::Envelope::decode(p).text == text).count()
+    };
+    eventually(async || (asked("Also wait") == 1).then_some(())).await;
+    two.rested().await;
+    let card = two.card().await;
+    assert_eq!((&card["stopped"], &card["task"]), (&json!(false), &json!(two.task)), "{card}");
+    assert_eq!(two.agent(two.task).await.1, std::slice::from_ref(&checkout));
+    let launches = two.w.agent.launches();
+    let lead = two.w.session(two.task).await;
+    let mine: Vec<_> = launches.iter().filter(|l| l.session.get() == lead).collect();
+    assert_eq!(mine.len(), 2, "once");
+    assert!(mine[0].saved.is_none() && mine[1].saved.is_some());
+    assert_eq!((asked("Show the price, then wait"), asked("Also wait")), (1, 1));
+    std::fs::write(checkout.join("README.md"), "# Price\n").unwrap();
+    let candidate = two.goal().await["repos"][1]["candidate"].clone();
+    two.act("lead_commit", "now", commit(&candidate)).await.unwrap();
+    let more = two.add("More", "investigator", json!({"repo":two.api})).await.unwrap();
+    assert!(more["repo"].get("access").is_none(), "{more}");
+    // Nobody else runs in that checkout, so the folder is the lead's alone.
+    let task = two.task;
+    let second = two.w.post("/api/desktop-workspace/sessions", json!({"taskId":task})).await.ok();
+    let chat = format!("{TASKS}/{task}/sessions/{}/chat", second["id"]);
+    let hi = json!({"type":"send","text":"hi","queue":false,"deliveryId":crate::chat::uuid()});
+    assert_eq!(two.w.post(&chat, hi).await.status, 409);
+
+    // A verifier has the copies made for it, not where the lead works.
+    let check = two.add("Check", "verifier", json!({})).await.unwrap()["child"].as_i64().unwrap();
+    let copy = find(&two.goal().await["workers"], "task", &json!(check))["pins"][0]["task"].clone();
+    let copied = two.folder(&copy).await;
+    two.judge(check, "passed").await;
+    assert_eq!(two.agent(check).await.1, std::slice::from_ref(&copied));
+    assert_ne!(copied, checkout);
+    two.w.until(copy.as_i64().unwrap(), "finished").await;
+    let chat = format!("{TASKS}/{check}/sessions/{}/chat", two.w.session(check).await);
+    let hi = || json!({"type":"send","text":"hi","queue":false,"deliveryId":crate::chat::uuid()});
+    assert!(!two.w.post(&chat, hi()).await.status.is_success(), "its part is over");
+
+    // Closing ends the lead's as well, and reopening brings them back.
+    two.quiet().await;
+    let goal = two.goal().await;
+    two.say("accept", json!({"action":"accept","candidate":goal["candidate"]})).await.ok();
+    let children: Vec<_> =
+        goal["workers"].as_array().unwrap().iter().map(|w| w["task"].clone()).collect();
+    let close = json!({"action":"close","candidate":goal["candidate"],"children":children});
+    two.say("close", close).await.ok();
+    let starts = two.w.agent.launches().len();
+    let chat = format!("{TASKS}/{task}/sessions/{lead}/chat");
+    assert!(!two.w.post(&chat, hi()).await.status.is_success());
+    assert_eq!(two.w.agent.launches().len(), starts);
+    two.say("reopen", json!({"action":"reopen"})).await.ok();
+    two.say("hello", json!({"action":"tell","text":"Go on","mode":"queue"})).await.ok();
+    eventually(async || (two.w.agent.launches().len() > starts).then_some(())).await;
+    let (lead, folders) = two.agent(task).await;
+    two.lead = lead;
+    assert_eq!(folders, [two.folder(&made["repo"]["task"]).await]);
+    two.w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_adds_work_elsewhere_finds_the_lead_ready_for_it() {
+    let mut two = Two::new().await;
+    two.rested().await;
+    let add = json!({"action":"add","name":"Api","role":"builder","group":"Code","scope":["src"],
+        "brief":"Show the price","after":[],"repo":two.api});
+    two.say("add", add).await.ok();
+    // The message about it goes to an agent that has the folder already.
+    let told = |text: &String| session::Envelope::decode(text).text.starts_with("I added task");
+    eventually(async || two.w.agent.prompts().iter().any(told).then_some(())).await;
+    let root = two.goal().await["repos"][1]["task"].clone();
+    let lead = two.agent(two.task).await;
+    two.lead = lead.0;
+    assert_eq!(lead.1, [two.folder(&root).await]);
+    assert_eq!(two.starts(two.task).await, 2);
+    two.w.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_names_the_tasks_nobody_converses_in() {
+    let mut two = Two::new().await;
+    two.add("Web", "builder", json!({})).await.unwrap();
+    assert!(two.card().await.get("support").is_none());
+    let made = two.add("Api", "builder", json!({"repo":two.api})).await.unwrap();
+    let root = made["repo"]["task"].clone();
+    assert_eq!(two.card().await["support"], json!([root]));
+    two.build(made["child"].as_i64().unwrap(), "api\n").await;
+
+    // As an engine before this wrote it. It reads as it is until the plan changes.
+    let db = two.w.folder.path().join("data/engine.db");
+    let db = store::rusqlite::Connection::open(db).unwrap();
+    assert_eq!(db.execute("UPDATE lead SET card=json_remove(card,'$.support')", []).unwrap(), 1);
+    drop(db);
+    let old = two.card().await;
+    assert!(old.get("support").is_none() && old["repos"].is_array(), "{old}");
+
+    let check = two.add("Check", "verifier", json!({})).await.unwrap()["child"].as_i64().unwrap();
+    let copy = find(&two.goal().await["workers"], "task", &json!(check))["pins"][0]["task"].clone();
+    assert_eq!(two.card().await["support"], json!([root, copy]));
+    two.judge(check, "passed").await;
+    two.w.until(copy.as_i64().unwrap(), "finished").await;
+    assert_eq!(two.card().await["support"], json!([root]), "the copy is gone");
     two.w.close().await;
 }

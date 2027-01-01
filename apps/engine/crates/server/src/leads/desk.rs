@@ -1,5 +1,5 @@
 //! Bounded projections for Desk, orders independent of a task's Git activity.
-use super::{Leads, model::*};
+use super::{Leads, model::*, repos::TEAM};
 use base::{ProjectId, Result, TaskId};
 use serde_json::{Value, json};
 use store::rusqlite::types::Value as Parameter;
@@ -107,6 +107,7 @@ impl Leads {
                 for item in items.iter_mut().chain(&mut pinned) {
                     let id = item["task"].as_i64().unwrap_or_default();
                     item["talks"] = super::replies::talks(db, id, true)?;
+                    still_open(db, item)?;
                 }
                 let mut requests = Vec::new();
                 if waiting != "[]" {
@@ -135,7 +136,36 @@ impl Leads {
     }
 }
 
+/// A copy for a verifier goes after its report, which is no change of the plan. Cards from
+/// before `support` was kept have none until the next one.
+fn still_open(db: &store::Connection, card: &mut Value) -> store::Outcome<()> {
+    let Some(saved) = card.get("support").map(Value::to_string) else { return Ok(()) };
+    let mut select = db.prepare_cached(
+        "SELECT t.id FROM json_each(?1) s JOIN task t ON t.id=s.value
+         WHERE t.finished_at IS NULL ORDER BY s.key",
+    )?;
+    let open = select.query_map([saved], |row| row.get(0))?;
+    let open = open.collect::<Result<Vec<i64>, _>>()?;
+    if let Some(card) = card.as_object_mut() {
+        if open.is_empty() {
+            card.remove("support");
+        } else {
+            card.insert("support".into(), json!(open));
+        }
+    }
+    Ok(())
+}
+
 impl Goal {
+    /// The tasks nobody converses in: where the work of the other repositories comes together,
+    /// and the copies for verifiers, those that are not done first and then the latest.
+    fn support(&self) -> Vec<TaskId> {
+        let (done, due): (Vec<_>, Vec<_>) =
+            self.workers.iter().rev().partition(|w| w.finished() || w.state == State::Failed);
+        let pins = due.into_iter().chain(done).flat_map(|w| &w.pins).filter_map(|pin| pin.task);
+        self.others().iter().map(|repo| repo.task).chain(pins).take(TEAM).collect()
+    }
+
     pub(super) fn card(&self) -> (Value, i64, i64) {
         let children: Vec<_> = self
             .workers
@@ -179,6 +209,10 @@ impl Goal {
             "done":self.workers.iter().filter(|w|w.finished()).count()});
         if !self.repos.is_empty() {
             card["repos"] = self.repos.iter().map(|repo| repo.name.as_str()).collect();
+        }
+        let support = self.support();
+        if !support.is_empty() {
+            card["support"] = json!(support);
         }
         (card, priority, asked)
     }

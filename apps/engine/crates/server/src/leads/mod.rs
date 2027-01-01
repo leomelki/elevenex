@@ -20,6 +20,7 @@ use model::*;
 use serde_json::{Value, json};
 use session::{Draft, Message, Mode};
 use team::Raise;
+pub use workspaces::folders;
 
 #[derive(Clone)]
 pub struct Leads {
@@ -536,6 +537,9 @@ impl Leads {
             let folder = self.work.checkout(root.task).await.ok().map(|checkout| checkout.path);
             result["repo"] = json!({"repo":root.repo,"name":root.name,"task":root.task,
                 "candidate":root.candidate,"checkout":folder});
+            if caller.is_some() && self.coordination.is_outdated(task) {
+                result["repo"]["access"] = "Your agent can build and write in this checkout from your next turn. Until then it may be refused. Leave changes there to a builder, or end this turn first.".into();
+            }
         }
         if let Some(id) = caller {
             let since = self.coordination.receipt(id, revision, goal.revision);

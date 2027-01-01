@@ -3,7 +3,7 @@
 use super::model::*;
 use base::{SessionId, TaskId};
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
@@ -12,6 +12,8 @@ use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
 pub struct Coordination {
     turns: Mutex<FxHashMap<TaskId, Weak<Turn<()>>>>,
     cursors: Mutex<FxHashMap<SessionId, Cursor>>,
+    /// Goals whose lead has an agent from before a repository joined.
+    outdated: Mutex<FxHashSet<TaskId>>,
 }
 
 #[derive(Default)]
@@ -34,6 +36,17 @@ impl Coordination {
             })
         };
         turn.lock_owned().await
+    }
+
+    /// False if that was known already.
+    pub fn outdate(&self, lead: TaskId) -> bool {
+        self.outdated.lock().insert(lead)
+    }
+    pub fn is_outdated(&self, lead: TaskId) -> bool {
+        self.outdated.lock().contains(&lead)
+    }
+    pub fn renewed(&self, lead: TaskId) {
+        self.outdated.lock().remove(&lead);
     }
 
     /// Omitted revisions must not turn every receipt into another full roster.
