@@ -2,7 +2,7 @@ import { stageCodeAssets } from './desktop-code-assets.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { existsSync, watch } from 'node:fs';
+import { watch } from 'node:fs';
 import { access, copyFile, mkdir } from 'node:fs/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { stageRelease } from './desktop-release.mjs';
 import { buildDevelopmentEngine, developmentBrowserHost, stageBrowserHost, stagePackagedEngine } from './desktop-engine.mjs';
 import { generateDesktopIcons } from './desktop-icons.mjs';
+import { phoneTestArgs } from './phone-test-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const desktop = join(root, 'apps/desktop');
@@ -257,9 +258,7 @@ try {
     case 'test':
       await compileMain();
       await syncTokens();
-      if (existsSync(join(desktop, 'test/phone-host.test.cjs'))) {
-        await run(null, ['--test', 'test/phone-host.test.cjs'], desktop);
-      }
+      await run(null, await phoneTestArgs(desktop), desktop);
       await run(null, ['--test', 'test/application-identity.test.cjs', 'test/desktop-updates.test.cjs', 'test/task-artefacts.test.cjs'], desktop);
       await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-link.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
@@ -271,6 +270,7 @@ try {
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
         '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
+        'scripts/phone-host-test.mjs', 'scripts/phone-test-files.mjs',
         'scripts/desktop-shell.mjs', 'scripts/phone.mjs', 'scripts/desktop-engine.mjs', 'scripts/engine-test.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/browser-host.mjs', 'scripts/browser-runtime.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;

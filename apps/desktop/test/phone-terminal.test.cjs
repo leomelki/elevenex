@@ -17,7 +17,9 @@ test('the browser gateway forwards a guarded close to the selected remote engine
     if (req.url === '/api/info') return reply(200, { backendSha: version, machineId });
     if (req.url === '/api/desktop-client/sessions') {
       if (req.method === 'DELETE') return res.writeHead(204).end();
-      return reply(200, { token: 'c'.repeat(64), expiresAt: Date.now() + 900_000 });
+      const issuedAt = Date.now();
+      res.setHeader('Date', new Date(issuedAt).toUTCString());
+      return reply(200, { token: 'c'.repeat(64), expiresAt: issuedAt + 900_000 });
     }
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
     calls.push({ method: req.method, url: req.url, body, authorization: req.headers.authorization });
