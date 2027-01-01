@@ -25,6 +25,7 @@ export async function connectSamples({ fixture }) {
   const base = '/phone/preview-' + fixture.opens + '/api/desktop-workspace/';
   const samples = {};
   for (const path of ['projects', 'projects/1', 'tasks', 'leads', 'leads/11', 'leads/12',
+    'threads?view=attention&limit=12', 'threads?view=running&limit=12', 'threads?view=all&limit=40',
     'tasks/11', 'tasks/11/git', 'tasks/11/sessions', 'tasks/11/sessions/101/chat']) {
     const reply = await fixture.fetch(base + path, { method: 'GET', cache: 'no-store', credentials: 'same-origin',
       redirect: 'error', headers: { 'X-Elevenex-Phone': '1' } });
@@ -139,7 +140,8 @@ export async function connectFixture(samples) {
     }
     const prefix = '/phone/' + scope + '/api/desktop-workspace/';
     if (method !== 'GET' || !url.startsWith(prefix)) return reject();
-    const path = url.slice(prefix.length).split('?')[0];
+    const resource = url.slice(prefix.length);
+    const path = resource.startsWith('threads?') ? resource : resource.split('?')[0];
     if (path === 'tasks/11/terminals') return json({ terminals: [terminal], scripts: [], limit: 8, windowsBuild: null });
     if (path === 'events' || path === 'tasks/11/sessions/101/chat/events') {
       state.streams++;

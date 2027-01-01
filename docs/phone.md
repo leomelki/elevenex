@@ -150,7 +150,7 @@ Instrument Sans, Geist Mono, the web manifest, branded PNG icons and the
 Apple touch icon ship locally. The manifest launches `/` in standalone mode.
 There is no service worker caching authenticated documents or API responses.
 
-1. On the computer, open the workspace to share and choose **File → Pair Phone…**.
+1. For optional browser access only, open the workspace on the computer and choose **File → Pair Web Browser…**.
    The [host guide](phone-host.md) covers the private address, trusted HTTPS
    certificate, key and network settings. Saving the settings and starting
    pairing are separate actions. Keep the computer awake.
@@ -249,6 +249,31 @@ providers keep their original defaults.
 | [Files, Changes and Git](../apps/renderer/src/app/phone/code/README.md) | Search and edit files, compare a concurrent change, inspect a revision and review a Git operation. |
 | [Terminal](../apps/renderer/src/app/phone/terminal/README.md) | Run scripts, switch shells, send special keys, review pasted text and read output history. |
 | [Browser, Apps and Artefacts](../apps/renderer/src/app/phone/viewers/README.md) | Take control of a task browser, follow a running app and inspect exact saved documents. |
+
+### Threads across the machine
+
+Search by conversation or agent name, project, task, branch or provider.
+**Unread** includes new replies, requests and failures. **Running** includes
+queued conversations. Archive opens archived sessions and conversations in
+closed tasks for reading. **Drafts** searches this phone’s saved chat drafts
+locally. A draft outside the known lists still opens by task and session ID.
+
+The phone asks for 40 conversation summaries at a time through
+`PhoneEngine.threads`. **Show more** extends the list up to 200 rows, then
+**Next conversations** moves to the next window. A sparse search follows
+empty pages for up to eight reads per action. **Keep searching** continues
+from there. The workspace stream updates visible rows in place. Refresh
+returns to the latest matches. Back restores the loaded window, query,
+filter, scroll and focus within the current visit. A new lease rechecks
+the current search from the beginning. Older hosts show a limited task
+page and retain task search and browsing.
+
+Desk reads short lists of waiting and running conversations, including
+nested agents. A row opens the exact chat on the Desk stack. To try it,
+open `/phone?threads=1` on the component preview, open Juniper from Desk,
+then search for `cedar-pass` in Threads. The
+[Threads capture](../scripts/desktop-capture/scenarios/phone-threads.mjs)
+uses this disposable machine.
 
 ### Device and workspace limits
 

@@ -1,12 +1,14 @@
 import {
   isTaskAppId, isTaskArtefactId, type BackendResult, type TaskAppAction,
   type TaskTerminalCreate, type TaskTerminalOperation, type TaskTerminalShown,
+  type WorkspaceThreadPage, type WorkspaceThreadQuery,
 } from '@elevenex/shared';
 import type { HttpClient } from '../../backend/http/client';
 import { invalidResponse, requestBackendJson } from '../../backend/http/transport';
 import { count, id } from '../../backend/http/workspace-values';
 import type { PhoneDocument } from './connect-document';
 import { scopeKey } from './phone-gateway';
+import { threadPage, threadPath } from './thread-http';
 
 export interface PhoneTarget { readonly scopeId: string; readonly taskId: number }
 export type PhoneViewer =
@@ -129,6 +131,10 @@ export class PhoneEngine {
     this.views.clear();
   }
 
+  threads(scopeId: string, query: WorkspaceThreadQuery, signal: AbortSignal): Promise<BackendResult<WorkspaceThreadPage>> {
+    return this.execute(scopeId, threadPath(query), 'GET', undefined, false, value => threadPage(value, query), { signal });
+  }
+
   request<T>(target: PhoneTarget, resource: EngineResource, decode: (value: unknown) => T,
     options: { readonly limit?: number; readonly signal?: AbortSignal } = {}): Promise<BackendResult<T>> {
     const { scopeId, taskId } = target;
@@ -138,6 +144,11 @@ export class PhoneEngine {
     const writes = method !== 'GET' && (resource.kind !== 'code' || resource.operation === 'write' ||
       resource.operation === 'mkdir' || resource.operation === 'rename' || resource.operation === 'delete' ||
       resource.operation === 'search-cancel');
+    return this.execute(scopeId, path, method, body, writes, decode, options);
+  }
+
+  private execute<T>(scopeId: string, path: string, method: 'GET' | 'POST' | 'DELETE', body: unknown,
+    writes: boolean, decode: (value: unknown) => T, options: { readonly limit?: number; readonly signal?: AbortSignal }): Promise<BackendResult<T>> {
     const limit = Math.min(id(options.limit ?? 1024 * 1024), 16 * 1024 * 1024);
     const key = options.signal || writes ? crypto.randomUUID() : JSON.stringify([path, body, limit]);
     if (options.signal?.aborted || scopeId !== this.scope) {

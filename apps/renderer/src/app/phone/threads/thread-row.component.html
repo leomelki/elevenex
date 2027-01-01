@@ -2,17 +2,17 @@
 <button class="ph-line" [attr.data-thread]="item.session.id" [attr.data-focus]="'thread-' + item.session.id" (click)="opened.emit()">
   <ex-phone-mark [face]="item.project" />
   <span class="ph-info">
-    <span class="ph-row">
-      <strong class="name ph-grow">{{ item.session.name || item.task.name }}</strong>
+    <span class="ph-row title">
+      <strong class="name ph-grow">@if (item.session.parentSessionId) { <ex-icon name="subtask" [size]="16" /> }{{ item.session.name || item.task.name }}</strong>
       <time [attr.datetime]="item.session.updatedAt">{{ time() }}</time>
     </span>
-    <small class="ph-clip">{{ item.project.name }} · {{ item.task.name }}</small>
+    <small class="identity">{{ item.task.projectName }} · {{ item.task.name }}</small>
     <small class="state" [attr.data-state]="status()">
       <ex-status-glyph aria-hidden="true" [status]="status()" [size]="13" />
       {{ item.session.status === 'archived' ? 'Archived' : labels[status()] }}
-      @if (item.draft) {
-        <strong class="draft">Draft</strong><span class="ph-clip">{{ item.draft }}</span>
-      } @else { <span class="ph-clip provider">{{ item.session.provider }}</span> }
+      @if (item.session.parentSessionId) { <span class="agent">· Subagent</span> }
+      @if (item.draft) { <strong class="draft">Draft</strong><span class="ph-clip">{{ item.draft.slice(0, 160) }}</span> }
+      @else { <span class="ph-clip provider">{{ item.session.provider }}</span> }
     </small>
   </span>
 </button>

@@ -15,6 +15,21 @@ function connect(request: typeof fetch) {
 }
 
 describe('phone tool requests', () => {
+  it('encodes only the scoped directory query and bounds its view, cursor, UTF-8 bytes and page size', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ items: [], nextCursor: null }));
+    const { engine } = connect(fetch);
+    const signal = new AbortController().signal;
+    const query = { view: 'unread', query: 'map & a/b', limit: 40, cursor: '0.' + 'a'.repeat(64) } as const;
+    expect(await engine.threads(scope.id, query, signal)).toMatchObject({ ok: true });
+    expect(fetch).toHaveBeenCalledWith('/phone/tab/api/desktop-workspace/threads?view=unread&query=map+%26+a%2Fb&cursor=' +
+      query.cursor + '&limit=40', expect.objectContaining({ method: 'GET' }));
+    for (const invalid of [{ limit: 101 }, { limit: 0 }, { query: '界'.repeat(214) }, { cursor: 'a&view=all' }]) {
+      expect(() => engine.threads(scope.id, { ...query, ...invalid }, signal)).toThrow();
+    }
+    expect(await engine.threads('old', query, signal)).toMatchObject({ error: { code: 'stale-scope' } });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the host-owned app output size and only the optional after cursor', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}));
     const { engine } = connect(fetch);

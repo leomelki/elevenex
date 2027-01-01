@@ -92,5 +92,9 @@ export function conversation(row: WorkspaceSession, sent: readonly string[], cur
   }
   return { taskId: row.taskId, sessionId: row.id, cursor, reset: true, items, events: [], before: null, next: null,
     state: chatState({ provider: row.provider, providers: [{id: row.provider, label: row.provider === 'claude' ? 'Claude Code' : 'Codex'}],
+      permission: row.id === 3001 && row.status === 'attention' ? {
+        id: 'preview-tiles', title: 'Rebuild offline tiles?', description: 'Refresh Cedar Pass before the next download.',
+        input: 'pnpm build:tiles', allowAlways: false,
+      } : null,
       providerLocked: true, phase: row.status === 'running' ? 'running' : 'idle', model: 'gpt-6', permissionMode: 'Ask first', permissionModes: ['Ask first'] }) };
 }
