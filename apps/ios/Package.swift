@@ -1,13 +1,17 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// The app is built by Elevenex.xcodeproj. This target runs its platform-neutral
-// policy and state tests without an Apple SDK or any package dependencies.
+// The fixture supplies the five C symbols only to the portable test executable.
+// Xcode independently links the application to the Rust static library.
 let package = Package(
     name: "ElevenexPhoneChecks",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "Elevenex", path: "Elevenex/Core"),
-        .testTarget(name: "ElevenexTests", dependencies: ["Elevenex"], path: "Tests/Core"),
+        .systemLibrary(name: "CMobile", path: "Elevenex/CMobile"),
+        .target(name: "Elevenex", dependencies: ["CMobile"], path: "Elevenex/Core"),
+        .target(name: "MobileFixture", path: "Tests/Fixture"),
+        .testTarget(
+            name: "ElevenexTests", dependencies: ["Elevenex", "MobileFixture"], path: "Tests/Core"
+        ),
     ]
 )

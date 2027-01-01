@@ -23,9 +23,19 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSFaceIDUsageDescription</key>
-    <string>Use Face ID to unlock Elevenex and protect the machines saved on this device.</string>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>Connect to the Elevenex computer you choose on your local network.</string>
+    <string>Use Face ID to unlock Elevenex and protect your Connect account.</string>
+    <!-- Only the in-process mobile gateway uses HTTP. All other ATS defaults stand. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>127.0.0.1</key>
+            <dict>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key>
+                <true/>
+            </dict>
+        </dict>
+    </dict>
     <key>UIAppFonts</key>
     <array>
         <string>InstrumentSans-Regular.ttf</string>

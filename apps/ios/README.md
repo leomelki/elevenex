@@ -1,76 +1,70 @@
 # Elevenex for iPhone and iPad
 
-Open **Elevenex.xcodeproj** and choose the shared **Elevenex** scheme. The display name is Elevenex and the default bundle ID is `app.elevenex.phone`. All commands below run from `apps/ios`. The project is self-contained and uses Apple frameworks. It needs no dependency installation, generated desktop assets, JavaScript build or machine to reach the first screen.
+The native **Machines** screen uses [Elevenex Connect](../desktop/src/connect/README.md). Sign in with the same provider as your other devices. Google and GitHub identities are separate even when they share an email address. A phone is an access-only device. Sharing is configured on the desktop or Linux server.
 
-The deployment target is **iOS 18.4**. That is the first iOS release with the public [WebKit file panel delegate](https://developer.apple.com/documentation/webkit/wkuidelegate/webview%28_%3Arunopenpanelwith%3Ainitiatedbyframe%3Acompletionhandler%3A%29) and [open panel parameters](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/WKOpenPanelParameters.h). The app uses that API to offer Files for attachments and decline directory requests. Use [Xcode 16.3](https://developer.apple.com/documentation/Xcode-Release-Notes/xcode-16_3-release-notes) or newer with an iOS SDK and simulator runtime at or above the target.
+## Using Connect
 
-## Run on a Mac
+1. Choose Google or GitHub. Read the sign-in code **before** tapping **Open browser**. Compare it in the system browser and cancel if it differs. Return to Elevenex after completing provider sign-in.
+2. When approval is required, open **Account** on an approved device. Compare the **second** code on the requesting and approved devices. Confirm on the phone and approve on the other device only when every group matches. Waiting for approval never grants access.
+3. Choose an online desktop or server. Machines lists shared hosts, including offline ones. Account also lists access-only devices and pending requests. Review the name, account and code before approving, rejecting or revoking. Approval grants control of shared machines and the ability to approve other devices.
+4. To switch, tap the machine on Desk or swipe down with two fingers. The leading-edge Back gesture uses page history first. At the root it returns to Machines. A hardware keyboard supports ⌘[ for Back and ⇧⌘M for Machines. VoiceOver has Escape and a Show machines action. The Home Screen shortcut also returns to Machines.
+5. Returning to Machines disconnects and discards the web session. A fresh open or retry may lose unsaved page state. Check durable work before repeating an interrupted action. When offline, check the network and refresh. Check sharing on the host if it stays offline. A stalled workspace can be closed from the Home Screen shortcut and reopened.
+6. In **Account**, enable **Lock Elevenex** to require device authentication after backgrounding or a cold launch. Changing the setting requires authentication. An opaque window covers interruptions even with the lock off. Sign out from Account and check removal on another approved device if connectivity was interrupted.
 
-Use a disposable simulator. The unsigned commands pass `CODE_SIGNING_ALLOWED=NO` and require no development team. Use the same UDID for the test and launch steps.
+## Release inputs and linking
+
+Use Xcode 16.3 or later and the iOS 18.4 SDK or later. This deployment target provides the WebKit Files panel delegate. The shared scheme is **Elevenex** and the bundle ID is `app.elevenex.phone`. The workspace must include the matching `apps/engine/crates/mobile` implementation, the pnpm dependencies and the Rust target for each build. Use the existing toolchain. The simulator script targets the Mac's native architecture.
+
+From the repository root, build the production phone assets **before** compiling the engine. This example builds the simulator library and the arm64 device library on a Mac. Repeat after changing phone assets or the engine.
+
+```sh
+pnpm phone:build
+cd apps/engine
+case "$(uname -m)" in
+  arm64) sim=aarch64-apple-ios-sim ;;
+  x86_64) sim=x86_64-apple-ios ;;
+  *) exit 1 ;;
+esac
+export IPHONEOS_DEPLOYMENT_TARGET=18.4
+for target in "$sim" aarch64-apple-ios; do
+  cargo build --locked --release -p mobile --target "$target" --target-dir target
+  xcrun nm -gU "target/$target/release/libelevenex_mobile.a" | grep ' _ex_mobile_'
+done
+cd ../ios
+sh scripts/ios.sh build
+```
+
+Debug and Release link `apps/engine/target/<triple>/release/libelevenex_mobile.a` directly. The Xcode target selects the triple by SDK and architecture. Build both simulator triples for a universal simulator destination. The module map in `Elevenex/CMobile` exposes the five C declarations. A missing archive or symbol fails the app build. Xcode has no simulator substitute for the engine.
+
+The unsigned simulator build goes to `artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`. A Release archive is a separate, developer-authorized step on a Mac with existing signing assets. `sh scripts/ios.sh archive /absolute/path/to/private.xcconfig` writes an xcarchive under `artifacts/` and does not request provisioning changes, export or upload. Distribution requires a privacy and export review of the linked service and a device test.
+
+## Offline verification
+
+Run the following from `apps/ios` with Python 3.10+, Clang and Swift 6.1+ on macOS or Linux. Windows can run the Python check directly and the shell script in WSL. The script runs the C fixture and freestanding Apple-target module imports first. It fails explicitly if the Swift parse and XCTest steps cannot run.
+
+```sh
+python3 scripts/check.py
+sh -n scripts/portable.sh
+sh scripts/portable.sh
+```
+
+The Python check traces both Xcode targets, SDK and architecture choices, the shared scheme, plists, icon and font registration. SwiftPM exercises the actual Swift client with a deterministic, test-only C implementation under `Tests/Fixture`. It checks command encodings, memory ownership, store acknowledgements, fail-closed behavior, review freshness, browser and navigation limits, launch consumption, legacy lock settings and lifecycle. The C transcript alone checks the fixture and declarations. It cannot verify the Swift client or the Rust implementation.
+
+To run the hosted suite after linking the real simulator archive, use a **fresh disposable simulator** with no saved account. Keep it offline. The tests inject an in-memory command recorder, use a random Keychain service and cancel workspace preparation before network access. No provider, grants or real host are needed.
 
 ```sh
 xcodebuild -list -project Elevenex.xcodeproj
 xcrun simctl list devices available
-UDID='replace-with-an-installed-iPhone-simulator-UUID'
-sh scripts/ios.sh build
+UDID='replace-with-an-installed-disposable-iPhone-simulator-UUID'
 sh scripts/ios.sh test "$UDID"
 ```
 
-The build produces `artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`. To launch the app separately, boot the chosen simulator in Xcode and run the following.
+The hosted cases exercise the scene model, stale callbacks, browser gating, offscreen SwiftUI sizing in both themes, local fonts, Keychain round trips, WebKit rules, UA and cookie isolation. Inspect Machines and Account on a disposable simulator at narrow widths in both themes with Dynamic Type, VoiceOver and Reduce Motion. Check that the lock and privacy curtain hide interruptions. Keep real enrollment and device trials separate from offline validation. A parse, host-side test or simulator build cannot establish a working signed launch or live Connect session.
 
-```sh
-xcrun simctl bootstatus "$UDID" -b
-xcrun simctl install "$UDID" artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app
-xcrun simctl launch "$UDID" app.elevenex.phone
-```
+## Interface and ownership
 
-The scheme runs the portable XCTest suite and iOS-only tests for the directory, locked startup, local fonts, WebKit configuration, content rules and cookie isolation. A simulator build or a passing test run alone does not demonstrate a working device session.
-
-## Connect a machine
-
-1. Open Elevenex on a computer you trust and enable phone access. Enter its HTTPS address, for example `https://studio.example.com:8443`. You can give it a name on this device. Choose **Save and connect**.
-2. On the machine’s page, enter the 8-digit pairing code and confirm the request on the computer. The native app never handles the code or approves a request.
-3. Return to **Machines** from Desk or swipe down with two fingers. The leading-edge Back gesture uses WebKit history first. At the root it returns to Machines. A hardware keyboard supports ⌘[ for Back and ⇧⌘M for Machines. VoiceOver has Escape and a Show machines action. If the page stops responding, press and hold the Elevenex Home Screen icon and choose **Machines**.
-4. Reopening the current machine keeps the live page, its history and unsent input. Selecting another machine closes that page. After a cold launch, the app opens the last successfully loaded machine at its root unless you returned to Machines. Session expiry, durable drafts and restoring an exact conversation after a new load belong to the host.
-5. The shield on Machines opens **Privacy**. Enable **Lock Elevenex** to require [device authentication](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication) after backgrounding or a cold launch. A device passcode is needed. A separate opaque window hides the app and its sheets during interruptions even with the lock off.
-
-A machine’s menu can rename it, clear its local web data, or remove both the data and address. For a stalled page, use **Reload workspace** on the current machine. This preserves the website profile but can discard unsaved changes. Clearing a machine closes its live page and can discard local drafts. To change an address, add a new machine. Profiles never move between origins. Removing local data cannot revoke access on the computer. Use the computer’s own access controls for that.
-
-## Host contract and data boundaries
-
-- Use an ASCII DNS name, ordinary four-octet IPv4 address or bracketed hexadecimal IPv6 address. Ports are decimal 1–65535 and default to 443. Only an optional trailing slash follows the authority. Credentials, codes, paths, query strings, fragments, ambiguous numeric addresses and invalid hosts are rejected before saving.
-- Serve the phone workspace as HTML from `GET /` with a certificate trusted by iOS for that host. Keep assets, API calls and secure sockets on the same host and effective port. Keep the gateway’s own CSP, session checks, CSRF defenses, upload limits and authorization in place. The normal user agent gains `ElevenexPhone/1` for UX discovery only.
-- Desk can request the native picker through a real top-level same-origin GET navigation to exactly `/phone/machines`. The delegate cancels it before it changes the document. Use a normal same-window link or location navigation. A History API update, fragment, popup or child frame cannot open native controls.
-- `Elevenex/Core` contains address, navigation, connection, storage and lock rules. `Elevenex/Web` checks actions, redirects and responses, installs a WebKit content rule list before loading, and delegates certificate validation to iOS. [App Transport Security](https://developer.apple.com/documentation/BundleResources/Information-Property-List/NSAppTransportSecurity) uses its defaults. There is no JavaScript bridge, custom URL scheme, certificate override or local file navigation. Explicit external HTTPS links from the main frame require confirmation and open outside the app.
-- A network change can retry the initial GET after a failed opening. A loaded workspace handles its own live reconnection. Native recovery never replays prompts, decisions or forms. If connection fails, check the computer, VPN or Wi-Fi, host name and certificate. Correct certificate problems on the host. **Choose machine** stays available during loading and on failure.
-- `Elevenex/Machines` owns one active workspace. A protected, backup-excluded file holds up to 64 names, origins and profile UUIDs, a resume ID and the lock preference. Invalid state fails closed. Each machine has a separate persistent [WebKit data store](https://developer.apple.com/documentation/webkit/wkwebsitedatastore), including machines on different ports. Only WebKit manages site cookies and storage. The app keeps no native copy of page content, shared secrets or history.
-- File inputs use system-selected temporary imports. The native client requests no camera, microphone, photo library, motion or location access. `Info.plist` describes Face ID and local connectivity. [Local network prompts](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) depend on the platform and traffic path. `PrivacyInfo.xcprivacy` declares no tracking, vendor data collection or required-reason API use by this client. The chosen machine receives the actions, text and files you send.
-- `Elevenex/Views` uses Dynamic Type, system symbols and the supplied surface, ink, teal, spacing and motion tokens. The home icon is the repository’s traced Elevenex mark on opaque charcoal. The local TrueType faces are static instances of the supplied Instrument Sans (400 and 600) and Geist Mono (400) fonts. Both SIL Open Font Licenses ship alongside them.
-
-## Offline checks on Windows or macOS
-
-Run `sh -n scripts/ios.sh` in WSL or on macOS to check the launcher without Xcode. Git checks it out with LF even on Windows. If an older checkout still has CRLF, save the script with LF before running it.
-
-With Python 3.10+ and its standard library, run `python scripts/check.py` (or `python3 scripts/check.py`). It traces the OpenStep project graph from its root through the build phases, target dependency, shared scheme and files. It also checks the plists, icon and font registration.
-
-With Swift 6.1+ on macOS or Linux (including WSL on Windows), run `swift test --scratch-path artifacts/core-tests`. The package manifest builds only the platform-independent sources used by the app. In a POSIX shell you can also check Swift syntax and formatting without linking UIKit.
-
-```sh
-swiftc -frontend -parse -swift-version 5 -target arm64-apple-ios18.4 Elevenex/*.swift Elevenex/*/*.swift Tests/*/*.swift
-swift-format lint --strict --recursive Elevenex Tests Package.swift
-plutil -lint -- Elevenex.xcodeproj/project.pbxproj Elevenex/Info.plist Elevenex/PrivacyInfo.xcprivacy
-```
-
-These checks cannot type-check the iOS frameworks, compile the asset catalog, run the hosted tests, launch a simulator or establish a real pairing. Those require a Mac and the appropriate runtime or device.
-
-## Device and distribution
-
-Use the developer’s own team and installed signing assets in Xcode for a device. For a Release archive supply a private `.xcconfig` outside this checkout with that developer’s signing settings. The command writes a dated `.xcarchive` under `artifacts/`. It never requests provisioning updates, exports an IPA or uploads anything.
-
-```sh
-sh scripts/ios.sh archive "$HOME/Signing/Elevenex.xcconfig"
-```
-
-Before distribution, test on a real phone with a trusted machine. Check pairing and refusal, switching and clearing two machines, expiry, offline return with a draft, redirects and certificate errors, attachment selection and cancellation, the app switcher with a sheet open, biometric cancellation and passcode fallback. Exercise both themes, large text, narrow landscape, keyboard entry, pinch zoom, VoiceOver and Reduce Motion.
-
-A store submission still needs current SDK and signing checks, reviewer access to a working host, privacy and export review for the actual service, screenshots, metadata and assessment against the [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), including minimum functionality. The archive path makes no claim of store acceptance.
+- The engine owns provider redemption, certificates, account membership, presence, relay transport and the loopback gateway. It emits an initial state after creation and subsequent authoritative snapshots. Device comparison codes follow the desktop four-group uppercase hex format. The app expects ordered events, a single live workspace per handle and a direct HTML entry response without redirects.
+- `Elevenex/Core/MobileClient.swift` consumes NUL-terminated UTF-8 events on a bounded blocking read off the main thread. A queued command is never treated as approval. A vault event requires an explicit string or null. The app writes or deletes the opaque value before sending `stored`. The Keychain item is non-synchronizing and `WhenUnlockedThisDeviceOnly`. There is no plaintext fallback. The engine receives a private, file-protected, backup-excluded Application Support directory. Upgrades read only the prior lock setting. Old addresses and persistent website profiles are never opened.
+- `ConnectFlow` owns the native review and browser steps. Only an explicit tap can send the exact HTTPS Connect start URL with a 43-character base64url path token to the system browser. Native UI never displays raw engine errors. `PhoneModel` owns scene protection, stale-event checks, cancellation and one workspace. Cancelling an unfinished open retires the handle because workspace events carry a device ID without a request ID.
+- `Elevenex/Web` creates a fresh nonpersistent WKWebView with content rules before each load. Only the initial native GET to `http://127.0.0.1:<port>/phone/` carries `X-Elevenex-Launch`. The UA appends `ElevenexPhone/1 ElevenexConnect/1`. The sole ATS exception is the literal loopback address. Navigation and response checks bind the exact port. The same-origin top-level GET to `/phone/machines` is intercepted and disconnects. Reload obtains a new launch. The gateway must keep assets, API calls and sockets on the same origin and enforce CSP and session checks. The browser has no native JavaScript bridge.
+- Files uses the system import picker and temporary copies. The app declines directory, camera, microphone and motion requests. The client adds no telemetry. The Connect service and selected host handle account metadata and workspace operations as described in the Connect guide. Local Instrument Sans and Geist Mono faces ship with their SIL licenses.

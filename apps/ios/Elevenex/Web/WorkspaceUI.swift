@@ -5,12 +5,7 @@ extension Workspace: WKUIDelegate, UIGestureRecognizerDelegate {
     func trustedMainFrame(_ frame: WKFrameInfo) -> Bool {
         guard frame.isMainFrame else { return false }
         let source = frame.securityOrigin
-        let host = source.host.contains(":") && !source.host.hasPrefix("[") ? "[\(source.host)]" : source.host
-        let port = source.port == 0 ? 443 : source.port
-        guard source.protocol.lowercased() == "https",
-            let origin = try? MachineOrigin("https://\(host):\(port)")
-        else { return false }
-        return origin == policy.origin
+        return source.protocol == "http" && source.host == "127.0.0.1" && source.port == Int(policy.port)
     }
 
     func addMachineActions(to view: WKWebView) {
@@ -64,31 +59,6 @@ extension Workspace: WKUIDelegate, UIGestureRecognizerDelegate {
 
     func dismissPrompts() {
         picker.cancel()
-        externalPrompt?.dismiss(animated: false)
-        externalPrompt = nil
-    }
-
-    func confirmExternal(_ url: URL) {
-        guard visible, let destination = MachineOrigin.of(url), destination != policy.origin,
-            let presenter = webView?.window?.rootViewController,
-            presenter.presentedViewController == nil
-        else { return }
-        let prompt = UIAlertController(
-            title: "Open outside Elevenex?",
-            message: destination.address,
-            preferredStyle: .alert
-        )
-        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        prompt.addAction(
-            UIAlertAction(title: "Open link", style: .default) { [weak self, weak prompt] _ in
-                guard let self, self.visible, let prompt, self.externalPrompt === prompt else { return }
-                self.externalPrompt = nil
-                UIApplication.shared.open(url, options: [:]) { [weak self] opened in
-                    if !opened { self?.warning = "No app could open this link." }
-                }
-            })
-        externalPrompt = prompt
-        presenter.present(prompt, animated: !UIAccessibility.isReduceMotionEnabled)
     }
 
     func webView(

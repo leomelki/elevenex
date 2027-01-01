@@ -123,7 +123,14 @@ def check_graph():
             options = shared[config] | overrides
             require(options["IPHONEOS_DEPLOYMENT_TARGET"] == "18.4", "Unexpected deployment target")
             require(options["SUPPORTED_PLATFORMS"].split() == ["iphoneos", "iphonesimulator"], "Device or simulator missing")
+            require(options["SWIFT_INCLUDE_PATHS"] == "$(SRCROOT)/Elevenex/CMobile", "Missing C module")
             if folder == APP:
+                require(options["MOBILE_TARGET[sdk=iphoneos*]"] == "aarch64-apple-ios", "Wrong device library")
+                for arch, triple in (("arm64", "aarch64-apple-ios-sim"), ("x86_64", "x86_64-apple-ios")):
+                    require(options[f"MOBILE_TARGET[sdk=iphonesimulator*][arch={arch}]"] == triple,
+                            f"Wrong simulator library for {arch}")
+                library = "$(SRCROOT)/../engine/target/$(MOBILE_TARGET)/release/libelevenex_mobile.a"
+                require(options["OTHER_LDFLAGS"].count(library) == 1, "Missing Rust static archive")
                 require(options["PRODUCT_BUNDLE_IDENTIFIER"] == "app.elevenex.phone", "Wrong bundle identifier")
                 require(options["ASSETCATALOG_COMPILER_APPICON_NAME"] == "AppIcon", "Missing app icon")
                 require(ROOT / options["INFOPLIST_FILE"] == APP / "Info.plist", "Wrong Info.plist")
@@ -152,6 +159,8 @@ def check_graph():
         for buildable in scheme.findall(f".//BuildableReference[@BlueprintName='{name}']"):
             require(buildable.get("BlueprintIdentifier") == targets[name] and buildable.get("BuildableName") == product
                     and buildable.get("ReferencedContainer") == "container:Elevenex.xcodeproj", "Broken scheme reference")
+    for item in ["CMobile/elevenex_mobile.h", "CMobile/module.modulemap"]:
+        require(APP / item in files.values(), f"Missing {item}")
     dependency, = objects[targets["ElevenexTests"]]["dependencies"]
     edge = get(dependency, "PBXTargetDependency")
     proxy = get(edge["targetProxy"], "PBXContainerItemProxy")
@@ -172,8 +181,11 @@ def check_resources():
     info = plistlib.loads((APP / "Info.plist").read_bytes())
     require(info["CFBundleDisplayName"] == "Elevenex", "Wrong display name")
     require(info["CFBundleIdentifier"] == "$(PRODUCT_BUNDLE_IDENTIFIER)", "Bundle ID must come from the target")
-    require(info["NSFaceIDUsageDescription"] and info["NSLocalNetworkUsageDescription"], "Missing usage description")
-    require("NSAppTransportSecurity" not in info, "Review any change to the default transport policy")
+    require(info["NSFaceIDUsageDescription"] and "NSLocalNetworkUsageDescription" not in info,
+            "Expected device lock and no LAN discovery")
+    require(info["NSAppTransportSecurity"] == {
+        "NSExceptionDomains": {"127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True}}
+    }, "Only the in-process loopback gateway may use HTTP")
     require(set(info["UIAppFonts"]) == {p.name for p in (APP / "Fonts").glob("*.ttf")}, "Font registration mismatch")
     privacy = plistlib.loads((APP / "PrivacyInfo.xcprivacy").read_bytes())
     require(privacy["NSPrivacyTracking"] is False and not privacy["NSPrivacyTrackingDomains"], "Unexpected tracking")

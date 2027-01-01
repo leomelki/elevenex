@@ -10,8 +10,8 @@
 		E1E000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000006 /* Assets.xcassets */; };
 		E1E000000000000000000010 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000009 /* PrivacyInfo.xcprivacy */; };
 		E1E000000000000000000018 /* ConnectionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000017 /* ConnectionState.swift */; };
-		E1E000000000000000000020 /* MachineDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000019 /* MachineDirectory.swift */; };
-		E1E000000000000000000022 /* MachineOrigin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000021 /* MachineOrigin.swift */; };
+		E1E000000000000000000020 /* ConnectFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000019 /* ConnectFlow.swift */; };
+		E1E000000000000000000022 /* ConnectProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000021 /* ConnectProtocol.swift */; };
 		E1E000000000000000000024 /* NavigationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000023 /* NavigationPolicy.swift */; };
 		E1E000000000000000000026 /* ProtectionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000025 /* ProtectionState.swift */; };
 		E1E000000000000000000028 /* DirectoryFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000027 /* DirectoryFile.swift */; };
@@ -20,7 +20,7 @@
 		E1E000000000000000000034 /* WebsiteProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000033 /* WebsiteProfile.swift */; };
 		E1E000000000000000000036 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000035 /* Workspace.swift */; };
 		E1E000000000000000000038 /* WorkspaceUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000037 /* WorkspaceUI.swift */; };
-		E1E000000000000000000040 /* MachineForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000039 /* MachineForm.swift */; };
+		E1E000000000000000000040 /* EnrollmentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000039 /* EnrollmentView.swift */; };
 		E1E000000000000000000042 /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000041 /* MachinesView.swift */; };
 		E1E000000000000000000044 /* PhoneRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000043 /* PhoneRoot.swift */; };
 		E1E000000000000000000046 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000045 /* Theme.swift */; };
@@ -31,7 +31,7 @@
 		E1E000000000000000000056 /* InstrumentSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000055 /* InstrumentSans-Regular.ttf */; };
 		E1E000000000000000000058 /* InstrumentSans-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000057 /* InstrumentSans-SemiBold.ttf */; };
 		E1E000000000000000000063 /* LifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000062 /* LifecycleTests.swift */; };
-		E1E000000000000000000065 /* MachineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000064 /* MachineTests.swift */; };
+		E1E000000000000000000065 /* ConnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000064 /* ConnectTests.swift */; };
 		E1E000000000000000000067 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000066 /* NavigationTests.swift */; };
 		E1E000000000000000000069 /* PhoneIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000068 /* PhoneIntegrationTests.swift */; };
 		E1E000000000000000000071 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000070 /* WebKit.framework */; };
@@ -40,6 +40,9 @@
 		E1E000000000000000000077 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000076 /* SwiftUI.framework */; };
 		E1E000000000000000000079 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000078 /* UIKit.framework */; };
 		E1E000000000000000000081 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000080 /* UniformTypeIdentifiers.framework */; };
+		E1E000000000000000000105 /* MobileClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000104 /* MobileClient.swift */; };
+		E1E000000000000000000107 /* KeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000106 /* KeychainVault.swift */; };
+		E1E000000000000000000109 /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1E000000000000000000108 /* AccountView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,8 +61,8 @@
 		E1E000000000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 		E1E000000000000000000009 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = "PrivacyInfo.xcprivacy"; sourceTree = "<group>"; };
 		E1E000000000000000000017 /* ConnectionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectionState.swift"; sourceTree = "<group>"; };
-		E1E000000000000000000019 /* MachineDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachineDirectory.swift"; sourceTree = "<group>"; };
-		E1E000000000000000000021 /* MachineOrigin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachineOrigin.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000019 /* ConnectFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectFlow.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000021 /* ConnectProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectProtocol.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000023 /* NavigationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NavigationPolicy.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000025 /* ProtectionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProtectionState.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000027 /* DirectoryFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DirectoryFile.swift"; sourceTree = "<group>"; };
@@ -68,7 +71,7 @@
 		E1E000000000000000000033 /* WebsiteProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebsiteProfile.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000035 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Workspace.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000037 /* WorkspaceUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WorkspaceUI.swift"; sourceTree = "<group>"; };
-		E1E000000000000000000039 /* MachineForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachineForm.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000039 /* EnrollmentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EnrollmentView.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000041 /* MachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachinesView.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000043 /* PhoneRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PhoneRoot.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000045 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Theme.swift"; sourceTree = "<group>"; };
@@ -79,7 +82,7 @@
 		E1E000000000000000000055 /* InstrumentSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InstrumentSans-Regular.ttf"; sourceTree = "<group>"; };
 		E1E000000000000000000057 /* InstrumentSans-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InstrumentSans-SemiBold.ttf"; sourceTree = "<group>"; };
 		E1E000000000000000000062 /* LifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LifecycleTests.swift"; sourceTree = "<group>"; };
-		E1E000000000000000000064 /* MachineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MachineTests.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000064 /* ConnectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConnectTests.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000066 /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NavigationTests.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000068 /* PhoneIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PhoneIntegrationTests.swift"; sourceTree = "<group>"; };
 		E1E000000000000000000070 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
@@ -90,6 +93,11 @@
 		E1E000000000000000000080 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		E1E000000000000000000082 /* Elevenex.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Elevenex.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E1E000000000000000000083 /* ElevenexTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ElevenexTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E1E000000000000000000104 /* MobileClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MobileClient.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000106 /* KeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeychainVault.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000108 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AccountView.swift"; sourceTree = "<group>"; };
+		E1E000000000000000000110 /* CMobile/elevenex_mobile.h */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.c.h"; path = "CMobile/elevenex_mobile.h"; sourceTree = "<group>"; };
+		E1E000000000000000000111 /* CMobile/module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = "CMobile/module.modulemap"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -118,6 +126,8 @@
 		E1E000000000000000000016 /* Elevenex */ = {
 			isa = PBXGroup;
 			children = (
+				E1E000000000000000000110 /* CMobile/elevenex_mobile.h */,
+				E1E000000000000000000111 /* CMobile/module.modulemap */,
 				E1E000000000000000000004 /* Application.swift */,
 				E1E000000000000000000011 /* Core */,
 				E1E000000000000000000012 /* Machines */,
@@ -135,9 +145,10 @@
 			isa = PBXGroup;
 			children = (
 				E1E000000000000000000017 /* ConnectionState.swift */,
+				E1E000000000000000000104 /* MobileClient.swift */,
 				E1E000000000000000000027 /* DirectoryFile.swift */,
-				E1E000000000000000000019 /* MachineDirectory.swift */,
-				E1E000000000000000000021 /* MachineOrigin.swift */,
+				E1E000000000000000000019 /* ConnectFlow.swift */,
+				E1E000000000000000000021 /* ConnectProtocol.swift */,
 				E1E000000000000000000023 /* NavigationPolicy.swift */,
 				E1E000000000000000000025 /* ProtectionState.swift */,
 			);
@@ -147,6 +158,7 @@
 		E1E000000000000000000012 /* Machines */ = {
 			isa = PBXGroup;
 			children = (
+				E1E000000000000000000106 /* KeychainVault.swift */,
 				E1E000000000000000000029 /* PhoneModel.swift */,
 			);
 			path = Machines;
@@ -166,7 +178,8 @@
 		E1E000000000000000000014 /* Views */ = {
 			isa = PBXGroup;
 			children = (
-				E1E000000000000000000039 /* MachineForm.swift */,
+				E1E000000000000000000108 /* AccountView.swift */,
+				E1E000000000000000000039 /* EnrollmentView.swift */,
 				E1E000000000000000000041 /* MachinesView.swift */,
 				E1E000000000000000000043 /* PhoneRoot.swift */,
 				E1E000000000000000000045 /* Theme.swift */,
@@ -200,7 +213,7 @@
 			isa = PBXGroup;
 			children = (
 				E1E000000000000000000062 /* LifecycleTests.swift */,
-				E1E000000000000000000064 /* MachineTests.swift */,
+				E1E000000000000000000064 /* ConnectTests.swift */,
 				E1E000000000000000000066 /* NavigationTests.swift */,
 			);
 			path = Core;
@@ -344,17 +357,20 @@
 			files = (
 				E1E000000000000000000005 /* Application.swift in Sources */,
 				E1E000000000000000000018 /* ConnectionState.swift in Sources */,
-				E1E000000000000000000020 /* MachineDirectory.swift in Sources */,
-				E1E000000000000000000022 /* MachineOrigin.swift in Sources */,
+				E1E000000000000000000020 /* ConnectFlow.swift in Sources */,
+				E1E000000000000000000022 /* ConnectProtocol.swift in Sources */,
 				E1E000000000000000000024 /* NavigationPolicy.swift in Sources */,
 				E1E000000000000000000026 /* ProtectionState.swift in Sources */,
+				E1E000000000000000000105 /* MobileClient.swift in Sources */,
 				E1E000000000000000000028 /* DirectoryFile.swift in Sources */,
+				E1E000000000000000000107 /* KeychainVault.swift in Sources */,
 				E1E000000000000000000030 /* PhoneModel.swift in Sources */,
 				E1E000000000000000000032 /* AttachmentPicker.swift in Sources */,
 				E1E000000000000000000034 /* WebsiteProfile.swift in Sources */,
 				E1E000000000000000000036 /* Workspace.swift in Sources */,
 				E1E000000000000000000038 /* WorkspaceUI.swift in Sources */,
-				E1E000000000000000000040 /* MachineForm.swift in Sources */,
+				E1E000000000000000000109 /* AccountView.swift in Sources */,
+				E1E000000000000000000040 /* EnrollmentView.swift in Sources */,
 				E1E000000000000000000042 /* MachinesView.swift in Sources */,
 				E1E000000000000000000044 /* PhoneRoot.swift in Sources */,
 				E1E000000000000000000046 /* Theme.swift in Sources */,
@@ -367,7 +383,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E1E000000000000000000063 /* LifecycleTests.swift in Sources */,
-				E1E000000000000000000065 /* MachineTests.swift in Sources */,
+				E1E000000000000000000065 /* ConnectTests.swift in Sources */,
 				E1E000000000000000000067 /* NavigationTests.swift in Sources */,
 				E1E000000000000000000069 /* PhoneIntegrationTests.swift in Sources */,
 			);
@@ -404,6 +420,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Elevenex/CMobile";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -427,6 +444,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Elevenex/CMobile";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALIDATE_PRODUCT = YES;
@@ -439,6 +457,17 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Elevenex/Info.plist;
+				"MOBILE_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"MOBILE_TARGET[sdk=iphonesimulator*][arch=arm64]" = "aarch64-apple-ios-sim";
+				"MOBILE_TARGET[sdk=iphonesimulator*][arch=x86_64]" = "x86_64-apple-ios";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(SRCROOT)/../engine/target/$(MOBILE_TARGET)/release/libelevenex_mobile.a",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.elevenex.phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -451,6 +480,17 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Elevenex/Info.plist;
+				"MOBILE_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"MOBILE_TARGET[sdk=iphonesimulator*][arch=arm64]" = "aarch64-apple-ios-sim";
+				"MOBILE_TARGET[sdk=iphonesimulator*][arch=x86_64]" = "x86_64-apple-ios";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"$(SRCROOT)/../engine/target/$(MOBILE_TARGET)/release/libelevenex_mobile.a",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = app.elevenex.phone;
 				PRODUCT_NAME = "$(TARGET_NAME)";

@@ -1,35 +1,46 @@
 import Foundation
 
-/// A small, bounded directory of labels and origins, separate from WebKit's
-/// cookie stores. Atomic writes keep a failed save from replacing the last list.
-struct DirectoryFile {
+/// Retain the lock bit from older installs, without opening their saved URLs,
+/// resuming an old page or passing the legacy directory to the mobile runtime.
+struct DirectoryFile: Sendable {
+    private struct Settings: Codable { let requiresUnlock: Bool }
+
     let folder: URL
     private var file: URL { folder.appending(path: "machines.json") }
+    var profile: URL { folder.appending(path: "Connect", directoryHint: .isDirectory) }
 
-    func read() throws -> MachineDirectory {
-        do {
-            // Even the largest allowed list is well below this bound. A
-            // damaged file should never require a large allocation on launch.
-            let handle = try FileHandle(forReadingFrom: file)
-            defer { try? handle.close() }
-            guard let bytes = try handle.read(upToCount: 65_537), bytes.count <= 65_536 else {
-                throw MachineDirectory.Invalid.damaged
-            }
-            return try JSONDecoder().decode(MachineDirectory.self, from: bytes)
-        } catch CocoaError.fileReadNoSuchFile {
-            return MachineDirectory()
+    func prepare() throws {
+        for var directory in [folder, profile] {
+            let permissions: [FileAttributeKey: Any] = [
+                .protectionKey: FileProtectionType.complete, .posixPermissions: 0o700,
+            ]
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: permissions)
+            #if os(iOS)
+                try FileManager.default.setAttributes(permissions, ofItemAtPath: directory.path)
+            #endif
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
         }
     }
 
-    func save(_ directory: MachineDirectory) throws {
-        var local = folder
-        try FileManager.default.createDirectory(
-            at: local, withIntermediateDirectories: true,
-            attributes: [.protectionKey: FileProtectionType.complete]
-        )
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try local.setResourceValues(values)
-        try JSONEncoder().encode(directory).write(to: file, options: [.atomic, .completeFileProtection])
+    func requiresUnlock() throws -> Bool {
+        do {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            guard let bytes = try handle.read(upToCount: 65_537), bytes.count <= 65_536 else {
+                throw MobileError.unavailable
+            }
+            return try JSONDecoder().decode(Settings.self, from: bytes).requiresUnlock
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        }
+    }
+
+    func save(requiresUnlock: Bool) throws {
+        try prepare()
+        try JSONEncoder().encode(Settings(requiresUnlock: requiresUnlock))
+            .write(to: file, options: [.atomic, .completeFileProtection])
     }
 }

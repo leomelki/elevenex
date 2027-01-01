@@ -1,46 +1,42 @@
 import SwiftUI
 
 struct MachinesView: View {
-    private enum Sheet: Identifiable {
-        case add
-        case rename(Machine)
-        case privacy
-        var id: String {
-            switch self {
-            case .add: "add"
-            case .rename(let machine): machine.id.uuidString
-            case .privacy: "privacy"
-            }
-        }
-    }
-
-    private struct Confirmation: Identifiable {
-        enum Action: String {
-            case reload = "Reload workspace"
-            case clear = "Clear local data"
-            case remove = "Remove machine"
-        }
-
-        let machine: Machine
-        let action: Action
-        var id: UUID { machine.id }
-
-        var detail: String {
-            switch action {
-            case .reload: "This reloads the machine without clearing sign-in data. Unsaved changes may be lost."
-            case .clear:
-                "This deletes local sign-in and website data, including drafts. The address stays. Pair again to reconnect."
-            case .remove:
-                "This deletes the address, sign-in and website data from this device. Nothing on the computer is deleted."
-            }
-        }
+    private enum Screen: Hashable {
+        case loading, signIn, browser, pending, machines, account, review, signOut, opening
     }
 
     @ObservedObject var model: PhoneModel
-    @State private var sheet: Sheet?
-    @State private var confirmation: Confirmation?
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @AccessibilityFocusState private var headingFocused: Bool
+
+    private var screen: Screen {
+        guard let state = model.flow.state else { return .loading }
+        switch model.flow.page {
+        case .account: return .account
+        case .review: return .review
+        case .signOut: return .signOut
+        case .machines:
+            if model.opening != nil { return .opening }
+            switch state.phase {
+            case .signedOut: return model.flow.provider == nil ? .signIn : .browser
+            case .signingIn: return .browser
+            case .pending: return .pending
+            case .online, .offline: return .machines
+            }
+        }
+    }
+
+    private var title: String {
+        switch screen {
+        case .account: "Account"
+        case .review: "Review device"
+        case .signOut: "Sign out?"
+        case .browser: "Browser sign-in"
+        case .pending: model.flow.state?.confirmed == true ? "Waiting for approval" : "Confirm this device"
+        case .opening: model.opening?.name ?? "Opening"
+        default: "Machines"
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -48,232 +44,190 @@ struct MachinesView: View {
                 HStack(spacing: 8) {
                     Brand()
                     Spacer(minLength: 4)
-                    Button {
-                        sheet = .privacy
-                    } label: {
-                        Image(systemName: model.directory.requiresUnlock ? "lock.shield" : "shield")
-                            .font(.title3).foregroundStyle(Theme.accent)
-                            .frame(width: 48, height: 48)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Privacy and device lock")
-                    .accessibilityIdentifier("machines.privacy")
-                }
-                if let message = model.message {
-                    HStack(spacing: 8) {
-                        Text(message).font(Theme.note)
-                        Spacer(minLength: 0)
-                        Button {
-                            model.message = nil
-                        } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                    switch screen {
+                    case .signIn, .machines, .pending:
+                        Button(action: model.account) {
+                            Image(systemName: "person.crop.circle")
+                                .font(.title2).frame(width: 48, height: 48).contentShape(Circle())
                         }
-                        .accessibilityLabel("Dismiss")
+                        .accessibilityLabel("Account and privacy")
+                        .accessibilityIdentifier("machines.account")
+                    case .account, .review, .signOut:
+                        Button(screen == .account ? "Done" : "Cancel", action: back)
+                            .font(Theme.title).frame(minHeight: 48)
+                    default:
+                        EmptyView()
                     }
-                    .padding(.leading, 12)
-                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
                 }
-                if model.directory.machines.isEmpty {
-                    MachineForm(model: model)
-                } else {
-                    savedMachines
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(title).displayHeading()
+                        .accessibilityFocused($headingFocused)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let message = model.flow.message {
+                        HStack(spacing: 8) {
+                            Text(message).font(Theme.note)
+                            Spacer(minLength: 0)
+                            Button(action: model.dismissMessage) {
+                                Image(systemName: "xmark").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Dismiss")
+                        }
+                        .padding(.leading, 12)
+                        .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 11))
+                    }
+                    content
                 }
+                .id(screen)
+                .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 8)))
+                .task(id: screen) { headingFocused = true }
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32)
+            .frame(maxWidth: 560).frame(maxWidth: .infinity)
+            .privacySensitive()
         }
-        .disabled(model.clearing != nil)
-        .scrollDismissesKeyboard(.interactively)
         .background(Theme.surface.ignoresSafeArea())
         .foregroundStyle(Theme.ink)
-        .sheet(item: $sheet) { destination in
-            NavigationStack {
-                ScrollView {
-                    Group {
-                        switch destination {
-                        case .add:
-                            MachineForm(model: model) { sheet = nil }
-                        case .rename(let machine):
-                            MachineForm(model: model, editing: machine) { sheet = nil }
-                        case .privacy:
-                            PrivacySettings(model: model)
-                        }
-                    }
-                    .padding(16).frame(maxWidth: 560).frame(maxWidth: .infinity)
+        .animation(reduced ? nil : Theme.enter, value: screen)
+        .accessibilityAction(.escape, back)
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.flow.waiting == .signOut {
+            WorkingLabel(text: "Signing out…")
+        } else if let device = model.opening {
+            WorkingLabel(text: "Opening a secure workspace…")
+            Text(device.host == .server ? "Shared server" : "Shared desktop")
+                .font(Theme.note).foregroundStyle(Theme.muted)
+            Button("Cancel", action: model.showMachines).buttonStyle(MainAction())
+        } else if let state = model.flow.state {
+            switch model.flow.page {
+            case .machines:
+                if state.enrolled {
+                    SharedMachines(model: model, state: state)
+                } else {
+                    EnrollmentView(model: model, state: state)
                 }
-                .background(Theme.surface.ignoresSafeArea())
-                .scrollDismissesKeyboard(.interactively)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(destination.id == "privacy" ? "Done" : "Cancel") { sheet = nil }
-                    }
+            case .account:
+                AccountView(model: model, state: state)
+            case .review(let review):
+                ReviewView(model: model, review: review)
+            case .signOut:
+                if let account = state.account { Text(account).font(Theme.title) }
+                Text("This device will lose access to shared machines. You’ll need approval to join again.")
+                if state.phase == .offline {
+                    Text("You’re offline. Check for this device in Account on another approved device after signing out.")
+                        .foregroundStyle(Theme.attention)
                 }
-                .toolbarBackground(Theme.surface, for: .navigationBar)
-                .navigationBarTitleDisplayMode(.inline)
+                Button("Sign out", role: .destructive, action: model.signOut)
+                    .font(Theme.title).frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Theme.danger).raisedSurface()
+                    .accessibilityIdentifier("account.confirmSignOut")
             }
-            .tint(Theme.accent)
-        }
-        .alert(item: $confirmation) { request in
-            let action = request.action.rawValue
-            return Alert(
-                title: Text("\(action)?"),
-                message: Text("\(request.machine.origin.address)\n\n\(request.detail)"),
-                primaryButton: .destructive(Text(action)) {
-                    if request.action == .reload {
-                        model.open(request.machine, reload: true)
-                    } else {
-                        Task { await model.clear(request.machine, removing: request.action == .remove) }
-                    }
-                },
-                secondaryButton: .cancel()
-            )
+        } else {
+            WorkingLabel(text: "Opening Connect…")
         }
     }
 
-    private var savedMachines: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Machines").displayHeading()
-            VStack(spacing: 0) {
-                ForEach(model.directory.machines) { machine in
-                    if machine.id != model.directory.machines.first?.id {
-                        Rectangle().fill(Theme.line).frame(height: 1).padding(.leading, 16)
-                    }
+    private func back() {
+        switch screen {
+        case .review, .signOut: model.account()
+        case .account, .opening: model.showMachines()
+        default: break
+        }
+    }
+}
+
+private struct SharedMachines: View {
+    @ObservedObject var model: PhoneModel
+    let state: ConnectState
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let pending = state.devices.filter { !$0.local && $0.pending }.count
+        HStack(spacing: 8) {
+            if state.phase == .offline {
+                Label("Connect is offline", systemImage: "wifi.slash").foregroundStyle(Theme.attention)
+            } else {
+                Label("Elevenex Connect", systemImage: "checkmark.shield").foregroundStyle(Theme.accent)
+            }
+            Spacer(minLength: 0)
+            Button(action: model.refresh) {
+                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .accessibilityLabel("Refresh machines")
+        }
+        .font(Theme.title)
+        if pending > 0 && state.phase == .online {
+            Button(action: model.account) {
+                Label(pending == 1 ? "Review a new device" : "Review \(pending) new devices", systemImage: "person.badge.plus")
+                    .font(Theme.title).padding(12).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        if state.machines.isEmpty {
+            InfoLine(
+                icon: "desktopcomputer", title: state.phase == .offline ? "Waiting for machines" : "No shared machines",
+                detail: state.phase == .offline
+                    ? "Check your internet connection and refresh."
+                    : "On your desktop, sign in with the same provider. Choose “Add this computer” in Machines."
+            )
+            .padding(16).raisedSurface()
+        } else {
+            VStack(spacing: 12) {
+                ForEach(state.machines) { machine in
                     row(machine)
                 }
             }
-            .raisedSurface().privacySensitive()
-            .animation(reduced ? nil : Theme.enter, value: model.directory.machines)
-            Button {
-                sheet = .add
-            } label: {
-                Label("Add machine", systemImage: "plus")
-            }
-            .buttonStyle(MainAction())
-            .accessibilityIdentifier("machines.add")
-            Text("To return here, tap the machine on Desk or swipe down with two fingers.")
+            Text("Tap the machine on Desk or swipe down with two fingers to switch.")
                 .font(Theme.note).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func row(_ machine: Machine) -> some View {
-        let current = machine.id == model.workspace?.machineID
-        let clearing = machine.id == model.clearing
-        return HStack(spacing: 0) {
-            Button {
-                model.open(machine)
-            } label: {
-                HStack(alignment: .center, spacing: 12) {
-                    if !typeSize.isAccessibilitySize {
-                        Image(systemName: "desktopcomputer")
-                            .font(.body).foregroundStyle(current ? Theme.accent : Theme.muted)
-                            .frame(width: 36, height: 36)
-                            .background(
-                                current ? Theme.accentSoft : Theme.sunken, in: RoundedRectangle(cornerRadius: 11)
-                            )
-                            .accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(machine.title).font(Theme.title)
-                        if !machine.name.isEmpty {
-                            Text(machine.origin.authority).font(Theme.address).foregroundStyle(Theme.muted)
-                        }
-                        if clearing {
-                            Text("Clearing…").font(Theme.label).foregroundStyle(Theme.muted)
-                        } else if current, let workspace = model.workspace {
-                            CurrentMachineStatus(workspace: workspace)
-                        }
-                    }
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+    private func row(_ device: Device) -> some View {
+        let online = state.canOpen(device)
+        let server = device.host == .server
+        return Button {
+            model.open(device)
+        } label: {
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: server ? "server.rack" : "desktopcomputer")
+                        .font(.title3).foregroundStyle(online ? Theme.accent : Theme.muted)
+                        .frame(width: 44, height: 44)
+                        .background(online ? Theme.accentSoft : Theme.sunken, in: RoundedRectangle(cornerRadius: 11))
+                        .accessibilityHidden(true)
                 }
-                .padding(.vertical, 16).padding(.leading, 12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Open this machine")
-            Menu {
-                Button("Rename", systemImage: "pencil") { sheet = .rename(machine) }
-                if current {
-                    Button("Reload workspace", systemImage: "arrow.clockwise") {
-                        confirmation = Confirmation(machine: machine, action: .reload)
-                    }
-                }
-                Button("Clear local data", systemImage: "eraser", role: .destructive) {
-                    confirmation = Confirmation(machine: machine, action: .clear)
-                }
-                Button("Remove machine", systemImage: "trash", role: .destructive) {
-                    confirmation = Confirmation(machine: machine, action: .remove)
-                }
-            } label: {
-                Image(systemName: "ellipsis").foregroundStyle(Theme.muted)
-                    .frame(width: 48, height: 48).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Manage \(machine.title)")
-        }
-    }
-}
-
-private struct CurrentMachineStatus: View {
-    @ObservedObject var workspace: Workspace
-
-    var body: some View {
-        Group {
-            switch workspace.connection.phase {
-            case .preparing, .loading:
-                Label("Connecting…", systemImage: "ellipsis.circle").foregroundStyle(Theme.muted)
-            case .ready where workspace.connection.offline:
-                Label("Offline", systemImage: "wifi.slash").foregroundStyle(Theme.attention)
-            case .ready:
-                Label("Return to workspace", systemImage: "arrow.uturn.left").foregroundStyle(Theme.accent)
-            case .failed(let issue):
-                Label("Try again", systemImage: "arrow.clockwise")
-                    .foregroundStyle(issue == .certificate ? Theme.danger : Theme.attention)
-            }
-        }
-        .font(Theme.label)
-    }
-}
-
-private struct PrivacySettings: View {
-    @ObservedObject var model: PhoneModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text("Privacy").displayHeading()
-            VStack(alignment: .leading, spacing: 8) {
-                Toggle(
-                    "Lock Elevenex",
-                    isOn: Binding(
-                        get: { model.directory.requiresUnlock },
-                        set: { model.authenticate(setting: $0) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(device.name).font(Theme.title)
+                    Label(
+                        "\(server ? "Server" : "Desktop") · \(online ? "Online" : "Offline")",
+                        systemImage: online ? "checkmark.circle.fill" : "circle"
                     )
-                )
-                .font(Theme.title)
-                .disabled(model.protection.challenge != nil)
-                .accessibilityIdentifier("privacy.lock")
-                Text("Use Face ID, Touch ID or your passcode each time you reopen the app.")
-                    .font(Theme.note).foregroundStyle(Theme.muted)
-                if let problem = model.authenticationMessage {
-                    Text(problem).font(Theme.note).foregroundStyle(Theme.danger)
+                    .font(Theme.note).foregroundStyle(online ? Theme.accent : Theme.muted)
+                }
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if online {
+                    Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(Theme.muted)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(16).raisedSurface()
-            InfoLine(
-                icon: "rectangle.on.rectangle", title: "Hidden in the app switcher",
-                detail: "Your workspace stays covered whenever you leave Elevenex."
-            )
-            InfoLine(
-                icon: "eraser", title: "Clear a machine’s data",
-                detail:
-                    "Open the menu beside a machine to clear its sign-in and website data. You can also remove its saved address."
-            )
-            InfoLine(
-                icon: "hand.tap", title: "If a page stops responding",
-                detail: "Press and hold the Elevenex icon on the Home Screen, then choose Machines."
-            )
+            .padding(16).contentShape(Rectangle()).raisedSurface()
         }
-        .foregroundStyle(Theme.ink)
+        .buttonStyle(.plain)
+        .disabled(!online || model.flow.waiting != nil)
+        .accessibilityHint(online ? "Open workspace" : "Refresh when this machine is back online")
+    }
+}
+
+struct WorkingLabel: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !reduced { ProgressView().accessibilityHidden(true) }
+            Text(text).font(Theme.title)
+        }
     }
 }

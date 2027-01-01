@@ -25,8 +25,11 @@ final class PhoneScene: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let folder = URL.applicationSupportDirectory.appending(path: "Machines", directoryHint: .isDirectory)
-        let model = PhoneModel(
-            file: DirectoryFile(folder: folder), openMachines: options.shortcutItem?.type == machinesAction)
+        let file = DirectoryFile(folder: folder)
+        let client = MobileClient(profile: file.profile, vault: KeychainVault(service: "app.elevenex.phone.connect"))
+        let model = PhoneModel(file: file, client: client) { url in
+            await UIApplication.shared.open(url, options: [:])
+        }
         let main = UIWindow(windowScene: scene)
         let shield = UIWindow(windowScene: scene)
         self.model = model

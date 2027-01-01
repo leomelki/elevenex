@@ -1,11 +1,58 @@
+import SwiftUI
 import UIKit
 import WebKit
 import XCTest
 
 @testable import Elevenex
 
-/// Hosted by the iOS app. No gateway, credentials or network requests required.
+/// Hosted by the iOS app. The injected command recorder has no transport.
+@MainActor
+private final class RecordedClient: ConnectClient {
+    var receive: (@MainActor @Sendable (ConnectEvent?) -> Void)?
+    var commands: [ConnectCommand] = []
+    var accepting = true
+    var started = 0
+
+    func start(_ receive: @escaping @MainActor @Sendable (ConnectEvent?) -> Void) {
+        started += 1
+        self.receive = receive
+    }
+
+    func send(_ command: ConnectCommand) -> Bool {
+        commands.append(command)
+        return accepting
+    }
+
+    func close() { receive = nil }
+
+    func deliver(_ json: String) throws {
+        receive?(try JSONDecoder().decode(ConnectEvent.self, from: Data(json.utf8)))
+    }
+}
+
 final class PhoneIntegrationTests: XCTestCase {
+    private let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private let directory = """
+        {"type":"state","phase":"online","account":"google:42","devices":[
+        {"id":"a","name":"Mac","code":"ABCD-1234-EF12-4321","host":"desktop","local":false,"pending":false,"online":true},
+        {"id":"b","name":"Lab","code":"ABCD-1234-EF12-4322","host":"server","local":false,"pending":false,"online":true},
+        {"id":"c","name":"New","code":"ABCD-1234-EF12-4323","host":null,"local":false,"pending":true,"online":false}
+        ]}
+        """
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: folder)
+        super.tearDown()
+    }
+
+    @MainActor
+    private func phone(_ client: RecordedClient) -> PhoneModel {
+        PhoneModel(file: DirectoryFile(folder: folder), client: client) { _ in
+            XCTFail("Unexpected browser open")
+            return false
+        }
+    }
+
     @MainActor
     func testNativeAssetsAndLocalFontsLoad() {
         for name in ["InstrumentSans-Regular", "InstrumentSans-SemiBold", "GeistMono-Regular"] {
@@ -16,157 +63,204 @@ final class PhoneIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testFirstLaunchAndUnavailableDirectoryNeverOpenAWebsite() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
+    func testLockedAndDamagedStartupNeverStartTheRuntime() throws {
         let file = DirectoryFile(folder: folder)
-        let model = PhoneModel(file: file)
-        model.becameActive()
-        XCTAssertTrue(model.showingMachines)
-        XCTAssertNil(model.workspace)
-        XCTAssertThrowsError(try model.save(address: "http://example.invalid", name: "", editing: nil))
-        XCTAssertTrue(model.directory.machines.isEmpty)
-
-        try file.save(MachineDirectory())
-        let values = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        XCTAssertEqual(values.isExcludedFromBackup, true)
+        try file.save(requiresUnlock: true)
+        for directory in [folder, file.profile] {
+            let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values.isExcludedFromBackup, true)
+            let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+            XCTAssertEqual(attributes[.protectionKey] as? FileProtectionType, .complete)
+        }
+        let client = RecordedClient()
+        let locked = phone(client)
+        locked.becameActive()
+        XCTAssertTrue(locked.protection.covered)
+        locked.signIn(.google, name: "iPhone")
+        locked.disconnect()
         try Data("broken".utf8).write(to: folder.appending(path: "machines.json"))
-        let damaged = PhoneModel(file: file)
+        let damaged = phone(client)
         damaged.becameActive()
         XCTAssertTrue(damaged.readFailed)
-        XCTAssertNil(damaged.workspace)
-        XCTAssertThrowsError(try damaged.save(address: "https://example.invalid", name: "", editing: nil))
+        damaged.signIn(.google, name: "iPhone")
+        XCTAssertEqual(client.started, 0)
+        XCTAssertTrue(client.commands.isEmpty)
+        damaged.disconnect()
     }
 
     @MainActor
-    func testProtectedColdReturnDoesNotContactRememberedMachine() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = DirectoryFile(folder: folder)
-        var directory = MachineDirectory()
-        let machine = try directory.add(origin: MachineOrigin("https://example.invalid"), name: "Mac")
-        try directory.remember(machine.id)
-        directory.requiresUnlock = true
-        try file.save(directory)
-        let model = PhoneModel(file: file)
+    func testBrowserNeedsAnExplicitTapAndApprovalCannotCrossBackground() async throws {
+        let client = RecordedClient()
+        var visits = 0
+        let model = PhoneModel(file: DirectoryFile(folder: folder), client: client) { _ in
+            visits += 1
+            return true
+        }
+        defer { model.disconnect() }
         model.becameActive()
-        XCTAssertTrue(model.protection.locked)
-        XCTAssertNil(model.workspace)
-        model.showMachines()
-        XCTAssertTrue(model.protection.covered)
+        try client.deliver(#"{"type":"state","phase":"signed-out","devices":[]}"#)
+        model.signIn(.github, name: "iPad")
+        let path = "https://connect.elevenex.app/auth/start/" + String(repeating: "A", count: 43)
+        try client.deliver(#"{"type":"browser","url":"\#(path)"}"#)
+        model.browse(code: "CAFE-0123-4567-89AB")
+        try client.deliver(#"{"type":"state","phase":"signing-in","code":"CAFE-0123-4567-89AB","devices":[]}"#)
+        await Task.yield()
+        XCTAssertEqual(visits, 0)
+        model.browse(code: "CAFE-0123-4567-89AB")
+        model.browse(code: "CAFE-0123-4567-89AB")
+        for _ in 0..<20 where visits == 0 { await Task.yield() }
+        XCTAssertEqual(visits, 1)
+        try client.deliver(directory)
+        let device = try XCTUnwrap(model.flow.state?.devices.last)
+        model.account()
+        model.review(device)
+        guard case .review(let review) = model.flow.page else { return XCTFail("Review missing") }
         model.background()
+        model.decide(.approve, review: review)
         model.becameActive()
-        XCTAssertTrue(model.protection.covered)
-        XCTAssertNil(model.workspace)
+        model.decide(.approve, review: review)
+        XCTAssertEqual(client.commands, [.signIn(.github, name: "iPad"), .refresh])
+        model.review(device)
+        model.decide(.approve, review: review)
+        XCTAssertEqual(client.commands.last, .approve(id: device.id, code: device.code))
     }
 
     @MainActor
-    func testHomeScreenShortcutCanClearOneMachineWithoutOpeningIt() async throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = DirectoryFile(folder: folder)
-        var saved = MachineDirectory()
-        let first = try saved.add(origin: MachineOrigin("https://example.invalid"), name: "One")
-        let other = try saved.add(origin: MachineOrigin("https://example.invalid:8443"), name: "Two")
-        try saved.remember(first.id)
-        try file.save(saved)
-
-        let model = PhoneModel(file: file, openMachines: true)
-        model.becameActive()
-        XCTAssertNil(model.workspace)
-        XCTAssertNil(try file.read().resumeID)
-        await model.clear(first, removing: false)
-        XCTAssertEqual(try file.read().machines, [first, other])
-        await model.clear(first, removing: true)
-        XCTAssertEqual(try file.read().machines, [other])
-        XCTAssertNil(model.workspace)
-    }
-
-    @MainActor
-    func testPickerReturnKeepsOneWorkspaceAndRejectsLateCallbacks() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = DirectoryFile(folder: folder)
-        var saved = MachineDirectory()
-        let first = try saved.add(origin: MachineOrigin("https://one.invalid"), name: "")
-        let other = try saved.add(origin: MachineOrigin("https://two.invalid"), name: "")
-        try file.save(saved)
-        let model = PhoneModel(file: file)
+    func testSwitchReloadAndStaleCallbacksNeverReuseALaunch() throws {
+        // Stay in a single main-actor turn. All preparation tasks are cancelled
+        // before any WebKit request and no listener or device is needed.
+        let client = RecordedClient()
+        let model = phone(client)
         defer { model.disconnect() }
         var covered = true
         model.setCover = { covered = $0 }
-        // Stay in a single main-actor turn so all preparations are cancelled
-        // before any remote load. Exercise the real session ownership boundary.
         model.becameActive()
         XCTAssertFalse(covered)
+        try client.deliver(directory)
+        let first = try XCTUnwrap(model.flow.state?.machines.first)
+        let second = try XCTUnwrap(model.flow.state?.machines.last)
         model.open(first)
+        model.open(first)
+        let a = WorkspaceLaunch(id: first.id, name: first.name, port: 41007, launch: String(repeating: "a", count: 64))
+        let b = WorkspaceLaunch(id: second.id, name: second.name, port: 41008, launch: String(repeating: "b", count: 64))
+        client.receive?(.workspace(a))
         let original = try XCTUnwrap(model.workspace)
-        let pendingLoad = original.didOpen
-        let pendingSwitch = original.showMachines
+        let stale = original.showMachines
+        original.reopen?()
+        XCTAssertNil(model.workspace)
+        XCTAssertFalse(original.visible)
+        XCTAssertEqual(client.commands, [.open(id: first.id), .disconnect, .open(id: first.id)])
+        client.receive?(.closed(id: first.id, failed: false))
+        XCTAssertEqual(model.opening, first)
+        let cancelled = try XCTUnwrap(client.receive)
         model.showMachines()
+        try client.deliver(directory)
         model.open(first)
-        XCTAssertTrue(model.workspace === original)
+        cancelled(.workspace(a))
+        XCTAssertNil(model.workspace)
         model.showMachines()
-        model.open(first, reload: true)
-        XCTAssertFalse(model.workspace === original)
-        XCTAssertEqual(model.workspace?.machineID, first.id)
-        model.showMachines()
-        model.open(other)
-        pendingLoad?()
-        pendingSwitch?()
-        XCTAssertFalse(model.showingMachines)
-        XCTAssertEqual(model.workspace?.machineID, other.id)
-        XCTAssertNil(try file.read().resumeID)
+        try client.deliver(directory)
+        model.open(second)
+        client.receive?(.workspace(a))
+        XCTAssertNil(model.workspace)
+        client.receive?(.workspace(b))
+        client.receive?(.closed(id: first.id, failed: true))
+        stale?()
+        XCTAssertEqual(model.workspace?.machineID, second.id)
         model.resign()
         XCTAssertTrue(covered)
         XCTAssertFalse(try XCTUnwrap(model.workspace).visible)
         model.becameActive()
         XCTAssertFalse(covered)
+        model.workspace?.showMachines?()
+        XCTAssertNil(model.workspace)
+        XCTAssertEqual(client.commands.last, .disconnect)
+        client.receive?(.workspace(b))
+        XCTAssertNil(model.workspace)
     }
 
     @MainActor
-    func testWebKitCompilesRulesAndIsolatesEvenDifferentPortsOnOneHost() async throws {
-        var directory = MachineDirectory()
-        let first = try directory.add(origin: MachineOrigin("https://example.invalid"), name: "")
-        let other = try directory.add(origin: MachineOrigin("https://example.invalid:8443"), name: "")
-        let ipv6 = try directory.add(origin: MachineOrigin("https://[::1]:4443"), name: "")
-        try await checkProfiles(first, other)
-        try await checkConfiguration(ipv6)
-        for machine in directory.machines {
-            try await WebsiteProfile.erase(machine.id)
-        }
-        let ids: [UUID] = await withCheckedContinuation { result in
-            WKWebsiteDataStore.fetchAllDataStoreIdentifiers { result.resume(returning: $0) }
-        }
-        for machine in directory.machines { XCTAssertFalse(ids.contains(machine.id)) }
+    func testRefusalAndLateEventsCannotReviveOldGeneration() throws {
+        let client = RecordedClient()
+        let model = phone(client)
+        defer { model.disconnect() }
+        model.becameActive()
+        let previous = try XCTUnwrap(client.receive)
+        try client.deliver(directory)
+        client.accepting = false
+        model.open(try XCTUnwrap(model.flow.state?.machines.first))
+        XCTAssertTrue(model.readFailed)
+        XCTAssertNil(model.workspace)
+        model.readDirectory()
+        previous(.workspace(WorkspaceLaunch(id: "a", name: "Mac", port: 41007, launch: String(repeating: "a", count: 64))))
+        previous(nil)
+        XCTAssertFalse(model.readFailed)
+        XCTAssertNil(model.workspace)
+        XCTAssertNil(model.flow.state)
+        XCTAssertEqual(client.commands, [.open(id: "a")])
     }
 
     @MainActor
-    private func checkConfiguration(_ machine: Machine) async throws {
-        let configuration = try await WebsiteProfile.configuration(for: machine)
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        let suffix = try XCTUnwrap(configuration.applicationNameForUserAgent)
-        XCTAssertTrue(suffix.hasSuffix("ElevenexPhone/1"))
+    func testNativeScreensLayOutAtNarrowWidthsInBothThemes() throws {
+        let client = RecordedClient()
+        let model = phone(client)
+        defer { model.disconnect() }
+        model.becameActive()
+        @MainActor func layout() {
+            for theme in [ColorScheme.light, .dark] {
+                let root = PhoneRoot(model: model)
+                    .environment(\.colorScheme, theme)
+                    .dynamicTypeSize(.accessibility2)
+                let controller = UIHostingController(rootView: root)
+                let size = controller.sizeThatFits(in: CGSize(width: 320, height: 568))
+                XCTAssertGreaterThan(size.height, 0)
+                XCTAssertLessThanOrEqual(size.width, 320)
+            }
+        }
+        try client.deliver(#"{"type":"state","phase":"signed-out","devices":[]}"#)
+        layout()
+        try client.deliver(#"{"type":"state","phase":"pending","code":"ABCD-1234-EF12-4323","devices":[]}"#)
+        layout()
+        try client.deliver(directory)
+        layout()
+        model.account()
+        layout()
+        model.review(try XCTUnwrap(model.flow.state?.devices.last))
+        layout()
+        XCTAssertTrue(client.commands.isEmpty)
+    }
+
+    @MainActor
+    func testWebKitCompilesRulesAppendsUAAndNeverSharesCookies() async throws {
+        let a = try await WebsiteProfile.configuration(for: NavigationPolicy(port: 41007))
+        let b = try await WebsiteProfile.configuration(for: NavigationPolicy(port: 41008))
+        let view = WKWebView(frame: .zero, configuration: a)
+        let suffix = try XCTUnwrap(a.applicationNameForUserAgent)
+        XCTAssertTrue(suffix.hasSuffix("ElevenexPhone/1 ElevenexConnect/1"))
         XCTAssertNil(view.customUserAgent)
-        XCTAssertEqual(view.configuration.websiteDataStore.identifier, machine.id)
-        XCTAssertFalse(configuration.preferences.javaScriptCanOpenWindowsAutomatically)
-        XCTAssertTrue(configuration.userContentController.userScripts.isEmpty)
-        XCTAssertFalse(configuration.allowsAirPlayForMediaPlayback)
-    }
-
-    @MainActor
-    private func checkProfiles(_ first: Machine, _ other: Machine) async throws {
-        let a = try await WebsiteProfile.configuration(for: first)
-        let b = try await WebsiteProfile.configuration(for: other)
-        XCTAssertNotEqual(a.websiteDataStore.identifier, b.websiteDataStore.identifier)
+        XCTAssertFalse(a.websiteDataStore.isPersistent)
+        XCTAssertFalse(a.preferences.javaScriptCanOpenWindowsAutomatically)
+        XCTAssertTrue(a.userContentController.userScripts.isEmpty)
+        XCTAssertFalse(a.allowsAirPlayForMediaPlayback)
         let cookie = try XCTUnwrap(
-            HTTPCookie(properties: [
-                .name: "test-session", .value: "test", .domain: first.origin.host, .path: "/", .secure: "TRUE",
-            ]))
+            HTTPCookie(properties: [.name: "session", .value: "test", .domain: "127.0.0.1", .path: "/"]))
         await a.websiteDataStore.httpCookieStore.setCookie(cookie)
         let firstCookies = await a.websiteDataStore.httpCookieStore.allCookies()
         let otherCookies = await b.websiteDataStore.httpCookieStore.allCookies()
-        XCTAssertEqual(firstCookies.map(\.name), ["test-session"])
+        XCTAssertEqual(firstCookies.map(\.name), ["session"])
         XCTAssertTrue(otherCookies.isEmpty)
     }
+
+    #if targetEnvironment(simulator)
+        func testDisposableKeychainRoundTrip() throws {
+            let vault = KeychainVault(service: "app.elevenex.phone.tests." + UUID().uuidString)
+            defer { try? vault.write(nil) }
+            XCTAssertNil(try vault.read())
+            try vault.write("fixture-1")
+            try vault.write("fixture-2")
+            XCTAssertEqual(try vault.read(), "fixture-2")
+            try vault.write(nil)
+            XCTAssertNil(try vault.read())
+        }
+    #endif
 }

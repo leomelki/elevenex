@@ -27,6 +27,21 @@ if [ "$(uname -s)" != Darwin ] || ! command -v xcodebuild >/dev/null 2>&1; then
 fi
 
 cd "$(dirname "$0")/.."
+case "$1" in
+    archive) target=aarch64-apple-ios ;;
+    *)
+        case "$(uname -m)" in
+            arm64) target=aarch64-apple-ios-sim ;;
+            x86_64) target=x86_64-apple-ios ;;
+            *) echo 'Unsupported simulator architecture.' >&2; exit 1 ;;
+        esac
+        ;;
+esac
+library="../engine/target/$target/release/libelevenex_mobile.a"
+if [ ! -s "$library" ]; then
+    echo "Missing $library. Follow the phone asset and cargo build steps in apps/ios/README.md." >&2
+    exit 1
+fi
 output="$PWD/artifacts"
 mkdir -p "$output"
 plutil -lint -- Elevenex.xcodeproj/project.pbxproj Elevenex/Info.plist Elevenex/PrivacyInfo.xcprivacy
@@ -37,7 +52,7 @@ run_xcode() {
 }
 
 run_simulator() {
-    run_xcode -configuration Debug -sdk iphonesimulator \
+    run_xcode -configuration Debug -sdk iphonesimulator ARCHS="$(uname -m)" \
         CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= "$@"
 }
 
