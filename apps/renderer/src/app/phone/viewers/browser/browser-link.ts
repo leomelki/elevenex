@@ -51,7 +51,6 @@ export class BrowserLink {
   private readonly life = new AbortController();
   private readonly deadline: ReturnType<typeof setTimeout>;
   private picker?: ReturnType<typeof setTimeout>;
-  private saving = false;
   private readonly pending = new Map<number, Pending>();
 
   constructor(private session: ViewerSession, private events: BrowserEvents) {
@@ -70,17 +69,15 @@ export class BrowserLink {
     }, { signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && !this.picker) this.interrupt('paused');
-      if (!document.hidden && this.saving) this.choosing(false);
     }, { signal });
     window.addEventListener('pagehide', () => this.interrupt('paused'), { signal });
   }
 
-  // Native Files can hide the WebView. Keep this one viewer for a short
-  // selection only. No writes while hidden, and never reacquire a lost viewer.
+  // Review and the picker can each hide the WebView. The owning operation
+  // releases this viewer exception, with one fixed deadline and no hidden writes.
   choosing(open: boolean, saving = false): void {
     clearTimeout(this.picker);
     this.picker = undefined;
-    this.saving = open && saving;
     if (open && this.live()) this.picker = setTimeout(() => this.interrupt('paused'), saving ? 180_000 : 60_000);
   }
 

@@ -11,6 +11,9 @@ const native = { kind: 'connect', origin: 'http://127.0.0.1:53129', secret: 'ab'
 const remote = (id: string) => Response.json({
   machineId: 'desk', name: 'Computer', scope: { id, environment: { kind: 'remote', hostId: 'studio' } },
 });
+const filesLease = () => Response.json({
+  machineId: 'desk', name: 'Computer', phoneExports: 1, scope: { id: 'one', environment: { kind: 'remote', hostId: 'studio' } },
+});
 const snapshot = () => Response.json({ revision: 0, values: {} });
 const connect = (request: typeof fetch, launch: PhoneDocument = { kind: 'browser' }) => {
   TestBed.configureTestingModule({ providers: [PhoneConnection,
@@ -19,27 +22,32 @@ const connect = (request: typeof fetch, launch: PhoneDocument = { kind: 'browser
 };
 const ready = (connection: PhoneConnection, id: string) => vi.waitFor(() => expect(connection.state().scope?.id).toBe(id));
 
+function suspendFor(ms: number): void {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  vi.advanceTimersByTime(ms);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  hidden.mockRestore();
+}
+
 describe('phone document lease ownership', () => {
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-  it('only keeps the selected native scope for one deliberate Files round trip and never retries on renewal', async () => {
+  it('keeps the original scope through native review and picker and never retries on renewal', async () => {
     const requestId = crypto.randomUUID();
-    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(Response.json({
-      machineId: 'desk', name: 'Computer', phoneExports: 1, scope: { id: 'one', environment: { kind: 'remote', hostId: 'studio' } },
-    })).mockResolvedValueOnce(refusal(409, 'stale-scope')).mockResolvedValueOnce(remote('two'));
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(filesLease())
+      .mockResolvedValueOnce(refusal(409, 'stale-scope')).mockResolvedValueOnce(remote('two'));
     const connection = connect(request, native);
     await ready(connection, 'one');
     expect(connection.canSave()).toBe(true);
+    vi.useFakeTimers();
     const release = connection.filesPicker('one');
-    const hidden = vi.spyOn(document, 'hidden', 'get'), now = Date.now(), clock = vi.spyOn(Date, 'now');
-    hidden.mockReturnValue(true);
-    document.dispatchEvent(new Event('visibilitychange'));
-    clock.mockReturnValue(now + 75_000);
-    hidden.mockReturnValue(false);
-    document.dispatchEvent(new Event('visibilitychange'));
-    clock.mockRestore();
+    suspendFor(75_000);
+    suspendFor(75_000);
     expect(connection.state().scope?.id).toBe('one');
     release();
+    vi.useRealTimers();
     await expect(connection.files('one', { requestId, action: 'report', taskId: 7, revision: 3, artefactId: 'notes' })).rejects.toThrow();
     await ready(connection, 'two');
     expect(connection.canSave()).toBe(false);
@@ -47,6 +55,22 @@ describe('phone document lease ownership', () => {
     expect(request.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
       '/phone/device', '/phone/open', '/phone/one/exports', '/phone/open',
     ]);
+  });
+
+  it.each(['release', 'expiry'])('renews after a long sleep following Files %s', async reason => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(filesLease())
+      .mockResolvedValueOnce(done()).mockResolvedValueOnce(remote('two'));
+    const connection = connect(request, native);
+    await ready(connection, 'one');
+    vi.useFakeTimers();
+    const release = connection.filesPicker('one');
+    suspendFor(70_000);
+    expect(connection.state().scope?.id).toBe('one');
+    if (reason === 'release') release();
+    suspendFor(reason === 'release' ? 75_000 : 111_000);
+    vi.useRealTimers();
+    await ready(connection, 'two');
+    expect(connection.canSave()).toBe(false);
   });
 
   it('uses the authenticated loopback stream with an offline hint until the scope expires', async () => {

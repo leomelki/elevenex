@@ -23,6 +23,12 @@ export default async function* phoneSave(c) {
   const route = (screen, detail = {}) => c.component('ex-phone-shell', (app, value) => app.nav.open(value),
     { screen, taskId: 11, ...detail });
   const trial = () => c.component('ex-phone', phone => phone.trial.saves);
+  const hidden = value => c.evaluate(hide => {
+    if (hide) Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    else delete document.hidden;
+    document.dispatchEvent(new window.Event('visibilitychange'));
+  }, value);
+  const receipt = text => c.waitFor(message => document.querySelector('ex-phone-save [role=status]')?.textContent.includes(message), text);
   const changeGeneration = () => c.component('ex-phone', phone => {
     const { browser, sockets } = phone.trial;
     browser.tabs[0].generation++;
@@ -76,6 +82,34 @@ export default async function* phoneSave(c) {
   await click('cancel-save');
   await settle(save);
   assert.equal((await trial()).operations.length, 1);
+  // Android can pause the WebView for review before the report POST returns.
+  await route('artefacts', { id: 'notes', revision: 1 });
+  await settle(save);
+  await hidden(true);
+  await click('save-files');
+  assert.equal((await trial()).operations.length, 1);
+  await hidden(false);
+  await set({ hold: 'report', status: 'pending' });
+  const beforeReport = (await trial()).actions.length;
+  await click('save-files');
+  await hidden(true);
+  await hidden(false);
+  await hidden(true);
+  await c.component('ex-phone', phone => phone.trial.releaseReport());
+  assert.deepEqual((await trial()).actions.slice(beforeReport), ['report']);
+  await receipt('Review the file');
+  await click('cancel-save');
+  assert.deepEqual((await trial()).actions.slice(beforeReport), ['report']);
+  await hidden(false);
+  await settle(key('cancel-save'));
+  assert.equal((await trial()).report.revision, 1);
+  yield await frame('report-review');
+  await hidden(true);
+  await set({ hold: null, status: 'saved' });
+  await hidden(false);
+  await receipt('Saved to Files');
+  assert.equal((await trial()).operations.length, 2);
+  await set({ status: 'claimed' });
   await route('artefacts', { id: 'latency', revision: 3 });
   await settle(save);
   await click('save-files');
@@ -95,7 +129,7 @@ export default async function* phoneSave(c) {
   yield await frame('ready');
   await click('review-download');
   await settle(save);
-  assert.equal((await trial()).operations.length, 2);
+  assert.equal((await trial()).operations.length, 3);
   yield await frame('review');
   await c.theme('dark');
   await c.viewport(320, 640);
@@ -104,20 +138,28 @@ export default async function* phoneSave(c) {
   await c.press('Tab');
   await c.waitFor(css => document.activeElement.matches(css), save);
   yield await frame('narrow-keyboard');
+  await set({ hold: 'status', status: 'pending' });
   await c.press('Enter');
   await settle(key('cancel-save'));
-  await c.waitFor(() => document.querySelector('ex-phone-save')?.textContent.includes('Waiting for Files'));
+  // This read started while visible. Its pending receipt arrives under native review.
+  await c.waitFor(() => !!window.ng.getComponent(document.querySelector('ex-phone')).trial.releaseStatus);
+  const beforeReview = (await trial()).actions.length;
+  await hidden(true);
+  await set({ hold: null });
+  await c.component('ex-phone', phone => phone.trial.releaseStatus());
+  assert.equal((await trial()).actions.length, beforeReview);
+  await receipt('Review the file');
+  await hidden(false);
+  await settle(key('cancel-save'));
+  yield await frame('download-review');
+  await set({ status: 'claimed' });
+  await receipt('Waiting for Files');
   yield await frame('claimed');
-  await c.evaluate(() => {
-    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-    document.dispatchEvent(new window.Event('visibilitychange'));
-  });
+  await hidden(true);
   await settle(key('cancel-save'));
-  await c.evaluate(() => {
-    delete document.hidden;
-    document.dispatchEvent(new window.Event('visibilitychange'));
-  });
+  await hidden(false);
   await settle(key('cancel-save'));
+  assert.equal(await c.component('ex-phone', phone => phone.trial.sockets.length), 1);
   // Hold the retired operation's cancellation through the new receipt.
   await set({ holdCancel: true });
   await changeGeneration();
@@ -128,12 +170,12 @@ export default async function* phoneSave(c) {
   await settle(save);
   assert.equal(await interrupted(), true);
   assert.equal((await trial()).actions.filter(a => a === 'saveDownload').length, 1);
-  assert.equal((await trial()).operations.length, 3);
+  assert.equal((await trial()).operations.length, 4);
   await click('save-files');
   await settle(key('cancel-save'));
   assert.equal(await interrupted(), false);
   await set({ status: 'saved' });
-  await c.waitFor(() => document.querySelector('ex-phone-save')?.textContent.includes('Saved to Files'));
+  await receipt('Saved to Files');
   await c.component('ex-phone', phone => phone.trial.releaseCancel());
   await settle(key('leave-review'));
   assert.equal(await interrupted(), false);
@@ -156,7 +198,7 @@ export default async function* phoneSave(c) {
   await settle(key('confirm-discard'));
   yield await frame('discard-review');
   const end = await trial();
-  assert.equal(end.operations.length, 4);
+  assert.equal(end.operations.length, 5);
   assert.equal(end.actions.filter(a => a === 'saveDownload').length, 2);
   assert.equal(end.actions.filter(a => a === 'cancel').length, 3);
   assert.equal(end.actions.some(a => ['download', 'transfer', 'command'].includes(a)), false);

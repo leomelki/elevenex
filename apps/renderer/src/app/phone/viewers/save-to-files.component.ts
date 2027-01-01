@@ -48,6 +48,7 @@ export class SaveToFilesComponent {
   private poll?: ReturnType<typeof setTimeout>;
   private expires = 0;
   private serial = 0;
+  private observing = false;
   protected readonly cancelSent = signal(false);
   protected readonly phase = signal<keyof typeof messages | null>(null);
   protected readonly message = computed(() => {
@@ -92,7 +93,8 @@ export class SaveToFilesComponent {
 
   protected update(action: 'status' | 'cancel'): void {
     const requestId = this.operation;
-    if (!requestId || !this.session.current() || this.phase() === 'cancelling') return;
+    if (!requestId || document.hidden || !this.session.current() || this.phase() === 'cancelling' ||
+        action === 'status' && this.observing) return;
     if (action === 'cancel') {
       if (this.cancelSent()) return;
       this.cancelSent.set(true);
@@ -104,10 +106,12 @@ export class SaveToFilesComponent {
   private async observe(action: 'start' | 'status' | 'cancel', reply: Promise<FilesStatus>): Promise<void> {
     clearTimeout(this.poll);
     const serial = ++this.serial;
+    this.observing = true;
     let status: FilesStatus;
     try { status = await reply; }
     catch (error) {
       if (serial !== this.serial || !this.session.current()) return;
+      this.observing = false;
       if (action === 'start') {
         if (error instanceof PhoneRefusal && [403, 404, 429].includes(error.status)) {
           this.phase.set(error.status === 429 ? 'busy' : 'unavailable');
@@ -123,19 +127,24 @@ export class SaveToFilesComponent {
       return;
     }
     if (serial !== this.serial || !this.session.current()) return;
+    this.observing = false;
     this.phase.set(status);
     if (!this.pending()) { this.finish(); return; }
     if (Date.now() >= this.expires) { this.phase.set('unknown'); this.finish(); return; }
-    if (document.hidden && status !== 'claimed' && action !== 'cancel') { this.update('cancel'); return; }
     if (!document.hidden) this.poll = setTimeout(() => this.update('status'), 1000);
   }
 
   protected visibility(): void {
-    if (this.operation && this.phase() !== 'lost') this.update('status');
+    // Native review can hide the WebView even before admission returns.
+    // Native owns background cancellation. Only resume polling this same save.
+    if (!this.operation || this.phase() === 'lost') return;
+    if (document.hidden) clearTimeout(this.poll);
+    else this.update('status');
   }
 
   private finish(): void {
     ++this.serial;
+    this.observing = false;
     clearTimeout(this.poll);
     this.operation = undefined;
     this.release?.();

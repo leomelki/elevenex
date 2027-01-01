@@ -18,6 +18,7 @@ export function installSaves(phone) {
       record(body.requestId);
       trial.report = body;
       if (trial.lose) throw new Error('Interrupted');
+      if (trial.hold === 'report') await new Promise(resolve => { phone.trial.releaseReport = resolve; });
       return 'pending';
     }
     if (body.requestId !== trial.operations.at(-1)) throw new Error('Wrong operation');
@@ -26,6 +27,7 @@ export function installSaves(phone) {
       return 'cancelled';
     }
     if (trial.lose) throw new Error('Missing receipt');
+    if (trial.hold === 'status') await new Promise(resolve => { phone.trial.releaseStatus = resolve; });
     return trial.status;
   };
   const open = engine.viewer;

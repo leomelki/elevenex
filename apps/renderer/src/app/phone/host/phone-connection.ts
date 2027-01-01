@@ -42,7 +42,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
   private openedAt = 0;
   private hiddenAt = 0;
   private paused = false;
-  private picker?: { scope: string; until: number; returned: boolean };
+  private picker?: { scope: string; until: number };
   private disposed = false;
 
   constructor() {
@@ -57,8 +57,7 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
       // Short app switches resume the streams at their cursors. After a sleep,
       // renew before allowing writes, even on a network that still says online.
       const picker = this.picker;
-      const returning = picker && !picker.returned && picker.scope === this.state().scope?.id && Date.now() < picker.until;
-      if (picker) picker.returned = true;
+      const returning = picker && picker.scope === this.state().scope?.id && Date.now() < picker.until;
       if (this.phase() === 'offline' || (!returning && this.online() && this.hiddenAt && Date.now() - this.hiddenAt > 60_000)) {
         this.release();
         void this.open();
@@ -118,10 +117,10 @@ export class PhoneConnection implements Pick<BackendClientService, 'state' | 'in
       { ok: false, error: { code: 'unavailable', message: 'Reconnect to the machine first.' } };
   }
 
-  // Keep the original scope for one Files round trip. Native still owns
-  // dismissal and revocation. Never reacquire a lost workspace for a save.
+  // Review and the picker can return separately within one Files operation.
+  // Native owns dismissal and revocation. Never reacquire a lost workspace for a save.
   filesPicker(scope: string): () => void {
-    const picker = this.picker = { scope, until: Date.now() + 180_000, returned: false };
+    const picker = this.picker = { scope, until: Date.now() + 180_000 };
     return () => { if (this.picker === picker) this.picker = undefined; };
   }
 
