@@ -64,6 +64,8 @@ export interface DeskChoice {
 export interface LeadCard extends LeadIdentity {
   /** Available even if the project's rail page is not loaded. */
   readonly projectName?: string;
+  /** Names of the repositories it works in, at most 20. The engine sends them as `repos`. */
+  readonly repoNames?: readonly string[];
   readonly children: readonly LeadChild[];
   readonly done: number;
   readonly question: DeskChoice | null;
@@ -116,6 +118,13 @@ export interface LeadWorker extends LeadChild {
   readonly note: string;
   readonly changed: number;
   readonly tip: string | null;
+  /** The repository it works in. Without it, the home repository. */
+  readonly repo?: number;
+  readonly harness?: string;
+  readonly model?: string | null;
+  readonly effort?: string | null;
+  /** Why this agent, in one line. */
+  readonly why?: string;
 }
 export interface LeadOption {
   readonly title: string;
@@ -142,6 +151,8 @@ export interface LeadQuestion {
 }
 export interface LeadProof extends LeadTarget {
   readonly candidate: string;
+  /** The other repositories this proof covers. */
+  readonly candidates?: readonly { readonly repo: number; readonly candidate: string }[];
   readonly checker: string;
   readonly gaps: string;
   readonly risk: string;
@@ -155,7 +166,19 @@ export interface LeadProof extends LeadTarget {
   readonly open?: readonly LeadOpenPoint[];
   readonly checks: readonly { readonly criterion: string; readonly verdict: LeadVerdict; readonly observation: string; readonly proof?: LeadEvidence }[];
 }
+/** A repository of a goal, with the task that holds its combined work. */
+export interface LeadRepo {
+  readonly repo: number;
+  readonly name: string;
+  readonly path: string;
+  readonly task: number;
+  readonly branch: string;
+  readonly candidate: string;
+  readonly published?: { readonly candidate: string; readonly remote: string };
+}
 export interface LeadGoal extends LeadIdentity {
+  /** At most 20. The first is home, whose task, branch and candidate are those of the goal. */
+  readonly repos?: readonly LeadRepo[];
   readonly branch: string;
   readonly brief: string;
   readonly summary: string;
@@ -189,6 +212,7 @@ export interface LeadDetail {
   readonly talks?: readonly LeadTalk[];
   readonly started?: Readonly<Record<number, number>>;
   readonly remote?: string | null;
+  readonly remotes?: readonly { readonly repo: number; readonly remote: string | null }[];
   readonly goal: LeadGoal;
   readonly live: readonly LeadLive[];
   readonly problem: string | null;
@@ -199,7 +223,9 @@ export type LeadCommand =
   | { readonly action: 'limits'; readonly limits: LeadLimits }
   | { readonly action: 'pause'; readonly paused: boolean }
   | { readonly action: 'read'; readonly prompt: string }
-  | { readonly action: 'close'; readonly candidate: string; readonly remote: string | null; readonly children: readonly number[] }
+  | { readonly action: 'close'; readonly candidate: string; readonly remote: string | null; readonly children: readonly number[];
+      /** Where the other repositories go. */
+      readonly remotes?: readonly { readonly repo: number; readonly remote: string }[] }
   | { readonly action: 'reopen' }
   | { readonly action: 'decide'; readonly question: string; readonly answer: LeadAnswer }
   | { readonly action: 'defer'; readonly question: string }

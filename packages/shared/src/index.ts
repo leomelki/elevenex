@@ -346,8 +346,13 @@ export * from "./session-agents";
 
 export * from './leads';
 import type { LeadsApi } from './leads';
+import type { StartOptions, StartOptionsQuery, StartReceipt, StartRequest } from './start';
+export type * from './start';
 
 export interface WorkspaceApi extends LeadsApi {
+  workspaceStartOptions(scopeId: string, query: StartOptionsQuery): Promise<BackendResult<StartOptions>>;
+  /** If the reply is lost, ask again only with the same request: its ID returns the same receipt. */
+  workspaceStart(scopeId: string, request: StartRequest): Promise<BackendResult<StartReceipt>>;
   workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;
   workspaceCommitPreview(scopeId: string, query: WorkspaceCommitQuery): Promise<BackendResult<WorkspaceCommitPreview>>;
   workspaceGit(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceGitSummary>>;

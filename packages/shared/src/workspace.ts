@@ -68,6 +68,14 @@ export interface WorkspaceTask {
   readonly updatedAt: string;
   /** A closed task whose files were kept, because they exist nowhere else. */
   readonly keptWorkspace?: { readonly path: string; readonly reason: string };
+  /** The first message, which the engine holds until the workspace is ready. */
+  readonly start?: WorkspaceTaskStart;
+}
+export interface WorkspaceTaskStart {
+  readonly requestId: string;
+  readonly text: string;
+  readonly state: 'waiting' | 'failed';
+  readonly message?: string;
 }
 /**
  * Setup runs in this order: `queued` (accepted, not started), `fetching`

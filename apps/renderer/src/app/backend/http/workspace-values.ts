@@ -1,5 +1,5 @@
-import { isWorkspaceProjectImage, WORKSPACE_BRANCH_REF_LIMIT } from '@elevenex/shared';
-import { parseAgentReference, parseAgentSelection, parseChildSummary } from '@elevenex/shared/backend-http';
+import { isWorkspaceProjectImage, SESSION_CHAT_PROMPT_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from '@elevenex/shared';
+import { parseAgentReference, parseAgentSelection, parseChildSummary, requestId } from '@elevenex/shared/backend-http';
 import type {
   WorkspaceActivity,
   WorkspaceAppearance,
@@ -199,6 +199,11 @@ export function parseWorkspaceTask(value: unknown): WorkspaceTask {
     ...optional(raw, 'keptWorkspace', value => {
       const kept = object(value);
       return { path: text(kept['path']), reason: text(kept['reason']) };
+    }),
+    ...optional(raw, 'start', value => {
+      const start = object(value);
+      return { requestId: requestId(start['requestId']), text: text(start['text'], SESSION_CHAT_PROMPT_LIMIT),
+        state: word(start['state'], ['waiting', 'failed']), ...optional(start, 'message', value => text(value)) };
     }),
   };
 }

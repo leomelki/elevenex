@@ -1,6 +1,6 @@
-import { isTaskArtefactId, type LeadDetail, type LeadEvidence, type LeadGoal, type LeadPage, type LeadProof, type LeadQuestion, type LeadReceipt, type LeadTalk, type LeadWorker } from '@elevenex/shared';
+import { isTaskArtefactId, type LeadDetail, type LeadEvidence, type LeadGoal, type LeadPage, type LeadProof, type LeadQuestion, type LeadReceipt, type LeadRepo, type LeadTalk, type LeadWorker } from '@elevenex/shared';
 import { invalidResponse } from './transport';
-import { boolean, count, id, list, nullable, object, text, uuid } from './workspace-values';
+import { boolean, count, id, list, nullable, object, optional, text, uuid } from './workspace-values';
 
 type Row = Record<string, unknown>;
 const words = (value: unknown) => text(value, 4096);
@@ -15,6 +15,9 @@ function member<const T extends string>(value: unknown, ...choices: T[]): T {
   if (!match) throw invalidResponse();
   return match;
 }
+
+/** The field unless it is absent or null. */
+const given = <K extends string, T>(row: Row, name: K, parse: (value: unknown) => T) => row[name] === null ? {} : optional(row, name, parse);
 
 function talks(value: unknown, desk = false): readonly LeadTalk[] {
   return list(value ?? [], desk ? 1 : 8, item => {
@@ -37,6 +40,7 @@ export function leadPage(value: unknown): LeadPage {
   const card = (item: unknown) => {
     const row = object(item), q = row['question'] === null ? null : object(row['question']);
     return { ...identity(row), done: count(row['done']), talks: talks(row['talks'], true),
+      ...(row['repos'] == null ? {} : { repoNames: strings(row['repos'], 20) }),
       projectName: row['projectName'] === undefined ? undefined : words(row['projectName']),
       checks: list(row['checks'] ?? [], 8, state => member(state, 'passed', 'failed', 'untested', 'open')),
       accepted: boolean(row['accepted'] ?? false), checking: boolean(row['checking'] ?? false), stale: boolean(row['stale'] ?? false),
@@ -71,7 +75,24 @@ function worker(value: unknown): LeadWorker {
     replaces: row['replaces'] == null ? null : id(row['replaces']),
     agent: words(row['agent']), brief: words(row['brief']), after: list(row['after'], 16, id), scope: strings(row['scope'], 12),
     role: member(row['role'], 'builder', 'verifier', 'investigator'), note: words(row['note']), tip: nullable(row['tip']),
-    changed: id(row['changed']), state: member(row['state'], 'planned', 'assigned', 'blocked', 'held', 'failed', 'returned', 'integrated', 'checked') };
+    changed: id(row['changed']), state: member(row['state'], 'planned', 'assigned', 'blocked', 'held', 'failed', 'returned', 'integrated', 'checked'),
+    ...given(row, 'repo', id), ...given(row, 'harness', words), ...given(row, 'why', words),
+    ...optional(row, 'model', value => nullable(value)), ...optional(row, 'effort', value => nullable(value)) };
+}
+
+const publication = (value: unknown) => {
+  const row = object(value);
+  return { remote: words(row['remote']), candidate: text(row['candidate'], 64) };
+};
+
+function repos(value: unknown): readonly LeadRepo[] {
+  const rows = list(value, 20, item => {
+    const row = object(item);
+    return { repo: id(row['repo']), name: words(row['name']), path: words(row['path']), task: id(row['task']),
+      branch: words(row['branch']), candidate: text(row['candidate'], 64), ...given(row, 'published', publication) };
+  });
+  if (new Set(rows.map(row => row.repo)).size !== rows.length) throw invalidResponse();
+  return rows;
 }
 
 function question(value: unknown): LeadQuestion | null {
@@ -119,7 +140,11 @@ function proof(value: unknown): LeadProof | null {
   if (value === null) return null;
   const row = object(value);
   const trial = row['result'] === null ? null : object(row['result']);
-  return { ...target(row), candidate: text(row['candidate'], 64), checker: words(row['checker']), stale: boolean(row['stale']), accepted: boolean(row['accepted']),
+  return { ...target(row), candidate: text(row['candidate'], 64),
+    ...given(row, 'candidates', value => list(value, 20, item => {
+      const other = object(item);
+      return { repo: id(other['repo']), candidate: text(other['candidate'], 64) };
+    })), checker: words(row['checker']), stale: boolean(row['stale']), accepted: boolean(row['accepted']),
     checkedAt: count(row['checkedAt'] ?? 0), headline: text(row['headline'] ?? '', 120),
     attempts: list(row['attempts'] ?? [], 8, id),
     open: list(row['open'] ?? [], 6, item => {
@@ -138,14 +163,14 @@ export function leadDetail(value: unknown, task: number): LeadDetail {
   const raw = object(value), row = object(raw['goal']), limits = object(row['limits']);
   if (row['task'] !== task) throw invalidResponse();
   const closed = row['closed'] == null ? null : object(row['closed']);
-  const published = row['published'] == null ? null : object(row['published']);
   const goal: LeadGoal = { ...identity(row), candidate: text(row['candidate'], 64), branch: words(row['branch']), brief: text(row['brief'], 8000),
     summary: words(row['summary']), criteria: strings(row['criteria'], 8), changes: strings(row['changes'], 12), used: count(row['used']),
     workers: list(row['workers'], 64, worker), question: question(row['question']), proof: proof(row['proof']),
     dated: row['dated'] === undefined ? [] : list(row['dated'], 12, count),
     started: count(row['started'] ?? 0),
     ...(closed ? { closed: { remote: nullable(closed['remote']), at: id(closed['at']) } } : {}),
-    ...(published ? { published: { remote: words(published['remote']), candidate: text(published['candidate'],64) } } : {}),
+    ...given(row, 'published', publication),
+    ...given(row, 'repos', repos),
     moments: list(row['moments'] ?? [], 24, item => {
       const moment = object(item);
       return { revision: id(moment['revision']), at: id(moment['at']), task: moment['task'] === null ? null : id(moment['task']),
@@ -156,10 +181,18 @@ export function leadDetail(value: unknown, task: number): LeadDetail {
     limits: { parallel: limits['parallel'] == null ? null : id(limits['parallel']), assignments: limits['assignments'] == null ? null : id(limits['assignments']), integrate: boolean(limits['integrate']),
       builder: nullable(limits['builder']), investigator: nullable(limits['investigator']), verifier: nullable(limits['verifier']) },
   };
-  if (goal.proof && !goal.proof.stale && (goal.proof.candidate !== goal.candidate || goal.proof.checks.length !== goal.criteria.length ||
+  const home = goal.repos?.[0];
+  if (home && (home.task !== goal.task || home.candidate !== goal.candidate)) throw invalidResponse();
+  if (goal.proof && !goal.proof.stale && (goal.proof.candidate !== goal.candidate ||
+    goal.proof.candidates?.some(other => goal.repos?.find(row => row.repo === other.repo)?.candidate !== other.candidate) ||
+    goal.proof.checks.length !== goal.criteria.length ||
     goal.proof.checks.some((check, index) => check.criterion !== goal.criteria[index]) ||
     !goal.workers.some(w => w.task === goal.proof?.task && w.session === goal.proof.session && w.role === 'verifier'))) throw invalidResponse();
-  return { goal, problem: nullable(raw['problem']), talks: talks(raw['talks']), remote: nullable(raw['remote'] ?? null), started: started(raw['started']), live: list(raw['live'], 65, item => {
+  return { goal, problem: nullable(raw['problem']), talks: talks(raw['talks']), remote: nullable(raw['remote'] ?? null),
+    ...given(raw, 'remotes', value => list(value, 20, item => {
+      const row = object(item);
+      return { repo: id(row['repo']), remote: nullable(row['remote']) };
+    })), started: started(raw['started']), live: list(raw['live'], 65, item => {
     const entry = object(item);
     return { session: id(entry['session']), status: words(entry['status']), agent: words(entry['agent']),
       ...(entry['harness'] === undefined ? {} : { harness: words(entry['harness']) }), doing: nullable(entry['doing'] ?? null) };

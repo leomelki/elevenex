@@ -39,6 +39,7 @@ import type {
   SessionChatPage,
   SessionChatState,
   SessionChatPlanUsage,
+  SessionChatPreset,
   SessionChatPresetDefault,
   SessionChatCatalog,
   SessionChatBackgroundWork,
@@ -87,7 +88,8 @@ export function requestId(value: unknown): string {
   if (!/^[\w-]{1,100}$/.test(id)) throw invalid();
   return id;
 }
-function presetId(value: unknown): string {
+/** Also the form of a harness ID. */
+export function presetId(value: unknown): string {
   const id = chatText(value, 64);
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) throw invalid();
   return id;
@@ -96,6 +98,23 @@ export function defaultRevision(value: unknown): string {
   const revision = chatText(value, 64);
   if (!/^[a-f0-9]{64}$/.test(revision)) throw invalid();
   return revision;
+}
+export function parseChatPresets(value: unknown): readonly SessionChatPreset[] {
+  const presets = array(value, 24, (value) => {
+    const preset = chatObject(value);
+    return {
+      id: presetId(preset["id"]),
+      name: chatText(preset["name"], 48),
+      provider: chatText(preset["provider"]),
+      providerLabel: chatText(preset["providerLabel"]),
+      model: nullable(preset["model"]),
+      modelLabel: chatText(preset["modelLabel"]),
+      reasoning: nullable(preset["reasoning"]),
+      fast: bool(preset["fast"]),
+    };
+  });
+  if (new Set(presets.map(preset => preset.id)).size !== presets.length) throw invalid();
+  return presets;
 }
 export function parsePresetDefault(value: unknown): SessionChatPresetDefault {
   const raw = chatObject(value);
@@ -646,20 +665,6 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
       decision = { kind: "unsupported" };
     } else throw invalid();
   }
-  const presets = array(raw["presets"], 24, (value) => {
-    const preset = chatObject(value);
-    return {
-      id: presetId(preset["id"]),
-      name: chatText(preset["name"], 48),
-      provider: chatText(preset["provider"]),
-      providerLabel: chatText(preset["providerLabel"]),
-      model: nullable(preset["model"]),
-      modelLabel: chatText(preset["modelLabel"]),
-      reasoning: nullable(preset["reasoning"]),
-      fast: bool(preset["fast"]),
-    };
-  });
-  if (new Set(presets.map(preset => preset.id)).size !== presets.length) throw invalid();
   const controls = chatObject(raw["controls"]);
   const message = (value: unknown) => {
     const message = chatObject(value);
@@ -675,7 +680,7 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
     ...(raw['settledDeliveryId'] === undefined ? {} : { settledDeliveryId: chatDeliveryId(raw['settledDeliveryId']) }),
     ...(raw['historyRewrite'] === undefined ? {} : { historyRewrite: chatText(raw['historyRewrite'], 64) }),
     unseenCompletionAt: raw["unseenCompletionAt"] === null ? null : completionAt(raw["unseenCompletionAt"]),
-    presets,
+    presets: parseChatPresets(raw["presets"]),
     presetDefault: parsePresetDefault(raw["presetDefault"]),
     planUsage: planUsage(raw["planUsage"], raw["provider"]),
     modelQuota: modelQuota(raw["modelQuota"], raw["provider"]),
