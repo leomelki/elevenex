@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { probe, blankTab } = require('./lease.cjs');
+const { probe, blankTab, scopedJson } = require('./lease.cjs');
 const { checkEditor, checkShell, planForLater } = require('./coding.cjs');
 
 const screen = name => '[data-screen="' + name + '"]:not([inert]) ';
@@ -31,6 +31,21 @@ async function newTask(browser, { first, second }) {
   assert.notEqual(session, first.session);
   console.log('Desk created a second task and delivered its opening brief.');
   return { task, session, prompt: second.prompt };
+}
+
+async function runningThreads(browser, targets) {
+  // Echo is paused in both tasks. Query the global directory through Angular's
+  // existing lease independently of how the current Threads page fills its rows.
+  const page = await scopedJson(browser, '/api/desktop-workspace/threads?view=running&limit=2');
+  assert.equal(page.nextCursor, null);
+  assert.equal(page.items.length, targets.length);
+  for (const { task, session } of targets) {
+    const item = page.items.find(item => item.session.id === session);
+    assert.equal(item?.task.id, task);
+    assert.equal(item.session.taskId, task);
+    assert.equal(item.session.status, 'running');
+  }
+  console.log('The scoped global Threads service returned both running Echo sessions and their tasks.');
 }
 
 async function conversations(browser, work) {
@@ -99,6 +114,7 @@ async function conversations(browser, work) {
   await start(first, firstDraft);
   await start(second, secondDraft);
   for (const target of [first, second]) await wait(row(target) + ' [data-state=running]');
+  if (traffic.proof) await runningThreads(browser, [first, second]);
   await open(second, secondDraft);
   // The Rust fixture releases the paused agent turns on this signal.
   process.stdout.write('ECHO_CONTINUE\n');
@@ -194,4 +210,4 @@ async function workspace(browser, work) {
   return drafts;
 }
 
-module.exports = { workspace };
+module.exports = { workspace, row, route, composer };

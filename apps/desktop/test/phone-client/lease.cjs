@@ -1,5 +1,19 @@
 const assert = require('node:assert/strict');
 
+function scopedJson({ evaluate, traffic }, path, body = null) {
+  return evaluate(async (doc, path, body, proof) => {
+    const reply = await fetch(path, {
+      method: body ? 'POST' : 'GET', mode: 'same-origin', credentials: proof ? 'omit' : 'same-origin',
+      referrer: '', referrerPolicy: 'strict-origin', redirect: 'error', cache: 'no-store',
+      headers: { 'X-Elevenex-Phone': '1', ...(proof && { 'X-Elevenex-Document': proof }),
+        ...(body && { 'Content-Type': 'application/json' }) },
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10_000),
+    });
+    if (!reply.ok) throw new Error('Unexpected workspace operation status ' + reply.status);
+    return reply.json();
+  }, '/phone/' + traffic.scope() + path, body, traffic.proof);
+}
+
 // Additional browser requests, like the menu smoke. Angular alone pairs and
 // opens the document. Observe its scope on the wire instead of opening a
 // competing lease or reaching into Angular's services.
@@ -87,4 +101,4 @@ function viewer(evaluate, path, kind, proof) {
   }, path, kind, proof);
 }
 
-module.exports = { probe, blankTab };
+module.exports = { probe, blankTab, scopedJson };

@@ -1,28 +1,28 @@
 // Only used by the disposable Rust phone trial. These checks use the same
 // scoped gateway as the UI. No workspace paths or engine keys cross into it.
 const assert = require('node:assert/strict');
+const { scopedJson } = require('./lease.cjs');
 
 const active = screen => '[data-screen="' + screen + '"]:not([inert]) ';
 const tab = name => 'button[data-tab="' + name + '"]';
 
-async function checkEditor({ click, wait, fill, evaluate, traffic }, task) {
-  const file = control => active('files') + '[data-focus="' + control + '"]';
-  const base = '/phone/' + traffic.scope() + '/api/code-workspaces/' + task;
-  const request = (path, body = null) => evaluate(async (doc, path, body, proof) => {
-    const reply = await fetch(path, {
-      method: body ? 'POST' : 'GET', mode: 'same-origin', credentials: proof ? 'omit' : 'same-origin',
-      referrer: '', referrerPolicy: 'strict-origin', redirect: 'error', cache: 'no-store',
-      headers: { 'X-Elevenex-Phone': '1', ...(proof && { 'X-Elevenex-Document': proof }),
-        ...(body && { 'Content-Type': 'application/json' }) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!reply.ok) throw new Error('Unexpected file operation status ' + reply.status);
-    return reply.json();
-  }, base + path, body, traffic.proof);
-  const target = await request('');
+async function sourceFile(browser, task) {
+  const base = '/api/code-workspaces/' + task;
+  const target = await scopedJson(browser, base);
   assert.equal(target.taskId, task);
   const address = { identity: target.identity, path: '/src/main.rs' };
-  const read = () => request('/read', address);
+  return {
+    read: () => scopedJson(browser, base + '/read', address),
+    write: (revision, text) => scopedJson(browser, base + '/write', {
+      ...address, revision, content: Buffer.from(text).toString('base64'),
+    }),
+  };
+}
+
+async function checkEditor(browser, task) {
+  const { click, wait, fill, evaluate } = browser;
+  const file = control => active('files') + '[data-focus="' + control + '"]';
+  const { read, write } = await sourceFile(browser, task);
   const text = file => Buffer.from(file.content, 'base64').toString('utf8').replaceAll('\r\n', '\n');
   const initial = await read();
   const saved = 'fn main() { println!("first save"); }\n';
@@ -49,9 +49,7 @@ async function checkEditor({ click, wait, fill, evaluate, traffic }, task) {
   assert.equal(text(await read()), saved);
 
   // Another writer changes the file in the same disposable checkout.
-  const receipt = await request('/write', {
-    ...address, revision: disk.revision, content: Buffer.from(concurrent).toString('base64'),
-  });
+  const receipt = await write(disk.revision, concurrent);
   assert.ok(receipt.revision && receipt.revision !== disk.revision);
   await click(file('file-actions'));
   await click(file('check-disk'));
@@ -125,4 +123,4 @@ async function planForLater({ click, fill, wait, evaluate, traffic }) {
   console.log('Planning in another project kept the brief unsent and restored the original thread draft.');
 }
 
-module.exports = { checkEditor, checkShell, planForLater };
+module.exports = { checkEditor, checkShell, planForLater, sourceFile };
