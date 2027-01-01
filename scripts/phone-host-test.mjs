@@ -8,6 +8,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { bundle, compilePackages } from '../apps/browser-host/build.mjs';
+import { phoneTestArgs } from './phone-test-files.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const desktop = join(root, 'apps/desktop');
@@ -31,7 +32,7 @@ compilePackages();
 await run(process.execPath, [compiler, '-p', join(root, 'packages/artefact-preview/tsconfig.json')], root);
 await run(process.execPath, [compiler, '-p', join(desktop, 'tsconfig.json')], root);
 await bundle(join(browser, 'src/main.ts'), join(browser, 'dist/main.cjs'));
-await run(process.execPath, ['--test', join(desktop, 'test/phone-host.test.cjs')], root);
+await run(process.execPath, await phoneTestArgs(desktop), root);
 
 // Cargo may need the installed toolchain's environment. Keep it separate from
 // the temporary OS profile in which the test engine and shell actually run.
