@@ -15,6 +15,11 @@ def toolchain = ndkHome.map { "$it/toolchains/llvm/prebuilt/${host}-x86_64/bin" 
 abstract class CollectConnect extends Sync {
     @OutputDirectory abstract DirectoryProperty getJniDirectory()
 }
+
+// Keep the trial self-contained. Only the instrumentation APK gets this copy.
+abstract class CollectPhoneTrial extends Sync {
+    @OutputDirectory abstract DirectoryProperty getTrialDirectory()
+}
 def linkTasks = abis.collect { abi ->
     def target = targets[abi]
     def library = new File(rust, "$target/release/libelevenex_mobile.so")
@@ -68,6 +73,19 @@ androidComponents.onVariants(androidComponents.selector().all()) { variant ->
         }
     }
     variant.sources.jniLibs.addGeneratedSourceDirectory(nativeLibraries) { it.jniDirectory }
+    variant.deviceTests.each { name, test ->
+        def trial = tasks.register("collect${test.name.capitalize()}Phone", CollectPhoneTrial) {
+            def bundle = file('../../desktop/phone')
+            inputs.file(new File(bundle, 'index.html')).withPropertyName('phoneBuild')
+            from(bundle) {
+                include 'index.html', 'main-*.js', 'chunk-*.js', 'styles-*.css', 'manifest.webmanifest',
+                        'fonts/*.woff2', 'fonts/*.ttf', 'icons/*.svg', 'icons/*.png', 'icons/*.ico'
+                into 'phone'
+            }
+            into trialDirectory
+        }
+        test.sources.assets.addGeneratedSourceDirectory(trial) { it.trialDirectory }
+    }
 }
 
 def policyClasses = tasks.register('compilePolicyChecks', JavaCompile) {
