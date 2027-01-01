@@ -3,9 +3,9 @@ import { DOCUMENT } from '@angular/common';
 import { Subject } from 'rxjs';
 import { workspaceNavigationLimits } from '@elevenex/shared';
 import type {
-  BackendResult, EnvironmentContext, EnvironmentSelection, SessionAgentReference, WorkspaceActivity, WorkspaceBranch, WorkspaceChange, WorkspaceCreateProject,
+  BackendClientError, BackendResult, EnvironmentContext, EnvironmentSelection, SessionAgentReference, WorkspaceActivity, WorkspaceBranch, WorkspaceChange, WorkspaceCreateProject,
   WorkspaceGitSummary, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectSession, WorkspaceRepository, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery,
-  WorkspaceViewState,
+  WorkspaceTaskPage, WorkspaceViewState,
 } from '@elevenex/shared';
 import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
@@ -24,6 +24,7 @@ import {
 import { WorkspaceFollower, type Followed } from './workspace-follower';
 import { nativeAgentRowId, WorkspaceNativeAgents } from './workspace-native-agents';
 import { WorkspaceOutline, type OutlineQuery } from './workspace-outline';
+import { WorkspaceReads, type SidebarRead } from './workspace-reads';
 import { WorkspaceResume } from './workspace-resume';
 import { WorkspaceSessionCreation } from './workspace-session-creation';
 import { WorkspaceSessionOutbox } from './workspace-session-outbox';
@@ -109,7 +110,10 @@ export class WorkspaceStore {
   readonly sessionDisclosures = signal<ReadonlyMap<string, TaskSessionDisclosure>>(new Map());
   readonly sessionArchiveUndo = signal<{ readonly scopeId: string; readonly session: WorkspaceSession; readonly group?: boolean } | null>(null);
   readonly scopeId = signal<string | null>(null);
-  readonly offline = computed(() => !!this.scopeId() && (this.backend.state().scope?.id !== this.scopeId() || this.restoring() && !!this.chosen() && this.chosen()?.scopeId !== this.scopeId()));
+  /** The retained scope identifies cached rows. Only the live scope can serve a read,
+   * including a retry before we have reconciled the selected conversation. */
+  readonly canRead = computed(() => this.enabled() && !!this.scopeId() && this.backend.state().scope?.id === this.scopeId());
+  readonly offline = computed(() => !!this.scopeId() && (!this.canRead() || this.restoring() && this.asOf() !== null));
   readonly asOf = signal<number | null>(null);
   readonly asOfLabel = computed(() => { const at = this.asOf(); return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; });
   private readonly journal = inject(WorkspaceWritingJournal, { optional: true });
@@ -130,7 +134,16 @@ export class WorkspaceStore {
   readonly activeProject = signal('all');
   readonly filter = signal<SummaryStatus | null>(null);
   readonly closed = signal(false);
-  readonly loading = signal(false);
+  private readonly reads = new WorkspaceReads({
+    scope: () => !this.disposed && this.canRead() ? this.scopeId() : null,
+    project: () => this.activeProject(),
+    hidden: () => this.visibility.hidden(),
+    opening: () => this.restoring(),
+    started: () => { this.listChoice++; this.error.set(null); },
+    failed: message => this.error.set(message),
+    refresh: request => this.readWorkspace(request),
+  });
+  readonly loading = this.reads.loading;
   /** A task without a conversation to show yet: it is being set up, or needs a person. */
   private readonly pendingTaskId = signal<number | null>(null);
   readonly pendingTask = computed(() => this.outline.task(this.pendingTaskId()));
@@ -251,9 +264,8 @@ export class WorkspaceStore {
     }
     return counts;
   });
-  /** Counts readings of the whole workspace, and of the list of tasks. */
-  private revision = 0;
-  private listRevision = 0;
+  /** Activity may arrive over the stream before the corresponding project page. */
+  private activityRevision = 0;
   /** Counts the lists that somebody asked for. Reading the same one again is not going elsewhere. */
   private listChoice = 0;
   private disposed = false;
@@ -276,13 +288,17 @@ export class WorkspaceStore {
         if (!next && this.scopeId() && (!scope || !this.enabled())) {
           this.suspend(); return;
         }
+        // A fast reconnect can overtake the render that would have suspended us.
+        if (next && this.scopeId() === this.backend.interruptedScope) this.suspend();
         if (next && this.suspended) this.recover(next);
         else this.reset(next);
         if (next) void this.refresh();
       });
     });
-    // A gap that was heard of while something else was being read.
-    effect(() => { if (!this.loading() && !this.restoring()) untracked(() => void this.reread()); });
+    // A retry or invalidation may be waiting for this window to be visible.
+    effect(() => {
+      if (this.canRead() && !this.visibility.hidden()) untracked(() => this.reads.resume());
+    });
     // What the window shows is what it follows.
     effect(() => {
       const scope = this.scopeId(), task = this.taskSelection()?.taskId;
@@ -309,7 +325,8 @@ export class WorkspaceStore {
     inject(DestroyRef).onDestroy(() => {
       this.saveBeforeExit();
       this.taskOutbox.dispose(); this.sessionOutbox.dispose(); this.sessionCreation.dispose();
-      this.disposed = true; this.revision++; this.listRevision++; clearTimeout(this.rereadTimer);
+      this.disposed = true; this.reads.reset();
+      this.outline.clear('');
       for (const subject of [this.requestedPanel, this.terminalNews, this.appNews, this.taskNews]) subject.complete();
       this.follower.close(); this.stopBranchSearch();
     });
@@ -320,8 +337,8 @@ export class WorkspaceStore {
     const scope = this.scopeId();
     if (!scope || !this.valid(scope)) return;
     // Everything may be different. Names of projects are shown in many places.
-    if (change.reset || change.projects) { this.unread++; void this.reread(); }
-    if (change.activity) this.activity.set(change.activity);
+    if (change.reset || change.projects) this.reads.invalidate();
+    if (change.activity) { this.activityRevision++; this.activity.set(change.activity); }
     this.outline.apply(change);
     this.keepSelection(change);
     if (change.git || change.gitFailed) this.shownGit.set({ summary: change.git ?? null });
@@ -358,14 +375,16 @@ export class WorkspaceStore {
     this.suspended = true; this.asOf.set(Date.now()); this.outageTasks = this.outline.tasks();
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.closeUndo.set(null); this.archiveUndo.set(null); this.sessionArchiveUndo.set(null);
-    this.revision++; this.listRevision++; this.stopBranchSearch();
+    this.reads.reset(); this.stopBranchSearch();
+    this.follower.close();
+    this.outline.rebind('');
     if (this.inFlightMutations) { this.mutationUncertain.set(true); this.error.set('The last change is unconfirmed. Check its outcome when the machine is back.'); }
-    this.busy.set(false); this.loading.set(false);
+    this.busy.set(false);
   }
   private recover(scope: string): void {
     const previous = this.scopeId()!;
     const pending = this.pendingTask();
-    const selection = this.chosen() ?? (!pending && !this.closed() && !this.selectedCreation()
+    const selection = this.chosen() ?? (!pending && !this.taskPage() && !this.closed() && !this.selectedCreation()
       ? this.rememberedSession(this.activeProject()) : undefined);
     this.resumeContext ??= { projectId: this.activeProjectId(), taskId: selection?.taskId ?? pending?.id ?? null,
       sessionId: selection?.sessionId ?? null, draft: '', cursor: null, workspace: this.viewState() };
@@ -452,76 +471,57 @@ export class WorkspaceStore {
     });
   }
 
-  /** Read everything that is shown. Also how a person asks whether an unconfirmed change was made. */
-  async refresh(): Promise<void> {
-    const scope = this.scopeId();
-    if (!scope) return;
-    const revision = ++this.revision;
-    this.loading.set(true); this.error.set(null);
-    if (!this.resumeLoaded) {
+  /** Manual refresh, first open and reconnect all reconcile the same two pages. */
+  refresh(): Promise<void> { return this.reads.refresh(); }
+
+  private async readWorkspace(request: SidebarRead, query?: OutlineQuery): Promise<boolean> {
+    const { scope, current, quietly, failed } = request;
+    if (!this.resumeLoaded && !quietly) {
       const environment = this.backend.state().scope?.environment;
-      if (!environment) return;
-      const context = await this.resume.load(environment, () => this.current(scope, revision));
-      if (!this.current(scope, revision)) return;
+      if (!environment) return false;
+      const context = await this.resume.load(environment, current);
+      if (!current()) return false;
       this.resumeLoaded = context !== null;
       if (context && !this.resumeNavigationCancelled) {
         this.resumeContext = context; this.restoring.set(true); this.applyView(context);
       }
     }
     const saved = this.restoring() ? this.resumeContext : null;
-    const { unread } = this;
-    const wanted = this.chosen() ?? (this.pendingTaskId() !== null ? { taskId: this.pendingTaskId()!, sessionId: null }
-      : saved?.taskId ? { taskId: saved.taskId, sessionId: saved.sessionId } : this.closed() || this.selectedCreation() ? null : this.rememberedSession(this.activeProject()) ?? null);
-    const done = await this.readWorkspace(scope, revision, wanted);
-    if (!this.current(scope, revision)) return;
-    if (done) {
-      if (this.unread === unread) this.unread = 0;
-      const selected = this.chosen();
-      if (saved && selected?.taskId === saved.taskId && this.panelOpen()) this.wideReview.set(!!saved.workspace?.wideReview);
-      this.resumeContext = null; this.restoring.set(false); this.asOf.set(null);
-      this.mutationUncertain.set(false);
-      this.outbox?.connect(scope); this.taskOutbox.connect(scope); this.sessionOutbox.connect(scope);
-    }
-    this.loading.set(false);
-  }
-
-  /** Changes that the stream did not bring in full. It goes on behind them, so nobody
-   * tells of them again: they are owed until everything was read. */
-  private unread = 0;
-  private rereadTimer?: ReturnType<typeof setTimeout>;
-  /** After a gap in the stream, without disturbing what the person does. */
-  private async reread(): Promise<void> {
-    clearTimeout(this.rereadTimer);
-    const scope = this.scopeId(), { unread } = this;
-    if (!scope || !unread || this.loading() || this.restoring()) return;
-    const done = await this.readWorkspace(scope, this.revision, this.chosen() ?? (this.pendingTaskId() === null ? null : { taskId: this.pendingTaskId()!, sessionId: null }), true);
-    // A later change is being read already.
-    if (!this.valid(scope) || this.unread !== unread) return;
-    if (done) this.unread = 0;
-    else this.rereadTimer = setTimeout(() => void this.reread(), 5000);
-  }
-
-  /** Projects and tasks in one go. `wanted` is shown again if it still exists. */
-  private async readWorkspace(scope: string, revision: number, wanted: { readonly taskId: number; readonly sessionId: number | null } | null, quietly = false): Promise<boolean> {
-    const current = () => this.current(scope, revision);
-    const list = this.listRevision, project = this.activeProjectId();
+    const { navigationIntent, activityRevision } = this;
+    const pending = this.pendingTaskId(), first = this.taskPage() ? this.outline.tasks()[0] : undefined;
+    const wanted = this.chosen() ?? (pending !== null ? { taskId: pending, sessionId: null }
+      : saved?.taskId ? { taskId: saved.taskId, sessionId: saved.sessionId }
+      : quietly || first || this.closed() || this.selectedCreation() ? null : this.rememberedSession(this.activeProject()) ?? null);
+    // Keep an older page in view even without a selection. Its cursor points
+    // to the following page, so use a task on this one as the anchor.
+    const anchor = this.selectedCreation()?.taskId ?? first?.id;
+    const list = query ?? this.near(wanted ?? (anchor === undefined ? null : { taskId: anchor, sessionId: null }));
+    const project = list.projectId;
     this.readings.update(count => count + 1);
     const [projects, shown] = await Promise.all([
-      this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, ...(project === null ? {} : { project }) }), current, quietly),
-      this.showTasks(this.near(wanted), { quietly, part: true, accept: () => current() && (!quietly || this.listRevision === list + 1) }),
+      this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, ...(project === null ? {} : { project }) }), current, failed),
+      this.readTasks(request, list),
     ]);
     let changes = shown;
     if (!projects || !current()) return false;
     this.projectRecords.set(projects.items); this.projectsCursor.set(projects.nextCursor); this.projectPage.set(projects.earlier);
-    this.activity.set(projects.activity);
+    if (activityRevision === this.activityRevision) this.activity.set(projects.activity);
     if (project !== null && !projects.items.some(item => item.id === project) && this.activeProjectId() === project) {
       // Archived or deleted meanwhile.
       this.activeProject.set('all');
-      changes = await this.showTasks(this.near(null), { quietly, part: true, accept: current });
+      changes = await this.readTasks(request, this.near(null));
     }
-    if (!changes) return false;
+    if (!changes || !current()) return false;
     this.follower.begin(scope, projects.changes, changes);
-    if (!quietly) this.reselect(scope, wanted);
+    if (!query && navigationIntent === this.navigationIntent && (!quietly || this.chosen() === wanted)) {
+      this.reselect(scope, wanted);
+      if (saved && this.chosen()?.taskId === saved.taskId && this.panelOpen()) this.wideReview.set(!!saved.workspace?.wideReview);
+    }
+    if (quietly) return true;
+    this.opened = true; this.outageTasks = null;
+    this.resumeContext = null; this.restoring.set(false); this.asOf.set(null);
+    this.mutationUncertain.set(false);
+    this.outbox?.connect(scope); this.taskOutbox.connect(scope); this.sessionOutbox.connect(scope);
     return true;
   }
 
@@ -576,23 +576,25 @@ export class WorkspaceStore {
     };
   }
 
-  private leaveResume(cancelSavedNavigation = true): void {
-    if (cancelSavedNavigation) { this.resumeNavigationCancelled = true; this.navigationIntent++; }
-    if (!this.restoring()) return;
-    this.restoring.set(false); this.loading.set(false); this.resumeContext = null; this.revision++;
+  private leaveResume(): void {
+    // Choosing a conversation cancels saved navigation, but the window still
+    // needs both lists and a stream position for the new connection.
+    this.resumeNavigationCancelled = true; this.resumeContext = null; this.navigationIntent++;
   }
 
   async nextProjects(): Promise<void> {
-    const scope = this.scopeId(), cursor = this.projectsCursor();
-    if (!scope || !cursor || this.loading()) return;
-    this.loading.set(true);
-    const result = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, cursor }));
-    if (result) {
-      this.projectRecords.set(result.items); this.projectsCursor.set(result.nextCursor); this.projectPage.set(result.earlier); this.activity.set(result.activity);
+    const cursor = this.projectsCursor();
+    if (!cursor || this.loading() || !this.canRead() || !this.opened) return;
+    this.leaveResume();
+    await this.reads.navigate(async request => {
+      const { scope, current, failed } = request, { activityRevision } = this;
+      const result = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, cursor }), current, failed);
+      if (!result || !current()) return false;
+      this.projectRecords.set(result.items); this.projectsCursor.set(result.nextCursor); this.projectPage.set(result.earlier);
+      if (activityRevision === this.activityRevision) this.activity.set(result.activity);
       this.activeProject.set('all');
-      await this.loadTasks();
-    }
-    if (this.scopeId() === scope) this.loading.set(false);
+      return !!await this.readTasks(request, this.near(this.chosen()));
+    });
   }
 
   async selectProject(id: string, options: { restoreSession?: boolean } = {}): Promise<void> {
@@ -601,9 +603,10 @@ export class WorkspaceStore {
     this.localSessionId.set(null);
     this.leaveResume();
     const scope = this.scopeId();
-    if (scope && this.offline() && this.outageTasks) {
+    if (scope && !this.canRead() && this.outageTasks) {
       this.pendingTaskId.set(null);
-      this.activeProject.set(id); this.outline.narrow(this.outageTasks.filter(task => id === 'all' || String(task.projectId) === id));
+      this.activeProject.set(id);
+      this.outline.narrow(this.outageTasks.filter(task => id === 'all' || String(task.projectId) === id), this.near(null));
       if (remembered && this.outline.session(remembered.taskId, remembered.sessionId)) {
         this.chosen.set({ scopeId: scope, taskId: remembered.taskId, sessionId: remembered.sessionId });
       } else if (remembered || !this.outline.task(this.chosen()?.taskId)) this.chosen.set(null);
@@ -614,40 +617,32 @@ export class WorkspaceStore {
     this.pendingTaskId.set(null); this.activeProject.set(id); this.filter.set(null); this.closed.set(false); this.detail.set(null);
     // Keep every matching row mounted while loading, including unselected tasks.
     // Removing survivors here makes Fold exit/re-enter and can lose local state.
-    this.outline.narrow(this.outline.tasks().filter(belongs));
+    this.outline.narrow(this.outline.tasks().filter(belongs), this.near(null));
     if (!this.outline.task(this.chosen()?.taskId)) this.chosen.set(null);
     const intent = this.navigationIntent, target = remembered ?? this.chosen();
     const shown = await this.showTasks(this.near(target));
     // A pick in a surviving row meanwhile wins over the remembered conversation.
-    if (shown && scope && remembered && intent === this.navigationIntent) this.reselect(scope, remembered);
+    if (shown && scope && target && intent === this.navigationIntent) this.reselect(scope, target);
   }
 
   async loadTasks(cursor?: string): Promise<void> {
+    if (!this.canRead()) return;
     this.leaveResume();
-    if (cursor) this.localSessionId.set(null);
-    await this.showTasks({ ...this.near(cursor ? null : this.chosen()), ...(cursor ? { cursor } : {}) });
+    this.localSessionId.set(null);
+    await this.showTasks({ ...this.near(null), ...(cursor ? { cursor } : {}) });
   }
 
-  /** Read a page of tasks and show it: where the changes go on from there, or null if it
-   * failed or something else was asked for meanwhile. A `part` of something larger does not
-   * say when that is loaded. */
-  private async showTasks(query: OutlineQuery, { quietly = false, part = false, accept = () => true }: { quietly?: boolean; part?: boolean; accept?: () => boolean } = {}): Promise<string | null> {
-    const scope = this.scopeId();
-    if (!scope) return null;
-    const revision = ++this.listRevision;
-    if (!quietly) this.listChoice++;
-    const current = () => revision === this.listRevision && this.valid(scope) && accept();
-    if (!quietly && !part) { this.loading.set(true); this.error.set(null); }
-    try {
-      const page = await this.read(scope, () => this.outline.show(query, current), current, quietly);
-      if (!page || !current()) return null;
-      this.opened = true;
-      this.closed.set(page.state === 'finished');
-      this.keepSelection();
-      return page.changes;
-    } finally {
-      if (!quietly && !part && revision === this.listRevision && this.valid(scope)) this.loading.set(false);
-    }
+  private showTasks(query: OutlineQuery): Promise<boolean> {
+    return this.reads.navigate(async request => this.opened && !this.restoring()
+      ? !!await this.readTasks(request, query) : this.readWorkspace(request, query));
+  }
+
+  private async readTasks({ scope, current, failed }: SidebarRead, query: OutlineQuery, accept?: (page: WorkspaceTaskPage) => boolean): Promise<string | null> {
+    const page = await this.read(scope, () => this.outline.show(query, page => current() && (!accept || accept(page))), current, failed);
+    if (!page || !current()) return null;
+    this.closed.set(page.state === 'finished');
+    this.keepSelection();
+    return page.changes;
   }
 
   async revealBrowserTask(taskId: number): Promise<void> {
@@ -756,22 +751,26 @@ export class WorkspaceStore {
 
   private async resolveSession(scopeId: string, source: WorkspaceSelection | null, taskId: number, sessionId: number, projectId: number | null = null): Promise<WorkspaceSelection | null> {
     const request = ++this.linkedSessionRequest;
-    const project = this.activeProject();
-    const current = () => this.valid(scopeId) && request === this.linkedSessionRequest && project === this.activeProject() &&
+    const project = this.activeProject(), intent = this.navigationIntent;
+    const current = () => this.valid(scopeId) && this.canRead() && request === this.linkedSessionRequest &&
+      intent === this.navigationIntent && project === this.activeProject() &&
       (this.chosen() === source || this.chosen() === null);
+    if (!this.opened) {
+      await this.refresh();
+      if (!current() || !this.opened) return null;
+    }
     if (this.outline.task(taskId)) {
       if (!this.outline.session(taskId, sessionId)) await this.outline.include(taskId, sessionId);
       if (!current()) return null;
     } else {
-      this.listRevision++; this.listChoice++;
       // Without a state, the reply is of the list that has the task.
-      const shown = await this.read(scopeId, () => this.outline.show({ projectId, task: taskId, session: sessionId }, page => current() &&
-        page.items.some(row => row.id === taskId && row.sessions.items.some(session => session.id === sessionId))), current);
-      if (!this.valid(scopeId) || request !== this.linkedSessionRequest) return null;
+      const shown = await this.reads.navigate(async read => !!await this.readTasks(read, { projectId, task: taskId, session: sessionId },
+        page => current() && page.items.some(row => row.id === taskId && row.sessions.items.some(session => session.id === sessionId))));
+      if (!current()) return null;
       if (shown) {
         this.leaveResume(); this.pendingTaskId.set(null);
         this.activeProject.set(projectId === null ? 'all' : String(projectId));
-        this.filter.set(null); this.closed.set(shown.state === 'finished');
+        this.filter.set(null);
       } else if (this.error()) return null;
     }
     if (!this.outline.session(taskId, sessionId)) { this.error.set('This session is no longer available.'); return null; }
@@ -951,7 +950,7 @@ export class WorkspaceStore {
     if (detail && accept()) {
       const repoId = this.initialTaskRepository(detail.repositories.items);
       const page = repoId
-        ? await this.read(scope, () => this.api.workspaceBranches(scope, { repoId: Number(repoId), limit: 50, includeRemote: true }), accept, true).catch(() => null)
+        ? await this.read(scope, () => this.api.workspaceBranches(scope, { repoId: Number(repoId), limit: 50, includeRemote: true }), accept, () => undefined)
         : null;
       if (accept()) {
         const branches = new Map<string, readonly BranchInfo[]>();
@@ -1154,9 +1153,9 @@ export class WorkspaceStore {
   }
 
   async showClosed(closed = !this.closed()): Promise<void> {
-    this.leaveResume();
+    if (!this.canRead()) return;
     this.pendingTaskId.set(null); this.localSessionId.set(null); this.closed.set(closed); this.chosen.set(null);
-    this.outline.narrow([]);
+    this.outline.narrow([], this.near(null));
     await this.loadTasks();
   }
   async retryPreparation(recovery?: WorkspaceTaskRecovery): Promise<void> {
@@ -1278,16 +1277,17 @@ export class WorkspaceStore {
     await this.showTasks(this.near({ taskId, sessionId: null }));
   }
 
-  /** The value, or null after saying why there is none. Nobody asked for a quiet read, so it says nothing. */
-  private async read<T>(scope: string, operation: () => Promise<BackendResult<T> | null>, accept: () => boolean = () => true, quietly = false): Promise<T | null> {
+  /** The value, or null after reporting a failure to the current owner. */
+  private async read<T>(scope: string, operation: () => Promise<BackendResult<T> | null>, accept: () => boolean = () => true,
+    failed: (error: BackendClientError) => void = error => this.error.set(error.message)): Promise<T | null> {
     if (!this.valid(scope) || !accept()) return null;
     try {
       const result = await operation();
       if (!result || !this.valid(scope) || !accept()) return null;
       if (result.ok) return result.value;
-      if (!quietly) this.error.set(result.error.message);
+      failed(result.error);
     } catch {
-      if (!quietly && this.valid(scope) && accept()) this.error.set('The backend could not be reached. Refresh to reconnect.');
+      if (this.valid(scope) && accept()) failed({ code: 'transport', message: 'The backend could not be reached. Refresh to reconnect.' });
     }
     return null;
   }
@@ -1309,10 +1309,9 @@ export class WorkspaceStore {
     return null;
   }
   private valid(scope: string): boolean { return !this.disposed && this.scopeId() === scope && this.backend.state().scope?.id === scope; }
-  private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
     this.navigationEpoch.update(epoch => epoch + 1);
-    this.revision++; this.listRevision++;
+    this.reads.reset();
     this.follower.close();
     this.outline.clear(scope ?? '');
     this.scopeId.set(scope);
@@ -1335,7 +1334,7 @@ export class WorkspaceStore {
     this.mutationUncertain.set(false);
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.stopBranchSearch(); this.branches.set(new Map()); this.baseBranches.set(new Map()); this.defaultBranches.set(new Map());
-    this.busy.set(false); this.error.set(null); this.loading.set(false);
+    this.busy.set(false); this.error.set(null);
   }
 }
 

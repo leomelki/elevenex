@@ -9,6 +9,7 @@ header, their dialogs, and the state behind them. What the engine sends and when
 | | |
 | --- | --- |
 | `WorkspaceStore` | Selection, what is shown, dialogs, and every change a person makes. One per connected machine |
+| `WorkspaceReads` | Which sidebar request owns loading and error feedback, pending refreshes and retries |
 | `WorkspaceOutline` | The rows: a page of tasks and what is known of their conversations |
 | `WorkspaceFollower` | The stream of changes, while the window can be seen |
 | `TaskOutlines` | View models for the sidebar. A task that did not change keeps its own |
@@ -36,9 +37,12 @@ first project; the machine container owns its flight into the rail.
 - Opening reads projects and tasks once. After that rows arrive by themselves; **do not poll and do
   not read a list again after a change.** Make a request that answers with rows through
   `WorkspaceOutline.during`, so that news which overtook the answer is not lost.
-- `reread()` replaces the lists quietly: after `reset`, when the list of projects changed, and for
-  the refresh button. What did not change keeps its object, so nothing is drawn again. Lists that
-  somebody opened further stay until they have been read again.
+- `WorkspaceReads` shares simultaneous refreshes. A new navigation takes priority over an old
+  read. A stream `reset` or project change refreshes the lists quietly. Changes that arrive
+  during a read need only one follow-up when it finishes. Background work waits for a visible
+  window. Unchanged rows keep their objects and expanded lists stay visible during the read.
+- Refresh keeps the selected conversation or, on an older page without a selection, the first
+  visible task. **Newest tasks** explicitly returns to the start.
 - A page has 20 tasks, each with its latest 20 conversations at the top level and everything that
   is running, waiting, failed or unseen, wherever it is nested. Older, nested and archived ones are
   read when they are opened, 20 at a time.
@@ -133,9 +137,13 @@ scope.
 
 ## A machine that is away
 
-What is loaded stays and can be browsed; `offline()` and `asOf` say so. When the machine is back,
-the store takes over the new scope, reads the part of the list that has the selection, and goes
-on. Another machine under the same name clears everything.
+What is loaded stays and can be browsed. `offline()` and `asOf` mark the snapshot.
+Use `canRead()` for refresh and paging controls because the retained scope may be offline.
+After reconnect, the current project and task pages establish the new stream position before
+waiting work resumes. Picking a different project during recovery finishes that process on
+the new project. If opening is interrupted, the sidebar releases the loading indicator, shows
+the error and retries up to twice at five-second intervals. Refresh is available between
+attempts. Another machine under the same name clears everything.
 
 Up to ten tasks and ten conversations can wait to be created. Each is written down as being sent
 before it is, and is sent once. A task is looked up by its `requestId` when its outcome is unknown.

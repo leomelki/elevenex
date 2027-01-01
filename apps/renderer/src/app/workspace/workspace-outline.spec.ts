@@ -30,10 +30,11 @@ describe('the outline of tasks and conversations', () => {
   it('keeps the same objects for what has not changed, so that nothing is shown anew', async () => {
     const { outline, api, engine } = setup();
     await outline.show(all, yes);
-    const tasks = outline.tasks(), known = outline.conversations().get(1);
+    const tasks = outline.tasks(), conversations = outline.conversations(), known = conversations.get(1);
     engine.readTasks = (read => query => structuredClone(read.call(engine, query)))(engine.readTasks);
     await outline.show(all, yes);
-    expect(outline.tasks().every((task, index) => task === tasks[index])).toBe(true);
+    expect(outline.tasks()).toBe(tasks);
+    expect(outline.conversations()).toBe(conversations);
     expect(outline.conversations().get(1)).toBe(known);
     outline.apply(workspaceChange({ tasks: [{ ...tasks[0]! }], sessions: [{ ...known!.rows[0]! }] }));
     expect([outline.tasks()[0] === tasks[0], outline.conversations().get(1) === known]).toEqual([true, true]);
@@ -90,6 +91,51 @@ describe('the outline of tasks and conversations', () => {
     outline.clear('other');
     answer.resolve(ok(workspaceTask(1))); await late;
     expect(outline.tasks()).toEqual([]);
+  });
+
+  it('discards buffered changes with their superseded page and ignores writes from a previous connection', async () => {
+    const { outline, engine, api } = setup();
+    await outline.show(all, yes);
+    const held = deferred<BackendResult<WorkspaceTaskPage>>();
+    api.workspaceTasks.mockReturnValueOnce(held.promise);
+    const old = outline.show(all, yes);
+    outline.apply(workspaceChange({ tasks: [workspaceTask(1, { name: 'Intermediate' })] }));
+    engine.patchTask(1, { name: 'Latest' });
+    await outline.show(all, yes);
+    held.resolve(ok(taskPage([])));
+    expect(await old).toBeNull();
+    expect(outline.task(1)?.name).toBe('Latest');
+
+    const mutation = deferred<BackendResult<WorkspaceTask>>();
+    const writing = outline.during(() => mutation.promise, task => outline.putTask(task));
+    outline.rebind('back');
+    await outline.show(all, yes);
+    mutation.resolve(ok(workspaceTask(1, { name: 'Old reply' }))); await writing;
+    expect(outline.task(1)?.name).toBe('Latest');
+  });
+
+  it('keeps session paging usable after a failed task refresh and an interrupted read', async () => {
+    const { outline, engine, api } = setup();
+    engine.sessions = Array.from({ length: 60 }, (_, i) => workspaceSession(i + 1, 1));
+    await outline.show(all, yes);
+    const slow = deferred<void>();
+    api.workspaceSessions.mockImplementationOnce(async (_scope, query) => { await slow.promise; return engine.readSessions(query); });
+    const older = outline.loadOlder(1, 20);
+    api.workspaceTasks.mockResolvedValueOnce({ ok: false, error: { code: 'timeout', message: 'Interrupted' } });
+    await outline.show(all, yes);
+    slow.resolve(); expect(await older).toHaveLength(20);
+
+    const stale = deferred<void>();
+    api.workspaceSessions.mockImplementationOnce(async (_scope, query) => { await stale.promise; return engine.readSessions(query); });
+    const paging = outline.loadOlder(1, 20);
+    outline.rebind('');
+    expect(outline.conversations().get(1)?.older.loading).toBe(false);
+    expect(await outline.loadOlder(1, 20)).toEqual([]);
+    expect(api.workspaceSessions).toHaveBeenCalledTimes(2);
+    outline.rebind('back');
+    await outline.show(all, yes); await settle();
+    stale.resolve(); expect(await paging).toEqual([]);
+    expect(await outline.loadOlder(1, 20)).toHaveLength(20);
   });
 
   it('moves conversations between the open ones and the archive', async () => {
