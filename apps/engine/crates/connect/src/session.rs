@@ -1,24 +1,13 @@
 //! What this machine keeps of its account.
 
-use crate::identity::{Identity, is_account, is_id, is_opaque};
+pub use crate::Session;
+use crate::identity::{is_account, is_id, is_opaque};
 use base::{Context, Error, Kind, Result};
-use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Session {
-    pub identity: Identity,
-    /// Opens the service, and only that.
-    pub token: String,
-    pub account: String,
-    /// The first device of the account, seen when this one joined.
-    pub root: String,
-}
 
 const LONGEST: u64 = 64 * 1024;
 

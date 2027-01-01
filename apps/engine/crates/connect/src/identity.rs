@@ -218,6 +218,7 @@ impl Identity {
         })
     }
     /// Proof that this machine wants to be reached, for one watch of the service.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn hosting(
         &self,
         account: &str,

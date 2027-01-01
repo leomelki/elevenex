@@ -4,9 +4,9 @@
 //! devices. Those are TLS between the devices themselves, so it cannot read them.
 
 use crate::{
+    Session,
     directory::Directory,
     identity::{Certificate, Identity, is_id},
-    session::Session,
 };
 use base::{Error, Result};
 use bytes::Bytes;
@@ -17,20 +17,21 @@ use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use remote::Stream;
 use rustls::{
-    ClientConfig, DigitallySignedStruct, DistinguishedName, RootCertStore, ServerConfig,
-    SignatureScheme,
-    client::danger::HandshakeSignatureValid,
+    ClientConfig, DigitallySignedStruct, DistinguishedName, RootCertStore, SignatureScheme,
+    client::{
+        Resumption,
+        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    },
     crypto::{CryptoProvider, verify_tls13_signature_with_raw_key},
     pki_types::{
         CertificateDer, PrivatePkcs8KeyDer, ServerName, SubjectPublicKeyInfoDer, UnixTime,
     },
-    server::{
-        ClientHello, NoServerSessionStorage, ResolvesServerCert,
-        danger::{ClientCertVerified, ClientCertVerifier},
-    },
-    sign::CertifiedKey,
+    server::danger::{ClientCertVerified, ClientCertVerifier},
+    sign::{CertifiedKey, SingleCertAndKey},
     version::TLS13,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use rustls::{ServerConfig, server::NoServerSessionStorage};
 use serde::Serialize;
 use std::{io, sync::Arc, time::Duration};
 use tokio::{
@@ -38,7 +39,9 @@ use tokio::{
     net::TcpStream,
     time::timeout,
 };
-use tokio_rustls::{TlsAcceptor, TlsConnector};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::TlsConnector;
 use tokio_tungstenite::{
     WebSocketStream, client_async_with_config,
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
@@ -75,6 +78,10 @@ fn unreachable() -> Error {
 }
 /// The service does not know this device any more.
 pub const REVOKED: &str = "connect-revoked";
+
+fn revoked() -> Error {
+    Error::forbidden("This machine is no longer part of the account.").code(REVOKED)
+}
 
 impl Relay {
     pub fn new() -> Result<Self> {
@@ -138,8 +145,7 @@ impl Relay {
             match reply.status() {
                 status if status.is_success() => {}
                 StatusCode::UNAUTHORIZED if token.is_some() => {
-                    return Err(Error::forbidden("This machine is no longer part of the account.")
-                        .code(REVOKED));
+                    return Err(revoked());
                 }
                 status => {
                     return Err(unreachable().source_error(io::Error::other(status.to_string())));
@@ -157,8 +163,11 @@ impl Relay {
     }
 
     async fn socket(&self, path: &str, token: &str, longest: usize) -> Result<Socket> {
-        let failed =
-            |error: tokio_tungstenite::tungstenite::Error| unreachable().source_error(error);
+        use tokio_tungstenite::tungstenite::Error as SocketError;
+        let failed = |error: SocketError| match &error {
+            SocketError::Http(reply) if reply.status() == StatusCode::UNAUTHORIZED => revoked(),
+            _ => unreachable().source_error(error),
+        };
         // `wss` or not is decided by the stream that is underneath.
         let mut request =
             format!("ws://{}/v1/{path}", self.host).into_client_request().map_err(failed)?;
@@ -180,8 +189,18 @@ impl Relay {
         self.socket("watch", &session.token, 4096).await
     }
 
+    /// Only Viewer may select a dial target, from its approved directory.
+    pub(crate) async fn dial(&self, session: &Session, peer: &str) -> Result<Stream> {
+        if !is_id(peer) || peer == session.identity.id() {
+            return Err(Error::invalid("Invalid Connect host."));
+        }
+        let socket = self.socket(&format!("dial/{peer}"), &session.token, PIECE).await?;
+        Ok(Box::new(call(bytes(socket), &session.identity, peer).await?))
+    }
+
     /// Meet the device that was announced with this ticket. The stream is only
     /// returned when the other end has proved to be `peer`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub async fn accept(
         &self,
         session: &Session,
@@ -215,6 +234,7 @@ pub fn bytes<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
 }
 
 /// TLS 1.3 as the server, with a peer that has exactly this certificate.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn greet<S: AsyncRead + AsyncWrite + Send + Unpin>(
     stream: S,
     own: &Identity,
@@ -225,13 +245,7 @@ pub async fn greet<S: AsyncRead + AsyncWrite + Send + Unpin>(
         return Err(refused());
     }
     let provider = cryptography();
-    let key = PrivatePkcs8KeyDer::from(own.key().to_vec()).into();
-    let key = provider.key_provider.load_private_key(key);
-    let key = key.map_err(|error| {
-        Error::internal("The identity of this machine is damaged.").source_error(error)
-    })?;
-    let certificate = CertificateDer::from(own.certificate.0.clone());
-    let own = Arc::new(Own(Arc::new(CertifiedKey::new(vec![certificate], key))));
+    let own = credentials(own, &provider)?;
     let pinned = Arc::new(Pinned { peer: peer.to_owned(), provider: provider.clone() });
     let config = ServerConfig::builder_with_provider(provider).with_protocol_versions(&[&TLS13]);
     let mut config = config
@@ -245,12 +259,17 @@ pub async fn greet<S: AsyncRead + AsyncWrite + Send + Unpin>(
     greeted.map_err(|_| refused())?.map_err(|error| refused().source_error(error))
 }
 
-#[derive(Debug)]
-struct Own(Arc<CertifiedKey>);
-impl ResolvesServerCert for Own {
-    fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        Some(self.0.clone())
-    }
+// Connect identities use the original minimal v1 certificate. WebPKI does
+// not parse it. Identity validates the key pair on restore and both peers
+// verify the pinned DER fingerprint and the TLS CertificateVerify signature.
+fn credentials(own: &Identity, provider: &CryptoProvider) -> Result<Arc<SingleCertAndKey>> {
+    let key = PrivatePkcs8KeyDer::from(own.key().to_vec()).into();
+    let key = provider.key_provider.load_private_key(key);
+    let key = key.map_err(|error| {
+        Error::internal("The identity of this machine is damaged.").source_error(error)
+    })?;
+    let certificate = CertificateDer::from(own.certificate.0.clone());
+    Ok(Arc::new(SingleCertAndKey::from(CertifiedKey::new(vec![certificate], key))))
 }
 
 /// Trusts one certificate and nothing that is written in it.
@@ -303,5 +322,99 @@ impl ClientCertVerifier for Pinned {
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         vec![SignatureScheme::ECDSA_NISTP256_SHA256]
+    }
+}
+
+/// The client side of greet. The service hostname belongs to the outer TLS
+/// connection. Inside the tunnel only the approved certificate can authenticate.
+async fn call<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    own: &Identity,
+    peer: &str,
+) -> Result<tokio_rustls::client::TlsStream<S>> {
+    let refused = || Error::forbidden("The Connect host did not prove its identity.");
+    let provider = cryptography();
+    let pinned = Arc::new(Pinned { peer: peer.to_owned(), provider: provider.clone() });
+    let own = credentials(own, &provider)?;
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&TLS13])
+        .map_err(|error| Error::internal("TLS is not available.").source_error(error))?
+        .dangerous()
+        .with_custom_certificate_verifier(pinned)
+        .with_client_cert_resolver(own);
+    config.resumption = Resumption::disabled();
+    config.enable_sni = false;
+    let name = ServerName::try_from(HOST).map_err(|_| refused())?;
+    timeout(GREETING, TlsConnector::from(Arc::new(config)).connect(name, stream))
+        .await
+        .map_err(|_| refused())?
+        .map_err(|error| refused().source_error(error))
+}
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        peer: &CertificateDer<'_>,
+        chain: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.verify_client_cert(peer, chain, now)?;
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        peer: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        ClientCertVerifier::verify_tls12_signature(self, message, peer, signed)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        peer: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        ClientCertVerifier::verify_tls13_signature(self, message, peer, signed)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        ClientCertVerifier::supported_verify_schemes(self)
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn viewer_and_server_pin_each_other() -> Result<()> {
+        let (viewer, server, other) = (Identity::new()?, Identity::new()?, Identity::new()?);
+        for (host, guest) in [(&server, &viewer), (&other, &viewer), (&server, &other)] {
+            let (client, service) = tokio::io::duplex(8192);
+            let host_id = host.id();
+            let guest_id = guest.id();
+            let (dial, accept) =
+                tokio::join!(call(client, &viewer, &host_id), greet(service, &server, &guest_id));
+            if host_id != server.id() {
+                assert!(dial.is_err());
+            } else if guest_id != viewer.id() {
+                // In TLS 1.3 the client can complete before the server sees its proof.
+                assert!(accept.is_err());
+            } else {
+                let (mut client, mut server) = (dial?, accept?);
+                assert_eq!(
+                    client.get_ref().1.protocol_version(),
+                    Some(rustls::ProtocolVersion::TLSv1_3)
+                );
+                server.write_u8(42).await?;
+                server.flush().await?;
+                assert_eq!(client.read_u8().await?, 42);
+            }
+        }
+        Ok(())
     }
 }

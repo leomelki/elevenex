@@ -1,6 +1,7 @@
 //! A server that joins the account of a desktop and is reached by it. The desktop
 //! is the desktop's own code, run by Node, and so is the service between them.
 //! Needs the workspace's `node_modules`.
+#![cfg(not(any(target_os = "android", target_os = "ios")))]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use base::Result;
@@ -10,6 +11,9 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
+
+#[path = "desktop/viewer.rs"]
+mod viewer;
 
 const ACCOUNT: &str = "github:123";
 

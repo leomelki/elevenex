@@ -2,19 +2,13 @@
 
 use crate::{
     directory::Directory,
-    identity::{Identity, Management, comparison, encode, is_account, is_opaque, random},
+    identity::Management,
+    login::{AGAIN, Login, PATIENCE, late, manage, mismatch, revoke},
     relay::{REVOKED, Relay},
     session::{Session, Store},
 };
 use base::{Error, Result};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::time::Duration;
 use tokio::time::{Instant, sleep};
-
-/// A person signs in, looks at two computers and compares codes.
-const PATIENCE: Duration = Duration::from_secs(10 * 60);
-const AGAIN: Duration = Duration::from_millis(1800);
 
 /// The person, at a terminal or at a desktop.
 pub trait Ask: Send {
@@ -22,13 +16,6 @@ pub trait Ask: Send {
     fn open(&mut self, url: &str, id: &str, code: &str) -> impl Future<Output = Result<()>> + Send;
     /// The code that an approved device shows for this one.
     fn compare(&mut self, code: &str, id: &str) -> impl Future<Output = Result<String>> + Send;
-}
-
-fn late() -> Error {
-    Error::timeout("Nobody answered in time. Start again.")
-}
-fn mismatch() -> Error {
-    Error::forbidden("The codes differ, so another device may be in between. Nothing was changed.")
 }
 
 /// Make this machine a device of the account. `expected` is the account of the
@@ -59,10 +46,11 @@ pub async fn join(
             Err(error) => return Err(error),
         }
     }
-    let identity = Identity::new()?;
-    let id = identity.id();
-    let deadline = Instant::now() + PATIENCE;
-    let session = sign_in(relay, identity, provider, name, deadline, ask).await?;
+    let login = Login::begin(relay, provider, name).await?;
+    let id = login.id().to_owned();
+    let deadline = login.deadline;
+    ask.open(login.url(), &id, &login.code()).await?;
+    let session = login.finish(relay).await?;
     let joined = async {
         if expected.is_some_and(|expected| expected != session.account) {
             return Err(Error::forbidden("This is another account than the one of the desktop."));
@@ -90,88 +78,6 @@ pub async fn join(
     }
 }
 
-async fn sign_in(
-    relay: &Relay,
-    identity: Identity,
-    provider: &str,
-    name: &str,
-    deadline: Instant,
-    ask: &mut impl Ask,
-) -> Result<Session> {
-    #[derive(Serialize)]
-    struct Login<'a> {
-        provider: &'a str,
-        id: &'a str,
-        name: &'a str,
-        challenge: String,
-    }
-    #[derive(Deserialize)]
-    struct Page {
-        url: String,
-    }
-    #[derive(Serialize)]
-    struct Claim<'a> {
-        verifier: &'a str,
-    }
-    #[derive(Deserialize)]
-    struct Claimed {
-        #[serde(default)]
-        pending: bool,
-        token: Option<String>,
-        account: Option<String>,
-    }
-    let strange = || Error::invalid("Elevenex Connect answered in an unknown way.");
-    let (id, verifier) = (identity.id(), encode(&random()));
-    let challenge = encode(&Sha256::digest(&verifier));
-    let page =
-        relay.request("login", None, Some(&Login { provider, id: &id, name, challenge })).await?;
-    let Page { url } = serde_json::from_slice(&page).map_err(|_| strange())?;
-    let ticket = url.strip_prefix("https://connect.elevenex.app/auth/start/");
-    if !ticket.is_some_and(is_opaque) {
-        return Err(strange());
-    }
-    ask.open(&url, &id, &comparison(&id)).await?;
-    loop {
-        if Instant::now() > deadline {
-            return Err(late());
-        }
-        sleep(AGAIN).await;
-        let claimed = relay.request("claim", None, Some(&Claim { verifier: &verifier })).await?;
-        let claimed: Claimed = serde_json::from_slice(&claimed).map_err(|_| strange())?;
-        if claimed.pending {
-            continue;
-        }
-        let (Some(token), Some(account)) = (claimed.token, claimed.account) else {
-            return Err(strange());
-        };
-        if !is_opaque(&token)
-            || !is_account(&account)
-            || !account.starts_with(&format!("{provider}:"))
-        {
-            return Err(strange());
-        }
-        let mut session = Session { identity, token, account, root: String::new() };
-        let listed = async {
-            let listed = relay.request("devices", Some(&session.token), None::<&()>).await?;
-            Directory::read(&listed, &id, None).and_then(|directory| {
-                if directory.account == session.account {
-                    Ok(directory.root)
-                } else {
-                    Err(strange())
-                }
-            })
-        };
-        match listed.await {
-            Ok(root) => session.root = root,
-            Err(error) => {
-                let _ = revoke(relay, &session).await;
-                return Err(error);
-            }
-        }
-        return Ok(session);
-    }
-}
-
 async fn until(
     relay: &Relay,
     session: &Session,
@@ -188,15 +94,6 @@ async fn until(
         }
         sleep(AGAIN).await;
     }
-}
-
-#[derive(Serialize)]
-struct Manage<'a> {
-    id: &'a str,
-    cert: String,
-    signature: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    grant: Option<String>,
 }
 
 /// Let another device join: the one whose code the person types. For accounts
@@ -220,29 +117,9 @@ pub async fn approve(
     let (Some((_, device)), None) = (matching.next(), matching.next()) else {
         return Err(mismatch());
     };
-    let (account, root) = (&session.account, &session.root);
-    let grant =
-        session.identity.approve(account, root, directory.own().grant.as_deref(), &device.id)?;
-    let signed = session.identity.management(account, Management::Approve, &device.id)?;
-    let manage = Manage {
-        id: &device.id,
-        cert: signed.cert,
-        signature: signed.signature,
-        grant: Some(grant),
-    };
-    relay.request("approve", Some(&session.token), Some(&manage)).await?;
+    manage(relay, session, &device.id, Management::Approve, directory.own().grant.as_deref())
+        .await?;
     Ok(device.name.clone())
-}
-
-async fn revoke(relay: &Relay, session: &Session) -> Result<()> {
-    let id = session.identity.id();
-    let signed = session.identity.management(&session.account, Management::Revoke, &id)?;
-    let manage = Manage { id: &id, cert: signed.cert, signature: signed.signature, grant: None };
-    match relay.request("revoke", Some(&session.token), Some(&manage)).await {
-        // Somebody else was faster.
-        Err(error) if !error.has_code(REVOKED) => Err(error),
-        _ => Ok(()),
-    }
 }
 
 /// Leave the account. Here nothing is left even if the service cannot be told.

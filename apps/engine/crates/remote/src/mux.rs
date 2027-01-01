@@ -6,7 +6,7 @@
 
 use crate::{
     frame::{Frame, HEAD, Kind, LONGEST, malformed},
-    outbox::{CHUNK, Outbox, WINDOW},
+    outbox::{CHUNK, WINDOW},
     reach::Stream,
 };
 use base::{Error, Result};
@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     sync::{Notify, mpsc},
     time::Instant,
 };
@@ -41,25 +41,9 @@ pub trait Connect: Send + Sync + 'static {
     fn connect(&self, target: String) -> BoxFuture<'static, Result<Stream>>;
 }
 
-/// Our end of the connection, for everybody who has something to send.
-#[derive(Clone, Default)]
-pub struct Link(Arc<Shared>);
-
-#[derive(Default)]
-struct Shared {
-    out: Mutex<Outbox>,
-    wake: Notify,
-}
+pub use crate::sender::Link;
 
 impl Link {
-    fn with<R>(&self, act: impl FnOnce(&mut Outbox) -> R) -> R {
-        let done = act(&mut self.0.out.lock());
-        self.0.wake.notify_one();
-        done
-    }
-    fn say(&self, frame: Frame) {
-        self.with(|out| out.say(frame));
-    }
     pub fn news(&self, news: &impl serde::Serialize) -> Result<()> {
         self.say(Frame::new(Kind::News, 0, serde_json::to_vec(news)?.into()));
         Ok(())
@@ -82,44 +66,8 @@ impl Link {
     /// Until every channel has come to its end, which it does soon after the
     /// engine has.
     pub async fn quiet(&self) {
-        while !self.0.out.lock().is_quiet() {
+        while !self.with(|out| out.is_quiet()) {
             tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-    }
-
-    /// Send what there is until the other side stops listening.
-    pub async fn write(&self, mut output: impl AsyncWrite + Unpin) -> io::Result<()> {
-        let mut packet = BytesMut::new();
-        loop {
-            let due = {
-                let (mut out, now) = (self.0.out.lock(), Instant::now());
-                while packet.len() < LONGEST
-                    && let Some(frame) = out.next(now)
-                {
-                    frame.write(&mut packet);
-                }
-                let due = out.due();
-                if !packet.is_empty() || due.is_some_and(|due| due <= now) {
-                    out.settle(now).for_each(|frame| frame.write(&mut packet));
-                }
-                out.is_writing = !packet.is_empty();
-                due
-            };
-            if packet.is_empty() {
-                let late = async {
-                    match due {
-                        Some(due) => tokio::time::sleep_until(due).await,
-                        None => std::future::pending().await,
-                    }
-                };
-                tokio::select! {
-                    () = self.0.wake.notified() => {}
-                    () = late => {}
-                }
-                continue;
-            }
-            output.write_all_buf(&mut packet).await?;
-            output.flush().await?;
         }
     }
 }
@@ -261,7 +209,7 @@ impl Carried {
         };
         let down = async {
             loop {
-                let room = link.0.out.lock().room(id);
+                let room = link.with(|out| out.room(id));
                 let Some(room) = room else { return Err(io::ErrorKind::BrokenPipe.into()) };
                 if room == 0 {
                     self.room.notified().await;
@@ -277,7 +225,7 @@ impl Carried {
         };
         tokio::try_join!(up, down)?;
         // What waits to be sent is lost when the channel is forgotten.
-        while !link.0.out.lock().is_done(id) {
+        while !link.with(|out| out.is_done(id)) {
             self.room.notified().await;
         }
         Ok(())

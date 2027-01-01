@@ -10,7 +10,7 @@ use crate::{
 };
 use bytes::Bytes;
 use rustc_hash::FxHashMap;
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, task::Waker, time::Duration};
 use tokio::{sync::Notify, time::Instant};
 
 /// How much of a channel the other side takes before it has used any of it.
@@ -42,9 +42,16 @@ struct Queue {
     lately: (f64, Instant),
     /// Wakes whoever reads for this channel.
     room: Arc<Notify>,
+    writer: Option<Waker>,
 }
 
 impl Queue {
+    fn wake(&mut self) {
+        self.room.notify_one();
+        if let Some(writer) = self.writer.take() {
+            writer.wake();
+        }
+    }
     fn is_quick(&mut self, now: Instant) -> bool {
         let (bytes, since) = self.lately;
         let halves = (now - since).as_secs_f64() / MOMENT.as_secs_f64();
@@ -78,6 +85,20 @@ struct Owed {
 }
 
 impl Outbox {
+    pub fn control_len(&self) -> usize {
+        self.control.len()
+    }
+
+    pub fn wait(&mut self, channel: u32, writer: &Waker) {
+        if let Some(queue) = self.queues.get_mut(&channel) {
+            queue.writer = Some(writer.clone());
+        }
+    }
+
+    pub fn flushed(&self, channel: u32) -> bool {
+        self.queues.get(&channel).is_none_or(|queue| queue.waiting == 0)
+    }
+
     pub fn say(&mut self, frame: Frame) {
         self.control.push_back(frame);
     }
@@ -91,13 +112,16 @@ impl Outbox {
             ended: None,
             lately: (0.0, now),
             room: room.clone(),
+            writer: None,
         };
         self.queues.insert(channel, queue);
         room
     }
     /// Forget the channel and what it had to send.
     pub fn forget(&mut self, channel: u32) {
-        if self.queues.remove(&channel).is_some() {
+        if let Some(mut queue) = self.queues.remove(&channel) {
+            queue.wake();
+            self.owed.used.remove(&channel);
             self.turns.retain(|id| *id != channel);
         }
     }
@@ -155,6 +179,7 @@ impl Outbox {
     }
 
     /// Everything is written, and no channel can get anything more.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn is_quiet(&self) -> bool {
         !self.is_writing
             && self.control.is_empty()
@@ -171,8 +196,11 @@ impl Outbox {
     pub fn credit(&mut self, channel: u32, bytes: usize) -> bool {
         // Late news of a channel that is over.
         let Some(queue) = self.queues.get_mut(&channel) else { return true };
+        if bytes > WINDOW - queue.credit {
+            return false;
+        }
         queue.credit += bytes;
-        queue.room.notify_one();
+        queue.wake();
         queue.credit + queue.waiting <= WINDOW
     }
     #[must_use]
@@ -204,7 +232,7 @@ impl Outbox {
         let queue = self.queues.get_mut(&channel)?;
         let Some(mut part) = queue.parts.pop_front() else {
             queue.ended = Some(true);
-            queue.room.notify_one();
+            queue.wake();
             return Some(Frame::new(Kind::End, channel, Bytes::new()));
         };
         let piece = part.split_to(part.len().min(CHUNK));
@@ -213,7 +241,7 @@ impl Outbox {
         }
         queue.waiting -= piece.len();
         queue.lately.0 += piece.len() as f64;
-        queue.room.notify_one();
+        queue.wake();
         if !queue.parts.is_empty() || queue.ended.is_some() {
             self.turns.push_back(channel);
         }
