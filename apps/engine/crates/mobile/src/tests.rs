@@ -16,6 +16,7 @@ use tokio_tungstenite::{
     accept_async,
     tungstenite::{Message, protocol::Role},
 };
+mod login;
 mod trial;
 
 struct Phone(u64);

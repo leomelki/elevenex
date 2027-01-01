@@ -51,8 +51,10 @@ impl Desktop {
 }
 
 impl Phone {
-    fn begin(&self) -> Value {
-        self.send(json!({"type":"sign-in","provider":"github","name":"Phone"}));
+    fn begin(&self, wait: bool) -> Value {
+        self.send(
+            json!({"type":"sign-in","provider":"github","name":"Phone","waitForBrowser":wait}),
+        );
         let state = self.phase("signing-in");
         assert_eq!(state["code"].as_str().unwrap().len(), 19);
         let handoff = self.next("browser");
@@ -193,8 +195,12 @@ async fn integrated() {
     let dir = tempfile::tempdir().unwrap();
     let phone = Phone::local(dir.path(), desktop.port, None);
     phone.phase("signed-out");
-    let first = phone.begin();
+    let first = phone.begin(true);
+    phone.send(json!({"type":"login-visible","code":first["code"],"visible":true}));
     let initial = phone.next("store");
+    desktop.say("audit").await;
+    let audit: Value = serde_json::from_str(&desktop.read().await).unwrap();
+    assert_eq!(audit, json!({"claimed":true,"dials":0}));
     let viewer = Viewer::restore(initial["value"].as_str().unwrap().as_bytes()).unwrap();
     assert_eq!(first["code"], connect::comparison(&viewer.session().identity.id()));
     let host = viewer.session().root.clone();
@@ -342,10 +348,10 @@ async fn cancel_and_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
     let phone = Phone::local(dir.path(), desktop.port, None);
     phone.phase("signed-out");
-    let cancelled = phone.begin();
+    let cancelled = phone.begin(false);
     phone.send(json!({"type":"sign-out"}));
     phone.phase("signed-out");
-    assert!(phone.begin()["code"] != cancelled["code"]);
+    assert!(phone.begin(false)["code"] != cancelled["code"]);
     let superseded = phone.next("store");
     phone.send(json!({"type":"sign-out"}));
     phone.ack(&superseded, true);
@@ -355,13 +361,15 @@ async fn cancel_and_fail_closed() {
     assert!(receive(phone.0, 100).is_none());
     phone.ack(&clear, true);
     phone.phase("signed-out");
-    phone.begin();
+    phone.begin(false);
     let write = phone.next("store");
     phone.ack(&write, false);
     let clear = phone.next("store");
     assert!(clear.get("value").unwrap().is_null());
     phone.ack(&clear, true);
     assert!(desktop.read().await.starts_with("revoked "));
-    assert!(phone.phase("signed-out")["error"].is_string());
+    let failed = phone.phase("signed-out");
+    assert!(failed["error"].is_string());
+    assert_eq!(failed["loginIssue"], "storage");
     desktop.child.kill().await.unwrap();
 }

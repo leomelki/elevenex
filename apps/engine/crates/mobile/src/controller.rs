@@ -5,17 +5,16 @@ use crate::{
     workspace::{LOST, Machine},
 };
 use base::Result;
-use connect::{Device, Login, REVOKED, Relay, Viewer};
+use connect::{Device, Login, LoginIssue, REVOKED, Relay, Viewer};
 use futures_util::future::BoxFuture;
-use std::{future::pending, path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::OnceCell, future::pending, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
-    sync::mpsc::Receiver,
+    sync::{mpsc::Receiver, watch},
     time::{Instant, sleep_until, timeout},
 };
 use tokio_util::task::TaskTracker;
 
 const CHECK: &str = "Check the current device and comparison code.";
-const VAULT: &str = "Connect could not update secure storage.";
 const OFFLINE: &str = "Connect is offline. Refresh to try again.";
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -84,7 +83,7 @@ impl Controller {
             };
             let (removed, cleaned, cleared) = tokio::join!(remove, clean, self.erased(id));
             if !cleared || !cleaned || matches!(end, End::Vault) {
-                self.events.emit(Event::signed_out(Some(VAULT)));
+                self.events.emit(Event::login_failed(LoginIssue::Storage));
                 break;
             }
             if !removed {
@@ -124,25 +123,40 @@ impl Controller {
     }
 
     async fn login(&mut self) -> Option<Viewer> {
+        let mut failure = None;
         loop {
             let command = tokio::select! {
                 _ = self.events.stop.cancelled() => return None,
                 cmd = self.commands.recv() => cmd?,
             };
-            let Command::SignIn { provider, name } = command else {
+            let Command::SignIn { provider, name, wait_for_browser } = command else {
                 match command {
-                    Command::Refresh {} | Command::SignOut {} => {
+                    Command::Refresh {} => self
+                        .events
+                        .emit(failure.map_or_else(|| Event::signed_out(None), Event::login_failed)),
+                    Command::SignOut {} => {
+                        failure = None;
                         self.events.emit(Event::signed_out(None))
                     }
                     other => self.reject(other),
                 }
                 continue;
             };
+            failure = None;
+            let (visibility, receiver) = watch::channel(false);
+            let current = OnceCell::new();
             let attempt = async {
-                let challenge = Login::begin(&self.relay, &provider, &name).await?;
-                self.events.emit(Event::signing_in(challenge.code()));
+                let challenge = Login::begin_viewer(
+                    &self.relay,
+                    &provider,
+                    &name,
+                    wait_for_browser.then_some(receiver),
+                )
+                .await?;
+                let code = current.get_or_init(|| challenge.code());
+                self.events.emit(Event::signing_in(code.clone()));
                 self.events.emit(Event::Browser { url: challenge.url().to_owned() });
-                challenge.claim(&self.relay).await
+                challenge.claim_viewer(&self.relay).await
             };
             tokio::pin!(attempt);
             loop {
@@ -154,6 +168,9 @@ impl Controller {
                             self.events.emit(Event::signed_out(None));
                             break;
                         }
+                        Command::LoginVisible {code,visible} if wait_for_browser && current.get() == Some(&code) => {
+                            visibility.send_replace(visible);
+                        }
                         other => self.reject(other),
                     },
                     result = &mut attempt => match result {
@@ -161,8 +178,9 @@ impl Controller {
                             self.events.forget_account();
                             return Some(viewer);
                         }
-                        Err(_) => {
-                            self.events.emit(Event::signed_out(Some("Sign-in failed. Try again.")));
+                        Err(issue) => {
+                            failure = Some(issue);
+                            self.events.emit(Event::login_failed(issue));
                             break;
                         }
                     }
@@ -343,6 +361,7 @@ impl<'a> Account<'a> {
     fn command(&mut self, command: Command) -> Option<End> {
         match command {
             Command::SignOut {} => return Some(End::Logout),
+            Command::LoginVisible { .. } => {}
             Command::Disconnect {} => self.close(None),
             Command::Stored { id, ok } => {
                 if self.saving.is_some() && self.owner.store_id == id {
@@ -353,7 +372,9 @@ impl<'a> Account<'a> {
                     if self.watch.is_none() {
                         self.publish(None);
                     }
-                    self.refresh();
+                    if self.request.is_none() {
+                        self.refresh();
+                    }
                 }
             }
             Command::Refresh {} => self.wake = Some(Instant::now()),
@@ -376,9 +397,13 @@ impl<'a> Account<'a> {
                     self.owner.events.emit(Event::Closed { id, error: Some(LOST) });
                 }
             }
-            _ if self.saving.is_some() || self.request.is_some() => self.publish(Some(CHECK)),
+            _ if self.saving.is_some() => self.publish(Some(CHECK)),
             Command::Confirm { code } => {
-                if self.devices.iter().any(|d| d.local && d.pending && d.code == code)
+                // While unconfirmed only our own row exists, so an active
+                // request with a live watch can only be a directory read.
+                if self.watch.is_some()
+                    && !self.viewer.confirmed()
+                    && self.devices.iter().any(|d| d.local && d.pending && d.code == code)
                     && self.viewer.confirm(&code).is_ok()
                 {
                     if !self.save() {
@@ -388,6 +413,7 @@ impl<'a> Account<'a> {
                     self.publish(Some(CHECK));
                 }
             }
+            _ if self.request.is_some() => self.publish(Some(CHECK)),
             Command::Approve { id, code } => self.manage(id, code, true),
             Command::Revoke { id, code } => self.manage(id, code, false),
             Command::SignIn { .. } => self.publish(Some(CHECK)),
