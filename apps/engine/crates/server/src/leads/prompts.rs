@@ -31,17 +31,17 @@ Check returned work against its brief, then lead_integrate the exact tip. When a
 
 Answer in one or two short sentences. Start new work when asked and say what runs. Hold obsolete work, keep the rest moving. Permissions belong in the session that asks.";
 
-/// `roster` has the installed agents, `repos` is what `lead_repos` answers.
-pub fn start(goal: &Goal, roster: &str, repos: &Value) -> String {
-    const SHOWN: usize = 12;
-    let known = repos["repos"].as_array().map(Vec::as_slice).unwrap_or_default();
+/// `roster` has the installed agents, `repos` the likely ones as `lead_repos` answers them.
+pub fn start(goal: &Goal, roster: &str, repos: &[Value]) -> String {
     let text = |repo: &Value, key: &str| repo[key].as_str().unwrap_or_default().to_owned();
-    let listed: Vec<_> = known
+    let listed: Vec<_> = repos
         .iter()
-        .take(SHOWN)
         .map(|repo| {
             let (name, path, project) =
                 (text(repo, "name"), text(repo, "path"), text(repo, "project"));
+            if repo["id"].is_null() {
+                return format!("- {name} {path}");
+            }
             let home = if repo["inGoal"] == true { ", home" } else { "" };
             format!("- {} {name} ({project}{home}) {path}", repo["id"])
         })

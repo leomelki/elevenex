@@ -60,7 +60,7 @@ async fn whoever_knows_the_key_says_so_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_with_the_key_can_become_such_a_connection() {
     let folder = testkit::folder().unwrap();
-    let engine = Engine::start(config(folder.path(), &Echo::new())).await.unwrap();
+    let engine = Engine::start(config(&folder.path().join("data"), &Echo::new())).await.unwrap();
     let place = Place::Port(engine.address().unwrap().port());
     assert!(place.connect(&Key::new("f".repeat(64)).unwrap()).await.is_err());
     let projects = ("GET /api/desktop-workspace/projects", "");

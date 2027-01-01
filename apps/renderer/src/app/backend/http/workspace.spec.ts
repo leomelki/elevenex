@@ -149,8 +149,15 @@ describe('workspace HTTP requests', () => {
     const page = await api.workspaceLeads(scope);
     expect(page).toMatchObject({ ok: true, value: { items: [{ repoNames: ['app', 'api'] }, {}] } });
     expect(page.ok && page.value.items[1]).not.toHaveProperty('repoNames');
-    reply({ items: [{ ...card, repos: Array(21).fill('app') }], more: false });
-    expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+    expect(page.ok && page.value.items[1]).not.toHaveProperty('support');
+    const troubles = [{ task: 9, repo: 'api', kind: 'setup' }, { task: 12, repo: 'api', kind: 'left' }];
+    reply({ items: [{ ...card, support: [9, 12], troubles }], more: false });
+    expect(await api.workspaceLeads(scope)).toMatchObject({ ok: true, value: { items: [{ support: [9, 12], troubles }] } });
+    for (const wrong of [{ repos: Array(21).fill('app') }, { support: Array.from({ length: 65 }, (_, index) => index + 1) }, { support: ['9'] },
+      { support: [9], troubles: [{ task: 9, repo: 'api', kind: 'other' }] }]) {
+      reply({ items: [{ ...card, ...wrong }], more: false });
+      expect(await api.workspaceLeads(scope)).toMatchObject(invalid);
+    }
 
     const close = { task: 1, revision: 3, requestId: 'close', command: { action: 'close' as const, candidate: 'abc', remote: 'origin', children: [2],
       remotes: [{ repo: 8, remote: 'origin' }] } };

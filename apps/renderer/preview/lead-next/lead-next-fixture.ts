@@ -124,6 +124,7 @@ export class LeadNextFixture extends ConnectedWorkspaceFixture {
   private show(scene: Scene): void {
     this.scene.set(scene);
     if (scene === 'empty') { this.leads.scenario([]); return; }
+    this.leads.troubles = new Map(scene === 'long' ? [[COLOR, [{ task: 206, repo: 'customer-facing-documentation', kind: 'setup' }, { task: 207, repo: 'syntax-kit', kind: 'left' }]]] : []);
     const color = scene === 'long' ? long(++this.revision) : goal(scene === 'desk' || scene === 'question' ? 'ready' : scene, ++this.revision);
     // This one comes from an older engine, which knows neither repositories nor models.
     const saves: LeadGoal = { ...goal('building', this.revision), repos: undefined, task: SAVES, session: SAVES * 10, project: 2, title: 'Save worlds offline', branch: 'feat/offline-worlds',

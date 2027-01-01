@@ -9,7 +9,6 @@ use harness::{
     OneShot, Saved, Timeline,
 };
 use http::Method;
-use proc::Environment;
 use serde_json::{Value, json};
 use server::Engine;
 use std::{
@@ -19,34 +18,8 @@ use std::{
 };
 use store::rusqlite::Connection;
 
-const START: &str = "/api/desktop-workspace/start";
+pub const START: &str = "/api/desktop-workspace/start";
 const TASKS: &str = "/api/desktop-workspace/tasks";
-
-/// Nothing of the person who runs the test: not their home folder, not the
-/// histories of their agents, not their Git settings.
-fn environment(root: &Path) -> Environment {
-    let home = root.join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let settings = root.join("gitconfig");
-    if !settings.exists() {
-        let text = "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n\
-                    [protocol \"file\"]\n\tallow = always\n[core]\n\tautocrlf = false\n";
-        std::fs::write(&settings, text).unwrap();
-    }
-    let own = [
-        ("HOME", home.clone()),
-        ("USERPROFILE", home),
-        ("GIT_CONFIG_GLOBAL", settings),
-        ("GIT_CONFIG_NOSYSTEM", "1".into()),
-    ];
-    let theirs = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "XDG_DATA_HOME"];
-    let kept = std::env::vars_os().filter(|(key, _)| {
-        let is = |other: &&str| key.eq_ignore_ascii_case(other);
-        !theirs.iter().any(&is) && !own.iter().any(|(other, _)| is(other))
-    });
-    let own = own.iter().map(|(key, value)| ((*key).into(), value.clone().into_os_string()));
-    Environment::from_vars(kept.chain(own))
-}
 
 async fn begin(world: &mut World) {
     let agents: Vec<Arc<dyn Harness>> = vec![world.agent.clone()];
@@ -57,18 +30,10 @@ async fn begin_with(world: &mut World, agents: Vec<Arc<dyn Harness>>) {
     let root = world.folder.path();
     let mut config = config(&root.join("data"), &world.agent);
     config.agents = Some(agents);
-    config.environment = Some(environment(root));
     let engine = Engine::start(config).await.unwrap();
     world.base = format!("http://{}", engine.address().unwrap());
     world.engine = Some(engine);
     world.token = world.open(json!({ "role": "workspace" })).await;
-}
-
-async fn at_home() -> World {
-    let mut world = World::new().await;
-    world.close().await;
-    begin(&mut world).await;
-    world
 }
 
 impl World {
@@ -76,10 +41,7 @@ impl World {
         self.close().await;
         begin(self).await;
     }
-    fn home(&self, name: &str) -> PathBuf {
-        self.folder.path().join("home").join(name)
-    }
-    async fn say(&self, request: &str, text: &str, more: Value) -> Reply {
+    pub async fn say(&self, request: &str, text: &str, more: Value) -> Reply {
         let mut body = json!({ "requestId": request, "text": text });
         body.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         self.post(START, body).await
@@ -104,7 +66,7 @@ impl World {
             Err(_) => panic!("{}", self.get(format!("{TASKS}/{task}")).await.ok()),
         }
     }
-    async fn sent(&self, task: &Value) {
+    pub async fn sent(&self, task: &Value) {
         self.held_until(task, Value::is_null).await;
     }
     async fn failed(&self, task: &Value) -> String {
@@ -145,7 +107,7 @@ fn git(folder: &Path, args: &[&str]) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_message_on_an_empty_computer_puts_a_lead_to_work() {
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     let offer = world.get(START).await.ok();
     assert_eq!(offer["repositories"], json!([]));
     assert_eq!(offer["providers"], json!([{ "id": "claude", "label": "Echo" }]));
@@ -163,8 +125,10 @@ async fn one_message_on_an_empty_computer_puts_a_lead_to_work() {
     assert_eq!(world.heard(1).await, [text]);
     let lead = world.get(format!("/api/desktop-workspace/leads/{}", receipt["task"])).await.ok();
     assert_eq!(lead["goal"]["session"], receipt["session"]);
-    assert!(world.agent.prompts()[0].contains("Lead goal"), "it knows that it is a lead");
     let made = world.home("code/recipe-box");
+    let told = session::Envelope::decode(&world.agent.prompts()[0]).note.expect("it is a lead");
+    let listed = format!("{} recipe-box (", receipt["repo"]);
+    assert!(told.contains(&listed) && told.contains(", home) "), "{told}");
     assert_eq!(git(&made, &["rev-list", "--count", "HEAD"]), "1");
 
     // The same again is the same, also later and in another run.
@@ -182,8 +146,41 @@ async fn one_message_on_an_empty_computer_puts_a_lead_to_work() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_as_long_as_it_may_be_reaches_the_lead_whole() {
+    let mut world = World::new().await;
+    world.repository("home/web-shop");
+    // As clients count: units of UTF-16, most of them three bytes long here.
+    let text = format!("Long\n\n{}😀.", "値".repeat(64_000 - 9));
+    assert_eq!(base::utf16_len(&text), 64_000);
+    let other = world.say("r-0", &format!("{text}!"), json!({})).await;
+    assert_eq!(other.json()["code"], "text-too-long");
+
+    let plain = world.say("r-1", &text, json!({})).await.ok();
+    world.sent(&plain["task"]).await;
+    assert!(world.heard(1).await[0] == text, "not a character less");
+    let leads = "/api/desktop-workspace/leads";
+    let goal = world.get(format!("{leads}/{}", plain["task"])).await.ok()["goal"].clone();
+    let brief = goal["brief"].as_str().unwrap();
+    assert!(base::utf16_len(brief) == 8_000 && text.starts_with(brief), "{}", brief.len());
+
+    // The links to its files come on top, and the same text can be sent again later.
+    let files = json!([{ "id": "a", "name": "a.txt", "size": 1 }]);
+    let receipt = world.say("r-2", &text, json!({ "files": files })).await.ok();
+    world.until(receipt["task"].as_i64().unwrap(), "ready").await;
+    world.upload(&receipt, "a.txt", b"1").await;
+    world.sent(&receipt["task"]).await;
+    let heard = world.heard(2).await.remove(1);
+    assert!(heard.strip_prefix(&text).is_some_and(|rest| rest.starts_with("\n\n[a.txt](<")));
+    let more = json!({ "requestId": "more", "task": goal["task"], "revision": goal["revision"],
+        "command": { "action": "tell", "text": text, "mode": "queue" } });
+    world.post(leads, more).await.ok();
+    assert!(world.heard(3).await[2] == text);
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn files_and_the_chosen_agent_come_with_the_message() {
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     world.repository("home/web-shop");
     world.repository("home/other-kit");
     let files = json!([{ "id": "a", "name": "the plan.txt", "size": 4 },
@@ -234,7 +231,7 @@ async fn files_and_the_chosen_agent_come_with_the_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_fails_keeps_the_message_until_it_can_go() {
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     let root = world.repository("home/web-shop");
     let first = world.say("r-1", "Begin", json!({})).await.ok();
     world.sent(&first["task"]).await;
@@ -310,7 +307,7 @@ impl World {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_message_is_sent_once_whenever_the_engine_stops() {
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     world.repository("home/web-shop");
     // At the same time, as after a lost connection.
     let (one, two) =
@@ -382,7 +379,7 @@ async fn a_message_is_sent_once_whenever_the_engine_stops() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_address_in_the_message_is_cloned() {
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     let seed = world.repository("seed");
     let to = seed.to_str().unwrap().replace('\\', "/");
     let settings = world.folder.path().join("gitconfig");
@@ -405,7 +402,7 @@ async fn an_address_in_the_message_is_cloned() {
 #[ignore = "measures; needs a repository"]
 async fn timings() {
     let source = std::env::var("ELEVENEX_START_REPO").unwrap();
-    let mut world = at_home().await;
+    let mut world = World::new().await;
     let root = world.home("big-one");
     git(world.folder.path(), &["clone", "--quiet", &source, root.to_str().unwrap()]);
     if let Ok(origin) = std::env::var("ELEVENEX_START_ORIGIN") {

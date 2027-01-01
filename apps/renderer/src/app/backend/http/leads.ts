@@ -41,6 +41,11 @@ export function leadPage(value: unknown): LeadPage {
     const row = object(item), q = row['question'] === null ? null : object(row['question']);
     return { ...identity(row), done: count(row['done']), talks: talks(row['talks'], true),
       ...(row['repos'] == null ? {} : { repoNames: strings(row['repos'], 20) }),
+      ...given(row, 'support', value => list(value, 64, id)),
+      ...given(row, 'troubles', value => list(value, 64, item => {
+        const trouble = object(item);
+        return { task: id(trouble['task']), repo: words(trouble['repo']), kind: member(trouble['kind'], 'setup', 'left') };
+      })),
       projectName: row['projectName'] === undefined ? undefined : words(row['projectName']),
       checks: list(row['checks'] ?? [], 8, state => member(state, 'passed', 'failed', 'untested', 'open')),
       accepted: boolean(row['accepted'] ?? false), checking: boolean(row['checking'] ?? false), stale: boolean(row['stale'] ?? false),

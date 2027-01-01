@@ -173,7 +173,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
     let staging = Staging::new(data.join("staging"));
     let attachments = Attachments::new(&uploads, staging.clone());
     let workplace: Arc<dyn Workplace> =
-        Arc::new(Checkouts { work: work.clone(), uploads: uploads.clone() });
+        Arc::new(Checkouts { work: work.clone(), store: store.clone(), uploads: uploads.clone() });
     let (turns, terminals) = tokio::try_join!(
         Turns::start(git.clone(), store.clone(), bus.clone(), life.child()),
         Terminals::open(store.clone(), bus.clone(), life, environments.clone(), data),

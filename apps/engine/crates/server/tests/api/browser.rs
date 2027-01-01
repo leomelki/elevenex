@@ -17,7 +17,7 @@ impl Agent {
         request
             .headers_mut()
             .insert("authorization", format!("Bearer {}", self.token).parse().unwrap());
-        world.receive(request).await.ok()["result"]["tools"].as_array().unwrap().clone()
+        world.receive(request).await.told()["result"]["tools"].as_array().unwrap().clone()
     }
 
     pub async fn launched(world: &World, count: usize) -> Self {
@@ -48,7 +48,7 @@ impl Agent {
         let mut request = world.request(Method::POST, "/api/mcp", Some(call));
         let bearer = format!("Bearer {}", self.token).parse().unwrap();
         request.headers_mut().insert("authorization", bearer);
-        let reply = world.receive(request).await.ok();
+        let reply = world.receive(request).await.told();
         let text = reply["result"]["content"][0]["text"].as_str().expect("an answer").to_owned();
         let mut said: Value = serde_json::from_str(&text).unwrap();
         if reply["result"]["isError"] == true {

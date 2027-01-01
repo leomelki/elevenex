@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   taskTerminal, taskTerminalFrame, taskTerminalList,
-  type BackendApi, type BackendResult, type DesktopClientSession, type SessionChatStreamUpdate, type TaskTerminalFrame, type TaskTerminalMessage, type WorkspaceChange,
+  type BackendApi, type BackendResult, type DesktopClientSession, type LeadCommand, type SessionChatStreamUpdate, type TaskTerminalFrame, type TaskTerminalMessage, type WorkspaceChange,
 } from '@elevenex/shared';
 import { artefactDocument, artefactPage } from '../../../../../desktop/src/artefacts/validation';
 import { forwardBackendRequest } from '../../../../../desktop/src/backend-client/gateway-fetch';
@@ -115,6 +115,8 @@ follow(empty.changes);
 const task = (id: number) => news.flatMap(change => change.tasks).filter(row => row.id === id).at(-1);
 const session = (id: number) => news.flatMap(change => change.sessions).filter(row => row.id === id).at(-1);
 const first = repository('first'), second = repository('second');
+// In the home folder, where nobody has linked them to anything.
+repository('home/shop'); repository('home/kit');
 assert.equal((await ok('name', api.workspaceProjectNameAvailability(scope, 'Desktop'))).available, true);
 assert((await ok('folders', api.workspaceFolders(scope, { query: folder + '/f', limit: 20 }))).length > 0);
 const created = await ok('create project', api.workspaceCreateProject(scope, {
@@ -295,16 +297,24 @@ transferReply('upload-commit', await operate('upload-commit', { id: begun.id }))
 // Documents, which only an agent saves.
 const documents = `/api/desktop-workspace/tasks/${taskId}/artefacts`;
 assert.deepEqual(artefactPage(await machine(documents), taskId), { taskId, items: [], next: null });
-const token = join(folder, 'agent-token');
-await eventually('the agent has its tools', async () => existsSync(token));
-async function save(document: object): Promise<void> {
-  const response = await fetch(url + '/api/mcp', {
-    method: 'POST', signal: AbortSignal.timeout(20_000), headers: { Authorization: 'Bearer ' + readFileSync(token, 'utf8'), 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_task_artefact', arguments: document } }),
+/** What the agent of a conversation does with one of its tools. */
+async function tool(session: number, name: string, input: object): Promise<any> {
+  const token = join(folder, 'token-' + session);
+  const reply = await eventually('an agent of ' + session + ' calls ' + name, async () => {
+    const response = existsSync(token) && await fetch(url + '/api/mcp', {
+      method: 'POST', signal: AbortSignal.timeout(20_000), headers: { Authorization: 'Bearer ' + readFileSync(token, 'utf8'), 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
+    });
+    // It is just being started again.
+    return response && response.status !== 401 && response;
   });
-  const { result } = await response.json() as { result?: { isError?: boolean } };
-  assert(result && !result.isError, JSON.stringify(result));
+  // A call that takes some seconds is answered on a stream.
+  const body = await reply.text(), last = body.split('\n').filter(line => line.startsWith('data: ')).at(-1)?.slice(6) ?? body;
+  const { result } = JSON.parse(last) as { result?: { isError?: boolean; content: { text: string }[] } };
+  assert(result && !result.isError, name + ': ' + JSON.stringify(result));
+  return JSON.parse(result.content[0]!.text).data;
 }
+const save = (document: object) => tool(sessionId, 'save_task_artefact', document);
 await save({ id: 'plan', title: 'The plan', format: 'markdown', content: '# Plan\n\nDo it. ✓\n', folder: ['Notes'] });
 await save({ id: 'plan', title: 'The plan', format: 'markdown', content: '# Plan\n\nDone.\n', versionLabel: 'After review', expectedRevision: 1 });
 await save({ id: 'speed', title: 'Speed', format: 'chart', chart: { type: 'bar', unit: 'ms', labels: ['before', 'after'], series: [{ label: 'start', values: [3000, 40] }] } });
@@ -434,6 +444,81 @@ await ok('pause', api.workspaceChangeLead(scope, { task: goalId, revision: plan.
 assert.equal((await ok('paused plan', api.workspaceLead(scope, goalId))).goal.paused, true);
 await eventually('its lead has stopped', async () => !(await ok('desk again', api.workspaceLeads(scope))).running?.length);
 await ok('finish the goal’s task', api.workspaceFinishTask(scope, { taskId: goalId, confirmStop: true }));
+
+// A first message, on a machine that was not set up for it.
+await ok('what to start with', api.workspaceStartOptions(scope, {}));
+const offer = await ok('what to start with after the search', api.workspaceStartOptions(scope, { provider: 'claude', wait: true }));
+assert.equal(offer.searching, false);
+assert.deepEqual([offer.providers.map(row => row.id), offer.catalog?.models.length], [['claude'], 2]);
+const shop = offer.repositories.find(row => row.name === 'shop')!;
+assert.deepEqual([shop.repoId, shop.projectId], [null, null]);
+assert(offer.repositories.some(row => row.repoId === repoId && row.projectId === projectId && row.usedAt));
+const sketch = { id: randomUUID(), name: 'sketch.txt', size: 8 };
+const message = { requestId: randomUUID(), text: ' Sell in two shops\n\nas in the sketch', paths: [shop.path], files: [sketch],
+  agent: { provider: 'claude', model: 'small', reasoning: 'high', fast: false } };
+const receipt = await ok('start', api.workspaceStart(scope, message));
+assert.deepEqual(await ok('the same start', api.workspaceStart(scope, message)), receipt);
+await refused('another message under its id', api.workspaceStart(scope, { ...message, text: 'Something else' }), 409);
+const waiting = { requestId: message.requestId, text: message.text, state: 'waiting' };
+await eventually('its workspace is ready', async () => task(receipt.task)?.state === 'ready');
+// The file is not there yet, so the message is held, for this window and for any other.
+assert.deepEqual(task(receipt.task)?.start, waiting);
+const holding = await ok('the task of a held message', api.workspaceTask(scope, receipt.task));
+assert.deepEqual([holding.start, holding.name, holding.repoId], [waiting, 'Sell in two shops', receipt.repo]);
+await ok('its file', api.sessionChatUpload(scope, { taskId: receipt.task, sessionId: receipt.session, requestId: randomUUID(), ...sketch, offset: 0, data }));
+await eventually('the lead has the message', async () => !task(receipt.task)?.start);
+
+// Its lead and their agents work in two repositories.
+const shopPlan = async () => (await ok('the plan', api.workspaceLead(scope, receipt.task)));
+const lead = async (name: string, input: object) => tool(receipt.session, name, { requestId: randomUUID(),
+  ...(name === 'lead_plan' || name === 'lead_integrate' ? { revision: (await shopPlan()).goal.revision } : {}), ...input });
+await lead('lead_plan', { criteria: ['Both shops sell'], summary: 'Two shops', next: 'Build both sides' });
+const kit = (await tool(receipt.session, 'lead_repos', { query: 'kit' })).repos[0];
+assert.deepEqual([kit.name, kit.id], ['kit', undefined]);
+const part = { group: 'Code', scope: ['src'], after: [] };
+const parts: number[] = [];
+for (const more of [{ name: 'Show both shops' }, { name: 'Price for both', repo: kit.path, model: 'small', effort: 'low', why: 'A small change' }])
+  parts.push((await lead('lead_task', { ...part, role: 'builder', brief: 'Sell in both', ...more })).child);
+const split = (await shopPlan()).goal, other = split.repos![1]!;
+assert.deepEqual([split.repos!.map(row => row.name), split.workers.map(row => row.repo)], [['shop', 'kit'], split.repos!.map(row => row.repo)]);
+assert.deepEqual([split.workers[1]!.harness, split.workers[1]!.model, split.workers[1]!.effort, split.workers[1]!.why], ['claude', 'small', 'low', 'A small change']);
+const shopCard = async () => (await ok('the card', api.workspaceLeads(scope, undefined, receipt.task))).items.find(card => card.task === receipt.task)!;
+assert.deepEqual([(await shopCard()).repoNames, (await shopCard()).support, (await shopCard()).troubles], [['shop', 'kit'], [other.task], undefined]);
+const work = async (child: number, report: (ticket: string, path: string) => Promise<object>) => {
+  await lead('lead_dispatch', { child, instruction: 'Begin' });
+  const owner = (await shopPlan()).goal.workers.find(row => row.task === child)!.session;
+  const ticket = (await tool(owner, 'lead_brief', { full: true })).goal.workers[0].ticket;
+  const { path } = await tool(receipt.session, 'get_task', { taskId: child });
+  await tool(owner, 'worker_report', { requestId: randomUUID(), ticket, note: 'Done', ...await report(ticket, path) });
+};
+for (const child of parts) {
+  await work(child, async (_, path) => {
+    mkdirSync(join(path, 'src'), { recursive: true });
+    writeFileSync(join(path, 'src/price.txt'), 'one price\n');
+    return { status: 'ready', files: ['src/price.txt'] };
+  });
+  await eventually('the builder rests', async () => !(await ok('who runs', api.workspaceLeads(scope))).running?.length);
+  const goal = (await shopPlan()).goal, row = goal.workers.find(row => row.task === child)!;
+  await lead('lead_integrate', { child, tip: row.tip, candidate: goal.repos!.find(repo => repo.repo === row.repo)!.candidate });
+}
+const checker = (await lead('lead_task', { ...part, role: 'verifier', name: 'Buy in both', brief: 'Buy something in both' })).child as number;
+assert.equal((await shopCard()).support?.length, 2, 'it gets a copy of the other repository');
+const both = (await shopPlan()).goal;
+await work(checker, async () => ({ status: 'checked', evidence: { candidate: both.candidate, headline: 'Both shops sell',
+  checks: [{ criterion: 'Both shops sell', verdict: 'passed', observation: 'Bought one thing in each' }] } }));
+await eventually('the copy is put away', async () => (await shopCard()).support?.length === 1);
+const proven = await shopPlan();
+assert.deepEqual([proven.goal.proof?.stale, proven.goal.proof?.candidates], [false, [{ repo: other.repo, candidate: both.repos![1]!.candidate }]]);
+assert.deepEqual(proven.remotes?.map(row => row.repo), [other.repo]);
+await eventually('everybody rests', async () => !(await ok('who runs', api.workspaceLeads(scope))).running?.length);
+const decide = async (command: LeadCommand) => ok(command.action, api.workspaceChangeLead(scope, { task: receipt.task, revision: (await shopPlan()).goal.revision, requestId: randomUUID(), command }));
+await decide({ action: 'accept', candidate: both.candidate });
+const close = await decide({ action: 'close', candidate: both.candidate, remote: null, children: [...parts, checker] });
+// The main process refuses a receipt with any other task, although that of the other repository closes as well.
+assert.deepEqual([...close.closedTasks!].sort(), [receipt.task, ...parts, checker].sort());
+await eventually('the branch in the other repository is closed', async () => (await ok('its task', api.workspaceTask(scope, other.task))).state === 'finished');
+assert.equal((await ok('the desk after it', api.workspaceLeads(scope))).closed?.[0]?.task, receipt.task);
+await ok('delete the project of the message', api.workspaceDeleteProject(scope, receipt.project));
 
 await refused('a task that never was', api.workspaceTask(scope, 999), 404);
 await ok('archive project', api.workspaceArchiveProject(scope, projectId));
