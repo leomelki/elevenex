@@ -22,15 +22,33 @@ pub fn display_name(name: &str) -> String {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Command {
-    SignIn { provider: String, name: String },
-    Confirm { code: String },
-    Approve { id: String, code: String },
-    Revoke { id: String, code: String },
+    SignIn {
+        provider: String,
+        name: String,
+    },
+    Confirm {
+        code: String,
+    },
+    Approve {
+        id: String,
+        code: String,
+    },
+    Revoke {
+        id: String,
+        code: String,
+    },
     SignOut {},
     Refresh {},
-    Open { id: String },
+    Open {
+        id: String,
+        #[serde(default)]
+        exports: bool,
+    },
     Disconnect {},
-    Stored { id: u64, ok: bool },
+    Stored {
+        id: u64,
+        ok: bool,
+    },
 }
 
 impl Command {
@@ -52,7 +70,7 @@ impl Command {
             Self::Approve { id, code } | Self::Revoke { id, code } => {
                 valid_id(id) && valid_code(code)
             }
-            Self::Open { id } => valid_id(id),
+            Self::Open { id, .. } => valid_id(id),
             Self::Confirm { code } => valid_code(code),
             _ => true,
         };
@@ -129,6 +147,10 @@ pub enum Event {
         name: String,
         port: u16,
         launch: String,
+    },
+    Export {
+        #[serde(flatten)]
+        event: phone_host::ExportEvent,
     },
     Closed {
         id: String,

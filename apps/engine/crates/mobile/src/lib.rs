@@ -124,7 +124,13 @@ pub unsafe extern "C" fn ex_mobile_create(
 pub unsafe extern "C" fn ex_mobile_send(handle: u64, command_json: *const c_char) -> i32 {
     catch_unwind(|| {
         let text = unsafe { input(command_json, COMMAND_LIMIT) }?;
-        let command = Command::parse(text.as_bytes())?;
+        let Some(command) = Command::parse(text.as_bytes()) else {
+            // Validate and advance only this live handle's pending operation.
+            // Never queue a speculative read behind another read or a reconnect.
+            let command = serde_json::from_str::<phone_host::ExportCommand>(&text).ok()?;
+            let events = HANDLES.lock().handles.get(&handle)?.events.clone();
+            return (!events.stop.is_cancelled() && events.export(command)).then_some(());
+        };
         let registry = HANDLES.lock();
         let h = registry.handles.get(&handle)?;
         if h.events.stop.is_cancelled()
@@ -137,7 +143,7 @@ pub unsafe extern "C" fn ex_mobile_send(handle: u64, command_json: *const c_char
         {
             return None;
         }
-        h.send.try_send(command).ok()
+        h.events.enqueue(&h.send, command)
     })
     .ok()
     .flatten()

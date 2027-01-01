@@ -226,7 +226,7 @@ async fn dispatch(
         .transpose()?;
     let limit = match scoped {
         None if route == "device" => device::MAX,
-        None | Some((_, "close")) => 1024,
+        None | Some((_, "close" | "exports" | "exports/status" | "exports/cancel")) => 1024,
         Some((_, r)) if r.starts_with("api/code-workspaces/") && r.ends_with("/write") => 12 * MIB,
         _ => 2 * MIB,
     };
@@ -249,6 +249,22 @@ async fn dispatch(
                 result.map_err(|_|Invalid)?.map_err(|_|Invalid)?.to_bytes()
         };
         check(data.len() == len)?;
+        if let Some((_, path @ ("exports" | "exports/status" | "exports/cancel"))) = scoped {
+            let scope = scope.as_ref().ok_or(Forbidden)?;
+            if method != "POST" || h.contains_key("last-event-id") {
+                return Err(Forbidden);
+            }
+            // Decode from the original bytes so duplicate fields also fail closed.
+            let (status, ack) = tokio::select! {
+                biased;
+                _ = scope.end.cancelled() => return Err(Stale),
+                result = timeout(Duration::from_secs(30), exports::request(state, scope, path, &data)) =>
+                    result.map_err(|_|Unavailable)??,
+            };
+            state.require(&scope.id)?;
+            delivery.end = scope.end.clone();
+            return Ok(json(status, ack));
+        }
         let v: Value = serde_json::from_slice(&data).map_err(|_| Invalid)?;
         check(v.is_object())?;
         Some(v)

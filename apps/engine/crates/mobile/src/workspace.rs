@@ -31,6 +31,7 @@ impl Machine {
         device: Device,
         data_dir: PathBuf,
         retiring: TaskTracker,
+        exports: Option<Arc<crate::events::Events>>,
     ) -> Self {
         let previous = retiring.clone();
         let machine_id = device.id.clone();
@@ -59,6 +60,21 @@ impl Machine {
                 })
                 .await
                 .map_err(|_| Error::unavailable(LOST))?;
+            if let Some(events) = exports {
+                let reader = Arc::downgrade(&events);
+                let transport = Arc::downgrade(&link);
+                let channel = host
+                    .enable_exports(
+                        move || transport.upgrade().is_some_and(|link| !link.is_closed()),
+                        move || {
+                            if let Some(events) = reader.upgrade() {
+                                events.wake();
+                            }
+                        },
+                    )
+                    .ok_or_else(|| Error::unavailable(LOST))?;
+                events.attach(channel);
+            }
             Ok((Active { host: Arc::new(host), link }, launch))
         };
         Self { device, stage: Stage::Opening(Box::pin(opening)), retiring }
