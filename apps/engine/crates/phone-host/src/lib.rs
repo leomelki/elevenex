@@ -6,6 +6,7 @@ mod artefacts;
 mod browser;
 mod device;
 mod engine;
+mod exports;
 mod files;
 mod grant;
 mod http_host;
@@ -17,6 +18,7 @@ mod tests;
 mod validate;
 
 use axum::body::Body;
+pub use exports::{DownloadSelection, ExportCommand, ExportEvent, NativeExports, VerifiedDownload};
 use futures_util::future::BoxFuture;
 use grant::Scope;
 use http::{Request, Response};
@@ -67,7 +69,7 @@ pub const USER_AGENT_SUFFIX: &str = "ElevenexPhone/1 ElevenexConnect/1";
 
 /// Keep alive only while this particular workspace is authorized.
 pub struct PhoneHost {
-    stop: CancellationToken,
+    state: Arc<State>,
     drained: CancellationToken,
 }
 impl PhoneHost {
@@ -107,6 +109,11 @@ impl PhoneHost {
         let stop = authority.child_token();
         let drained = CancellationToken::new();
         let state = Arc::new(State {
+            exports: Arc::new(NativeExports::new(
+                machine_id,
+                listener.local_addr()?.port(),
+                stop.clone(),
+            )),
             host,
             launch: launch.header_value.clone(),
             document: secret()?,
@@ -130,18 +137,20 @@ impl PhoneHost {
             return Err(io::Error::other("Workspace closed"));
         }
         let finished = drained.clone().drop_guard();
+        let server = state.clone();
         tokio::spawn(async move {
             let _finished = finished;
-            state.run(listener).await;
+            server.run(listener).await;
         });
-        Ok((Self { stop, drained }, launch))
+        Ok((Self { state, drained }, launch))
     }
     pub fn stop(&self) {
-        self.stop.cancel();
+        self.state.stop.cancel();
+        self.state.exports.revoke();
     }
     /// Also resolves on WebView logout. The parent authorization is unaffected.
     pub async fn ended(&self) {
-        self.stop.cancelled().await;
+        self.state.stop.cancelled().await;
     }
     /// Wait for all HTTP, viewer and state work and bounded best-effort cleanup.
     pub async fn close(&self) {
@@ -184,6 +193,7 @@ fn uuid() -> io::Result<String> {
     Ok(format!("{}-{}-{}-{}-{}", &s[..8], &s[8..12], &s[12..16], &s[16..20], &s[20..]))
 }
 struct State {
+    exports: Arc<NativeExports>,
     host: String,
     launch: String,
     document: String,
@@ -259,6 +269,7 @@ impl State {
         }
         drop(listener);
         self.stop.cancel();
+        self.exports.revoke();
         self.engine.jobs.close();
         self.engine.jobs.wait().await;
         if self.terminals.load(Ordering::Acquire) {

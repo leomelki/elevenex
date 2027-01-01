@@ -25,7 +25,7 @@ Commands are JSON objects discriminated by `type`. For example, send `{"type":"r
 | `sign-in` | `provider` is `github` or `google`, `name` is the phone label |
 | `confirm` | `code` from the pending comparison |
 | `approve`, `revoke` | Reviewed device `id` and matching `code` |
-| `open` | Verified machine `id` |
+| `open` | Verified machine `id`. Optional boolean `exports` defaults to false. Enable only if native Files confirmation and picker handling are installed. |
 | `stored` | Integer `id` from the store event and boolean `ok` |
 | `disconnect`, `sign-out`, `refresh` | None |
 
@@ -55,6 +55,48 @@ The renderer pins each fetch to the current document origin and a named phone ro
 
 Reads and event streams use Fetch mode `same-origin`. WebKit 26.5 can send a null Origin for writes in that mode when the referrer is empty. For writes only, including lease renewal and keepalive close, use mode `cors` with `referrer: ''` and `referrerPolicy: 'strict-origin'` on the pinned same-origin URL. This preserves the browser's exact Origin without sending a Referer. Both hosts still require that Origin and grant no cross-origin access. Never replay a write after renewing a stale lease.
 
+### Save a pinned result to Files
+
+Only the private Connect host supports this opt-in. The native client sends `{"type":"open","id":"<machine id>","exports":true}` for this workspace. The ordinary launch, grant and document proof stay unchanged. No export events reach older clients. The optional HTTPS host has no such routes.
+
+Use the write rules above, including the exact Origin, `X-Elevenex-Document`, `X-Elevenex-Phone: 1` and `Content-Type: application/json`. All three operations are POSTs without a query. Bodies accept exactly the fields shown, once each, within 1024 bytes. Use a fresh lowercase UUIDv4 as `requestId` for each deliberate selection.
+
+| Path | Body | Reply |
+| --- | --- | --- |
+| `/phone/{scope}/exports` | `{"taskId":4,"artefactId":"notes","revision":7,"requestId":"12345678-9abc-4def-b012-3456789abcde"}` | 202 with `{"requestId":"12345678-9abc-4def-b012-3456789abcde","status":"pending"}` once staged |
+| `/phone/{scope}/exports/status` | `{"requestId":"12345678-9abc-4def-b012-3456789abcde"}` | 200 with only `requestId` and `status` |
+| `/phone/{scope}/exports/cancel` | Same as status | 200 with the resulting status for that ID, leaving other operations and completed outcomes alone |
+
+Both numbers must be positive safe integers. The artefact ID follows the ordinary read rules. Rust reads exactly `GET /api/desktop-workspace/tasks/{taskId}/artefacts/{artefactId}?revision={revision}` through the authenticated engine stream and checks identity, format and byte count. Text, Markdown and validated chart JSON retain their original UTF-8 bytes as `text/plain` with a `.txt` basename, up to 512 KiB. No HTML, bundles or images are offered. The existing image check verifies encoding and length only.
+
+Status progresses through `preparing`, `pending` and `claimed`. Terminal values are `saved`, `cancelled`, `expired`, `failed` and `unknown`. Cancellation during the engine read can also return 200 with `cancelled` on the original start request. Only a confirmed native save warrants success. A cancellation or expiry after any chunk was delivered yields `unknown`. If a response is lost, check status in the same live scope. Missing status, lost authority or an interrupted write may leave the result unknown. Never replay a request automatically.
+
+There is one reservation, including work in progress. A repeated ID, concurrent start or exhausted receipt budget (256 starts per scope) returns 429. Unknown IDs return 400, disabled exports or excluded formats 403, stale scope 409, oversized requests 413 and unavailable or inconsistent engine reads 503. The 30-second engine read deadline and 180-second absolute reservation lifetime do not extend on polling or reading.
+
+### Native Files protocol
+
+Use the same handle and single serial event reader. Each event has `"type":"export"`, `event` as below and a native-only `claimId` of 64 lowercase hex characters. All listed fields are required. Keep these events, bytes, IDs and picker destinations out of logs, URLs, persisted UI state and the WebView. Free each C event as usual. A chunk event can exceed 256 KiB with JSON overhead.
+
+| `event` | Additional fields |
+| --- | --- |
+| `offer` | `machineId` matching workspace `id`, numeric `port`, `scopeId`, `source` such as `{"kind":"artefact","taskId":4,"artefactId":"notes","revision":7}`, `label`, `basename`, `mime`, `total` in bytes |
+| `claimed` | `total` |
+| `chunk` | `offset`, `total`, `base64` in standard padded Base64 |
+| `ended` | Terminal `status` for a previously delivered offer. Dismiss its UI and discard local buffers. Workspace closure also ends all outstanding work. |
+
+For these commands `ex_mobile_send` validates the transition immediately. A result of 1 accepts it and 0 refuses it. Stop on refusal. Match every response to the active handle, workspace and claim. No other fields are accepted.
+
+1. Show one confirmation for the current machine, source, proposed basename and size. Treat the sanitized label as untrusted display text. Never derive paths from it. Decline with `{"type":"export-cancel","claimId":"<claim>"}`. After explicit approval send `{"type":"export-claim","claimId":"<claim>"}` once and await `claimed`.
+2. Keep the same live workspace only for a deliberate system picker round trip. Continue processing invalidations. Before reading or writing check that the user returned to the same operation. On picker dismissal send `export-cancel`. Ordinary dismissal, logout, machine or account change, scope replacement and transport loss revoke access. Ignore late picker callbacks and discard any copies already delivered.
+3. Send `{"type":"export-read","claimId":"<claim>","offset":0}`. Wait for exactly one chunk. Verify claim, offset, fixed total and decoded size of `min(196608, total - offset)`. Write those bytes unchanged, then advance by that size. No parallel reads, arbitrary lengths, duplicate offsets, text decoding or final empty read.
+4. Send `{"type":"export-finish","claimId":"<claim>","outcome":"saved"}` only after all bytes and confirmed provider completion. Use `failed` for definite failure or `unknown` if completion is uncertain. Await `ended` while the workspace remains live. Rust cannot roll back a provider write.
+
+### Verified browser downloads
+
+The future trusted Rust task-browser adapter can reserve the same slot with `PhoneHost::select_download(scope_id, task_id, operation, viewer_end)` after explicit selection. Supply the cancellation token owned by that live authenticated viewer and cancel on lost ownership or replacement. Race the bounded read against `DownloadSelection::cancelled()`. Verify the selected workflow and exact bytes on that same viewer, then consume the selection once with `offer_verified(VerifiedDownload { label, origin, bytes })`. Drop the selection on failure. No web or C byte submission exists.
+
+The adapter supplies 1 byte through 32 MiB and optionally a bare HTTP(S) site origin. The native source is `{"kind":"download","taskId":4,"origin":"https://example.test"}` with explicit null when unknown. The proposal is `download-4.bin` with `application/octet-stream`. No browser workflow, picker or OS write runs in this Rust layer.
+
 ## Build and offline checks
 
 Use the repository's locked pnpm installation, Node, Rust and platform tools. From the repository root build the phone assets before packaging or running the full trial. The default debug controller tests run without Angular assets. The server and other engine packages can be built independently with their own `-p` selectors.
@@ -62,14 +104,14 @@ Use the repository's locked pnpm installation, Node, Rust and platform tools. Fr
 ```sh
 pnpm phone:build
 cd apps/engine
-cargo fmt -p mobile -- --check
-cargo clippy --locked --offline -p mobile --all-targets -- -D warnings
-cargo test --locked --offline -p mobile
+cargo fmt -p mobile -p phone-host -- --check
+cargo clippy --locked --offline -p mobile -p phone-host --all-targets -- -D warnings
+cargo test --locked --offline -p mobile -p phone-host
 cargo test --locked --offline -p mobile --lib -- tests::trial --ignored
 cargo build --locked --offline -p mobile
 ```
 
-The two trial tests use the desktop fixture in `crates/connect/tests/desktop`, disposable identities, real peer TLS, `remote::run` and an in-process engine HTTP fixture. They exercise login cancellation, vault ordering and failure, signed management, restore, failed handshakes, launch replay refusal, grant retirement, draft recovery, loss of sharing and revocation. They do not execute the Angular page or native WebView.
+The two trial tests use the desktop fixture in `crates/connect/tests/desktop`, disposable identities, real peer TLS, `remote::run` and an in-process engine HTTP fixture. They exercise login cancellation, vault ordering and failure, signed management, restore, failed handshakes, launch replay refusal, grant retirement, draft recovery, loss of sharing and revocation. The workspace trial also requests a pinned report, rejects a cross-handle claim and drives the Files ABI through a simulated provider completion. The trials do not execute Angular, a native WebView or an OS picker.
 
 For a separate automation client, start the following child with **private stdin and stdout pipes**, set `ELEVENEX_TEST_RELAY_PORT` to the disposable local Connect fixture's port, and use only synthetic data. The driver starts signed out in a temporary directory. Send one command per line, read only stdout lines beginning with `{`, acknowledge stores in order and close stdin to stop. Never send this stream to a terminal or log. The driver refuses terminals. The port variable has no effect on a library build.
 

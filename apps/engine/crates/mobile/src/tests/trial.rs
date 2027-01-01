@@ -117,6 +117,77 @@ async fn document(launch: &Value) -> String {
     html.split_once("name=\"elevenex-connect\" content=\"").unwrap().1[..64].to_owned()
 }
 
+async fn files_trial(
+    phone: &Phone,
+    engine: &TcpListener,
+    launch: &Value,
+    proof: &str,
+    lease: &str,
+) {
+    let lease: Value = serde_json::from_str(lease.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let scope = lease["scope"]["id"].as_str().unwrap();
+    let path = format!("{scope}/exports");
+    let request_id = "12345678-9abc-4def-b012-3456789abcde";
+    let body =
+        json!({"requestId":request_id,"taskId":4,"artefactId":"notes","revision":7}).to_string();
+    let duplicate = body.replacen('{', "{\"revision\":8,", 1);
+    assert!(web(launch, &path, proof, &duplicate).await.starts_with("HTTP/1.1 400"));
+    let read =
+        async {
+            let mut stream = upgrade(engine).await;
+            let req = head(&mut stream).await;
+            assert!(req.starts_with(
+                "GET /api/desktop-workspace/tasks/4/artefacts/notes?revision=7 HTTP/1.1"
+            ));
+            assert!(!req.contains(proof) && !req.contains(request_id));
+            reply(
+                &mut stream,
+                &json!({"artefact":{"taskId":4,"id":"notes","revision":7,
+            "title":"Notes","folder":[],"entry":true,"format":"markdown","bytes":3,
+            "publishedAt":"2026-01-01T00:00:00.000Z","parts":[],"sessionId":null},"content":"abc"}),
+            )
+            .await;
+        };
+    let (ack, ()) = tokio::join!(web(launch, &path, proof, &body), read);
+    assert!(ack.starts_with("HTTP/1.1 202"));
+    let offer = phone.next("export");
+    assert_eq!(offer["event"], "offer");
+    assert_eq!(offer["machineId"], launch["id"]);
+    assert_eq!(offer["port"], launch["port"]);
+    assert_eq!(offer["scopeId"], scope);
+    let claim = &offer["claimId"];
+    assert!(!ack.contains(claim.as_str().unwrap()));
+    let accept = json!({"type":"export-claim","claimId":claim});
+    let read = json!({"type":"export-read","claimId":claim,"offset":0});
+    let refuse = |handle, cmd: &Value| {
+        let command = CString::new(cmd.to_string()).unwrap();
+        assert_eq!(unsafe { ex_mobile_send(handle, command.as_ptr()) }, 0);
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let other = Phone::local(dir.path(), 1, None);
+    other.phase("signed-out");
+    refuse(other.0, &accept);
+    refuse(phone.0, &read);
+    phone.send(accept.clone());
+    refuse(phone.0, &accept);
+    refuse(phone.0, &read);
+    assert_eq!(phone.next("export")["event"], "claimed");
+    phone.send(read.clone());
+    refuse(phone.0, &read);
+    assert_eq!(
+        phone.next("export"),
+        json!({"type":"export","event":"chunk","claimId":claim,"total":3,"offset":0,"base64":"YWJj"})
+    );
+    let finish = json!({"type":"export-finish","claimId":claim,"outcome":"saved"});
+    phone.send(finish.clone());
+    refuse(phone.0, &finish);
+    assert_eq!(phone.next("export")["status"], "saved");
+    let status =
+        web(launch, &format!("{path}/status"), proof, &json!({"requestId":request_id}).to_string())
+            .await;
+    assert!(status.contains("\"status\":\"saved\"") && !status.contains(claim.as_str().unwrap()));
+}
+
 async fn integrated() {
     let mut desktop = Desktop::new().await;
     let dir = tempfile::tempdir().unwrap();
@@ -186,7 +257,7 @@ async fn integrated() {
     phone.next("closed");
     assert_eq!(abandoned.read(&mut [0]).await.unwrap(), 0);
 
-    phone.send(open.clone());
+    phone.send(json!({"type":"open","id":host,"exports":true}));
     let (task, _control) = bridge(&listener, &engine).await;
     let launch = phone.next("workspace");
     assert_eq!(launch["id"], host);
@@ -213,6 +284,7 @@ async fn integrated() {
     let (lease, ()) = tokio::join!(web(&launch, "open", &proof, "{}"), issue);
     assert!(lease.starts_with("HTTP/1.1 200") && lease.contains(&"a".repeat(40)));
     assert!(!lease.contains(&"f".repeat(64)) && !lease.contains(&host));
+    files_trial(&phone, &engine, &launch, &proof, &lease).await;
     let draft = r#"{"revision":0,"values":{"draft":"hello"}}"#;
     assert!(web(&launch, "device", &proof, draft).await.contains("\"revision\":1"));
     phone.send(json!({"type":"disconnect"}));

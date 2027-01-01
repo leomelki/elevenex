@@ -1,6 +1,7 @@
 //! Disposable loopback WebView and duplex engine. No accounts, keys or external services.
 #![allow(clippy::unwrap_used)] // Test fixture failures should stop at the failing wire assertion.
 use super::*;
+mod export_tests;
 mod viewers;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt, stream};
@@ -33,6 +34,9 @@ struct Call {
 #[derive(Default)]
 struct Fixture {
     calls: Mutex<Vec<Call>>,
+    report: Mutex<Option<Value>>,
+    report_waiting: tokio::sync::Notify,
+    report_release: tokio::sync::Notify,
     inputs: Mutex<Vec<Value>>,
     jobs: TaskTracker,
     delay_grant: AtomicBool,
@@ -162,6 +166,13 @@ impl Fixture {
                 json!({"code":"stale-terminal","message":"This terminal was started anew."})
             }
             "/api/desktop-workspace/tasks/4/apps" => json!({"apps":[]}),
+            "/api/desktop-workspace/tasks/4/artefacts/pinned?revision=7" => {
+                if self.report.lock().is_none() {
+                    self.report_waiting.notify_one();
+                    self.report_release.notified().await;
+                }
+                self.report.lock().take().unwrap()
+            }
             "/api/desktop-workspace/tasks/4/artefacts/notes?revision=2" => json!({"artefact":{
                 "taskId":4,"id":"notes","revision":2,"entry":true,"format":"html","title":"Notes","folder":[],"parts":[],"bytes":8,
                 "publishedAt":"2026-01-01T00:00:00.000Z","sessionId":null,"files":["private"]},"content":"<b>x</b>"}),

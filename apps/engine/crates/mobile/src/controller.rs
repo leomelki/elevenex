@@ -118,7 +118,7 @@ impl Controller {
     }
 
     fn reject(&self, command: Command) {
-        if let Command::Open { id } = command {
+        if let Command::Open { id, .. } = command {
             self.events.emit(Event::Closed { id, error: Some(LOST) });
         }
     }
@@ -357,7 +357,7 @@ impl<'a> Account<'a> {
                 }
             }
             Command::Refresh {} => self.wake = Some(Instant::now()),
-            Command::Open { id } => {
+            Command::Open { id, exports } => {
                 self.close(None);
                 if self.saving.is_none()
                     && let Some(device) = self.devices.iter().find(|d| {
@@ -370,6 +370,7 @@ impl<'a> Account<'a> {
                         device.clone(),
                         self.dir.clone(),
                         self.owner.retiring.clone(),
+                        exports.then(|| self.owner.events.clone()),
                     ));
                 } else {
                     self.owner.events.emit(Event::Closed { id, error: Some(LOST) });
