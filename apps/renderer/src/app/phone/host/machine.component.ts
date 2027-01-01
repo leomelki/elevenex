@@ -40,7 +40,7 @@ export class MachineComponent {
     if (this.connection.connect) {
       if (await this.nav.flush() && this.nav.route() === this.route && await this.connection.logout()) window.location.assign('/phone/machines');
     } else if (await this.connection.logout() && !this.nav.forget()) {
-      this.connection.message.set('Disconnected. Clear this site’s data to remove local drafts.');
+      this.connection.message.set('Disconnected. Clear this site’s data to remove local drafts and pins.');
     }
     this.leaving.set(false);
   }

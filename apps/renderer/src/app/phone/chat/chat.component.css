@@ -4,6 +4,9 @@
   --markdown-action-width: 100%; --markdown-file-fill: transparent; --markdown-file-ink: var(--accent);
   position: relative; min-width: 0;
 }
+.ph-link.pin { flex: none; padding-inline: var(--space-1); }
+.pin.pinned { background: var(--accent-soft); }
+.pin-notice { padding: var(--space-1) var(--phone-gutter); font-size: .875rem; }
 .transcript {
   display: grid; grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6); min-width: 0;

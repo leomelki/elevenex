@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, viewChild } from '@angular/core';
 import type { SessionChatDraftTarget } from '@elevenex/shared';
 import { FittedHighlightDirective, IconComponent } from '../../ui';
 import { PhoneMarkComponent } from '../navigation/phone-mark.component';
@@ -6,12 +6,13 @@ import { PhonePageComponent } from '../navigation/phone-page.component';
 import { PhoneWorkspace } from '../phone-workspace';
 import { filters, TaskSearch, ThreadDirectory, type ThreadFilter } from './thread-directory';
 import { ThreadRowComponent } from './thread-row.component';
+import { PinnedGroupComponent } from './pinned-group.component';
 
 @Component({
   selector: 'ex-phone-threads',
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [TaskSearch],
-  imports: [PhonePageComponent, IconComponent, FittedHighlightDirective, ThreadRowComponent, PhoneMarkComponent],
+  imports: [PhonePageComponent, IconComponent, FittedHighlightDirective, ThreadRowComponent, PhoneMarkComponent, PinnedGroupComponent],
   templateUrl: './threads.component.html',
   styleUrl: './threads.component.css',
 })
@@ -24,7 +25,12 @@ export class ThreadsComponent {
   protected readonly filters = filters;
   protected readonly list = this.directory.list;
   protected readonly global = computed(() => !this.directory.limited() && this.directory.filter() !== 'Drafts');
-  protected readonly visible = computed(() => this.global() ? this.directory.matches() : this.directory.matches().slice(0, this.directory.count()));
+  protected readonly recent = computed(() => {
+    const matches = this.directory.matches(), pins = this.directory.pinned();
+    return pins.length ? matches.filter(row => !pins.some(({ pin }) => pin.sessionId === row.session.id)) : matches;
+  });
+  protected readonly visible = computed(() => this.global() ? this.recent() : this.recent().slice(0, this.directory.count()));
+  protected readonly firstFilter = viewChild<ElementRef<HTMLButtonElement>>('filterButton');
   protected readonly archiveLinks = computed(() => {
     const links = new Map<number, number>();
     if (this.directory.archive()) {
@@ -74,6 +80,7 @@ export class ThreadsComponent {
   protected async load(mode: 'latest' | 'more' | 'retry'): Promise<void> {
     const scope = this.hub.scope(), route = this.nav.route();
     if (!scope || this.list.loading()) return;
+    if (mode === 'latest' && this.directory.pinned().length) this.directory.pins.retry();
     const top = mode === 'latest' || this.list.full();
     if (await this.list.load(scope, this.directory.query().trim(), mode) && top && this.nav.route() === route) {
       this.screen()?.jumpToTop();

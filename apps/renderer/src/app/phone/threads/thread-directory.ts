@@ -6,6 +6,7 @@ import { PhoneDevice } from '../host/phone-device';
 import { includesThread } from '../host/thread-http';
 import { PhoneWorkspace } from '../phone-workspace';
 import { ThreadWindow } from './thread-window';
+import { PinnedThreads } from './pinned-threads';
 
 export interface ThreadRow extends WorkspaceThread {
   readonly project: ProjectMark;
@@ -51,6 +52,13 @@ export class ThreadDirectory {
   readonly query = signal('');
   readonly filter = signal<ThreadFilter>('All');
   readonly archive = signal(false);
+  readonly showPins = computed(() => !this.archive() && this.filter() === 'All' && !this.query().trim());
+  readonly pins = new PinnedThreads(this.showPins, this.limited, scope =>
+    this.limited() ? this.local().filter(({ session }) => includesThread('all', session.status)) : this.list.activePage(scope));
+  readonly pinned = computed(() => this.showPins() ? this.pins.saved.items().map(pin => {
+    const row = this.pins.row(pin);
+    return { pin, row: row && this.decorate(row), draft: this.drafts().get(pin.taskId + '/' + pin.sessionId) };
+  }) : []);
   readonly count = signal(40);
   readonly now = signal(Date.now());
   readonly draftError = this.device.storageError;
@@ -114,6 +122,7 @@ export class ThreadDirectory {
     let deskTimer: ReturnType<typeof setTimeout> | undefined;
     this.destroy.onDestroy(() => { clearInterval(timer); clearTimeout(deskTimer); });
     this.store.leadChanges.pipe(takeUntilDestroyed()).subscribe(change => {
+      this.pins.update(change);
       if (!this.hub.scope() || this.limited() ||
           !(change.projects || change.reset || change.tasks.length || change.sessions.length || change.gone.length)) return;
       this.list.update(change);

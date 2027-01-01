@@ -55,7 +55,7 @@ const reads = new Map<string, string>([
   ['projects', 'limit cursor project'], ['projects/:id', ''], ['projects/name-availability', 'name'],
   ['tasks', 'limit cursor projectId state task session'], ['tasks/:id', ''],
   ['task-search', 'query projectId state'], ['task-requests', 'repoId requestId'],
-  ['threads', 'view query limit cursor'],
+  ['threads', 'view query limit cursor ids'],
   ['tasks/:id/sessions', 'limit cursor view parent'], ['tasks/:id/close-preview', ''],
   ['tasks/:id/git', ''], ['events', 'task'], ['branches', 'repoId query limit includeRemote'],
   ['folders', 'query limit'], ['leads', 'before task project keep'], ['leads/:id', ''],
@@ -94,10 +94,16 @@ export function portable(method: string, { path, query }: Address): boolean {
   if (method !== 'GET' || fields === undefined) return false;
   if (!query) return true;
   const allowed = new Set(fields.split(' '));
-  for (const pair of query.slice(1).split('&')) {
+  const pairs = query.slice(1).split('&');
+  for (const pair of pairs) {
     const key = pair.slice(0, pair.indexOf('='));
     if (!key || !pair.includes('=') || !allowed.delete(key)) invalid();
     if (route === 'threads' && key === 'view' && !/^view=(all|running|attention|unread|archived)$/.test(pair)) invalid();
+    if (route === 'threads' && key === 'ids') {
+      if (pairs.length !== 2 || !pairs.includes('view=all')) invalid();
+      const ids = pair.slice(4).split('.', 9);
+      if (ids.length > 8 || new Set(ids.map(part => decimal(part))).size !== ids.length) invalid();
+    }
   }
   return true;
 }

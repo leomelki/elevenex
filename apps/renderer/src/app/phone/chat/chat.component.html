@@ -1,15 +1,22 @@
 @let target = route();
-@let task = hub.task();
-@let conversation = row();
+@let task = wrongProject() ? null : hub.task();
+@let conversation = wrongProject() ? null : row();
 @let state = chat.state();
 @let local = panel();
 <ex-phone-page [latest]="!chat.historical()" [title]="conversation?.name || task?.name || 'Conversation'"
   [project]="task?.projectName ?? ''" [subtitle]="task?.name ?? 'Task #' + target.taskId"
   [class.covered]="!!local" [attr.inert]="local ? '' : null">
+  @if (pinnable()) {
+    <button phoneAction class="ph-link pin" [class.pinned]="!!pin()" data-focus="pin-thread"
+      [attr.aria-label]="pin() ? 'Unpin conversation' : 'Pin conversation'"
+      [disabled]="!session.connected()" (click)="togglePin()">{{ pin() ? 'Unpin' : 'Pin' }}</button>
+  }
   <button phoneAction class="ph-action" data-focus="tools" aria-label="Task tools" [disabled]="!task" (click)="hub.nav.tools(target.taskId)">
     <ex-icon name="grid" [size]="22" />
   </button>
-  @if (hub.error()) {
+  @if (wrongProject()) {
+    <p class="ph-empty" role="alert">This task no longer matches the pinned project. Check your pins in Threads → All.</p>
+  } @else if (hub.error()) {
     <div class="ph-empty" role="alert">{{ hub.error() }}<button class="ph-link" (click)="hub.retry()">Retry</button></div>
   } @else if (!current()) {
     <p class="ph-empty" role="status">{{ hub.scope() ? 'Opening conversation…' : 'Reconnect to open this conversation.' }}</p>
@@ -57,6 +64,9 @@
     </div>
   }
   <div phoneFooter>
+    @if (pinNotice() || pins.error()) {
+      <p class="ph-warning pin-notice" role="alert">{{ pinNotice() || pins.error() }}</p>
+    }
     @if (current() && !hub.error()) {
       @if (chat.historical()) {
         <button class="ph-link latest" [disabled]="chat.loading() || chat.historyLoading() || !session.connected()" (click)="latest()">

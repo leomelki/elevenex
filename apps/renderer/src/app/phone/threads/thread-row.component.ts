@@ -13,6 +13,7 @@ import { threadTime, type ThreadRow } from './thread-directory';
 export class ThreadRowComponent {
   readonly row = input.required<ThreadRow>();
   readonly now = input.required<number>();
+  readonly compact = input(false);
   readonly opened = output<void>();
   protected readonly labels = STATUS_LABELS;
   protected readonly status = computed(() => {

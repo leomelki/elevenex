@@ -1,4 +1,4 @@
-import type { WorkspaceThread, WorkspaceThreadPage, WorkspaceThreadQuery } from '@elevenex/shared';
+import type { WorkspaceThread, WorkspaceThreadLookup, WorkspaceThreadPage, WorkspaceThreadQuery } from '@elevenex/shared';
 import { invalidResponse } from '../../backend/http/transport';
 import { id, list, object, session, text } from '../../backend/http/workspace-values';
 
@@ -18,7 +18,14 @@ function position(value: unknown): string {
   return value;
 }
 
-export function threadPath({ view, query, cursor, limit = 50 }: WorkspaceThreadQuery): string {
+export function threadPath(request: WorkspaceThreadQuery | WorkspaceThreadLookup): string {
+  if ('ids' in request) {
+    if (request.view !== 'all' || 'query' in request || 'cursor' in request || 'limit' in request) throw invalidResponse();
+    const ids = list(request.ids, 8, id);
+    if (!ids.length || new Set(ids).size !== ids.length) throw invalidResponse();
+    return '/api/desktop-workspace/threads?view=all&ids=' + ids.join('.');
+  }
+  const { view, query, cursor, limit = 50 } = request;
   if (!['all', 'unread', 'attention', 'running', 'archived'].includes(view) || id(limit) > 100) throw invalidResponse();
   const params = new URLSearchParams({ view });
   if (query !== undefined) {
@@ -30,13 +37,20 @@ export function threadPath({ view, query, cursor, limit = 50 }: WorkspaceThreadQ
   return '/api/desktop-workspace/threads?' + params;
 }
 
-export function threadPage(value: unknown, query: WorkspaceThreadQuery): WorkspaceThreadPage {
+export function threadPage(value: unknown, query: WorkspaceThreadQuery | WorkspaceThreadLookup): WorkspaceThreadPage {
   const raw = object(value), seen = new Set<number>();
-  const items = list(raw['items'], query.limit ?? 50, (item): WorkspaceThread => {
+  const limit = 'ids' in query ? query.ids.length : query.limit ?? 50;
+  let positionInRequest = -1;
+  const items = list(raw['items'], limit, (item): WorkspaceThread => {
     const row = object(item), task = object(row['task']), conversation = session(row['session']);
     if (conversation.taskId !== id(task['id']) || seen.has(conversation.id) ||
         !includesThread(query.view, conversation.status) ||
         query.view !== 'archived' && conversation.archivedAt !== undefined) throw invalidResponse();
+    if ('ids' in query) {
+      const index = query.ids.indexOf(conversation.id);
+      if (index <= positionInRequest) throw invalidResponse();
+      positionInRequest = index;
+    }
     seen.add(conversation.id);
     return { session: conversation, task: {
       id: conversation.taskId, projectId: id(task['projectId']), name: text(task['name'], 160),
@@ -44,6 +58,6 @@ export function threadPage(value: unknown, query: WorkspaceThreadQuery): Workspa
     } };
   });
   const nextCursor = raw['nextCursor'] === null ? null : position(raw['nextCursor']);
-  if (nextCursor === query.cursor) throw invalidResponse();
+  if ('ids' in query ? nextCursor !== null : nextCursor === query.cursor) throw invalidResponse();
   return { items, nextCursor };
 }

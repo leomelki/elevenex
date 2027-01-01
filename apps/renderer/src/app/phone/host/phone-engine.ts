@@ -1,7 +1,7 @@
 import {
   isTaskAppId, isTaskArtefactId, type BackendResult, type TaskAppAction,
   type TaskTerminalCreate, type TaskTerminalOperation, type TaskTerminalShown,
-  type WorkspaceThreadPage, type WorkspaceThreadQuery,
+  type WorkspaceThreadLookup, type WorkspaceThreadPage, type WorkspaceThreadQuery,
 } from '@elevenex/shared';
 import type { HttpClient } from '../../backend/http/client';
 import { invalidResponse, requestBackendJson } from '../../backend/http/transport';
@@ -130,7 +130,7 @@ export class PhoneEngine {
     this.views.clear();
   }
 
-  threads(scopeId: string, query: WorkspaceThreadQuery, signal: AbortSignal): Promise<BackendResult<WorkspaceThreadPage>> {
+  threads(scopeId: string, query: WorkspaceThreadQuery | WorkspaceThreadLookup, signal: AbortSignal): Promise<BackendResult<WorkspaceThreadPage>> {
     return this.execute(scopeId, threadPath(query), 'GET', undefined, false, value => threadPage(value, query), { signal });
   }
 

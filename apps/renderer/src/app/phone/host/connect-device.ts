@@ -5,6 +5,12 @@ import { PhoneRefusal, type PhoneGateway } from './phone-gateway';
 
 type Snapshot = { revision: number; values: Map<string, string> };
 
+function snapshotBody({ revision, values }: Snapshot): string | null {
+  if (values.size > 128 || [...values.keys()].some(key => key.length > 1024)) return null;
+  const body = JSON.stringify({ revision, values: Object.fromEntries(values) });
+  return new TextEncoder().encode(body).length <= 3 * 1024 * 1024 ? body : null;
+}
+
 function snapshot(value: unknown): Snapshot {
   const raw = object(value), entries = Object.entries(object(raw['values']));
   if (Object.keys(raw).length !== 2 || entries.length > 128) throw invalidResponse();
@@ -50,6 +56,15 @@ export class ConnectDevice {
     if (this.getItem(key) === value) return;
     this.edits.set(key, value);
     this.schedule();
+  }
+
+  /** Reject an oversized preference before it can block the whole draft batch. */
+  setPreference(key: string, value: string): void {
+    if (!this.base || this.issue()) throw invalidResponse();
+    const values = new Map([...this.base.values, ...this.edits]);
+    values.set(key, value);
+    if (!snapshotBody({ revision: this.base.revision, values })) throw invalidResponse();
+    this.setItem(key, value);
   }
 
   /** Serialize large editor buffers once per batch, including lifecycle flushes. */
@@ -132,7 +147,7 @@ export class ConnectDevice {
           const current = fresh.values.get(key);
           if (current !== value && current !== this.base.values.get(key) && !(this.uncertain?.has(key) && current === this.uncertain.get(key)) &&
               !key.endsWith('.navigation')) {
-            this.issue.set('Drafts changed elsewhere. Copy your writing before reopening from Machines.');
+            this.issue.set('Saved data changed elsewhere. Copy your writing before reopening from Machines.');
             return false;
           }
         }
@@ -143,9 +158,8 @@ export class ConnectDevice {
       }
       const { revision } = this.base, changes = new Map(this.edits);
       const values = new Map([...this.base.values, ...changes]);
-      const body = JSON.stringify({ revision, values: Object.fromEntries(values) });
-      if (values.size > 128 || [...values.keys()].some(key => key.length > 1024) ||
-          new TextEncoder().encode(body).length > 3 * 1024 * 1024) {
+      const body = snapshotBody({ revision, values });
+      if (!body) {
         this.issue.set('Device storage is full. Shorten a draft and retry.');
         return false;
       }

@@ -1,0 +1,56 @@
+@let count = directory.pinned().length;
+<section class="ph-group" aria-label="Pinned conversations">
+  <div class="ph-row heading">
+    <h2 class="ph-grow">Pinned <span class="ph-count">{{ count }}</span></h2>
+    <div class="ph-row options">
+      @if (count > 2 && !editing()) {
+        <button class="ph-link" data-focus="show-pins" [attr.aria-expanded]="pins.expanded()" (click)="pins.expanded.set(!pins.expanded())">
+          {{ pins.expanded() ? 'Show less' : 'Show all' }}
+          <ex-icon [name]="pins.expanded() ? 'chevron-up' : 'chevron-down'" />
+        </button>
+      }
+      <button class="ph-link" data-focus="edit-pins" [attr.aria-label]="editing() ? 'Done editing pins' : 'Edit pins'"
+        (click)="editing.set(!editing())">{{ editing() ? 'Done' : 'Edit' }}</button>
+    </div>
+  </div>
+  @if (!hub.scope()) {
+    <p class="ph-note" role="status">Reconnect to check pinned conversations.</p>
+  } @else if (pins.error()) {
+    <div class="ph-row">
+      <small role="alert" class="ph-grow">{{ pins.error() }}</small>
+      @if (pins.canRetry()) {
+        <button class="ph-link" data-focus="retry-pins" (click)="pins.retry()">Retry</button>
+      }
+    </div>
+  }
+  <div class="ph-stack">
+    @for (entry of directory.pinned(); track entry.pin.sessionId) {
+      <ex-fold [open]="$index < 2 || editing() || pins.expanded()">
+        @let pin = entry.pin;
+        @let label = entry.row?.session?.name || 'chat #' + pin.sessionId;
+        <div class="pin">
+          @if (entry.row; as row) {
+            <ex-phone-thread-row [compact]="true" [row]="row" [now]="directory.now()" (opened)="pins.open(pin)" />
+          } @else {
+            <div class="ph-info missing">
+              <strong>Task #{{ pin.taskId }} · Chat #{{ pin.sessionId }}</strong>
+              <small>{{ !hub.scope() || pins.error() ? 'Not verified' : pins.loading() ? 'Checking…' : 'Archived or unavailable' }}
+                @if (entry.draft) { <strong class="ph-accent"> · Draft</strong> }
+              </small>
+            </div>
+          }
+          @if (editing() || !entry.row && !pins.loading()) {
+            <div class="ph-row controls">
+              @if (editing() && !$first) {
+                <button class="ph-link" [attr.data-focus]="'move-' + pin.sessionId" [attr.aria-label]="'Move up ' + label"
+                  (click)="change(pin, true)"><ex-icon name="arrow-up" />Move up</button>
+              }
+              <button class="ph-link" [attr.data-focus]="'unpin-' + pin.sessionId" [attr.aria-label]="'Unpin ' + label"
+                (click)="change(pin)">Unpin</button>
+            </div>
+          }
+        </div>
+      </ex-fold>
+    }
+  </div>
+</section>

@@ -9,6 +9,7 @@ import type { DraftDevice } from '../../session-chat/session-chat-drafts';
 import type { PhoneLease } from './phone-gateway';
 import { ConnectDevice } from './connect-device';
 import { NativeWriting } from './native-writing';
+import { PhonePins } from './phone-pins';
 
 const limit = 48;
 const maxLength = 512 * 1024;
@@ -49,11 +50,13 @@ export class PhoneDevice implements DraftDevice {
   readonly drafts = this.entries.asReadonly();
   readonly storageError = signal('');
   readonly writing?: NativeWriting;
+  readonly pins: PhonePins;
   private erased = false;
   private previous: string | null = null;
 
   constructor(private readonly lease: PhoneLease, private readonly storage: () => Storage | ConnectDevice) {
     this.prefix = 'elevenex.phone.v1.' + encodeURIComponent(lease.machineId) + '.';
+    this.pins = new PhonePins(storage, this.prefix + 'pins');
     try {
       const store = this.storage();
       if (store instanceof ConnectDevice) this.writing = new NativeWriting(store, this.prefix + 'w.');
@@ -130,6 +133,8 @@ export class PhoneDevice implements DraftDevice {
   erase(): boolean {
     this.erased = true;
     this.entries.set([]);
+    let pinsRemoved = true;
+    try { this.pins.erase(); } catch { pinsRemoved = false; }
     try {
       const storage = this.storage();
       if (storage instanceof ConnectDevice) {
@@ -140,7 +145,7 @@ export class PhoneDevice implements DraftDevice {
       }
       storage.removeItem(this.prefix + 'drafts');
       storage.removeItem(this.prefix + 'navigation');
-      return true;
+      return pinsRemoved;
     } catch { return false; }
   }
 }

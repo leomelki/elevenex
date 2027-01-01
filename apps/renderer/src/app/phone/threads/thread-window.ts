@@ -6,19 +6,19 @@ type View = WorkspaceThreadQuery['view'];
 const windowLimit = 200;
 
 /** Only the newest metadata per identity can overtake a read. */
-class ThreadChanges {
+export class ThreadChanges {
   readonly sessions = new Map<number, WorkspaceSession | null>();
   readonly tasks = new Map<number, WorkspaceTask>();
 
-  add(change: WorkspaceChange): void {
-    for (const task of change.tasks) this.tasks.set(task.id, task);
-    for (const session of change.sessions) this.sessions.set(session.id, session);
-    for (const id of change.gone) this.sessions.set(id, null);
+  add(change: WorkspaceChange, only?: { tasks: ReadonlySet<number>; sessions: ReadonlySet<number> }): void {
+    for (const task of change.tasks) if (!only || only.tasks.has(task.id)) this.tasks.set(task.id, task);
+    for (const session of change.sessions) if (!only || only.sessions.has(session.id)) this.sessions.set(session.id, session);
+    for (const id of change.gone) if (!only || only.sessions.has(id)) this.sessions.set(id, null);
   }
 }
 
 /** Update known identities only. New matches wait for a deliberate refresh at the top. */
-function patch(rows: readonly WorkspaceThread[], { sessions, tasks }: ThreadChanges, view: View): readonly WorkspaceThread[] {
+export function patchThreads(rows: readonly WorkspaceThread[], { sessions, tasks }: ThreadChanges, view: View): readonly WorkspaceThread[] {
   let touched = false;
   const result: WorkspaceThread[] = [];
   for (const row of rows) {
@@ -27,7 +27,7 @@ function patch(rows: readonly WorkspaceThread[], { sessions, tasks }: ThreadChan
     touched = true;
     if (next === null || next && next.taskId !== row.task.id || task && task.projectId !== row.task.projectId) continue;
     const session = next ?? row.session;
-    if ((view === 'archived') !== (session.status === 'archived' || task?.state === 'finished')) continue;
+    if ((view === 'archived') !== (session.status === 'archived' || session.archivedAt !== undefined || task?.state === 'finished')) continue;
     result.push({ task: task ?? row.task, session });
   }
   return touched ? result : rows;
@@ -55,6 +55,11 @@ export class ThreadWindow {
     this.key = '';
   }
 
+  activePage(scope: string): readonly WorkspaceThread[] {
+    const rows = this.items();
+    return this.key === JSON.stringify([scope, 'all', '']) ? rows : [];
+  }
+
   select(scope: string, view: View, query: string): boolean {
     const key = JSON.stringify([scope, view, query]);
     if (key !== this.key) {
@@ -76,7 +81,7 @@ export class ThreadWindow {
     this.changed.set(true);
     const changes = new ThreadChanges();
     changes.add(change);
-    this.items.update(rows => patch(rows, changes, this.view));
+    this.items.update(rows => patchThreads(rows, changes, this.view));
     if (!this.pending) return;
     this.changes ??= new ThreadChanges();
     this.changes.add(change);
@@ -129,7 +134,7 @@ export class ThreadWindow {
           continue;
         }
         let result: readonly WorkspaceThread[] = [...rows.values()];
-        if (this.changes) result = patch(result, this.changes, this.view);
+        if (this.changes) result = patchThreads(result, this.changes, this.view);
         this.items.set(result);
         this.next.set(nextCursor);
         this.ready = true;
