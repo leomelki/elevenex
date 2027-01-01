@@ -1,5 +1,6 @@
 import type { TaskBrowser } from './chrome/task-browser.js';
 import { z } from 'zod';
+import { chooserRequest } from './chrome/chooser.js';
 import { BrowserVideo } from './chrome/video.js';
 import type { VideoHost } from './chrome/video-host.js';
 import { viewerCommand, viewerInput, viewerLayout, viewerTransfer, type ViewerLayout } from './chrome/validation.js';
@@ -37,6 +38,7 @@ const MOST_BUFFERED = 4 * 1024 * 1024, LARGEST_PICTURE = 3_000_000, AT_ONCE = 32
 
 /** What a person sees and does. They have the browser for as long as their connection lasts. */
 export class Viewer {
+  private readonly chooserOwner = Symbol();
   private readonly pending = new Map<number, AbortController>();
   private readonly frames = new Map<string, AbortController>();
   private readonly videos = new Map<string, { subscription: string; stream: BrowserVideo }>();
@@ -125,6 +127,16 @@ export class Viewer {
       case 'input': {
         const { tabId, generation, input } = viewerOnTab.parse(body);
         return browser.input(tabId, generation, input);
+      }
+      case 'chooser': {
+        const request = chooserRequest.parse(body);
+        const { tabId, generation } = request, page = browser.page(tabId);
+        const epoch = page.inputEpoch, address = page.documentUrl;
+        const current = () => !this.closed && browser.alive && browser.tabs.get(tabId) === page &&
+          browser.canShareFiles(tabId) && page.ready && !page.picking &&
+          page.driver === 'you' && page.generation === generation && page.inputEpoch === epoch &&
+          page.url === address && page.documentUrl === address;
+        return page.workflows.share(request, this.chooserOwner, current);
       }
       case 'transfer': {
         const { tabId, requestId, transfer } = viewerTransfer.parse(body);

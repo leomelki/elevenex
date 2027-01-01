@@ -29,6 +29,14 @@ export class BrowserSession {
   readonly selected = signal<string | null>(null);
   readonly selecting = signal<BrowserTab | null>(null);
   readonly tab = computed(() => this.state()?.tabs.find(tab => tab.id === this.selected()));
+  readonly upload = computed(() => {
+    const state = this.state(), tab = this.tab(), request = tab?.workflows?.[0];
+    if (!state?.phoneChooser || !tab || state.active !== tab.id || tab.driver !== 'you' ||
+        request?.kind !== 'upload' || !tab.url || !this.link()) return null;
+    return { tab, request };
+  });
+  readonly uploadEpoch = signal(0);
+  submitting?: { readonly tab: BrowserTab; readonly requestId: string };
   private opening?: AbortController;
   private readonly visits = inject(BrowserVisits);
   private intent?: { tabId: string | null };
@@ -114,7 +122,21 @@ export class BrowserSession {
     const intent = this.intent;
     // Revisions belong to the connected host. A freshly restarted host may start below /initial.
     if (!intent && state.revision < (this.state()?.revision ?? 0)) return;
+    const before = this.upload(), picking = this.state()?.picking;
     this.state.set(state);
+    // Retire even transient changes that occur between two Angular renders.
+    const after = this.upload();
+    const pending = this.submitting;
+    if (pending && (!this.matches(pending.tab) || state.active !== pending.tab.id || state.picking || !state.phoneChooser ||
+        !this.tab()?.ready || this.tab()?.loading || this.tab()?.workflows?.some(item => item.id !== pending.requestId))) {
+      this.submitting = undefined;
+    }
+    if (before && (!after || before.request.id !== after.request.id || before.request.multiple !== after.request.multiple ||
+        before.tab.id !== after.tab.id || before.tab.url !== after.tab.url || before.tab.generation !== after.tab.generation ||
+        before.tab.displayEpoch !== after.tab.displayEpoch || before.tab.ready !== after.tab.ready ||
+        before.tab.loading !== after.tab.loading || before.tab.error !== after.tab.error || before.tab.waiting !== after.tab.waiting ||
+        before.tab.agentSessionId !== after.tab.agentSessionId || state.picking !== picking ||
+        after.tab.workflows?.length !== before.tab.workflows?.length)) this.uploadEpoch.update(n => n + 1);
     const selecting = this.selecting();
     if (selecting && !this.canSelect(selecting)) this.selecting.set(null);
     if (intent) {
@@ -197,6 +219,7 @@ export class BrowserSession {
 
   close(reason?: Interruption): void {
     const uncertain = this.busy(), connecting = this.connecting();
+    this.submitting = undefined;
     this.intent = undefined;
     this.opening?.abort();
     this.tabs();

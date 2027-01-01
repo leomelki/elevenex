@@ -150,12 +150,22 @@ export const viewerInput = z.union([
     ),
 ]);
 
+export const uploadStart = z.object({
+  kind: z.literal('upload-start'),
+  files: z.array(z.object({
+    name: z.string().min(1).max(200).refine(name => !/[\\/\p{Cc}]/u.test(name) && name !== '.' && name !== '..'),
+    size: z.number().int().min(0).max(33554432),
+  }).strict()).min(1).max(16),
+}).strict();
+export const uploadChunk = z.object({
+  kind: z.literal('upload-chunk'), index: z.number().int().min(0).max(15),
+  offset: z.number().int().min(0).max(33554432), data: z.string().min(4).max(65536),
+}).strict();
+export const uploadFinish = z.object({ kind: z.literal('upload-finish') }).strict();
 export const viewerTransfer = z.object({
   tabId, requestId: tabId,
   transfer: z.union([
-    z.object({ kind: z.literal('upload-start'), files: z.array(z.object({ name: z.string().min(1).max(200).refine(name => !/[\\/\p{Cc}]/u.test(name) && name !== '.' && name !== '..'), size: z.number().int().min(0).max(33554432) }).strict()).min(1).max(16) }).strict(),
-    z.object({ kind: z.literal('upload-chunk'), index: z.number().int().min(0).max(15), offset: z.number().int().min(0).max(33554432), data: z.string().min(4).max(65536) }).strict(),
-    z.object({ kind: z.literal('upload-finish') }).strict(),
+    uploadStart, uploadChunk, uploadFinish,
     z.object({ kind: z.literal('download-read'), offset: z.number().int().min(0).max(33554432) }).strict(),
   ]),
 }).strict();

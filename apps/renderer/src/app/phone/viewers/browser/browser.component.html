@@ -17,6 +17,10 @@
     <ex-status-glyph status="running" [size]="22" />Connecting to the browser…
     <button class="ph-link" (click)="browser.close()">Cancel</button>
   </div>
+} @else if (browser.upload()) {
+  @for (epoch of [browser.uploadEpoch()]; track epoch) {
+    <ex-phone-upload />
+  }
 } @else if (browser.tab(); as tab) {
   @let mine = tab.driver === 'you' && state?.active === tab.id;
   <div class="location ph-row">
@@ -100,7 +104,9 @@
     @if (!mine) {
       <section class="ph-empty">
         <ex-icon [name]="tab.driver === 'agent' ? 'agent' : 'hand'" [size]="28" />
-        <strong>{{ tab.driver === 'agent' ? 'The agent controls this tab' : tab.driver === 'needs' ? 'The agent needs you' : 'Another tab is active' }}</strong>
+        <strong>{{ tab.driver === 'agent' ? 'The agent controls this tab' : tab.driver === 'needs'
+          ? tab.workflows?.[0]?.kind === 'upload' ? 'Take control to review a file request' : 'The agent needs you'
+          : 'Another tab is active' }}</strong>
         <span>{{ tab.title || 'New tab' }}</span>
         @if (tab.driver === 'you') {
           <button class="ph-link" [disabled]="busy()" (click)="browser.open(tab.id)">Show here</button>

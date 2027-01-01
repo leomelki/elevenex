@@ -2,6 +2,7 @@ import type { Dialog, Download, FileChooser } from 'patchright-core';
 import { randomUUID } from 'node:crypto';
 import { open, type FileHandle } from 'node:fs/promises';
 import type { TaskBrowserWorkflow } from '@elevenex/shared';
+import { checkRequester, type ChooserRequest, type ChooserReview } from './chooser.js';
 
 export const workflowLimit = 32 * 1024 * 1024;
 export const workflowChunk = 48 * 1024;
@@ -15,6 +16,8 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
   dialog?: Dialog;
   chooser?: FileChooser;
+  address?: string;
+  review?: ChooserReview;
   download?: Download;
   file?: FileHandle;
   buffers?: { name: string; size: number; data: Buffer[]; received: number }[];
@@ -57,9 +60,23 @@ export class BrowserWorkflows {
     else void dialog.dismiss().catch(() => undefined);
   }
   upload(chooser: FileChooser): void {
+    this.invalidateChooser();
     const item = this.add({ id: randomUUID(), kind: 'upload', multiple: chooser.isMultiple() });
-    if (item) item.chooser = chooser;
+    if (item) { item.chooser = chooser; item.address = chooser.page().url(); }
     else void chooser.element().dispose().catch(() => undefined);
+  }
+  // A replaced request can never become shareable again when its successor closes.
+  // Preserve the existing native desktop workflow for unclaimed requests.
+  invalidateChooser(): void {
+    for (const item of this.pending.values()) item.address = undefined;
+    this.revokeReview();
+  }
+  revokeReview(): void {
+    for (const [id, item] of this.pending) {
+      if (!item.review) continue;
+      item.review = undefined;
+      if (item.buffers) void this.cancel(id);
+    }
   }
   download(download: Download): void {
     if ([...this.pending.values()].filter(item => item.download).length >= 2) { this.failed('Two downloads are already waiting. Save or cancel them before downloading again.'); void download.cancel().catch(() => undefined); return; }
@@ -95,27 +112,42 @@ export class BrowserWorkflows {
     if (!item || this.disposed) throw new Error('Site request expired');
     return item;
   }
-  async transfer(id: string, input: WorkflowTransfer): Promise<unknown> {
-    const item = this.get(id);
-    if (item.busy) throw new Error('Transfer already in progress');
+  async share(request: ChooserRequest, viewer: symbol, current: () => boolean) {
+    const { requestId: id, origin, part } = request;
+    const item = this.get(id), { chooser, address } = item;
+    if (!chooser || !address || item.busy || !current() || this.pending.size !== 1)
+      throw new Error('File request unavailable');
+    let review = item.review;
+    if ('token' in request) {
+      if (!review || review.viewer !== viewer || review.token !== request.token || !review.current())
+        throw new Error('Review expired');
+    } else {
+      if (item.buffers) throw new Error('Already sharing');
+      review = item.review = { viewer, current, token: randomUUID() };
+    }
     item.busy = true;
     try {
-      if (input.kind === 'upload-start') {
-        if (!item.chooser || item.buffers || (!item.chooser.isMultiple() && input.files.length !== 1) || input.files.reduce((n, file) => n + file.size, 0) > workflowLimit) throw new Error('Upload exceeds bounds');
-        item.release = this.budget.acquire('upload', input.files.reduce((size, file) => size + file.size, 0));
-        item.buffers = input.files.map(file => ({ ...file, received: 0, data: [] }));
-        return {};
+      await checkRequester(chooser, address, origin);
+      if (this.get(id) !== item || this.pending.size !== 1 || review !== item.review || !review.current() || !current())
+        throw new Error('File request changed');
+      if (part.kind !== 'check' && part.kind !== 'verify') await this.applyUpload(item, id, part, review);
+      if (!current() || !review.current()) throw new Error('Sharing interrupted');
+      return { kind: part.kind, token: review.token };
+    } catch (error) {
+      if (item.review === review) {
+        item.review = undefined;
+        if (item.buffers) await this.cancel(id);
       }
-      if (input.kind === 'upload-chunk') {
-        const file = item.buffers?.[input.index], data = Buffer.from(input.data, 'base64');
-        if (!file || file.received !== input.offset || data.length > workflowChunk || data.toString('base64') !== input.data || file.received + data.length > file.size) throw new Error('Upload chunk changed');
-        file.data.push(data); file.received += data.length;
-        return {};
-      }
-      if (input.kind === 'upload-finish') {
-        if (!item.chooser || !item.buffers || item.buffers.some(file => file.received !== file.size)) throw new Error('Upload incomplete');
-        await item.chooser.setFiles(item.buffers.map(file => ({ name: file.name, mimeType: uploadMime[file.name.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream', buffer: Buffer.concat(file.data) })), { timeout: 15000 });
-        await this.cancel(id);
+      throw error;
+    } finally { item.busy = false; }
+  }
+  async transfer(id: string, input: WorkflowTransfer): Promise<unknown> {
+    const item = this.get(id);
+    if (item.busy || item.review) throw new Error('Transfer already in progress');
+    item.busy = true;
+    try {
+      if (input.kind !== 'download-read') {
+        await this.applyUpload(item, id, input);
         return {};
       }
       if (!item.file || item.view.kind !== 'download' || item.view.status !== 'ready') throw new Error('Download unavailable');
@@ -125,6 +157,35 @@ export class BrowserWorkflows {
       const { bytesRead } = await item.file.read(buffer, 0, buffer.length, input.offset);
       return { offset: input.offset, size, data: buffer.subarray(0, bytesRead).toString('base64') };
     } finally { item.busy = false; }
+  }
+  private async applyUpload(item: Pending, id: string, input: Exclude<WorkflowTransfer, { kind: 'download-read' }>,
+    review?: ChooserReview): Promise<void> {
+    if (input.kind === 'upload-start') {
+      const size = input.files.reduce((sum, file) => sum + file.size, 0);
+      if (!item.chooser || item.buffers || (!item.chooser.isMultiple() && input.files.length !== 1) || size > workflowLimit)
+        throw new Error('Upload exceeds bounds');
+      item.release = this.budget.acquire('upload', size);
+      item.buffers = input.files.map(file => ({ ...file, received: 0, data: [] }));
+      return;
+    }
+    if (input.kind === 'upload-chunk') {
+      const file = item.buffers?.[input.index], data = Buffer.from(input.data, 'base64');
+      // Bound the number of retained Buffer objects as well as payload bytes.
+      if (review && file && data.length !== Math.min(workflowChunk, file.size - file.received)) throw new Error('Unexpected chunk size');
+      if (!file || file.received !== input.offset || data.length > workflowChunk || data.toString('base64') !== input.data ||
+          file.received + data.length > file.size) throw new Error('Upload chunk changed');
+      file.data.push(data);
+      file.received += data.length;
+      return;
+    }
+    if (!item.chooser || !item.buffers || item.buffers.some(file => file.received !== file.size)) throw new Error('Upload incomplete');
+    const files = item.buffers.map(file => ({
+      name: file.name, mimeType: uploadMime[file.name.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'application/octet-stream',
+      buffer: Buffer.concat(file.data),
+    }));
+    await item.chooser.setFiles(files, { timeout: 15000 });
+    if (review && (this.get(id) !== item || item.review !== review || !review.current())) throw new Error('Sharing interrupted');
+    await this.cancel(id);
   }
   private remove(id: string): void {
     const item = this.pending.get(id);
@@ -143,7 +204,12 @@ export class BrowserWorkflows {
   }
   async documentChanged(): Promise<void> { await Promise.all([...this.pending.values()].filter(item => item.view.kind !== 'download').map(item => this.cancel(item.view.id))); }
   /** Files that a viewer was in the middle of sending will not be complete. */
-  viewerLeft(): void { for (const [id, item] of this.pending) if (item.buffers) void this.cancel(id); }
+  viewerLeft(): void {
+    for (const [id, item] of this.pending) {
+      item.review = undefined;
+      if (item.buffers) void this.cancel(id);
+    }
+  }
   async clear(): Promise<void> { await Promise.all([...this.pending.keys()].map(id => this.cancel(id))); }
   async destroy(): Promise<void> { this.disposed = true; await this.clear(); }
 }

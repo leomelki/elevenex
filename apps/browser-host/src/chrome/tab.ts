@@ -283,6 +283,7 @@ export class BrowserTab {
   // Human input and requests interrupt old work; only an explicit block
   // prevents a fresh acquisition.
   takeover(needs = false, pauseAgent = false): void {
+    this.workflows.revokeReview();
     this.presentationFeedback.clear();
     this.agentPaused ||= pauseAgent;
     for (const input of this.agentInputs) input.release();
@@ -296,6 +297,7 @@ export class BrowserTab {
     this.controlChanged();
   }
   handoff(sessionId: number): void {
+    this.workflows.revokeReview();
     this.presentationFeedback.clear();
     this.agentPaused = false;
     for (const input of this.agentInputs) input.release();
@@ -381,6 +383,7 @@ export class BrowserTab {
     await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     page.on('request', request => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      this.workflows.invalidateChooser();
       this.documentRequest = request;
       this.loading = true;
       this.error = null;
@@ -462,8 +465,10 @@ export class BrowserTab {
         frameId === mainFrameId &&
         navigationType !== 'sameDocument' &&
         navigationType !== 'historySameDocument'
-      )
+      ) {
+        this.workflows.invalidateChooser();
         diagnostics.navigationStarted();
+      }
     };
     const documentChanged = ({ frame }: { frame: { id: string; parentId?: string; url: string; urlFragment?: string } }) => {
       if (frame.parentId) return;
@@ -509,6 +514,7 @@ export class BrowserTab {
       this.generation++;
       this.invalidateDisplay();
     } else {
+      this.workflows.invalidateChooser();
       // Route changes still invalidate agent observations and pending actions.
       // Human gestures and held state belong to the surviving document.
       if (this.driver === 'agent') { this.navigation++; this.generation++; }
@@ -646,7 +652,7 @@ export class BrowserTab {
     const current = () => revision === this.layoutRevision && !this.disposed;
     const changed =
       this.visible !== visible || this.interactive !== interactive;
-    if (changed) { this.pickerHover.reset(); this.humanEpoch++; }
+    if (changed) { this.workflows.revokeReview(); this.pickerHover.reset(); this.humanEpoch++; }
     this.visible = visible;
     this.interactive = interactive;
     if (changed) this.changed();
@@ -686,6 +692,7 @@ export class BrowserTab {
       if (!current()) return;
       const resized = viewport.width !== this.viewport.width || viewport.height !== this.viewport.height;
       if (resized) {
+        this.workflows.revokeReview();
         this.presentationFeedback.clearPointer();
         if (viewport.width !== this.viewport.width) this.takeover(false, false);
         else this.generation++;

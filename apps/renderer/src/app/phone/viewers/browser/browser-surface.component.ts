@@ -155,7 +155,7 @@ export class BrowserSurfaceComponent {
       this.staged.set(undefined);
       this.lane.destroy();
       const box = this.laidOut(), state = this.browser.state();
-      if (box && this.browser.link() === this.link && this.browser.session.current() && state?.active === this.tabId &&
+      if (box && !this.browser.upload() && this.browser.link() === this.link && this.browser.session.current() && state?.active === this.tabId &&
           state.tabs.some(tab => tab.id === this.tabId && tab.driver === 'you')) {
         void this.link.layout({ ...box, visible: false, interactive: false }).catch(() => undefined);
       }
