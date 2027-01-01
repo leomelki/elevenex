@@ -19,7 +19,18 @@
     <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
+    <main id="phone-launch">
+      <div>
+        <div class="launch-brand"><img src="/icons/icon.svg" width="48" height="48" alt="" />Elevenex</div>
+        <section role="status" aria-atomic="true">
+          <h1>Opening workspace…</h1>
+          <p>Some files may be slow or blocked. You can wait or open Elevenex again.</p>
+          <noscript>Elevenex needs JavaScript to start.</noscript>
+        </section>
+        <a hidden href="/phone/machines" target="_top">Back to Machines</a>
+        <a hidden href="/">Reload Elevenex</a>
+      </div>
+    </main>
     <ex-phone-root ngCspNonce="__ELEVENEX_PHONE_NONCE__"></ex-phone-root>
-    <noscript>Turn on JavaScript to connect to Elevenex.</noscript>
   </body>
 </html>

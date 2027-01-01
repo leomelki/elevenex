@@ -40,6 +40,7 @@
             "phone": {
               "browser": "src/app/phone/main.ts",
               "index": "src/app/phone/index.html",
+              "styles": ["src/styles.css", "src/app/phone/launch/launch.css"],
               "tsConfig": "tsconfig.phone.json",
               "outputPath": { "base": "../desktop/phone", "browser": "" },
               "assets": [
