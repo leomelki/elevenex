@@ -361,3 +361,96 @@ async fn archiving_a_running_conversation_needs_consent_and_keeps_its_queue() {
     world.sessions.resume(id).await.unwrap();
     assert_eq!(world.fake.next().await.turn("ok").await.text, "later");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_outdated_agent_finishes_its_turn_and_the_next_prompt_is_for_a_new_one() {
+    let world = World::new().await;
+    let (id, mut agent) = used(&world).await;
+    world.send(id, "Look").await;
+    let look = agent.takes().await;
+    agent.starts(&look).await;
+    let gone = tokio::spawn(world.sessions.renew(id).await.unwrap());
+    // Twice is the same as once.
+    drop(world.sessions.renew(id).await.unwrap());
+    let later = Draft { mode: Mode::Queue, ..Draft::text("And then") };
+    let later = world.sessions.send(id, later).await.unwrap();
+    settle().await;
+    assert!(agent.is_alive() && !gone.is_finished(), "nothing is cut off");
+
+    agent.ends().await;
+    let mut next = world.fake.next().await;
+    assert!(agent.closed.try_recv().is_ok(), "it was asked to save, not killed");
+    gone.await.unwrap();
+    assert_eq!(next.launch.saved.as_ref().unwrap().native_id, agent.native_id);
+    assert_eq!(next.turn("ok").await.id, later.id);
+    let now = world.idle(id).await;
+    assert!(!now.paused && now.undelivered.is_empty() && now.queue.is_empty());
+    // It is done with that, and stays.
+    world.send(id, "More").await;
+    next.turn("ok").await;
+    assert_eq!(world.fake.starts.lock().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_sent_while_an_agent_starts_again_waits_for_the_new_one() {
+    let world = World::new().await;
+    world.fake.stubborn.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (id, agent) = used(&world).await;
+    world.fake.stubborn.store(false, std::sync::atomic::Ordering::SeqCst);
+    let gone = tokio::spawn(world.sessions.renew(id).await.unwrap());
+    let first = world.send(id, "One").await;
+    settle().await;
+    assert_eq!(world.sessions.snapshot(id).await.unwrap().agent, AgentState::Closing);
+    let second = Draft { mode: Mode::Queue, ..Draft::text("Two") };
+    let second = world.sessions.send(id, second).await.unwrap();
+    assert_eq!((world.state(&first).await, world.state(&second).await), ("queued", "queued"));
+    assert_eq!(world.fake.starts.lock().len(), 1);
+    pass(world.limits.close).await;
+    gone.await.unwrap();
+    assert!(!agent.is_alive());
+    let mut next = world.fake.next().await;
+    assert_eq!(next.turn("ok").await.id, first.id);
+    assert_eq!(next.turn("ok").await.id, second.id);
+    assert_eq!(world.fake.starts.lock().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn background_work_ends_before_an_agent_starts_again() {
+    let world = World::new().await;
+    let (id, agent) = used(&world).await;
+    agent.emit(Event::Work(vec![work(WorkKind::Task)])).await;
+    settle().await;
+    let gone = tokio::spawn(world.sessions.renew(id).await.unwrap());
+    settle().await;
+    assert!(agent.is_alive() && !gone.is_finished());
+    agent.emit(Event::Work(vec![])).await;
+    gone.await.unwrap();
+    assert!(!agent.is_alive());
+    // Nobody asked for anything, so nothing starts.
+    assert_eq!(world.fake.starts.lock().len(), 1);
+
+    // There is nothing to wait for without an agent, or with one that only just starts.
+    world.sessions.renew(id).await.unwrap().await;
+    world.fake.refuse.lock().push_back(None);
+    world.sessions.prewarm(id).await.unwrap();
+    settle().await;
+    world.sessions.renew(id).await.unwrap().await;
+    assert_eq!(world.sessions.snapshot(id).await.unwrap().agent, AgentState::Off);
+    world.send(id, "More").await;
+    world.fake.next().await.turn("ok").await;
+    assert_eq!(world.fake.starts.lock().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn putting_a_conversation_away_ends_the_wait_for_a_new_agent() {
+    let world = World::new().await;
+    let (id, mut agent) = used(&world).await;
+    world.send(id, "Look").await;
+    let look = agent.takes().await;
+    agent.starts(&look).await;
+    let gone = world.sessions.renew(id).await.unwrap();
+    let consent = session::Consent { stop: true, ..session::Consent::default() };
+    world.sessions.archive(id, consent, session::ArchivedBy::Person).await.unwrap();
+    gone.await;
+    assert_eq!(world.fake.starts.lock().len(), 1);
+}

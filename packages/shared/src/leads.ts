@@ -61,12 +61,26 @@ export interface DeskChoice {
   readonly title: string;
   readonly reason: string;
 }
+/**
+ * A task of `LeadCard.support` that only a person can help: its checkout could
+ * not be made (`setup`), or a copy stayed open after its check, because there
+ * are files in it or somebody uses it (`left`).
+ */
+export interface LeadTrouble {
+  readonly task: number;
+  /** The name of its repository. */
+  readonly repo: string;
+  readonly kind: 'setup' | 'left';
+}
 export interface LeadCard extends LeadIdentity {
   /** Available even if the project's rail page is not loaded. */
   readonly projectName?: string;
   /** Names of the repositories it works in, at most 20. The engine sends them as `repos`. */
   readonly repoNames?: readonly string[];
   readonly children: readonly LeadChild[];
+  /** Open tasks nobody converses in, at most 64: its branches in other repositories and the copies for checks. */
+  readonly support?: readonly number[];
+  readonly troubles?: readonly LeadTrouble[];
   readonly done: number;
   readonly question: DeskChoice | null;
   readonly talks?: readonly LeadTalk[];

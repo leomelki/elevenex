@@ -12,7 +12,7 @@ pushes to a remote.
 | Building, Checking, A check failed | A goal over two repositories, with a different agent on each task |
 | Ready, Accepted | The result over the composer, and one dialog that pushes both repositories |
 | Question | A goal of an older engine, which knows neither repositories nor models |
-| 64 tasks | Three repositories and long names |
+| 64 tasks | Three repositories, long names, and in the sidebar two checkouts that need a person |
 | No goals | The start, and the empty Desk behind it (Escape) |
 
 `fixture.leads.pushesBefore = 1` lets the next push stop after one repository.

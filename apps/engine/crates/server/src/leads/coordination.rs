@@ -3,7 +3,7 @@
 use super::model::*;
 use base::{SessionId, TaskId};
 use parking_lot::Mutex;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
@@ -12,8 +12,8 @@ use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
 pub struct Coordination {
     turns: Mutex<FxHashMap<TaskId, Weak<Turn<()>>>>,
     cursors: Mutex<FxHashMap<SessionId, Cursor>>,
-    /// Goals whose lead has an agent from before a repository joined.
-    outdated: Mutex<FxHashSet<TaskId>>,
+    /// Goals whose lead has an agent from before a repository joined, with how many did since.
+    outdated: Mutex<FxHashMap<TaskId, usize>>,
 }
 
 #[derive(Default)]
@@ -38,15 +38,21 @@ impl Coordination {
         turn.lock_owned().await
     }
 
-    /// False if that was known already.
-    pub fn outdate(&self, lead: TaskId) -> bool {
-        self.outdated.lock().insert(lead)
+    pub fn outdate(&self, lead: TaskId) {
+        *self.outdated.lock().entry(lead).or_default() += 1;
     }
     pub fn is_outdated(&self, lead: TaskId) -> bool {
-        self.outdated.lock().contains(&lead)
+        self.outdated.lock().contains_key(&lead)
     }
+    /// Once for each time it was outdated: another repository may have joined meanwhile.
     pub fn renewed(&self, lead: TaskId) {
-        self.outdated.lock().remove(&lead);
+        let mut outdated = self.outdated.lock();
+        if let Some(count) = outdated.get_mut(&lead) {
+            *count -= 1;
+            if *count == 0 {
+                outdated.remove(&lead);
+            }
+        }
     }
 
     /// Omitted revisions must not turn every receipt into another full roster.

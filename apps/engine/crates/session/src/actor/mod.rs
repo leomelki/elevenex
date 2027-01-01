@@ -113,6 +113,11 @@ pub(crate) enum Command {
     Prewarm,
     /// Close the agent if it still has nothing to do.
     Cool,
+    /// Go on with a new process once that cuts nothing off. Answered when the
+    /// one from before is gone.
+    Renew {
+        reply: Reply<()>,
+    },
     /// Look at what waits in the database.
     Wake,
     /// Delegated work has news for this conversation.
@@ -218,6 +223,8 @@ pub(crate) struct Actor {
     news: bool,
     held: bool,
     leaving: Option<Leaving>,
+    /// Who waits for a process that knows more than the one that runs.
+    renewals: Vec<Reply<()>>,
     idle_since: Option<Instant>,
     /// Unsaved items were checked against history since the agent ended.
     reconciled: bool,
@@ -293,6 +300,7 @@ impl Actor {
             rewrite: None,
             held: false,
             leaving: None,
+            renewals: vec![],
             idle_since: None,
             reconciled: true,
             answers: vec![],
@@ -401,6 +409,7 @@ impl Actor {
                     self.close_agent();
                 }
             }
+            Command::Renew { reply } => self.renewals.push(reply),
             Command::News => {
                 self.facts.delegates = true;
                 self.news = true;
@@ -534,6 +543,9 @@ impl Actor {
         if self.leaving.is_some() {
             return false;
         }
+        if !self.renewals.is_empty() && self.step_renew() {
+            return true;
+        }
         if self.rewrite.is_some() {
             return self.step_rewrite();
         }
@@ -647,7 +659,8 @@ impl Drop for Actor {
         self.hub.pulse(self.id, self.facts.task, None, false);
         self.hub.cold(self.id);
         self.hub.forget(self.id, self.publisher.sender());
-        for reply in self.leaving.take().into_iter().flat_map(|leaving| leaving.replies) {
+        let leaving = self.leaving.take().into_iter().flat_map(|leaving| leaving.replies);
+        for reply in leaving.chain(std::mem::take(&mut self.renewals)) {
             self.answer(reply, Ok(()));
         }
         self.answers.drain(..).for_each(|answer| answer());
@@ -673,6 +686,7 @@ impl Command {
             | Self::StopWork { reply, .. }
             | Self::Background { reply, .. }
             | Self::Hold { reply, .. }
+            | Self::Renew { reply }
             | Self::Restored { reply }
             | Self::Seen { reply, .. }
             | Self::Leave { reply, .. } => drop(reply.send(Err(e()))),

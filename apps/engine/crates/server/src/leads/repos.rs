@@ -14,13 +14,15 @@ use std::{
     time::Duration,
 };
 use store::{OptionalExtension, params};
-use work::{NewTask, Recovery, Retry, Source, StartWith, State as TaskState};
+use work::{FoundRepository, NewTask, Recovery, Retry, Source, StartWith, State as TaskState};
 
 /// What a client shows of one goal.
 const MOST: usize = 20;
 /// Tasks and other repositories together. With home this is all that closing ends.
 pub(super) const TEAM: usize = 64;
 const PAGE: usize = 50;
+/// What a lead is told of at once.
+const LIKELY: usize = 12;
 pub(super) const SETTLE: Duration = Duration::from_secs(90);
 
 /// A repository that is linked to a project.
@@ -44,10 +46,20 @@ impl Known {
     }
 }
 
-/// A Git folder on this machine that is in no project.
-struct Found {
-    name: String,
-    path: String,
+/// How agents see a repository that is linked. The tasks of the goal's branches are `?2`.
+const LISTED: &str = "r.id, r.name, r.path, p.name, r.common_dir IN (
+    SELECT o.common_dir FROM task t JOIN repo o ON o.id=t.repo_id
+    WHERE t.id IN (SELECT value FROM json_each(?2)))";
+
+fn listed(row: &store::Row<'_>) -> store::rusqlite::Result<Value> {
+    Ok(json!({"id":row.get::<_,i64>(0)?, "name":row.get::<_,String>(1)?,
+        "path":row.get::<_,String>(2)?, "project":row.get::<_,String>(3)?,
+        "inGoal":row.get::<_,bool>(4)?.then_some(true)}))
+}
+
+/// One that is linked nowhere has no id. It is named by its path.
+fn unlinked(found: FoundRepository) -> Value {
+    json!({"name":found.name,"path":found.path})
 }
 
 #[derive(Default, Deserialize)]
@@ -65,53 +77,96 @@ pub(super) struct Beside {
     pub candidate: String,
 }
 
+/// The tasks in which the work of each repository comes together.
+fn roots(goal: &Goal) -> Result<String> {
+    Ok(serde_json::to_string(&goal.roots().iter().map(|root| root.task).collect::<Vec<_>>())?)
+}
+
 impl Leads {
-    /// Those of the goal's own project first. What is linked nowhere has no id.
+    /// Those of the goal's own project first, and last what is linked nowhere.
     pub(super) async fn repos(&self, goal: &Goal, search: Search) -> Result<Value> {
         let query = search.query.unwrap_or_default().trim().to_lowercase();
-        let roots =
-            serde_json::to_string(&goal.roots().iter().map(|r| r.task).collect::<Vec<_>>())?;
+        let roots = roots(goal)?;
         let (project, after, wanted) = (goal.project.get(), search.after, query.clone());
         let mut repos = self
             .store
             .read(move |db| {
-                let mut select = db.prepare_cached(
-                    "SELECT r.id, r.name, r.path, p.name, r.common_dir IN (
-                       SELECT o.common_dir FROM task t JOIN repo o ON o.id=t.repo_id
-                       WHERE t.id IN (SELECT value FROM json_each(?2)))
+                let mut select = db.prepare_cached(&format!(
+                    "SELECT {LISTED}
                      FROM repo r JOIN project p ON p.id=r.project_id
                      WHERE p.archived_at IS NULL
                        AND (?3 IS NULL OR (r.project_id!=?1, r.id) >
                             (SELECT project_id!=?1, id FROM repo WHERE id=?3))
                        AND (?4='' OR instr(lower(r.name||' '||r.path||' '||p.name), ?4))
-                     ORDER BY r.project_id!=?1, r.id LIMIT ?5",
-                )?;
+                     ORDER BY r.project_id!=?1, r.id LIMIT ?5"
+                ))?;
                 let rows = select.query_map(
                     params![project, roots, after.map(RepoId::get), wanted, PAGE as i64 + 1],
-                    |row| {
-                        Ok(json!({"id":row.get::<_,i64>(0)?, "name":row.get::<_,String>(1)?,
-                            "path":row.get::<_,String>(2)?, "project":row.get::<_,String>(3)?,
-                            "inGoal":row.get::<_,bool>(4)?.then_some(true)}))
-                    },
+                    listed,
                 )?;
                 Ok(rows.collect::<Result<Vec<_>, _>>()?)
             })
             .await?;
         let next = (repos.len() > PAGE).then(|| repos[PAGE - 1]["id"].clone());
         repos.truncate(PAGE);
+        let mut reply = json!({"next":next});
         if next.is_none() {
-            let found = self.elsewhere(&query).await?;
-            repos.extend(found.into_iter().map(|f| json!({"name":f.name,"path":f.path})));
+            let (found, searching) = self.elsewhere(&query).await?;
+            repos.extend(found.into_iter().map(unlinked));
+            if searching {
+                // One that is missing may be there a moment later.
+                reply["searching"] = true.into();
+            }
         }
-        Ok(json!({"repos":repos,"next":next}))
+        reply["repos"] = repos.into();
+        Ok(reply)
     }
 
-    /// Where a search of the machine joins in. It belongs to `work`, and has to leave out
-    /// repositories of open projects, answer at once with what it knows so far and be bounded.
-    /// `lead_task` takes the paths as they are.
-    #[expect(clippy::unused_async, reason = "the search will be")]
-    async fn elsewhere(&self, _query: &str) -> Result<Vec<Found>> {
-        Ok(Vec::new())
+    /// Git folders of this machine that no open project has, the last used first: what the
+    /// search knows by now, and whether it goes on. Nobody waits for it. A repository whose
+    /// worktree is linked, or that is linked by one, is not among them.
+    async fn elsewhere(&self, query: &str) -> Result<(Vec<FoundRepository>, bool)> {
+        let known = self.work.repositories(Duration::ZERO).await?;
+        let named = |found: &FoundRepository| {
+            format!("{} {}", found.name, found.path).to_lowercase().contains(query)
+        };
+        let free = known.repositories.into_iter().filter(|found| found.repo_id.is_none());
+        Ok((free.filter(named).take(PAGE).collect(), known.searching))
+    }
+
+    /// What a lead knows without asking: home, the rest of its project, and then what was used
+    /// last on this machine, linked or not.
+    pub(super) async fn likely(&self, goal: &Goal) -> Result<Vec<Value>> {
+        let known = self.work.repositories(Duration::ZERO).await?.repositories;
+        // In the order of use, `null` for those without an id.
+        let used = serde_json::to_string(&known.iter().map(|one| one.repo_id).collect::<Vec<_>>())?;
+        let (project, roots) = (goal.project.get(), roots(goal)?);
+        let linked = self
+            .store
+            .read(move |db| {
+                let mut select = db.prepare_cached(&format!(
+                    "SELECT {LISTED}, r.project_id=?1, u.key
+                     FROM repo r JOIN project p ON p.id=r.project_id
+                     LEFT JOIN json_each(?3) u ON u.value=r.id
+                     WHERE p.archived_at IS NULL AND (r.project_id=?1 OR u.key IS NOT NULL
+                       AND r.common_dir NOT IN (SELECT common_dir FROM repo WHERE project_id=?1))
+                     ORDER BY 6 DESC, 5 DESC, u.key IS NULL, u.key, r.id LIMIT ?4"
+                ))?;
+                let rows =
+                    select.query_map(params![project, roots, used, LIKELY as i64], |row| {
+                        let (own, at): (bool, Option<i64>) = (row.get(5)?, row.get(6)?);
+                        // All of its own project are before any other, in the order they come in.
+                        Ok((if own { None } else { at }, listed(row)?))
+                    })?;
+                Ok(rows.collect::<Result<Vec<_>, _>>()?)
+            })
+            .await?;
+        let free = (0..).zip(known).filter(|(_, one)| one.repo_id.is_none());
+        let free = free.take(LIKELY).map(|(at, one)| (Some(at), unlinked(one)));
+        let mut likely: Vec<_> = linked.into_iter().chain(free).collect();
+        likely.sort_by_key(|(at, _)| *at);
+        likely.truncate(LIKELY);
+        Ok(likely.into_iter().map(|(_, repo)| repo).collect())
     }
 
     /// The branch a task belongs to. The first one in a repository makes it.

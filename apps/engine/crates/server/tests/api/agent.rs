@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::sync::Semaphore;
@@ -31,6 +31,10 @@ struct Inner {
     prompts: Mutex<Vec<String>>,
     ids: AtomicU64,
     go_on: Go,
+    /// Whether the next ones to leave wait for `leave`.
+    lingers: AtomicBool,
+    leaving: AtomicU64,
+    leave: Go,
 }
 struct Go(Semaphore);
 impl Default for Go {
@@ -57,6 +61,18 @@ impl Echo {
     /// Let one paused answer go on.
     pub fn go_on(&self) {
         self.inner.go_on.0.add_permits(1);
+    }
+    /// Agents that are told to leave take until the test lets them.
+    pub fn linger(&self) {
+        self.inner.lingers.store(true, Ordering::SeqCst);
+    }
+    /// How many are on their way out because of that.
+    pub fn leaving(&self) -> u64 {
+        self.inner.leaving.load(Ordering::SeqCst)
+    }
+    pub fn let_leave(&self) {
+        self.inner.lingers.store(false, Ordering::SeqCst);
+        self.inner.leave.0.add_permits(1);
     }
     pub fn prompts(&self) -> Vec<String> {
         self.inner.prompts.lock().clone()
@@ -263,6 +279,10 @@ impl Conversation for Talk {
             turn.abort();
         }
         Box::pin(async {
+            if self.inner.lingers.load(Ordering::SeqCst) {
+                self.inner.leaving.fetch_add(1, Ordering::SeqCst);
+                self.inner.leave.0.acquire().await.expect("never closed").forget();
+            }
             self.events.send(Event::Closed(Ok(()))).await;
         })
     }

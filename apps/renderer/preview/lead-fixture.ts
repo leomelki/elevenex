@@ -1,6 +1,6 @@
 import type { SessionChatItem } from '@elevenex/shared';
 import { previewChatState, type SessionChatFixture } from './session-chat-fixture';
-import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadTalk, ClosedGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadWorker } from '@elevenex/shared';
+import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadTalk, ClosedGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadTrouble, LeadWorker } from '@elevenex/shared';
 import { previewSession, previewStamp, previewTask, type WorkspaceRowsFixture } from './workspace-rows-fixture';
 
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
@@ -88,6 +88,8 @@ export class LeadFixture {
   remotes = new Map<number, string>();
   /** The next push stops after this many repositories. */
   pushesBefore: number | null = null;
+  /** What only a person can help, by goal. */
+  troubles: ReadonlyMap<number, readonly LeadTrouble[]> = new Map();
 
   sent(session: number, text: string, id: string): void {
     const goal = this.goals.find(item => item.session === session);
@@ -112,6 +114,11 @@ export class LeadFixture {
     this.rows.tasks = goals.flatMap(g => [previewTask(g.task, g.project, g.title, g.branch),
       ...(g.repos?.slice(1).map(row => previewTask(row.task, g.project, g.title, row.branch, { repoName: row.name })) ?? []),
       ...g.workers.map(w => previewTask(w.task, g.project, w.name, w.branch))]);
+    for (const trouble of [...this.troubles.values()].flat()) {
+      const row = this.rows.tasks.find(task => task.id === trouble.task) ?? previewTask(trouble.task, 1, 'Check it again · ' + trouble.repo, '', { repoName: trouble.repo });
+      this.rows.tasks = [...this.rows.tasks.filter(task => task !== row), trouble.kind === 'left' ? row : { ...row, state: 'failed', setupStep: 'checkout',
+        setupIssue: { code: 'other', message: 'The workspace folder is missing.', canUseSnapshot: false, workspaceRecovery: 'new-workspace' } }];
+    }
     this.rows.sessions = goals.flatMap(g => [previewSession(g.session, g.task, g.title, g.workers.length ? 'done' : 'running'),
       ...g.workers.map(w => previewSession(w.session, w.task, w.name, w.state === 'assigned' ? 'running' : 'done'))]);
     for (const goal of goals) {
@@ -213,7 +220,7 @@ export class LeadFixture {
   page = async (): Promise<BackendResult<LeadPage>> => this.failing ? { ok: false, error: { code: 'unavailable', message: 'The engine did not answer.' } } : success<LeadPage>({ more: false, running: this.running(), started: this.starts(),
     closed: [...this.closed.values()].map(item => item.receipt),
     requests: this.goals.length ? this.rows.sessions.filter(row => row.status === 'attention').map(row => ({ task: row.taskId, session: row.id, name: row.name, project: 1, projectName: 'Payments' })) : [],
-    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, repoNames: goal.repos?.map(row => row.name), talks: this.talks.get(goal.task)?.slice(0, 1),
+    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, repoNames: goal.repos?.map(row => row.name), support: [...new Set([...goal.repos?.slice(1) ?? [], ...this.troubles.get(goal.task) ?? []].map(row => row.task))], troubles: this.troubles.get(goal.task), talks: this.talks.get(goal.task)?.slice(0, 1),
       checks: goal.criteria.map((_, i) => goal.proof && !goal.proof.stale ? goal.proof.checks[i]?.verdict ?? 'open' : 'open'),
       stopped: this.talks.get(goal.task)?.[0]?.held, stale: goal.proof?.stale, accepted: goal.proof?.accepted,
       checking: goal.workers.some(w => w.role === 'verifier' && w.state === 'assigned'),

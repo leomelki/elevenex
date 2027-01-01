@@ -227,17 +227,18 @@ export class LeadStore {
   readonly answered = signal<Answered | null>(null);
   readonly lastChild = signal<number | null>(null);
   readonly extra = signal<LeadExtra | null>(null);
-  /** The tasks that hold the branches of a goal in its other repositories. A card does not name them, its plan does. */
-  private readonly branchTasks = signal<ReadonlySet<number>>(new Set());
   readonly personal = computed(() => {
-    const team = new Map<number, number>(), branches = this.branchTasks();
+    const team = new Map<number, number>(), nobodys = new Set<number>();
     for (const card of this.cards()) {
       team.set(card.task, card.session);
+      for (const task of card.support ?? []) nobodys.add(task);
       for (const child of card.children) team.set(child.task, child.session);
     }
+    // Nobody converses in the support of a goal, so its row stands for it. Once the goal is
+    // closed they are tasks like any other, for whoever opens one again.
     // A promoted task can have older conversations. Keep their history reachable
     // without listing the assigned session a second time.
-    return this.workspace.tasks().filter(task => !branches.has(Number(task.id))).flatMap(task => {
+    return this.workspace.tasks().filter(task => !nobodys.has(Number(task.id))).flatMap(task => {
       const owner = team.get(Number(task.id));
       if (!owner) return [task];
       const sessions = task.sessions.filter(s => Number(s.id) !== owner);
@@ -272,7 +273,7 @@ export class LeadStore {
         this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
         this.known.set(typeof this.api.workspaceLeads !== 'function');
         this.running.set(null); this.starts.set({}); this.doing.set(null); this.sending.set(new Map()); this.answered.set(null); this.closed.set([]);
-        this.branchTasks.set(new Set()); this.startOffered = false;
+        this.startOffered = false;
         this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
         this.requests.set([]); this.moreRequests.set(false);
         this.error.set(''); this.notice.set(''); this.changing.set(new Set()); this.phase.set(null); this.creating.set(false);
@@ -473,8 +474,6 @@ export class LeadStore {
     let reply: BackendResult<LeadDetail>;
     try { reply = await read; }
     finally { if (this.reading.get(task) === read) this.reading.delete(task); }
-    const others = reply.ok && this.valid(scope) ? reply.value.goal.repos?.slice(1).filter(row => !this.branchTasks().has(row.task)) : undefined;
-    if (others?.length) this.branchTasks.update(tasks => new Set([...tasks, ...others.map(row => row.task)].slice(-400)));
     if (reply.ok && this.valid(scope) && (this.plans.get(task)?.goal.revision ?? 0) <= reply.value.goal.revision) {
       this.plans.delete(task);
       this.plans.set(task, reply.value);

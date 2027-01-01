@@ -172,6 +172,51 @@ or the agent died in between. Unconfirmed prompts are never resent by us.
 and serves windows of it. A stream cursor names a feed, a history revision and
 a position; if any of them is gone the client gets a fresh bounded snapshot.
 
+## From a first message to a lead
+
+A person types a message and nothing was set up before. `server/src/start` composes what turns that
+into a lead at work. `work/src/find` knows the repositories, `work/src/held.rs` holds the message.
+
+```text
+ POST start ─► which repository ─► task + message ─► conversation ─► receipt
+                                         │
+               workspace ready, files in ▼
+                                      keeper ─► Leads::run ─► the conversation has it
+```
+
+**Finding repositories.** `Work::repositories` lists at most 200, the last used first, from three
+sources: those linked to open projects, the folders in which agents worked before, and a walk
+through the home folder. Asking is what starts a search, and nobody is made to wait for it: the
+reply has what is known by then and says with `searching` that more may follow. A search takes at
+most ten seconds and is not repeated for two minutes. The walk is bounded in depth and number, skips
+dependencies and our own checkouts, and never opens a folder for which macOS would ask the person.
+Worktrees count as their repository, by the shared Git directory.
+
+`Work::home_for` chooses for a message, in this order: the first path that was given, a path,
+address or name in its text, the last used repository of the given project, the last used one of the
+machine, and a new one in `~/code`. An address of a repository that is not on the machine is cloned
+there. A repository that no open project has joins the given project, or gets one named after it.
+Nothing that exists is changed.
+
+**Holding the message.** Table `start` (schema 5) has one row for each request. It is written in the
+transaction that creates the task, and the receipt with task, conversation, project and repository
+follows at once. From then on the engine has the message: the window can close and the engine can
+restart. One keeper for each message waits until the workspace is ready and every announced file was
+uploaded, and then starts the lead. The task shows what it waits for as `start`, `waiting` or
+`failed` with the reason. What fails keeps the text, and `retry` on the task tries again. Files that
+do not arrive for ten minutes fail it. Closing the task drops the message. Once the conversation has
+it, the row keeps only that it was sent.
+
+**At most once.** The request id of the window makes a repeated request answer with the same receipt,
+also after a restart. The same id with other content is refused with `request-reused`. The exact
+request to the lead is saved before it is made, each try under an id of its own, and the journal of
+leads answers a repeated one with its receipt. A prompt is recorded before an agent can see it, so
+after a crash our own database says whether the conversation has the message. Only when it certainly
+does not is there another try.
+
+A message has up to 64,000 characters, counted in UTF-16 units. Links to its files come on top. It
+reaches the lead whole.
+
 ## Leads and linked work
 
 A goal uses one ordinary task, its private integration branch and a single lead
@@ -209,8 +254,28 @@ command checks. A prompt alone cannot grant access.
   one repository. Two names of the same Git directory are one repository.
   Prerequisites and budgets count across all. A goal has at most 20 repositories,
   and 64 tasks and other repositories together.
-- `lead_repos` lists linked repositories. `Leads::elsewhere` is where a search of
-  the machine joins in.
+- `lead_repos` lists repositories linked to open projects, those of the goal's project
+  first, and after them at most 50 that no open project has (`Leads::elsewhere`). Those
+  come from `Work::repositories`, have a path and no id, and are as complete as the
+  search is at that moment. `searching` says that it goes on. The start prompt names up
+  to 12: home, the rest of its project, and then whatever was used last on the machine.
+- **Folders.** An agent may build and write in its own checkout, and in others only if
+  it is given them when it starts. `leads::folders` says which, whatever the harness: a
+  lead gets the checkouts of its other repositories, a verifier at work the copies made
+  for it, everybody else none. They end with the assignment and with the goal.
+- **A repository that joins later.** The agent of the lead is then outdated.
+  `Sessions::renew` lets it finish its turn and background work, ends it before the next
+  prompt and goes on with a new process in the same conversation. The actor does this
+  itself and the checkout stays the lead's, so a message sent meanwhile is accepted and
+  waits for the new agent. Until then `lead_task` answers with `access`, and a
+  `lead_commit` for an untouched checkout there is refused with `folder-pending`.
+- **Support.** The tasks of a goal that nobody converses in are its branches in other
+  repositories and the copies for verifiers. The card names the open ones as `support`,
+  at most 64. They are not the person's own tasks, and no list shows them as such. Those
+  that only a person can help are in `troubles` too: `setup`, if the checkout could not be
+  made, and `left`, if a copy stays although its verifier is put away, because there are
+  files in it or somebody uses it. Closing the goal closes them all. Files that exist
+  nowhere else are kept then, and the closed task says where.
 - A verifier gets a snapshot of one repository and a copy of each other one the
   goal has changed, at its candidate (`Worker::pins`). The copies are released with
   its checkout. Its proof names the candidate of every repository. A change in any
@@ -298,7 +363,9 @@ command checks. A prompt alone cannot grant access.
   push is recorded at once. If one fails the goal stays open, and the error names
   what was pushed and what was not. The engine
   records the team, including automatically released tasks, before closing
-  remaining workers and finally the goal.
+  remaining workers and finally the goal. `closedTasks` in the receipt names the goal
+  and the workers from the command. The branches in other repositories close as well and
+  are left out, because desktops refuse a receipt with a task they did not name.
   Reopening restores that set locally. An interrupted close can continue
   without repeating a push. Agents have no publish, close or reopen tool.
 

@@ -6,13 +6,20 @@ use std::{path::Path, process::Stdio, time::Duration};
 
 async fn check(remote: bool) {
     let mut world = World::new().await;
-    // The check saves documents as the agent does, once there is one.
-    let (agent, token) = (world.agent.clone(), world.folder.path().join("agent-token"));
+    // The check uses the tools of an agent as the agent does, once there is one. One that
+    // starts again has another token.
+    let (agent, folder) = (world.agent.clone(), world.folder.path().to_owned());
     tokio::spawn(async move {
+        let mut told = 0;
         loop {
-            if let Some(launch) = agent.launches().first() {
+            for launch in agent.launches().iter().skip(told) {
                 let mcp = launch.mcp.as_ref().expect("an agent gets its tools");
-                return std::fs::write(token, &mcp.token).unwrap();
+                // Whole at once: the check reads it at any moment.
+                let (new, token) =
+                    (folder.join("token.new"), folder.join(format!("token-{}", launch.session)));
+                std::fs::write(&new, &mcp.token).unwrap();
+                std::fs::rename(new, token).unwrap();
+                told += 1;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

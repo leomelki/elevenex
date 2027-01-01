@@ -219,15 +219,21 @@ describe('Desk and lead ownership',()=>{
     expect(store.tab()).toBe('Result');
   });
 
-  it('keeps the branches of other repositories out of the list of tasks',async()=>{
+  it('keeps the tasks nobody converses in out of the list of tasks',async()=>{
     const { store,workspace,api } = setup();
     const repo=(id:number,task:number)=>({repo:id,name:'r'+id,path:'/r'+id,task,branch:'work',candidate:'abc'});
-    workspace.tasks.set([{id:'9',sessions:[{id:'90'}]},{id:'50',sessions:[]}]);
+    workspace.tasks.set([{id:'9',sessions:[{id:'90'}]},{id:'50',sessions:[]},{id:'51',sessions:[{id:'510'}]}]);
+    api.workspaceLeads.mockResolvedValue(ok({items:[{...card(1,1),support:[50,51]},card(2,2)],more:false}));
     api.workspaceLead.mockResolvedValue(ok({goal:goal(1,{repos:[repo(1,1),repo(2,50)]}),remote:'origin',remotes:[{repo:2,remote:'upstream'}],problem:null,live:[]}));
     await store.refresh();
     await store.open(card(1,1)); TestBed.tick();
     await vi.waitFor(()=>expect(store.goal()?.repos).toHaveLength(2));
     expect(store.personal().map(task=>task.id)).toEqual(['9']);
+    // The goal is closed, and somebody opened one of them again.
+    api.workspaceLeads.mockResolvedValueOnce(ok({items:[card(2,2)],more:false}));
+    await store.refresh();
+    expect(store.personal().map(task=>task.id)).toEqual(['9','50','51']);
+    await store.refresh();
     expect([...store.remotes()]).toEqual([[1,'origin'],[2,'upstream']]);
   });
 

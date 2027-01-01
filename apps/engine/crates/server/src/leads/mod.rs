@@ -58,8 +58,30 @@ enum Delivery {
 
 /// What a person may write at once, as their client counts it.
 const MESSAGE: usize = 64_000;
+/// A message can have as many, each as a link at its end.
+const FILES: usize = 8;
 /// What the plan keeps of it. The conversation has all.
 const BRIEF: usize = 8_000;
+
+fn check_message(text: &str) -> Result<()> {
+    check(text, session::PROMPT_BYTES)?;
+    // Nobody typed the links to the files.
+    let mut typed = text;
+    for _ in 0..FILES {
+        match typed.rsplit_once("\n\n") {
+            Some((rest, link))
+                if link.starts_with('[') && link.contains("](<") && link.ends_with(">)") =>
+            {
+                typed = rest;
+            }
+            _ => break,
+        }
+    }
+    if base::utf16_len(typed) > MESSAGE {
+        return Err(Error::too_large("Write at most 64,000 characters.").code("text-too-long"));
+    }
+    Ok(())
+}
 
 impl Leads {
     pub async fn run(&self, caller: Option<SessionId>, request: Request) -> Result<Value> {
@@ -105,10 +127,7 @@ impl Leads {
         brief: &str,
         limits: Limits,
     ) -> Result<Goal> {
-        check(brief, session::PROMPT_BYTES)?;
-        if base::utf16_len(brief) > MESSAGE {
-            return Err(Error::too_large("Write at most 64,000 characters."));
-        }
+        check_message(brief)?;
         limits.validate()?;
         let facts = self.work.task_facts(task).await?;
         let row = self.sessions.row(session).await?;
@@ -416,7 +435,7 @@ impl Leads {
                     goal.moment(MomentKind::Done, "Accepted locally".into(), None);
                 }
                 Command::Tell { text, mode, question, candidate, reply_to } => {
-                    check(&text, 16000)?;
+                    check_message(&text)?;
                     let mut context = String::new();
                     if let Some(prompt) = &reply_to {
                         if question.is_some() || candidate.is_some() {
@@ -449,7 +468,7 @@ impl Leads {
             let (started, roster) = tokio::join!(started, self.sessions.roster(session));
             goal = started?;
             // Before the goal exists: once it does, its lead has to be told.
-            let repos = self.repos(&goal, repos::Search::default()).await?;
+            let repos = self.likely(&goal).await?;
             intro = Some(prompts::start(&goal, &roster, &repos));
             send = Delivery::User(brief, Mode::Auto);
         }
@@ -545,8 +564,12 @@ impl Leads {
             let since = self.coordination.receipt(id, revision, goal.revision);
             result["updates"] = goal.updates(id, since);
         }
-        if let Some(closed) = goal.closed {
-            result["closedTasks"] = json!(closed.tasks);
+        if let Some(closed) = &goal.closed {
+            // Desktops refuse a receipt with a task that they did not name themselves. Those of
+            // the other repositories close too, and the window hears of each like of any task.
+            let named = |task: &&TaskId| goal.others().iter().all(|other| other.task != **task);
+            result["closedTasks"] =
+                closed.tasks.iter().filter(named).map(|task| json!(task)).collect();
         }
         Ok(result)
     }

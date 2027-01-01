@@ -210,6 +210,27 @@ impl Actor {
         self.publish();
     }
 
+    /// End a process that is to be replaced, as soon as it has nothing to do.
+    /// That is before it gets the next prompt, which then waits for the new one.
+    /// True if it is gone.
+    pub(super) fn step_renew(&mut self) -> bool {
+        let busy = self.occupied()
+            || self.sending.is_some()
+            || self.change.is_some()
+            || self.rewrite.is_some()
+            || self.settle_at.is_some();
+        if !busy {
+            self.close_agent();
+        }
+        let gone = self.agent.is_off();
+        if gone {
+            for reply in std::mem::take(&mut self.renewals) {
+                self.answer(reply, Ok(()));
+            }
+        }
+        gone
+    }
+
     /// End the process without asking. The turn is over once it is gone.
     pub(super) async fn kill(&mut self, why: &'static str) {
         tracing::warn!(session = %self.id, why, "ending the agent's process");

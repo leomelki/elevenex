@@ -16,6 +16,7 @@ use base::{Error, Millis, Result, SessionId, TaskId, Topic};
 use harness::{Cut, Decision, Fork, ItemId, Saved, Selection};
 use std::{sync::Arc, time::Duration};
 use store::{Setting, params};
+use tokio::sync::oneshot;
 
 /// All conversations of this engine. Cheap to clone.
 #[derive(Clone)]
@@ -296,6 +297,20 @@ impl Sessions {
     /// lately, and no other idle agent would have to go for it.
     pub async fn prewarm(&self, id: SessionId) -> Result<()> {
         self.0.tell(id, Command::Prewarm).await
+    }
+
+    /// Something changed that an agent learns only when it starts. Let this one
+    /// start again with its next prompt: it ends when it has nothing to do, so
+    /// nothing is cut off, and no prompt is refused or lost meanwhile. Those
+    /// sent after this returns are for the new one. What is returned ends when
+    /// the old one is gone, and may be dropped.
+    pub async fn renew(
+        &self,
+        id: SessionId,
+    ) -> Result<impl Future<Output = ()> + Send + 'static + use<>> {
+        let (reply, gone) = oneshot::channel();
+        self.0.tell(id, Command::Renew { reply }).await?;
+        Ok(async move { drop(gone.await) })
     }
 
     // Prompts.

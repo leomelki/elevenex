@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, linkedSignal } from '@angular/core';
-import type { LeadCard, LeadChild } from '@elevenex/shared';
+import type { LeadCard, LeadChild, LeadTrouble } from '@elevenex/shared';
 import { ProjectMarkComponent } from '../tasks';
 import { ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
+import { WorkspaceToolAccess } from '../workspace/workspace-tool-access';
 import { GoalRingComponent } from './goal-ring.component';
 import { working, unread } from './goal-view';
 import { LiveClockComponent } from './live-clock.component';
@@ -20,6 +21,7 @@ import { WorkerGlyphComponent } from './worker-glyph.component';
 export class LeadOutlineComponent {
   protected readonly leads = inject(LeadStore);
   protected readonly workspace = this.leads.workspace;
+  private readonly access = inject(WorkspaceToolAccess, { optional: true });
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly selected = computed(() => !this.leads.creating() && this.workspace.selected()?.sessionId === this.leads.assigned() ? this.workspace.selected()?.taskId : null);
   /** What somebody opened or closed. A page inside a goal opens it again. */
@@ -58,6 +60,11 @@ export class LeadOutlineComponent {
     return open;
   }
   protected kept(card: LeadCard): boolean { return this.shown(card) || this.opened.has(card.task); }
+  /** Nobody converses there. Its page says what is wrong with the checkout, its changes show what is in it. */
+  protected help(trouble: LeadTrouble): void {
+    if (trouble.kind === 'setup' && this.workspace.taskRecord(trouble.task)?.state === 'failed') this.workspace.openEmptyTask(String(trouble.task));
+    else this.access?.visit({ taskId: trouble.task, tool: 'changes' });
+  }
   protected toggle(card: LeadCard): void { this.chosen.set({ task: card.task, open: !this.shown(card) }); }
   /** The plan of the goal on screen knows more than its row does. */
   protected mark(card: LeadCard, child: LeadChild): WorkerMark {

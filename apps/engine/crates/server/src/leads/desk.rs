@@ -138,19 +138,35 @@ impl Leads {
 
 /// A copy for a verifier goes after its report, which is no change of the plan. Cards from
 /// before `support` was kept have none until the next one.
+///
+/// Nobody converses in these tasks, so the card also says which of them only a person can help:
+/// the checkout could not be made, or it is still there although its verifier is done and put
+/// away. That happens when there are files in it, or a person uses it.
 fn still_open(db: &store::Connection, card: &mut Value) -> store::Outcome<()> {
-    let Some(saved) = card.get("support").map(Value::to_string) else { return Ok(()) };
+    let Some(card) = card.as_object_mut() else { return Ok(()) };
+    let Some(saved) = card.remove("support") else { return Ok(()) };
+    let checkers = card.remove("checkers").unwrap_or_default();
     let mut select = db.prepare_cached(
-        "SELECT t.id FROM json_each(?1) s JOIN task t ON t.id=s.value
+        "SELECT t.id, r.name, t.state='failed', v.finished_at IS NOT NULL
+         FROM json_each(?1) s JOIN task t ON t.id=s.value JOIN repo r ON r.id=t.repo_id
+         LEFT JOIN task v ON v.id=json_extract(?2, '$['||s.key||']')
          WHERE t.finished_at IS NULL ORDER BY s.key",
     )?;
-    let open = select.query_map([saved], |row| row.get(0))?;
-    let open = open.collect::<Result<Vec<i64>, _>>()?;
-    if let Some(card) = card.as_object_mut() {
-        if open.is_empty() {
-            card.remove("support");
-        } else {
-            card.insert("support".into(), json!(open));
+    let (mut support, mut troubles) = (Vec::new(), Vec::new());
+    let mut rows = select.query([saved.to_string(), checkers.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let (task, repo): (i64, String) = (row.get(0)?, row.get(1)?);
+        support.push(task);
+        let kind = match (row.get(2)?, row.get(3)?) {
+            (true, _) => "setup",
+            (false, true) => "left",
+            (false, false) => continue,
+        };
+        troubles.push(json!({"task":task,"repo":repo,"kind":kind}));
+    }
+    for (key, rows) in [("support", json!(support)), ("troubles", troubles.into())] {
+        if rows != json!([]) {
+            card.insert(key.into(), rows);
         }
     }
     Ok(())
@@ -158,12 +174,15 @@ fn still_open(db: &store::Connection, card: &mut Value) -> store::Outcome<()> {
 
 impl Goal {
     /// The tasks nobody converses in: where the work of the other repositories comes together,
-    /// and the copies for verifiers, those that are not done first and then the latest.
-    fn support(&self) -> Vec<TaskId> {
+    /// and the copies for verifiers, those that are not done first and then the latest. Each
+    /// copy with its verifier.
+    fn support(&self) -> (Vec<TaskId>, Vec<Option<TaskId>>) {
         let (done, due): (Vec<_>, Vec<_>) =
             self.workers.iter().rev().partition(|w| w.finished() || w.state == State::Failed);
-        let pins = due.into_iter().chain(done).flat_map(|w| &w.pins).filter_map(|pin| pin.task);
-        self.others().iter().map(|repo| repo.task).chain(pins).take(TEAM).collect()
+        let copies = due.into_iter().chain(done).flat_map(|w| {
+            w.pins.iter().filter_map(|pin| pin.task).map(|copy| (copy, Some(w.task)))
+        });
+        self.others().iter().map(|repo| (repo.task, None)).chain(copies).take(TEAM).unzip()
     }
 
     pub(super) fn card(&self) -> (Value, i64, i64) {
@@ -210,9 +229,10 @@ impl Goal {
         if !self.repos.is_empty() {
             card["repos"] = self.repos.iter().map(|repo| repo.name.as_str()).collect();
         }
-        let support = self.support();
+        let (support, checkers) = self.support();
         if !support.is_empty() {
             card["support"] = json!(support);
+            card["checkers"] = json!(checkers);
         }
         (card, priority, asked)
     }

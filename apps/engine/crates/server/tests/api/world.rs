@@ -9,6 +9,7 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
+use proc::Environment;
 use remote::{Key, Place};
 use serde_json::{Value, json};
 use server::{Config, Engine};
@@ -44,6 +45,17 @@ impl Reply {
         let text = String::from_utf8_lossy(&self.body);
         serde_json::from_slice(&self.body).unwrap_or_else(|_| panic!("{}: {text}", self.status))
     }
+    /// What a tool call answers. One that takes some seconds is answered on a stream.
+    #[track_caller]
+    pub fn told(&self) -> Value {
+        let kind = self.headers.get("content-type").and_then(|kind| kind.to_str().ok());
+        if kind.is_none_or(|kind| !kind.starts_with("text/event-stream")) {
+            return self.ok();
+        }
+        let text = String::from_utf8_lossy(&self.body);
+        let last = text.lines().filter_map(|line| line.strip_prefix("data: ")).next_back();
+        serde_json::from_str(last.unwrap_or_else(|| panic!("no answer: {text}"))).unwrap()
+    }
     /// The body, which has to be a success.
     #[track_caller]
     pub fn ok(&self) -> Value {
@@ -57,6 +69,33 @@ impl Reply {
     }
 }
 
+/// Nothing of the person who runs the test: not their home folder, not the
+/// histories of their agents, not their Git settings.
+fn environment(root: &Path) -> Environment {
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = root.join("gitconfig");
+    if !settings.exists() {
+        let text = "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n\
+                    [protocol \"file\"]\n\tallow = always\n[core]\n\tautocrlf = false\n";
+        std::fs::write(&settings, text).unwrap();
+    }
+    let own = [
+        ("HOME", home.clone()),
+        ("USERPROFILE", home),
+        ("GIT_CONFIG_GLOBAL", settings),
+        ("GIT_CONFIG_NOSYSTEM", "1".into()),
+    ];
+    let theirs = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "XDG_DATA_HOME"];
+    let kept = std::env::vars_os().filter(|(key, _)| {
+        let is = |other: &&str| key.eq_ignore_ascii_case(other);
+        !theirs.iter().any(&is) && !own.iter().any(|(other, _)| is(other))
+    });
+    let own = own.iter().map(|(key, value)| ((*key).into(), value.clone().into_os_string()));
+    Environment::from_vars(kept.chain(own))
+}
+
+/// The home folder of the test is beside `data`.
 pub fn config(data: &Path, agent: &Arc<Echo>) -> Config {
     Config {
         data: data.to_owned(),
@@ -68,7 +107,7 @@ pub fn config(data: &Path, agent: &Arc<Echo>) -> Config {
         browser: None,
         apps: None,
         agents: Some(vec![agent.clone()]),
-        environment: Some(proc::Environment::current()),
+        environment: Some(environment(data.parent().unwrap())),
     }
 }
 
@@ -77,7 +116,11 @@ impl World {
         Self::start(|_| {}).await
     }
     pub async fn with_installed_agents() -> Self {
-        Self::start(|config| config.agents = None).await
+        Self::start(|config| {
+            config.agents = None;
+            config.environment = Some(Environment::current());
+        })
+        .await
     }
     pub async fn with_browser(program: browser::Program) -> Self {
         Self::start(|config| config.browser = Some(program)).await
@@ -212,6 +255,10 @@ fn git(folder: &Path, args: &[&str]) {
 }
 
 impl World {
+    /// In the home folder, where repositories are looked for.
+    pub fn home(&self, name: &str) -> PathBuf {
+        self.folder.path().join("home").join(name)
+    }
     /// A repository with one commit and an identity to commit with.
     pub fn repository(&self, name: &str) -> PathBuf {
         let folder = self.folder.path().join(name);
@@ -256,10 +303,11 @@ impl Events {
     pub async fn next(&mut self) -> Value {
         loop {
             let plain = if self.gzip { unpack(&self.received) } else { self.received.clone() };
-            let text = String::from_utf8(plain[self.used..].to_vec()).unwrap();
-            if let Some(end) = text.find("\n\n") {
+            let rest = &plain[self.used..];
+            // A piece can end in the middle of a character, an event cannot.
+            if let Some(end) = rest.windows(2).position(|pair| pair == b"\n\n") {
                 self.used += end + 2;
-                let event = &text[..end];
+                let event = std::str::from_utf8(&rest[..end]).unwrap();
                 if event.starts_with(':') {
                     continue;
                 }

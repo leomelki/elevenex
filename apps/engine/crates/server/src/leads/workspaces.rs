@@ -7,7 +7,6 @@
 use super::{Leads, model::*, repos::SETTLE};
 use base::{Error, Result, SessionId, TaskId, TaskResource, Topic};
 use futures_util::future::join_all;
-use session::AgentState;
 use std::path::PathBuf;
 use store::{Connection, Outcome, Store};
 use work::Work;
@@ -102,66 +101,25 @@ impl Leads {
 
     /// An agent is given its folders when it starts, whichever it is. When a repository joins
     /// while the lead's is running, it starts again as soon as it rests and goes on with the
-    /// same conversation. Nothing it does is cut off.
+    /// same conversation. Nothing it does is cut off. What it is told from now on goes to the
+    /// new one, and none of that is refused in between.
     pub(super) async fn renew_after_turn(&self, goal: &Goal) {
         let (lead, session) = (goal.task, goal.session);
-        if !self.coordination.outdate(lead) {
-            return;
-        }
-        let mut events = self.bus.subscribe();
-        if self.renew(lead).await {
-            return;
-        }
+        let gone = match self.sessions.renew(session).await {
+            Ok(gone) => gone,
+            Err(error) => {
+                // It works on as before, and gets its folders with the next start.
+                return tracing::warn!(?error, %lead, "could not start the agent of a lead again");
+            }
+        };
+        self.coordination.outdate(lead);
         let service = self.clone();
         self.life.spawn(async move {
-            loop {
-                while !service.sessions.is_idle(session) {
-                    events.wait(|topic| topic == Topic::Session(lead, session)).await;
-                }
-                let _turn = service.coordination.enter(lead).await;
-                if service.renew(lead).await {
-                    return;
-                }
-            }
+            gone.await;
+            service.coordination.renewed(lead);
+            // The next message finds an agent that is ready.
+            drop(service.sessions.prewarm(session).await);
         });
-    }
-
-    /// False if the lead is at work, so that it has to be tried again.
-    async fn renew(&self, lead: TaskId) -> bool {
-        let renewed = self.try_renew(lead).await.unwrap_or_else(|error| {
-            // It works on as before, and gets its folders with the next start.
-            tracing::warn!(?error, %lead, "could not start the agent of a lead again");
-            true
-        });
-        if renewed {
-            self.coordination.renewed(lead);
-        }
-        renewed
-    }
-
-    async fn try_renew(&self, lead: TaskId) -> Result<bool> {
-        let goal = self.read(lead).await?;
-        let before = self.sessions.snapshot(goal.session).await?;
-        // Without an agent there is nothing to do. That of a paused goal has left.
-        if goal.paused || goal.closed.is_some() || before.agent == AgentState::Off {
-            return Ok(true);
-        }
-        if !self.sessions.is_idle(goal.session) {
-            return Ok(false);
-        }
-        // Nothing may begin between the next look and the end of the process.
-        self.sessions.hold_after_report(lead);
-        let idle = self.sessions.is_idle(goal.session);
-        let left = if idle { self.sessions.reserve_checkout(lead, None).await } else { Ok(()) };
-        self.sessions.reserve_checkout(lead, Some(goal.session)).await?;
-        left?;
-        // A message that was accepted just before is kept, but the queue then waits for a person.
-        if !before.paused && self.sessions.snapshot(goal.session).await?.paused {
-            self.sessions.resume(goal.session).await?;
-        }
-        // It looks again at what waits, and the next message finds an agent that is ready.
-        self.sessions.prewarm(goal.session).await?;
-        Ok(idle)
     }
 
     async fn release_worker(&self, goal: &Goal, worker: &Worker) {
