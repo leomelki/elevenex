@@ -8,8 +8,9 @@ import { connectFixture, connectSamples } from '../../../apps/renderer/preview/p
 const require = createRequire(new URL('../../../apps/desktop/package.json', import.meta.url));
 const { BrowserWindow } = require('electron');
 
-async function until(test, label) {
-  for (let n = 0; n < 200; n++) {
+async function until(test, label, timeout = 5000) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
     if (test()) return;
     await delay(25);
   }
@@ -89,7 +90,12 @@ export default async function* connect(capture) {
     await capture.viewport(390, 844);
     await capture.theme('light');
     await loading;
+    // Chromium's connectivity hint is independent of the actual loopback transport.
+    await capture.cdp('Network.overrideNetworkState', {
+      offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+    });
     await wait('ex-phone-connect button');
+    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
     assert.equal(state.opens, 0);
     await capture.press('Tab');
     await capture.waitFor(() => document.activeElement?.textContent === 'Try again');
@@ -121,21 +127,39 @@ export default async function* connect(capture) {
     await capture.evaluate(() => window.history.forward());
     await screen(field);
     await capture.waitFor(text => document.querySelector('textarea')?.value === text, draft);
-    await capture.evaluate(() => window.dispatchEvent(new window.Event('offline')));
-    await wait('.notice button');
+    await until(() => state.chatScope === 'lease-1', 'first authenticated chat stream');
     await capture.reducedMotion(true);
     await capture.theme('dark');
     await capture.viewport(320, 660);
+    // Resume requires a new lease. Exercise the real 25s HTTP deadline and
+    // cancellation, keeping the host unavailable until the offline checkpoint.
+    state.stallOpen = true;
+    await capture.evaluate(() => {
+      window.dispatchEvent(new window.PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new window.PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await until(() => state.cancelledOpens === 1, 'host request deadline', 32000);
+    await wait('.notice[role=status] button');
+    await wait('[aria-label="Send message"]:disabled');
+    assert.equal(state.closes, 1);
+    assert.equal(state.opens, 1);
     yield await frame('offline-narrow');
-    await click('.notice button');
+    state.stallOpen = false;
+    await click('.notice[role=status] button');
     await capture.waitFor(text => !document.querySelector('.notice') && document.querySelector('textarea')?.value === text, draft);
-    await until(() => state.opens === 2, 'reconnection');
+    await until(() => state.opens === 2 && state.chatScope === 'lease-2', 'reconnected chat stream');
+    await until(() => state.leadScope === 'lease-2', 'renewed lead ownership');
+    await wait('[data-tab=desk] [aria-label="2 need attention"]');
+    await wait('[aria-label="Send message"]:enabled');
+    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
+    yield await frame('reconnected-chat');
     // The handset tears down the old document before minting the next launch.
     await page.loadURL('data:text/html,' + encodeURIComponent('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'));
     await until(() => state.closes === 2, 'previous lease retirement');
     await until(() => JSON.parse(state.snapshot.values['elevenex.phone.v1.studio.navigation']).tab === 'threads', 'saved stack');
     await fixture.open(page);
     await screen(field);
+    assert.equal(await capture.evaluate(() => window.navigator.onLine), false);
     await capture.waitFor(text => document.querySelector('textarea')?.value === text, draft);
     yield await frame('restored-chat');
     state.failReceipt = true;

@@ -202,7 +202,10 @@ final class WorkspaceFixture implements AutoCloseable {
             require(get && "text/event-stream".equals(headers.get("accept"))
                     && "trial:0".equals(headers.get("last-event-id")), "Wrong event stream headers");
             synchronized (this) { require(opened && !streamed, "Expected one leased stream"); }
-            reply(socket, "text/event-stream", POLICY, ": live\n\n".getBytes(UTF_8));
+            // Only this authenticated stream can change the initially empty Desk badge.
+            String change = "id: trial:1\nevent: change\n"
+                    + "data: {\"activity\":{\"attention\":2,\"running\":0,\"projects\":{}}}\n\n";
+            reply(socket, "text/event-stream", POLICY, change.getBytes(UTF_8));
             synchronized (this) { streamed = true; }
             try {
                 socket.setSoTimeout(0);
@@ -245,6 +248,9 @@ final class WorkspaceFixture implements AutoCloseable {
             return "{\"revision\":" + ++revision + "}";
         }
         require(body.isEmpty() && path.startsWith(API), "Unexpected trial route");
+        if (path.equals(API + "threads?view=attention&limit=12") || path.equals(API + "threads?view=running&limit=12")) {
+            return "{\"items\":[],\"nextCursor\":null}";
+        }
         String page = "{\"items\":[],\"earlier\":false,\"nextCursor\":null,\"changes\":\"trial:0\",";
         return switch (path.substring(API.length()).split("\\?", 2)[0]) {
             case "projects" -> page + "\"activity\":{\"attention\":0,\"running\":0,\"projects\":{}}}";

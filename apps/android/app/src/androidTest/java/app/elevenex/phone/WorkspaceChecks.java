@@ -41,6 +41,8 @@ final class WorkspaceChecks implements Workspace.Events {
                     workspace = new Workspace(parent, fixture.machine(), new AttachmentPicker(phone), this);
                     web = (WebView) parent.getChildAt(0);
                     check(web.isAttachedToWindow() && web.isShown(), "Attached workspace");
+                    // Set only this test WebView's hint before the production document starts.
+                    web.setNetworkAvailable(false);
                     workspace.open(fixture.launch);
                 });
                 await(committed, fixture, "first WebView commit");
@@ -119,7 +121,7 @@ final class WorkspaceChecks implements Workspace.Events {
     private void tap(WorkspaceFixture fixture, String selector, String stage) throws Exception {
         String probe = """
                 (() => {
-                  if (!navigator.onLine) return 'offline';
+                  if (navigator.onLine !== false) return 'online';
                   if ('elevenex' in window || 'Android' in window || window.webkit?.messageHandlers ||
                       document.cookie || localStorage.length || sessionStorage.length ||
                       location.pathname !== '/phone/' || location.search || location.hash ||
@@ -127,6 +129,8 @@ final class WorkspaceChecks implements Workspace.Events {
                   const page = document.querySelector('ex-phone-root[ng-version] ex-phone-shell .page:not([inert])');
                   const button = page?.querySelector('%s');
                   if (!button || !page.innerText.includes('Trial machine') ||
+                      !document.querySelector('[data-tab="desk"] [aria-label="2 need attention"]') ||
+                      document.querySelector('ex-phone-shell .notice') ||
                       document.querySelector('.page[inert]') ||
                       page.getAnimations().some(a => a.playState === 'running')) return null;
                   const nonce = document.querySelector('script[type=module]')?.nonce;
@@ -144,7 +148,7 @@ final class WorkspaceChecks implements Workspace.Events {
                 if (point.isDone()) return;
                 web.evaluateJavascript(probe, value -> {
                     if (point.isDone()) return;
-                    if ("\"offline\"".equals(value)) problem = "WebView offline. Keep an isolated virtual link active";
+                    if ("\"online\"".equals(value)) problem = "Expected the test WebView to report offline";
                     else if ("\"boundary\"".equals(value)) problem = "Unexpected document, storage, bridge or nonce";
                     else if (value != null && value.startsWith("[") && interactive() && fixture.streamStarted()) {
                         // Wait for the compositor too, especially on a cold software-rendered guest.

@@ -40,10 +40,12 @@ export async function connectFixture(samples) {
   const directory = new URL('../../../desktop/phone/', import.meta.url);
   const index = await readFile(new URL('index.html', directory), 'utf8');
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 65536 });
+  const chatFeed = randomUUID();
   const state = { opens: 0, closes: 0, logouts: 0, launches: 0, streams: 0, viewers: 0, drawn: false,
-    failLoad: true, failReceipt: false, snapshot: { revision: 0, values: {} }, failures: [],
+    failLoad: true, failReceipt: false, stallOpen: false, cancelledOpens: 0, chatScope: null, leadScope: null,
+    snapshot: { revision: 0, values: {} }, failures: [],
     disk: 'export const attempts = 3;', version: 1, saves: 0 };
-  let launch, secret, scope, restored;
+  let launch, secret, scope, restored, leadChanged = false;
   const server = createServer((req, res) => {
     void handle(req, res).catch(issue => { state.failures.push(issue.message); res.destroy(); });
   });
@@ -114,6 +116,11 @@ export async function connectFixture(samples) {
     }
     if (method === 'POST' && body === '{}') {
       if (url === '/phone/open') {
+        if (state.stallOpen) {
+          // Leave the authenticated request unanswered until the client cancels it.
+          res.once('close', () => { state.cancelledOpens++; leadChanged = true; });
+          return;
+        }
         scope = 'lease-' + ++state.opens;
         return json({ machineId: 'studio', name: 'Studio Mac', scope: { id: scope, environment: { kind: 'remote', hostId: 'mac' } } });
       }
@@ -142,13 +149,23 @@ export async function connectFixture(samples) {
     if (method !== 'GET' || !url.startsWith(prefix)) return reject();
     const resource = url.slice(prefix.length);
     const path = resource.startsWith('threads?') ? resource : resource.split('?')[0];
+    if (path === 'leads') state.leadScope = scope;
     if (path === 'tasks/11/terminals') return json({ terminals: [terminal], scripts: [], limit: 8, windowsBuild: null });
     if (path === 'events' || path === 'tasks/11/sessions/101/chat/events') {
       state.streams++;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       res.write(': live\n\n');
-      if (path !== 'events') {
-        const page = samples['tasks/11/sessions/101/chat'];
+      if (path === 'events') {
+        // Report work that changed during the outage. The client must refresh
+        // lead ownership before the restored conversation can accept a send.
+        if (leadChanged) {
+          leadChanged = false;
+          res.write('id: preview:1\nevent: change\ndata: {"leads":[12],"activity":{"attention":2,"running":3,"projects":{}}}\n\n');
+        }
+      } else {
+        state.chatScope = scope;
+        // A resumed stream must advance past Last-Event-ID even for a full snapshot.
+        const page = { ...samples['tasks/11/sessions/101/chat'], cursor: chatFeed + ':' + state.streams + ':0' };
         res.write('id: ' + page.cursor + '\nevent: chat\ndata: ' + JSON.stringify({ page, after: headers['last-event-id'] ?? null }) + '\n\n');
       }
       return;
