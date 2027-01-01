@@ -8,6 +8,7 @@
 .ph-line { min-height: 52px; --phone-divider: var(--space-3); }
 .ph-line[aria-current] { background: var(--accent-soft); color: var(--accent); }
 .inspect { background: var(--surface-sunken); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); flex-wrap: wrap; }
+.inspect small { flex-basis: 9em; }
 article { user-select: text; -webkit-user-select: text; min-width: 0; }
 article section + section { margin-top: var(--space-4); }
 article section { scroll-margin-block: var(--space-4); }
@@ -19,6 +20,5 @@ ex-markdown {
 }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font: 400 .875rem/1.6 var(--font-mono);
   background: var(--surface-sunken); border-radius: var(--radius-md); padding: var(--space-3); }
-pre.prose { font: inherit; line-height: 1.6; background: none; padding: 0; }
 mark { color: var(--accent); background: var(--accent-soft); font-weight: 620; }
 .copy { border-top: 1px solid var(--line); }

@@ -38,7 +38,7 @@
         <h2>Sections</h2>
         <div class="ph-stack">
           @for (section of item.parts; track section.id) {
-            <button class="ph-line" [attr.aria-current]="part() === section.id ? 'true' : null"
+            <button class="ph-line" [attr.aria-current]="part() === section.id && (!route().page || route().page === doc.pages[0]) ? 'true' : null"
               (click)="openSection(section.id)">{{ section.label }}</button>
           }
           <button class="ph-line" (click)="choose(null)">Whole document</button>
@@ -75,11 +75,14 @@
     }
     @if (item.format === 'html') {
       <div class="ph-row inspect">
-        <small class="ph-grow"><strong>{{ route().page || doc.pages[0] || 'HTML' }}</strong><br />Scripts and links are off.</small>
-        @if (html()?.text) {
-          <button class="ph-link" (click)="toggleSource()">{{ source() ? 'Read text' : 'View source' }}</button>
+        <small class="ph-grow"><strong>{{ route().page || doc.pages[0] || 'HTML' }}</strong><br />Saved content only</small>
+        @if (html()?.readable) {
+          <button class="ph-link" data-focus="report-source" (click)="toggleSource()">{{ source() ? 'Read text' : 'View source' }}</button>
         } @else { <small>Source only</small> }
       </div>
+      @if (html()?.limited && html()?.readable && !source()) {
+        <small role="status">Only part of this page could be read. View source for the full page.</small>
+      }
     }
     <article #article>
       @switch (item.format) {
@@ -96,18 +99,25 @@
           @if (doc.chart; as chart) { <ex-phone-chart [chart]="chart" [part]="part()" (selected)="choose($event)" /> }
         }
         @default {
-          @let block = reading();
-          <pre [class.prose]="item.format === 'html' && !source() && html()?.text">{{ block.before }}@if (block.selected) {<mark #mark>{{ block.selected }}</mark>}{{ block.after }}</pre>
+          @let report = html();
+          @let state = position();
+          @if (report?.readable && state && !source()) {
+            <ex-phone-report-reader [report]="report" [active]="active()" [position]="state"
+              (followed)="follow($event)" (selected)="step($event)" />
+          } @else {
+            @let block = reading();
+            <pre>{{ block.before }}@if (block.selected) {<mark #mark>{{ block.selected }}</mark>}{{ block.after }}</pre>
+          }
         }
       }
     </article>
-    @if (item.format !== 'image') {
+    @if (item.format !== 'image' && (item.format !== 'html' || source() || !html()?.readable || html()?.text)) {
       <div class="ph-row copy">
         @if (selection()) {
           <button class="ph-link" (pointerdown)="$event.preventDefault()" (click)="copy(selection(),'Selection')"><ex-icon name="copy" />Copy selection</button>
         } @else {
           <button class="ph-link" (click)="copy(reading().before + reading().selected + reading().after,'Text')">
-            <ex-icon name="copy" />{{ item.format === 'chart' ? 'Copy data' : item.format === 'markdown' ? 'Copy Markdown' : item.format === 'html' && source() ? 'Copy source' : 'Copy text' }}
+            <ex-icon name="copy" />{{ item.format === 'chart' ? 'Copy data' : item.format === 'markdown' ? 'Copy Markdown' : item.format === 'html' && (source() || !html()?.readable) ? 'Copy source' : 'Copy text' }}
           </button>
         }
         <small aria-live="polite" class="ph-accent">{{ feedback() && feedback() !== 'Link' ? feedback() + ' copied' : '' }}</small>

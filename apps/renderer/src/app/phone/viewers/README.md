@@ -31,7 +31,15 @@ The catalog and Versions use bounded host pages, grouped by saved folder in the 
 
 Markdown uses the shared inert renderer. Chart steps, series and All values expose the underlying data. Only confined PNG, JPEG, GIF and WebP data can reach an image element. The phone checks the compressed size and advertised dimensions before decoding, with a ceiling of 4096 per side and eight million pixels.
 
-HTML is available as extracted text and exact source. The reader scans strings for structural text and literal IDs. It never inserts markup into the DOM, creates a document frame, executes scripts, follows links or loads referenced resources. Contents exposes the admitted saved pages and raster assets separately. Complex markup may need source inspection. Interactive HTML requires the desktop's isolated artefact viewer.
+### Reading a saved HTML report
+
+Open a report in **Tools → Artefacts**. The reader shows headings, paragraphs, lists, quotations, preformatted code, simple tables and native `details` disclosures. Tap a section or page link to follow it within the same saved revision. **Back** restores your place, including the illustrated step and open disclosures. **Contents** lists published sections on the entry page, saved pages and images you can inspect at full size. **Copy text** includes other steps and collapsed text. **View source** shows the original page for inspection and copying.
+
+For an illustrated walkthrough, put two or more consecutive `figure` elements in the same container. Give each one a saved raster `img` with useful alternative text followed by a `figcaption`. The reader presents one illustration at a time with previous and next controls. Add a literal ID to each figure to make individual steps linkable. A script-driven report can provide the same structure inside `<noscript><article>…</article></noscript>`.
+
+The scanner reads strings and the Angular template owns every element. Only literal fragments such as `#results` and relative paths such as `notes/method.htm#runs` can become navigation controls. Paths resolve from the current saved page and must match a file in the verified bundle. Images use only the saved raster bytes. External links, encoded URLs, query strings, author CSS, forms, scripts, frames, SVG and script-generated content are unsupported. Other markup may be flattened or omitted.
+
+The reader stops at ambiguous markup or its work limits (512 KiB per page, 8,192 scanner iterations, 64 attributes per tag, 2,048 nodes and 24 levels). Up to four inline pictures or sequences can be mounted at once. Check **Contents** for other images and use the exact source for incomplete or unsupported pages.
 
 ## Disposable capture
 
@@ -62,3 +70,5 @@ try {
 ```
 
 Inspect the PNGs and require `verified: true` in the output directory's `report.json`. Stop the preview when finished. The scenario installs disposable replies in the isolated preview, generates local sample frames with the browser host's existing encoder, exercises the actual Angular viewers and replays traffic through the compiled desktop gateway validators. It uses no paired host or external service. Device keyboards, OS capture permissions and live network behavior require separate host and device trials.
+
+For the saved report trial use port `4458` in both commands, substitute `scripts/desktop-capture/scenarios/phone-report.mjs` and choose a fresh output directory under `artifacts/`. The scenario loads the local `preview/phone/viewers/reading` fixture, checks the keyboard and step transitions, follows a section and saved page, returns with Back and compares the copied source to the original.
