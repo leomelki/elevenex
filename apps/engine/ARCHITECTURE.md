@@ -174,8 +174,30 @@ Mutations take a per-repository lock. Reads never do, and always run with
 `GIT_OPTIONAL_LOCKS=0`. A global limiter keeps many repositories from
 saturating the machine and lets interactive reads pass background ones.
 
-A checkout that somebody follows is watched. `Work::checkout_state` names the state it is in:
-the watch, how often it reported something, and a fingerprint of HEAD, the index and the refs that
+Nothing that happens often goes through all files of a checkout or all of its history. How that is
+avoided depends on what is there, never on a setting of ours:
+
+- **New files** (`rescan.rs`, `folders.rs`). `git status` only checks the tracked files, with the
+  file monitor if the person already runs one. New files can only be where a folder's time has
+  changed, so we remember the time of every folder and ask Git about those places. `.gitignore`,
+  `info/exclude` or a setting that changes means starting over. This pays from about 200 files on.
+  `git status` does it all on Windows, where folder times cannot be relied on, where
+  `core.untrackedCache` is off, and before a checkout with submodules is removed or reused.
+- **Snapshots** (`overlay.rs`) are the last commit's tree with the changed files put in, instead of
+  a tree written from a copy of the whole index. That copy is still used during conflicts and for
+  more than 2000 changes. On Windows, where processes are slow to start, it is used up to an index
+  of 1 MiB.
+- **Long histories** need a commit graph. After a slow walk we have Git complete its own, unless
+  that is switched off. In a shallow clone Git has none, so we write one that ends at the boundary
+  (`graph.rs`, `graph_file.rs`) to `elevenex/graphs` in the Git directory. It takes about 75 bytes
+  per commit.
+
+All of these have to give the answer Git gives. `tests/large_checkout.rs` compares them after every
+kind of change. `tests/existing.rs` in `git` and `files` measures them in a real repository.
+
+A checkout that somebody follows is watched. In a large one that takes seconds to begin, so nobody
+waits for it: `Work::follow` returns, and publishes a change once the watch is there.
+`Work::checkout_state` names the state it is in: the watch, how often it reported something, and a fingerprint of HEAD, the index and the refs that
 matter. `review` keeps its last comparison under that name, so asking again costs no scan. Nobody
 else may rely on it: without a watcher there is no name, and a commit always looks again.
 

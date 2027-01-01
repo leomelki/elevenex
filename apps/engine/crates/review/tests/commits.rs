@@ -249,6 +249,26 @@ async fn nothing_is_committed_that_was_not_seen() {
 }
 
 #[tokio::test]
+async fn counting_more_files_preserves_the_order_of_an_open_preview() {
+    let world = World::new().await;
+    let reviews = world.reviews();
+    let place = world.place();
+    // Too many to measure up front. Opening a filtered page must not move
+    // its entries across the cursor of the original list.
+    for n in 0..3001 {
+        world.write(&format!("many/{n:04}.txt"), if n == 3000 { "x\ny\nz\n" } else { "x\n" });
+    }
+    let first = preview(&reviews, &place, json!({})).await.unwrap();
+    let filter = json!({ "query": "3000", "revision": first.revision });
+    let measured = preview(&reviews, &place, filter).await.unwrap();
+    assert_eq!(names(&measured), ["A many/3000.txt +3 -0"]);
+    let next = json!({ "cursor": first.next_cursor, "revision": first.revision });
+    let second = preview(&reviews, &place, next).await.unwrap();
+    assert_eq!(names(&second)[0], "A many/0100.txt +1 -0");
+    assert_eq!(first.revision, second.revision);
+}
+
+#[tokio::test]
 async fn pages_through_many_files_and_refuses_conflicts() {
     let world = World::new().await;
     let reviews = world.reviews();

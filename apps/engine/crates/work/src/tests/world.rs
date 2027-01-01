@@ -60,6 +60,8 @@ pub struct Play {
     /// Something that happens while a task is being stopped.
     pub while_stopping: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub watched: Mutex<Vec<(Watched, Changed)>>,
+    /// Watches begin once this is free.
+    pub watching: tokio::sync::Mutex<()>,
 }
 
 impl Play {
@@ -138,7 +140,10 @@ impl CheckoutWatcher for Watcher {
         }
         let ended = Ended(self.0.clone(), place.clone());
         self.0.watched.lock().push((place, changed));
-        Box::pin(async move { Ok(Box::new(ended) as Box<dyn Send + Sync>) })
+        Box::pin(async move {
+            let _begin = self.0.watching.lock().await;
+            Ok(Box::new(ended) as Box<dyn Send + Sync>)
+        })
     }
 }
 
@@ -163,7 +168,12 @@ impl Drop for World {
 
 impl World {
     pub async fn new() -> Self {
-        Self::with(Limits::default()).await
+        Self::with(Self::limits()).await
+    }
+
+    /// Tests that follow a checkout expect that it is watched, even on a busy machine.
+    pub fn limits() -> Limits {
+        Limits { watch: Duration::from_secs(30), ..Limits::default() }
     }
 
     pub async fn with(limits: Limits) -> Self {

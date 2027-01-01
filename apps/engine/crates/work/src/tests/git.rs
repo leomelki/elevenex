@@ -2,6 +2,7 @@ use super::world::{World, write};
 use crate::{BranchSearch, Moved, Phase, StartWith, Watched};
 use base::{Topic, WorktreeId};
 use git::Combine;
+use std::time::Duration;
 
 #[tokio::test]
 async fn a_followed_checkout_is_scanned_only_after_a_change() {
@@ -50,6 +51,27 @@ async fn a_followed_checkout_is_scanned_only_after_a_change() {
     assert!(world.play.watched.lock().is_empty());
 }
 
+/// In a large checkout it takes seconds until every folder is watched.
+#[tokio::test]
+async fn a_checkout_is_shown_before_it_is_watched() {
+    let limits = crate::Limits { watch: Duration::from_millis(10), ..World::limits() };
+    let world = World::with(limits).await;
+    let (repo, _) = world.repo().await;
+    let task = world.task(repo, "Watch").await;
+    let folder = world.root(task.id).await;
+    let slow = world.play.watching.lock().await;
+    let _follow = world.work.follow(task.id).await;
+    let mut feed = world.bus.subscribe();
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 0);
+    // Nobody can report this one, so it is found by looking again.
+    write(&folder, "a.txt", "changed\n");
+    drop(slow);
+    assert!(feed.wait(|topic| topic == Topic::Git(task.id)).await.is_some());
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 1);
+    write(&folder, "b.txt", "unreported\n");
+    assert_eq!(world.work.git_summary(task.id).await.unwrap().files, 1, "it is watched");
+}
+
 /// Comparisons are kept under this name, so it may never stand for two states.
 #[tokio::test]
 async fn a_followed_checkout_has_a_name_for_its_state() {
@@ -74,8 +96,11 @@ async fn a_followed_checkout_has_a_name_for_its_state() {
     other("a file has changed").await;
     world.git(&folder, &["commit", "--quiet", "-am", "edit"]);
     other("a commit, before anything reports it").await;
+    let checkout = world.place(task.id).await;
+    let local = world.work.state_of(&checkout, &[]).await.unwrap();
     world.git(&folder, &["update-ref", "refs/heads/main", "HEAD"]);
     other("the base has moved").await;
+    assert_eq!(world.work.state_of(&checkout, &[]).await.unwrap(), local);
 
     // What happens between two watches is seen by neither.
     drop(follow);
@@ -263,6 +288,8 @@ async fn the_picker_shows_who_has_a_branch() {
     // The chosen default would fall outside the page in alphabetical order.
     let chosen = world.work.set_default_base(repo, Some("local-27".into())).await.unwrap();
     assert_eq!(chosen.default_base.as_deref(), Some("refs/heads/local-27"));
+    let based = world.task(repo, "Based").await;
+    assert_eq!(world.place(based.id).await.base_ref, chosen.default_base);
     let first = &world.work.branches(repo, search("", true)).await.unwrap()[0];
     assert_eq!(first.name, "local-27");
     assert!(world.work.set_default_base(repo, Some("nope".into())).await.is_err());

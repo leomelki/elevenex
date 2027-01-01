@@ -107,6 +107,56 @@ async fn from_a_folder_to_a_conversation_and_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recovery_keeps_the_task_and_leaves_the_replaced_folder_alone() {
+    let mut world = World::new().await;
+    let (_, repo) = world.project("Recovery").await;
+    let id = world.task(repo, "Recover").await;
+    let session = world.session(id).await;
+    let folder = world.checkout(id).await;
+    let task = format!("{ROOT}/tasks/{id}");
+    let retry = format!("{task}/retry");
+    std::fs::remove_file(folder.join(".git")).unwrap();
+    std::fs::write(folder.join("mine.txt"), "keep this").unwrap();
+    let failed = world.get(&task).await.ok();
+    assert_eq!(failed["setupIssue"]["workspaceRecovery"], "new-workspace");
+
+    // Unknown or malformed choices must never silently become plain retries.
+    for body in [
+        json!({"recovery": "unknown"}),
+        json!({"recovery": null}),
+        json!({"recovery": "use-saved-ref", "savedCommit": 1}),
+        json!({"savedCommit": "a".repeat(40)}),
+    ] {
+        assert_eq!(world.post(&retry, body.clone()).await.status, 400, "{body}");
+    }
+    // Valid choices for a different problem reach the task's consent check.
+    for choice in
+        ["use-existing", "snapshot", "exceed-worktree-limit", "restore-branch", "use-saved-ref"]
+    {
+        let reply = world.post(&retry, json!({"recovery": choice})).await;
+        assert_eq!(reply.status, 409, "{choice}: {}", reply.json());
+        assert_eq!(reply.json()["code"], "task-changed");
+    }
+    assert_eq!(world.get(&task).await.ok(), failed);
+    let separate = json!({"recovery": "new-workspace"});
+    world.post(&retry, separate.clone()).await.ok();
+    world.until(id, "ready").await;
+    assert_ne!(world.checkout(id).await, folder);
+    assert_eq!(world.session(id).await, session);
+    assert_eq!(std::fs::read_to_string(folder.join("mine.txt")).unwrap(), "keep this");
+    assert_eq!(world.post(&retry, separate).await.status, 409);
+
+    // A missing workspace needs only a plain retry, with no request body.
+    std::fs::remove_dir_all(world.checkout(id).await).unwrap();
+    let missing = world.get(&task).await.ok();
+    assert_eq!(missing["setupIssue"]["workspaceRecovery"], "prepare");
+    world.receive(world.window_request(&world.token, Method::POST, &retry, None)).await.ok();
+    world.until(id, "ready").await;
+    assert_eq!(world.session(id).await, session);
+    world.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_page_holds_what_was_asked_for() {
     let mut world = World::new().await;
     let (project, repo) = world.project("Pages").await;

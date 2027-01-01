@@ -101,18 +101,35 @@ async fn moving_upstream() {
         follows.push(world.work.follow(task).await);
         assert_eq!(world.work.git_summary(task).await.unwrap().files, 1);
     }
-    let mut times = Vec::new();
-    for skip in (0..11).rev() {
-        world.git(&root, &["update-ref", "refs/remotes/origin/main", &format!("stream~{skip}")]);
-        let started = Instant::now();
-        let (a, b) =
-            tokio::try_join!(world.work.git_summary(first), world.work.git_summary(second))
-                .unwrap();
-        times.push(started.elapsed());
-        for summary in [a, b] {
-            assert_eq!((summary.files, summary.ahead, summary.behind), (1, 0, 10_000 - skip));
+    for ahead in [0, 1] {
+        if ahead == 1 {
+            for task in [first, second] {
+                let folder = world.root(task).await;
+                let message = format!("local work in {task}");
+                world.git(&folder, &["commit", "--quiet", "--allow-empty", "-m", &message]);
+            }
         }
+        let mut times = Vec::new();
+        for skip in (0..11).rev() {
+            world
+                .git(&root, &["update-ref", "refs/remotes/origin/main", &format!("stream~{skip}")]);
+            let started = Instant::now();
+            let (a, b) =
+                tokio::try_join!(world.work.git_summary(first), world.work.git_summary(second))
+                    .unwrap();
+            times.push(started.elapsed());
+            for summary in [a, b] {
+                assert_eq!(
+                    (summary.files, summary.ahead, summary.behind),
+                    (1, ahead, 10_000 - skip)
+                );
+            }
+        }
+        let initial = times.remove(0);
+        times.sort();
+        println!(
+            "12,000 files, 10,000 incoming commits, two worktrees, {ahead} ahead, initial {initial:?}, median refresh {:?}",
+            times[5]
+        );
     }
-    times.sort();
-    println!("12,000 files, 10,000 incoming commits, two worktrees, median {:?}", times[5]);
 }

@@ -27,6 +27,14 @@ pub(crate) enum Issue {
     Unreachable {
         branch: String,
         path: String,
+        /// HEAD of a locked checkout the task already owned.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+    },
+    /// Setup was interrupted and the reserved checkout has local edits.
+    Interrupted {
+        path: String,
+        commit: String,
     },
     /// A new branch was asked for by name, and somebody made it first.
     BranchExists {
@@ -103,6 +111,7 @@ impl Issue {
             Self::BranchInUse { .. }
                 | Self::External { .. }
                 | Self::Unreachable { .. }
+                | Self::Interrupted { .. }
                 | Self::Diverged { .. }
         )
     }
@@ -132,11 +141,17 @@ impl Issue {
                 "The closed task “{task}” still has “{branch}” with uncommitted changes. Reopen it, or work on the last commit in a separate workspace."
             ),
             Self::External { branch, .. } => format!(
-                "“{branch}” is checked out in a folder Elevenex did not create. Work in that folder, or on its last commit in a separate workspace."
+                "“{branch}” is already checked out in a workspace outside Elevenex."
             ),
-            Self::Unreachable { branch, path } => format!(
-                "“{branch}” belongs to a workspace that is locked or missing: {path}. Restore it and try again, or work on the last commit in a separate workspace."
+            Self::Unreachable { branch, .. } if branch.is_empty() => {
+                "The workspace is locked and unavailable. Restore it and try again, or open its last commit in a separate workspace.".to_owned()
+            }
+            Self::Unreachable { branch, .. } => format!(
+                "The workspace for “{branch}” is locked or missing. Restore it and try again, or open its last commit in a separate workspace."
             ),
+            Self::Interrupted { .. } => {
+                "Setup stopped with changes in the workspace. Review those files before retrying, or open the committed revision in a separate workspace. Your changes will stay in the original folder.".to_owned()
+            }
             Self::BranchExists { branch } => {
                 format!("The branch “{branch}” already exists. Choose another name.")
             }
@@ -172,7 +187,9 @@ impl Issue {
             return None;
         }
         let path = match self {
-            Self::External { path, .. } => Some(path.clone()),
+            Self::External { path, .. }
+            | Self::Interrupted { path, .. }
+            | Self::Unreachable { path, .. } => Some(path.clone()),
             _ => None,
         };
         let saved = match self {

@@ -240,10 +240,11 @@ impl Work {
             _ => Start::back(row),
         };
         if let (Some(entry), Some(_)) = (entry, row.worktree) {
-            if entry.missing && entry.locked.is_some() {
+            if entry.locked.is_some() {
                 let branch = entry.holds.clone().unwrap_or_default();
                 let path = path.display().to_string();
-                return Err(Issue::Unreachable { branch, path }.into());
+                let commit = entry.head.commit.map(|oid| oid.to_string());
+                return Err(Issue::Unreachable { branch, path, commit }.into());
             }
             self.unregister(repository, turn, path).await?;
         }

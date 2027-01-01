@@ -1,6 +1,6 @@
 //! Object contents through a few long-lived `git cat-file` processes.
 
-use crate::{Oid, Repository, failure};
+use crate::{Oid, Repository, call::ReadTime, failure};
 use base::{Error, Life, Result};
 use bytes::{Bytes, BytesMut};
 use parking_lot::Mutex;
@@ -51,12 +51,16 @@ const ANSWER: Duration = Duration::from_secs(120);
 
 struct Reader {
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    errors: StderrTail,
+    answers: Answers,
     /// Knows `info`, so that a large object can be refused without reading it.
     sizes_first: bool,
     stores: u64,
     _child: Child,
+}
+
+struct Answers {
+    stdout: BufReader<ChildStdout>,
+    errors: StderrTail,
 }
 
 impl Repository {
@@ -66,6 +70,11 @@ impl Repository {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        // Long-lived readers bypass Call::stream. Limit active exchanges, not
+        // the idle processes, so background work leaves room for a file click.
+        let mut timing = ReadTime::queued("cat-file");
+        let _permit = self.repo.host.limiter.enter(self.priority).await?;
+        timing.start();
         let objects = &self.repo.objects;
         let mut reader = match objects.take() {
             Some(reader) => reader,
@@ -81,17 +90,26 @@ impl Repository {
 
     async fn start_reader(&self) -> Result<Reader> {
         let sizes_first = self.repo.toolchain.since(36);
-        let mode = if sizes_first { "--batch-command" } else { "--batch" };
+        let args: &[&str] = if sizes_first {
+            &["cat-file", "--batch-command", "--buffer"]
+        } else {
+            &["cat-file", "--batch"]
+        };
         let stores = self.repo.objects.stores.load(Ordering::Acquire);
-        let call = self.with_snapshots(self.read(["cat-file", mode])).await;
+        let call = self.with_snapshots(self.read(args.iter().copied())).await;
         let mut child = call.into_spec().spawn()?;
         let missing = || Error::internal("Git started without its pipes.");
         let errors = StderrTail::default();
         self.repo.host.life.spawn(errors.drain(child.stderr.take().ok_or_else(missing)?));
         Ok(Reader {
             stdin: child.stdin.take().ok_or_else(missing)?,
-            stdout: BufReader::with_capacity(64 * 1024, child.stdout.take().ok_or_else(missing)?),
-            errors,
+            answers: Answers {
+                stdout: BufReader::with_capacity(
+                    64 * 1024,
+                    child.stdout.take().ok_or_else(missing)?,
+                ),
+                errors,
+            },
             sizes_first,
             stores,
             _child: child,
@@ -140,42 +158,68 @@ impl Objects {
 
 impl Reader {
     async fn read(&mut self, ids: &[Oid], limit: u64) -> Result<Vec<Option<Object>>> {
-        // Bounded rounds, so that neither side fills its pipe while the other
-        // still writes: a question is at most 74 bytes.
         let mut found = Vec::with_capacity(ids.len());
         for ids in ids.chunks(256) {
             if !self.sizes_first {
-                self.ask(ids.iter().map(|id| (id, ""))).await?;
-                for _ in ids {
-                    found.push(self.answer(limit, true).await?);
-                }
+                found.extend(self.exchange("", ids, limit).await?);
                 continue;
             }
-            self.ask(ids.iter().map(|id| (id, "info "))).await?;
             let start = found.len();
-            for _ in ids {
-                found.push(self.answer(limit, false).await?);
-            }
-            let wanted: Vec<usize> = (start..found.len())
-                .filter(|at| found[*at].as_ref().is_some_and(|object| object.size <= limit))
+            found.extend(self.exchange("info ", ids, limit).await?);
+            let wanted =
+                |item: &Option<Object>| item.as_ref().is_some_and(|object| object.size <= limit);
+            let ids: Vec<_> = ids
+                .iter()
+                .zip(&found[start..])
+                .filter_map(|(id, item)| wanted(item).then_some(*id))
                 .collect();
-            self.ask(wanted.iter().map(|at| (&ids[at - start], "contents "))).await?;
-            for at in wanted {
-                found[at] = self.answer(limit, true).await?;
+            if !ids.is_empty() {
+                let contents = self.exchange("contents ", &ids, limit).await?;
+                for (slot, content) in
+                    found[start..].iter_mut().filter(|item| wanted(item)).zip(contents)
+                {
+                    *slot = content;
+                }
             }
         }
         Ok(found)
     }
 
-    async fn ask(&mut self, questions: impl Iterator<Item = (&Oid, &str)>) -> Result<()> {
-        let mut text = String::new();
-        for (id, command) in questions {
+    async fn exchange(
+        &mut self,
+        command: &str,
+        ids: &[Oid],
+        limit: u64,
+    ) -> Result<Vec<Option<Object>>> {
+        let mut text = String::with_capacity(ids.len() * 52 + 6);
+        for id in ids {
             let _ = writeln!(text, "{command}{id}");
         }
-        let sent = self.stdin.write_all(text.as_bytes()).await;
-        sent.map_err(|error| self.lost().source_error(error))
+        if self.sizes_first {
+            // --batch-command can flush a whole round in one go.
+            text.push_str("flush\n");
+        }
+        // Older Git replies as it reads. With small pipes either side can
+        // block before the other has finished writing the entire round.
+        let errors = self.answers.errors.clone();
+        let send = async {
+            self.stdin.write_all(text.as_bytes()).await.map_err(|error| {
+                failure::explain("The repository's contents could not be read.", &errors.text())
+                    .source_error(error)
+            })
+        };
+        let receive = async {
+            let mut replies = Vec::with_capacity(ids.len());
+            for _ in ids {
+                replies.push(self.answers.answer(limit, command != "info ").await?);
+            }
+            Ok(replies)
+        };
+        tokio::try_join!(send, receive).map(|(_, replies)| replies)
     }
+}
 
+impl Answers {
     /// `<id> <type> <size>`, then the contents if they were asked for.
     async fn answer(&mut self, limit: u64, contents: bool) -> Result<Option<Object>> {
         let mut header = String::new();

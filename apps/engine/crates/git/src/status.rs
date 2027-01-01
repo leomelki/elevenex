@@ -2,6 +2,7 @@
 
 use crate::{
     Divergence, Head, Oid, Operation, RepoPath, Worktree,
+    call::Call,
     refs::{HEADS, REMOTES},
     repository::blocking,
     scan::whole_folders,
@@ -101,6 +102,17 @@ pub struct Change {
 }
 
 impl Change {
+    pub(crate) fn new_file(path: RepoPath) -> Self {
+        Self {
+            path,
+            from: None,
+            staged: None,
+            unstaged: Some(ChangeKind::Added),
+            conflict: false,
+            committed: None,
+            indexed: None,
+        }
+    }
     /// A file Git does not track yet.
     pub fn is_new(&self) -> bool {
         self.unstaged == Some(ChangeKind::Added) && self.indexed.is_none()
@@ -137,7 +149,7 @@ impl Worktree {
         let worktree = self.clone();
         let read = self.own.statuses.read(move || async move {
             let _reading = worktree.own.in_use.read().await;
-            worktree.read_status(false).await.map(Arc::new)
+            worktree.scan_changes(false).await.map(Arc::new)
         });
         // The scan is large enough to matter on the caller's stack.
         Box::pin(read).await
@@ -155,25 +167,16 @@ impl Worktree {
     /// just as much as edits to the files tracked by the parent repository.
     pub async fn status_including_submodules(&self) -> Result<Status> {
         let _reading = self.own.in_use.read().await;
-        let mut status = self.read_status(true).await?;
+        let mut status = self.scan_changes(true).await?;
         if let Some(upstream) = &mut status.upstream {
             self.refresh_upstream(upstream, status.head.commit).await?;
         }
         Ok(status)
     }
 
-    async fn read_status(&self, submodule_edits: bool) -> Result<Status> {
-        let args = vec![
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            "-z",
-            "--untracked-files=all",
-            if submodule_edits { "--ignore-submodules=none" } else { "--ignore-submodules=dirty" },
-            "--find-renames",
-            // Counting walks history. We do it once per pair of commits.
-            "--no-ahead-behind",
-        ];
+    /// Everything, from the start.
+    pub(crate) async fn read_status(&self, submodule_edits: bool) -> Result<Status> {
+        let args = status_args("--untracked-files=all", ignored_submodules(submodule_edits));
         // The private index is owned by the coalesced UI scans. A safety
         // check can run alongside one and must use the real index.
         let (call, copied) = if submodule_edits {
@@ -181,6 +184,27 @@ impl Worktree {
         } else {
             self.scan(args.clone()).await?
         };
+        self.parse_status(args, call, copied).await
+    }
+
+    /// Without new files. `slow` lets Git remember what it learns about outdated files.
+    pub(crate) async fn tracked_status(&self, slow: bool, submodule_edits: bool) -> Result<Status> {
+        let args = status_args("--untracked-files=no", ignored_submodules(submodule_edits));
+        let (call, copied) = if slow && !submodule_edits {
+            self.scan(args.clone()).await?
+        } else {
+            // A monitor that already runs knows which files to check.
+            (self.without_new_monitor(self.read(args.clone())).await?, false)
+        };
+        self.parse_status(args, call, copied).await
+    }
+
+    async fn parse_status(
+        &self,
+        args: Vec<&'static str>,
+        call: Call,
+        copied: bool,
+    ) -> Result<Status> {
         let lead = "The changes in this worktree could not be read.";
         let mut parser = Parser::default();
         if let Err(error) = call.records(lead, |record| parser.record(record)).await {
@@ -238,20 +262,39 @@ impl Worktree {
     /// nobody is working in.
     /// Returns whether the checkout is clean, including files Git failed to unlink.
     pub(crate) async fn warm_index(&self) -> Result<bool> {
-        let args = [
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-            "--no-ahead-behind",
-        ];
-        whole_folders(self.read(args))
+        // Where we find new files ourselves, Git needs not look for them as well.
+        let ourselves = self.has_many_files().await? && self.trusts_folder_times().await?;
+        let untracked = if ourselves { "--untracked-files=no" } else { "--untracked-files=normal" };
+        let args =
+            ["status", "--porcelain", untracked, "--ignore-submodules=none", "--no-ahead-behind"];
+        let changes = whole_folders(self.read(args))
             .config("core.fsmonitor=false")
             .env("GIT_OPTIONAL_LOCKS", "1")
             .bytes("The worktree could not be prepared.")
-            .await
-            .map(|changes| changes.is_empty())
+            .await?;
+        if !ourselves || !changes.is_empty() {
+            return Ok(changes.is_empty());
+        }
+        Ok(self.scan_changes(true).await?.is_clean())
     }
+}
+
+fn ignored_submodules(edits_count: bool) -> &'static str {
+    if edits_count { "--ignore-submodules=none" } else { "--ignore-submodules=dirty" }
+}
+
+fn status_args(untracked: &'static str, submodules: &'static str) -> Vec<&'static str> {
+    vec![
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        untracked,
+        submodules,
+        "--find-renames",
+        // Counting walks history. We do it once per pair of commits.
+        "--no-ahead-behind",
+    ]
 }
 
 /// Reads porcelain v2 records.
@@ -343,15 +386,7 @@ impl Parser {
 fn parse_change(record: &[u8]) -> Option<Change> {
     let (kind, rest) = (record.first()?, record.get(2..)?);
     if *kind == b'?' {
-        return Some(Change {
-            path: RepoPath::new(rest),
-            from: None,
-            staged: None,
-            unstaged: Some(ChangeKind::Added),
-            conflict: false,
-            committed: None,
-            indexed: None,
-        });
+        return Some(Change::new_file(RepoPath::new(rest)));
     }
     // The path is last and may contain spaces, so the number of fields matters.
     let fields = match kind {

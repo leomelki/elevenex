@@ -22,8 +22,8 @@ use std::{
 /// How this checkout is best scanned. Settled once per engine run.
 pub(crate) struct Plan {
     monitor: Monitor,
-    /// Folder times are reliable here, and the user did not forbid the cache.
-    untracked_cache: bool,
+    /// Only probe folder times when a scan would rely on them. Settled where the person says so.
+    untracked_cache: Option<tokio::sync::OnceCell<bool>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,13 +60,24 @@ impl Worktree {
         if cfg!(windows) || !self.own.copied.should_copy(stamp) {
             return Ok((call, false));
         }
-        let copy = self.private_folder().await?.join("status-index");
-        if !self.own.copied.is_current(stamp) || !tokio::fs::try_exists(&copy).await? {
+        // The private index is optional. Read-only Git folders, a full disk
+        // or a racing index replacement must not prevent a normal status.
+        let Ok(folder) = self.private_folder().await else {
+            self.abandon_copy();
+            return Ok((call, false));
+        };
+        let copy = folder.join("status-index");
+        if !self.own.copied.is_current(stamp)
+            || !tokio::fs::try_exists(&copy).await.unwrap_or(false)
+        {
             let to = copy.clone();
-            blocking(move || copy_index(&index, &to)).await?;
+            if blocking(move || copy_index(&index, &to)).await.is_err() {
+                self.abandon_copy();
+                return Ok((call, false));
+            }
             self.own.copied.0.lock().1 = Some(stamp);
         }
-        let cache = if plan.untracked_cache { "true" } else { "false" };
+        let cache = self.trusts_folder_times().await?;
         let call = call
             .config(format!("core.untrackedCache={cache}"))
             // The cache serves `--untracked-files=all` only when that is the default.
@@ -75,6 +86,19 @@ impl Worktree {
             .env("GIT_INDEX_FILE", copy)
             .env("GIT_OPTIONAL_LOCKS", "1");
         Ok((call, true))
+    }
+
+    /// Whether the time of a folder says that something in it came or went. Not if the person has
+    /// told Git otherwise.
+    pub(crate) async fn trusts_folder_times(&self) -> Result<bool> {
+        let Some(allowed) = &self.plan().await?.untracked_cache else { return Ok(false) };
+        let probe = || async {
+            let folder = self.private_folder().await?;
+            let root = self.root.clone();
+            blocking(move || Ok(has_reliable_folder_times(&root, &folder))).await
+        };
+        // Not remembered if there is no room for our folder just now.
+        Ok(allowed.get_or_try_init(probe).await.copied().unwrap_or(false))
     }
 
     /// The copy did not work out. Scan without it until the index has settled
@@ -88,7 +112,7 @@ impl Worktree {
     }
 
     async fn make_plan(&self) -> Result<Plan> {
-        let (mut monitor, mut allowed) = (Monitor::Off, true);
+        let (mut monitor, mut allowed, mut sure) = (Monitor::Off, true, false);
         let pattern = r"^core\.(fsmonitor|untrackedcache)$";
         // Nothing set is exit code 1 with no output.
         let (_, found) =
@@ -103,14 +127,15 @@ impl Worktree {
                 "core.fsmonitor" if on => monitor = Monitor::Builtin,
                 "core.fsmonitor" if off => monitor = Monitor::Off,
                 "core.fsmonitor" => monitor = Monitor::Hook,
-                "core.untrackedcache" => allowed = !off,
+                "core.untrackedcache" => (allowed, sure) = (!off, on),
                 _ => {}
             }
         }
-        let untracked_cache = allowed && cfg!(unix) && {
-            let (root, folder) = (self.root.clone(), self.private_folder().await?);
-            blocking(move || Ok(has_reliable_folder_times(&root, &folder))).await?
-        };
+        // `true` is for those who have run `git update-index --test-untracked-cache`. Then a
+        // checkout on another disk than its Git directory, which we cannot probe, is fast as well.
+        let settled = sure.then_some(true);
+        let untracked_cache =
+            (allowed && cfg!(unix)).then(|| tokio::sync::OnceCell::new_with(settled));
         Ok(Plan { monitor, untracked_cache })
     }
 

@@ -289,13 +289,16 @@ export class WorkspaceStore {
       const followed: Followed | null = scope && !this.offline() && !this.visibility.hidden() ? { scope, task } : null;
       untracked(() => this.follower.follow(followed));
     });
-    // A task that was being set up opens its conversation as soon as it has one.
+    // Resume the conversation that opened setup, even when it is nested or older.
     effect(() => {
       const task = this.pendingTask(), scope = this.scopeId();
-      const latest = task?.state === 'ready' ? this.sessionsOf(task.id).filter(row => row.parentSessionId === undefined).at(-1) : undefined;
-      if (task && latest && scope) untracked(() => {
+      if (task?.state !== 'ready' || !scope) return;
+      const saved = this.rememberedSession(this.activeProject());
+      const previous = saved?.taskId === task.id ? this.outline.session(task.id, saved.sessionId) : null;
+      const session = previous ?? this.sessionsOf(task.id).filter(row => row.parentSessionId === undefined).at(-1);
+      if (session) untracked(() => {
         this.pendingTaskId.set(null);
-        this.chooseSession({ scopeId: scope, taskId: task.id, sessionId: latest.id });
+        this.chooseSession({ scopeId: scope, taskId: task.id, sessionId: session.id });
       });
     });
     effect(() => {
@@ -1158,7 +1161,7 @@ export class WorkspaceStore {
   }
   async retryPreparation(recovery?: WorkspaceTaskRecovery): Promise<void> {
     const task = this.pendingTask(), scope = this.scopeId(), issue = task?.setupIssue;
-    if (!task || issue?.closeFailed || !scope || this.busy() || this.mutationUncertain()) return;
+    if (task?.state !== 'failed' || issue?.closeFailed || !scope || this.busy() || this.offline() || this.loading() || this.mutationUncertain()) return;
     if (recovery === 'use-existing' && issue?.code !== 'external-checkout') return;
     if (recovery === 'snapshot' && !issue?.canUseSnapshot) return;
     if (recovery === 'exceed-worktree-limit' && !issue?.canExceedWorktreeLimit) return;

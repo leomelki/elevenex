@@ -37,6 +37,8 @@ pub struct Limits {
     pub git_action: Duration,
     /// How long something running in a checkout may take to stop.
     pub stop: Duration,
+    /// Watching a large checkout takes seconds to begin. Nobody waits longer for it than this.
+    pub watch: Duration,
 }
 
 impl Default for Limits {
@@ -46,6 +48,7 @@ impl Default for Limits {
             fresh: Duration::from_secs(30),
             git_action: Duration::from_secs(5),
             stop: Duration::from_secs(60),
+            watch: Duration::from_millis(100),
         }
     }
 }

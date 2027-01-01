@@ -2,7 +2,7 @@ use super::{Setup, Start, StartWith};
 use crate::{
     Work,
     checkout::pool,
-    task::{Row, State, Task},
+    task::{Issue, Row, State, Task},
 };
 use base::{Error, Millis, Result, TaskId};
 use serde::Deserialize;
@@ -42,9 +42,8 @@ impl Work {
     /// Prepare a task that needed a person again. Without a recovery, a task
     /// that is being prepared or is ready stays as it is.
     pub async fn retry_task(&self, id: TaskId, retry: Retry) -> Result<Task> {
-        let row = self.row(id).await?;
         let start = match &retry.start {
-            Some(start) => Some(self.other_start(&row, start).await?),
+            Some(start) => Some(self.other_start(id, start).await?),
             None => None,
         };
         let work = self.clone();
@@ -59,6 +58,15 @@ impl Work {
                     _ => return Err(changed().into()),
                 }
                 let setup = again(&row, retry.recovery.as_ref(), start)?;
+                let separate = retry.recovery == Some(Recovery::Snapshot);
+                if separate && let Some(slot) = row.worktree {
+                    // A locked or interrupted checkout stays registered with Git.
+                    // It is neither debris to clean up nor a clean slot to reuse.
+                    db.execute(
+                        "UPDATE worktree SET building = 0, rest_commit = NULL WHERE id = ?1",
+                        [slot.get()],
+                    )?;
+                }
                 // What it wanted before may be free for others now.
                 let branch = match &setup.start {
                     Start::New { branch, .. } if row.setup.start != setup.start => {
@@ -71,13 +79,16 @@ impl Work {
                         }
                         Some(branch.clone())
                     }
-                    Start::Snapshot(_) if !row.has_arrived() => Some(String::new()),
+                    Start::Snapshot(_) if separate || !row.has_arrived() => Some(String::new()),
                     _ => None,
                 };
                 db.execute(
                     "UPDATE task SET state = 'preparing', step = 'queued', issue = NULL, setup = ?2,
-                            branch = coalesce(?3, branch), updated_at = ?4 WHERE id = ?1",
-                    params![id.get(), serde_json::to_string(&setup)?, branch, Millis::now().0],
+                            branch = coalesce(?3, branch), updated_at = ?4,
+                            worktree_id = CASE WHEN NOT ?5 THEN worktree_id END,
+                            path = CASE WHEN NOT ?5 THEN path END
+                     WHERE id = ?1",
+                    params![id.get(), serde_json::to_string(&setup)?, branch, Millis::now().0, separate],
                 )?;
                 Ok(true)
             });
@@ -91,7 +102,8 @@ impl Work {
         Ok(Task::from(&self.row(id).await?))
     }
 
-    async fn other_start(&self, row: &Row, start: &StartWith) -> Result<Start> {
+    async fn other_start(&self, id: TaskId, start: &StartWith) -> Result<Start> {
+        let row = self.row(id).await?;
         if row.start_commit.is_some() {
             return Err(
                 Error::conflict("The task has already begun somewhere else.").code("task-started")
@@ -108,22 +120,41 @@ fn changed() -> Error {
     Error::conflict("The task has changed. Look at it again before choosing.").code("task-changed")
 }
 
+/// A task with its own checkout may have moved on from the branch it began on.
+/// Otherwise resolve the requested branch as usual, including a remote fetch.
+fn snapshot_revision(row: &Row, issue: &Issue) -> Result<String> {
+    match issue {
+        Issue::Interrupted { commit, .. } | Issue::Unreachable { commit: Some(commit), .. } => {
+            Ok(commit.clone())
+        }
+        // Earlier engines recorded only the name of the locked branch.
+        Issue::Unreachable { branch, .. } if row.has_arrived() => {
+            if branch.is_empty() {
+                Ok(row.final_commit.or(row.start_commit).ok_or_else(changed)?.to_string())
+            } else {
+                Ok(format!("refs/heads/{branch}"))
+            }
+        }
+        _ => match &row.setup.start {
+            Start::Branch(full) => Ok(full.clone()),
+            _ => Ok(row.setup.plan.as_ref().ok_or_else(changed)?.commit.to_string()),
+        },
+    }
+}
+
 fn again(row: &Row, recovery: Option<&Recovery>, start: Option<Start>) -> Result<Setup> {
     let mut setup = row.setup.clone();
     if let Some(recovery) = recovery {
-        if !row.issue.as_ref().is_some_and(|issue| issue.allows(recovery)) {
-            return Err(changed());
-        }
-        let commit = || match &row.issue {
-            Some(crate::task::Issue::Fetch { saved: Some(saved), .. }) => {
-                Some(saved.commit.clone())
-            }
-            Some(crate::task::Issue::BranchMissing { commit, .. }) => commit.clone(),
+        let issue =
+            row.issue.as_ref().filter(|issue| issue.allows(recovery)).ok_or_else(changed)?;
+        let commit = || match issue {
+            Issue::Fetch { saved: Some(saved), .. } => Some(saved.commit.clone()),
+            Issue::BranchMissing { commit, .. } => commit.clone(),
             _ => None,
         };
         match recovery {
             Recovery::UseExisting => {
-                if let Some(crate::task::Issue::External { path, .. }) = &row.issue {
+                if let Issue::External { path, .. } = issue {
                     setup.consent.external_path = Some(path.clone());
                 }
             }
@@ -131,9 +162,8 @@ fn again(row: &Row, recovery: Option<&Recovery>, start: Option<Start>) -> Result
             Recovery::NewWorkspace => setup.consent.leave_folder = true,
             Recovery::UseSavedRef { .. } => setup.consent.saved = commit(),
             Recovery::Snapshot => {
-                if let Start::Branch(full) = &setup.start {
-                    setup.start = Start::Snapshot(full.clone());
-                }
+                setup.start = Start::Snapshot(snapshot_revision(row, issue)?);
+                setup.plan = None;
             }
             Recovery::RestoreBranch => {
                 if let Start::Branch(full) = &setup.start {

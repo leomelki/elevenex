@@ -9,22 +9,17 @@
 use super::{Checkout, Comparison};
 use crate::{
     changes::revision,
-    file::{AT_ONCE, Files, Measure},
+    file::Measure,
     tree::{Difference, differences, of_commit},
 };
 use base::{Error, Result};
-use futures_util::{
-    StreamExt, TryStreamExt,
-    future::{BoxFuture, Shared},
-    stream,
-};
+use futures_util::future::{BoxFuture, Shared};
 use git::{
-    Change, ChangeKind, Entry, FileChange, Head, Oid, PendingSnapshot, RepoPath, Status, TextDiff,
-    Worktree,
+    Change, ChangeKind, Entry, FileChange, Head, PendingSnapshot, RepoPath, Status, Worktree,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Somebody waits for the exact list, or will ask for a file in it.
 pub type Settling = Shared<BoxFuture<'static, Result<Arc<Listing>, Arc<Error>>>>;
@@ -71,10 +66,7 @@ pub struct Row {
 pub enum What {
     Compared(FileChange),
     /// Only in a quick list: the file as it is on disk.
-    OnDisk {
-        path: RepoPath,
-        old: Option<Entry>,
-    },
+    OnDisk(RepoPath),
     /// Very large, or open in another program, when the tree was made.
     Unread(RepoPath),
 }
@@ -112,6 +104,13 @@ impl Listing {
         let worktree = checkout.worktree;
         let repository = worktree.repository().clone();
         let status = scan.status();
+        // A clean checkout has no rows to freeze. Copying an entire index
+        // and comparing its tree to HEAD is especially costly on first open.
+        if comparison == Comparison::Uncommitted && status.is_clean() {
+            let mut listing = Self::new(worktree, comparison, status.head.clone(), &[], None);
+            listing.status = Some(status.clone());
+            return Ok(listing);
+        }
         if status.total > status.changes.len() {
             let mut listing = Self::new(
                 worktree,
@@ -241,54 +240,25 @@ impl Listing {
         1024 + names.sum::<usize>() + rows + changes * (size_of::<Change>() + 40)
     }
 
-    /// Measure these rows, a few at a time. `None` for what is not known when
-    /// `limit` has passed.
-    pub async fn measure(
-        &self,
-        files: &Files,
-        rows: impl IntoIterator<Item = usize>,
-        limit: Duration,
-    ) -> Result<Vec<Option<Measure>>> {
-        let repository = self.worktree.repository();
-        let end = tokio::time::Instant::now() + limit;
-        let measure = |at: usize| async move {
-            let found = async {
-                match &self.rows[at].what {
-                    What::Compared(change) => files.measure(repository, change).await,
-                    What::Unread(_) => Ok(Measure::Large),
-                    What::OnDisk { path, old } => self.measure_on_disk(path, *old).await,
-                }
-            };
-            tokio::time::timeout_at(end, found).await.ok().transpose()
-        };
-        stream::iter(rows).map(measure).buffered(AT_ONCE).try_collect().await
-    }
-
-    /// Without the filters Git may apply, except for line endings.
-    async fn measure_on_disk(&self, path: &RepoPath, old: Option<Entry>) -> Result<Measure> {
-        if old.is_some_and(|old| old.is_submodule()) {
-            return Ok(Measure::Pointer);
-        }
-        let ids: Vec<Oid> = old.iter().map(|old| old.id).collect();
-        let stored = self.worktree.repository().objects(&ids, crate::file::LARGE).await?.pop();
-        let file = path.within(self.worktree.root());
-        let measure = move || {
-            let old = match stored.flatten() {
-                None => bytes::Bytes::new(),
-                Some(object) => match object.bytes {
-                    Some(bytes) => bytes,
-                    None => return Measure::Large,
-                },
-            };
-            match file.as_deref().map(contents) {
-                None | Some(Contents::Other) => Measure::Pointer,
-                Some(Contents::Large) => Measure::Large,
-                Some(Contents::Bytes(new)) => count(old, new),
-            }
-        };
-        tokio::task::spawn_blocking(measure)
-            .await
-            .map_err(|error| Error::internal("The file could not be compared.").source_error(error))
+    /// Only read immutable blobs. A provisional page lists paths immediately
+    /// while the snapshot reads the working files once for the exact result.
+    pub async fn measure(&self, rows: &[usize]) -> Result<Vec<Option<Measure>>> {
+        let changes: Vec<_> = rows
+            .iter()
+            .filter_map(|&at| match &self.rows[at].what {
+                What::Compared(change) => Some(change),
+                _ => None,
+            })
+            .collect();
+        let mut measured = self.worktree.repository().measure_files(&changes).await?.into_iter();
+        Ok(rows
+            .iter()
+            .map(|&at| match &self.rows[at].what {
+                What::Compared(_) => measured.next(),
+                What::Unread(_) => Some(Measure::Large),
+                What::OnDisk(_) => None,
+            })
+            .collect())
     }
 }
 
@@ -314,7 +284,7 @@ impl Row {
     fn name(&self) -> &RepoPath {
         match &self.what {
             What::Compared(change) => &change.path,
-            What::OnDisk { path, .. } | What::Unread(path) => path,
+            What::OnDisk(path) | What::Unread(path) => path,
         }
     }
 }
@@ -359,58 +329,10 @@ fn overlay(committed: Vec<Difference>, status: &Status) -> Vec<Row> {
         Some(match new {
             New::Gone => Row::compared(change(None)),
             New::Stored(new) => Row::compared(change(Some(new))),
-            New::OnDisk => Row {
-                what: What::OnDisk { path: path.clone(), old },
-                ..Row::compared(change(None))
-            },
+            New::OnDisk => Row { what: What::OnDisk(path.clone()), ..Row::compared(change(None)) },
         })
     });
     rows.collect()
-}
-
-enum Contents {
-    Bytes(Vec<u8>),
-    Large,
-    Other,
-}
-
-/// Blocking.
-fn contents(file: &Path) -> Contents {
-    let Ok(found) = std::fs::symlink_metadata(file) else { return Contents::Other };
-    if found.is_symlink() {
-        let target = std::fs::read_link(file).unwrap_or_default();
-        return Contents::Bytes(target.to_string_lossy().replace('\\', "/").into_bytes());
-    }
-    if found.is_file() && found.len() > crate::file::LARGE {
-        return Contents::Large;
-    }
-    std::fs::read(file).map_or(Contents::Other, Contents::Bytes)
-}
-
-fn count(old: bytes::Bytes, new: Vec<u8>) -> Measure {
-    // Git keeps only a note of these, and the file has the real contents.
-    if [&old[..], &new[..]].iter().any(|side| side.starts_with(b"version https://git-lfs.")) {
-        return Measure::Pointer;
-    }
-    let binary = |bytes: &[u8]| bytes[..bytes.len().min(8000)].contains(&0);
-    if binary(&old) || binary(&new) {
-        return Measure::Binary;
-    }
-    let has_crlf = |bytes: &[u8]| bytes.windows(2).any(|pair| pair == b"\r\n");
-    // Where only the file has them, Git would take them out.
-    let new = if has_crlf(&new) && !has_crlf(&old) {
-        let mut bytes = new.iter().copied().peekable();
-        let mut plain = Vec::with_capacity(new.len());
-        while let Some(byte) = bytes.next() {
-            if byte != b'\r' || bytes.peek() != Some(&b'\n') {
-                plain.push(byte);
-            }
-        }
-        plain
-    } else {
-        new
-    };
-    Measure::Lines(TextDiff::new(old, new.into()).lines())
 }
 
 /// Clients refuse a whole page for one name they consider unsafe, and such

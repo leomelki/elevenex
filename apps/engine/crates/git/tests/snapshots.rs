@@ -10,10 +10,7 @@ fn expected(sandbox: &Sandbox, root: &Path) -> String {
     let index = sandbox.path("expected-index");
     let _ = std::fs::remove_file(&index);
     let git = |args: &[&str]| {
-        let mut command = std::process::Command::new("git");
-        command.args(args).current_dir(root).env("GIT_INDEX_FILE", &index);
-        command.env("GIT_CONFIG_GLOBAL", sandbox.path("gitconfig")).env("GIT_CONFIG_NOSYSTEM", "1");
-        let output = command.output().unwrap();
+        let output = sandbox.command(root, args).env("GIT_INDEX_FILE", &index).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     };
@@ -24,6 +21,35 @@ fn expected(sandbox: &Sandbox, root: &Path) -> String {
 
 async fn compare(worktree: &Worktree, old: Oid, new: Oid) -> Arc<Comparison> {
     worktree.repository().compare(old, new).await.unwrap()
+}
+
+#[tokio::test]
+async fn object_batches_keep_order_and_leave_no_replies_for_the_next_read() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("objects");
+    write(&root, "big", vec![b'x'; 96 * 1024]);
+    sandbox.commit_all(&root, "large object");
+    let tree = sandbox.worktree(&root).await;
+    let repository = tree.repository();
+    let small = sandbox.id(&root, "HEAD:dir/b.txt");
+    let big = sandbox.id(&root, "HEAD:big");
+    let missing: Oid = "f".repeat(small.to_string().len()).parse().unwrap();
+    // Both the questions and the answers exceed a small OS pipe.
+    let ids = [big, missing, small, small].repeat(137);
+    let read = repository.objects(&ids, 16);
+    let results = tokio::time::timeout(support::SOON, read).await.unwrap().unwrap();
+    assert_eq!(results.len(), ids.len());
+    for batch in results.as_chunks::<4>().0 {
+        assert_eq!(batch[0].as_ref().unwrap().size, 96 * 1024);
+        assert!(batch[0].as_ref().unwrap().bytes.is_none() && batch[1].is_none());
+        for item in &batch[2..] {
+            assert_eq!(item.as_ref().unwrap().bytes.as_deref(), Some(&b"b\n"[..]));
+        }
+    }
+    let empty = repository.objects(&[big, missing], 0).await.unwrap();
+    assert!(empty[0].as_ref().unwrap().bytes.is_none() && empty[1].is_none());
+    let again = repository.objects(&[big], 128 * 1024).await.unwrap();
+    assert_eq!(again[0].as_ref().unwrap().bytes.as_ref().unwrap().len(), 96 * 1024);
 }
 
 #[tokio::test]

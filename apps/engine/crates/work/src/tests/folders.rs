@@ -162,6 +162,37 @@ async fn a_locked_checkout_is_never_taken_or_forgotten() {
 }
 
 #[tokio::test]
+async fn a_snapshot_can_leave_a_locked_workspace_on_a_disconnected_disk() {
+    let world = World::new().await;
+    let (repo, root) = world.repo().await;
+    let task = world.task(repo, "Offline").await;
+    let session = world.conversation(task.id).await;
+    let folder = world.root(task.id).await;
+    let last = world.commit(&folder, "saved.txt");
+    write(&folder, "notes.txt", "local edits");
+    world.git(&root, &["worktree", "lock", "--reason", "portable", folder.to_str().unwrap()]);
+    std::fs::rename(&folder, world.path("unplugged")).unwrap();
+    assert_eq!(code(&world, task.id).await, "folder-missing");
+    world.work.retry_task(task.id, Retry::default()).await.unwrap();
+    assert!(world.failed(task.id).await.can_use_snapshot);
+
+    let retry = Retry { recovery: Some(Recovery::Snapshot), start: None };
+    world.work.retry_task(task.id, retry).await.unwrap();
+    let ready = world.ready(task.id).await;
+    let separate = world.root(task.id).await;
+    assert_ne!(separate, folder);
+    assert_eq!(ready.branch_name, "");
+    assert_eq!(world.git(&separate, &["rev-parse", "HEAD"]), last);
+    assert!(!separate.join("notes.txt").exists());
+    assert_eq!(world.conversation(task.id).await, session);
+
+    std::fs::rename(world.path("unplugged"), &folder).unwrap();
+    assert_eq!(world.branch(&folder), "offline");
+    assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "local edits");
+    assert!(world.git(&root, &["worktree", "list", "--porcelain"]).contains("locked portable"));
+}
+
+#[tokio::test]
 async fn a_repository_that_moved_or_changed_is_named() {
     let world = World::new().await;
     let (repo, root) = world.repo().await;

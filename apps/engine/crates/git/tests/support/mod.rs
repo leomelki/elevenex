@@ -58,14 +58,15 @@ impl Sandbox {
         git::canonical(self.dir.path()).unwrap().join(name)
     }
 
-    fn command(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
+    /// Use the same Git settings as the engine, including for commands with a private index.
+    pub fn command(&self, cwd: &Path, args: &[&str]) -> Command {
         let mut command = Command::new("git");
         command.args(args).current_dir(cwd).envs(self.vars.iter().map(|(k, v)| (k, v)));
-        command.output().unwrap()
+        command
     }
     /// Run Git as the person would. Panics if it fails.
     pub fn run(&self, cwd: &Path, args: &[&str]) -> String {
-        let output = self.command(cwd, args);
+        let output = self.command(cwd, args).output().unwrap();
         assert!(
             output.status.success(),
             "git {args:?} failed: {}",
@@ -76,14 +77,15 @@ impl Sandbox {
     /// Like [`Sandbox::run`], and sees the objects of snapshots.
     pub fn run_with_store(&self, root: &Path, args: &[&str]) -> String {
         let store = root.join(".git/elevenex/objects");
-        let mut command = Command::new("git");
-        command.args(args).current_dir(root).env("GIT_ALTERNATE_OBJECT_DIRECTORIES", store);
+        let mut command = self.command(root, args);
+        command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", store);
         let output = command.output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stdout).trim_end().to_owned()
     }
     pub fn fails(&self, cwd: &Path, args: &[&str]) {
-        assert!(!self.command(cwd, args).status.success(), "git {args:?} succeeded");
+        let output = self.command(cwd, args).output().unwrap();
+        assert!(!output.status.success(), "git {args:?} succeeded");
     }
 
     /// A repository with one commit of `a.txt` (`one` … `five`) and `dir/b.txt`.

@@ -5,11 +5,13 @@ use crate::{
     discover::{Layout, discover},
     exclusive::{Exclusive, Turn},
     fetch::Fetches,
+    graph::Graph,
     head::TableHead,
     history::History,
     latest::Latest,
     limit::{Limiter, Priority},
     refs::PackedCache,
+    rescan::Known,
     scan::{Copied, Plan},
     snapshot::{Shelf, Store},
     status::Status,
@@ -57,6 +59,7 @@ pub(crate) struct Host {
 /// Connections at once. SSH servers refuse many at the same time.
 const CONNECTIONS: usize = 4;
 const RECENT_REPOSITORIES: usize = 24;
+const WALKED: usize = 8;
 
 /// What [`Git::open`] found at a path.
 #[derive(Clone, Debug)]
@@ -96,10 +99,13 @@ pub(crate) struct Repo {
     pub packed: PackedCache,
     pub objects: Objects,
     pub history: History,
+    pub graph: Graph,
     pub comparisons: Comparisons,
     pub fetches: Fetches,
     pub store: Store,
     worktrees: Mutex<FxHashMap<PathBuf, Arc<Own>>>,
+    /// Whose folders are known, the last one scanned at the end.
+    walked: Mutex<Vec<Weak<Own>>>,
 }
 
 /// State that belongs to one worktree and is shared by all handles to it.
@@ -116,6 +122,8 @@ pub(crate) struct Own {
     pub folder: OnceCell<PathBuf>,
     pub shelf: tokio::sync::Mutex<Shelf>,
     pub lines: Mutex<Memory>,
+    /// The last scan of a large checkout, for the next one to go on from.
+    pub known: tokio::sync::Mutex<Option<Known>>,
 }
 
 impl Git {
@@ -199,10 +207,12 @@ impl Git {
             packed: PackedCache::default(),
             objects: Objects::default(),
             history: History::default(),
+            graph: Graph::default(),
             comparisons: Comparisons::default(),
             fetches: Fetches::default(),
             store: Store::default(),
             worktrees: Mutex::default(),
+            walked: Mutex::default(),
         });
         known.insert(layout.common.clone(), Arc::downgrade(&repo));
         repo
@@ -279,6 +289,20 @@ impl Repository {
             worktrees.entry(git_dir.clone()).or_default().clone()
         };
         Worktree { repository: self.clone(), root, git_dir, own }
+    }
+    /// The folders of a checkout take about 20 MB. Keep those of the last few.
+    pub(crate) fn walked(&self, worktree: &Worktree) {
+        let mut walked = self.repo.walked.lock();
+        let ours = Arc::downgrade(&worktree.own);
+        walked.retain(|own| own.strong_count() > 0 && !own.ptr_eq(&ours));
+        walked.push(ours);
+        if walked.len() > WALKED
+            && let Some(oldest) = walked.remove(0).upgrade()
+            // Being scanned right now, so not the oldest for long.
+            && let Ok(mut known) = oldest.known.try_lock()
+        {
+            *known = None;
+        }
     }
     pub(crate) fn forget_worktree(&self, git_dir: &Path) {
         self.repo.worktrees.lock().remove(git_dir);

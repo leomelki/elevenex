@@ -11,6 +11,8 @@
 //! 4. Git writes the tree. Its index knows the trees of untouched folders, so
 //!    only the folders above changed files are new.
 //!
+//! With few changes, steps 3 and 4 do without the copy: see [`overlay`](crate::overlay).
+//!
 //! On 300 000 files the scan dominates (about a second on a laptop's disk);
 //! steps 3 and 4 read and write an index of about 35 MB, a few tenths of a
 //! second, and only when something changed.
@@ -23,8 +25,8 @@
 //! make the user's next command start a garbage collection.
 
 use crate::{
-    ChangeKind, Oid, RepoPath, Repository, Status, Worktree, call::Call, discover::line,
-    refs::Stamp, repository::blocking, scan::copy_index,
+    ChangeKind, Entry, Oid, RepoPath, Repository, Status, Worktree, call::Call, discover::line,
+    overlay::Edits, refs::Stamp, repository::blocking, scan::copy_index,
 };
 use base::{Error, Result, hex_token};
 use rustc_hash::FxHashMap;
@@ -61,6 +63,18 @@ pub(crate) struct Shelf {
     /// Files added on top, as they were then. `None` for a deleted one.
     applied: FxHashMap<RepoPath, Option<Stamp>>,
     tree: Option<Oid>,
+    overlay: Overlay,
+}
+
+/// Instead of an index, for few changes among many files.
+#[derive(Default)]
+struct Overlay {
+    /// When its oldest object was written.
+    since: Option<Instant>,
+    /// Files as they were read from disk, and how the index had them then.
+    read: FxHashMap<RepoPath, (Stamp, Option<Entry>, Option<Entry>)>,
+    /// The last tree, and what it was made of.
+    last: Option<(Oid, Edits, Oid)>,
 }
 
 /// Start over after this long, so that no object in use gets old enough to be
@@ -119,6 +133,14 @@ impl Worktree {
     /// The index as a tree: what is staged. Fails while there are conflicts.
     pub async fn staged_tree(&self) -> Result<Oid> {
         let _reading = self.own.in_use.read().await;
+        if let Some(commit) = self.head().await?.commit
+            && self.has_many_files().await?
+        {
+            match self.staged_overlay(commit).await {
+                Err(error) if error.has_code("missing-objects") => {}
+                tree => return tree,
+            }
+        }
         let index = self.private_folder().await?.join(format!("staged-{}", hex_token(4)));
         let (from, to) = (self.git_dir.join("index"), index.clone());
         let copied = blocking(move || match Stamp::read(&from) {
@@ -143,32 +165,29 @@ impl Worktree {
         }
         let _reading = self.own.in_use.read().await;
         let mut shelf = self.own.shelf.lock().await;
+        if let Some(commit) = status.head.commit
+            && self.prefers_overlay(status).await?
+        {
+            // Put back only when complete.
+            let mut overlay = std::mem::take(&mut shelf.overlay);
+            match self.overlay_snapshot(&mut overlay, commit, status).await {
+                // The complete index does not need the last commit.
+                Err(error) if error.has_code("missing-objects") => {}
+                Err(error) => return Err(error),
+                Ok(found) => {
+                    shelf.overlay = overlay;
+                    return Ok(found);
+                }
+            }
+        }
         let index = self.private_folder().await?.join("snapshot-index");
         // Put back only when complete: a cancelled or failed attempt leaves
         // the private index in an unknown state, and the next one starts over.
         let mut state = std::mem::take(&mut *shelf);
 
-        let (users, root) = (self.git_dir.join("index"), self.root.clone());
-        let wanted: Vec<RepoPath> = status
-            .changes
-            .iter()
-            .filter(|change| change.unstaged.is_some() && !change.is_nested_repository())
-            .flat_map(|change| {
-                let moved = change.unstaged == Some(ChangeKind::Renamed);
-                std::iter::once(change.path.clone()).chain(change.from.clone().filter(|_| moved))
-            })
-            .collect();
-        let (source, files, skipped) = blocking(move || {
-            let (mut files, mut skipped) = (FxHashMap::default(), Vec::new());
-            for path in wanted {
-                match look_at(&root, &path) {
-                    Some(found) => drop(files.insert(path, found)),
-                    None => skipped.push(path),
-                }
-            }
-            Ok((Stamp::read(&users), files, skipped))
-        })
-        .await?;
+        let users = self.git_dir.join("index");
+        let source = blocking(move || Ok(Stamp::read(&users))).await?;
+        let (files, skipped) = self.edited_files(status).await?;
 
         // A newly skipped file may still have its previous version in the
         // private index. Restore it from the real index, never from disk.
@@ -209,12 +228,98 @@ impl Worktree {
                 self.write_tree(&index).await?
             }
         };
-        *shelf = Shelf { applied: files, tree: Some(tree), source: state.source };
+        *shelf = Shelf { applied: files, tree: Some(tree), ..state };
+        Ok((tree, skipped))
+    }
+
+    /// Files that differ from the index, as they are now, and those that are left out.
+    async fn edited_files(
+        &self,
+        status: &Status,
+    ) -> Result<(FxHashMap<RepoPath, Option<Stamp>>, Vec<RepoPath>)> {
+        let root = self.root.clone();
+        let wanted: Vec<RepoPath> = status
+            .changes
+            .iter()
+            .filter(|change| change.unstaged.is_some() && !change.is_nested_repository())
+            .flat_map(|change| {
+                let moved = change.unstaged == Some(ChangeKind::Renamed);
+                std::iter::once(change.path.clone()).chain(change.from.clone().filter(|_| moved))
+            })
+            .collect();
+        blocking(move || {
+            let (mut files, mut skipped) = (FxHashMap::default(), Vec::new());
+            for path in wanted {
+                match look_at(&root, &path) {
+                    Some(found) => drop(files.insert(path, found)),
+                    None => skipped.push(path),
+                }
+            }
+            Ok((files, skipped))
+        })
+        .await
+    }
+
+    /// Put the changed files into the last commit's tree.
+    async fn overlay_snapshot(
+        &self,
+        overlay: &mut Overlay,
+        commit: Oid,
+        status: &Status,
+    ) -> Result<(Oid, Vec<RepoPath>)> {
+        if overlay.since.is_none_or(|since| since.elapsed() > SHELF_LIFE) {
+            *overlay = Overlay { since: Some(Instant::now()), ..Overlay::default() };
+        }
+        let (files, skipped) = self.edited_files(status).await?;
+        let mut edits = Edits::new();
+        for change in &status.changes {
+            if change.staged == Some(ChangeKind::Renamed)
+                && let Some(from) = &change.from
+            {
+                edits.insert(from.clone(), None);
+            }
+        }
+        // What the index has, where that is not what is in the file.
+        let kept = status.changes.iter().filter(|change| !change.is_nested_repository());
+        edits.extend(kept.map(|change| (change.path.clone(), change.indexed)));
+
+        let mut unread = Vec::new();
+        let mut read = FxHashMap::default();
+        for (path, stamp) in &files {
+            let Some(stamp) = stamp else {
+                edits.insert(path.clone(), None);
+                continue;
+            };
+            let indexed = edits.get(path).copied().flatten();
+            let same = |(seen, of, entry): &&(Stamp, Option<Entry>, Option<Entry>)| {
+                // A submodule's folder does not tell which commit it is on.
+                let is_file = !entry.is_some_and(|entry| entry.is_submodule());
+                seen == stamp && *of == indexed && is_file && !stamp.is_fresh()
+            };
+            match overlay.read.get(path).filter(same) {
+                Some(known) => drop(read.insert(path.clone(), *known)),
+                None => unread.push((path, indexed)),
+            }
+        }
+        for (path, entry) in self.entries_on_disk(&unread).await? {
+            // Files that Git found inside one that became a folder have no stamp.
+            if let Some(Some(stamp)) = files.get(&path) {
+                let indexed = edits.get(&path).copied().flatten();
+                read.insert(path, (*stamp, indexed, entry));
+            }
+        }
+        edits.extend(read.iter().map(|(path, (_, _, entry))| (path.clone(), *entry)));
+        overlay.read = read;
+        let tree = match &overlay.last {
+            Some((of, with, tree)) if *of == commit && *with == edits => *tree,
+            _ => self.edited_tree(commit, &edits).await?,
+        };
+        overlay.last = Some((commit, edits, tree));
         Ok((tree, skipped))
     }
 
     /// Update entries of a private index from the files on disk.
-    async fn add_to(&self, index: &Path, paths: &[&RepoPath]) -> Result<()> {
+    pub(crate) async fn add_to(&self, index: &Path, paths: &[&RepoPath]) -> Result<()> {
         let mut input = Vec::new();
         for path in paths {
             input.extend_from_slice(path.bytes());
@@ -247,7 +352,7 @@ impl Worktree {
     }
 
     /// Point a call at a private index and at our own object store.
-    async fn privately(&self, call: Call, index: &Path) -> Result<Call> {
+    pub(crate) async fn privately(&self, call: Call, index: &Path) -> Result<Call> {
         let repository = self.repository();
         let store = repository.store().await?;
         let shared = repository.repo.common.join("objects");
@@ -288,10 +393,10 @@ fn look_at(root: &Path, path: &RepoPath) -> Option<Option<Stamp>> {
     Some(Some(Stamp::of(&found)))
 }
 
-const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+pub(crate) const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
 
 /// Folders the way Git splits the variable, before those already in it.
-fn path_list(folder: &Path, more: Option<OsString>) -> OsString {
+pub(crate) fn path_list(folder: &Path, more: Option<OsString>) -> OsString {
     let separator = if cfg!(windows) { ';' } else { ':' };
     let mut list = match folder.to_str() {
         Some(text) if text.contains([separator, '"']) => {

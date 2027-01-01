@@ -2,6 +2,7 @@
 
 use super::Shared;
 use crate::{
+    Pick,
     fault::blocking,
     path::{is_private, is_within, join, on_disk},
 };
@@ -10,10 +11,14 @@ use notify::{
     Config, ErrorKind, PathOp, RecommendedWatcher, RecursiveMode, Watcher, event::EventKindMask,
 };
 use parking_lot::Mutex;
+use rustc_hash::FxHashSet;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 /// Windows and macOS watch a whole tree at no cost. Linux needs a watch for each
@@ -74,16 +79,7 @@ impl Watch {
             tracing::debug!(error = %failed.source, "a folder could not be watched");
             ops = failed.remaining;
         }
-        let inside = |folder: &String| {
-            let entries = std::fs::read_dir(on_disk(&self.root, folder)).into_iter().flatten();
-            let folder = folder.clone();
-            entries.filter_map(Result::ok).filter_map(move |entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let counts = entry.file_type().ok()?.is_dir() && !is_private(&name);
-                counts.then(|| join(&folder, &name))
-            })
-        };
-        folders.iter().flat_map(inside).collect()
+        folders_in(&self.root, folders)
     }
 
     /// Forget folders that are gone. After a move, the system would go on
@@ -107,22 +103,103 @@ impl Drop for Watch {
     }
 }
 
-/// Extend one-by-one watching to these folders and everything below them that
-/// Git does not ignore, one level at a time.
+/// The folders directly inside these.
+fn folders_in(root: &Path, folders: &[String]) -> Vec<String> {
+    const EACH: usize = 256;
+    let read = |folder: &String| {
+        let entries = std::fs::read_dir(on_disk(root, folder)).into_iter().flatten();
+        let folder = folder.clone();
+        entries.filter_map(Result::ok).filter_map(move |entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let counts = entry.file_type().ok()?.is_dir() && !is_private(&name);
+            counts.then(|| join(&folder, &name))
+        })
+    };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = folders.len().div_ceil(EACH).min(cores).min(8);
+    if threads <= 1 {
+        return folders.iter().flat_map(read).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let part = || {
+        let mut found = Vec::new();
+        while let Some(part) = folders.chunks(EACH).nth(next.fetch_add(1, Ordering::Relaxed)) {
+            found.extend(part.iter().flat_map(read));
+        }
+        found
+    };
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(part)).collect();
+        threads.into_iter().flat_map(|thread| thread.join().unwrap_or_default()).collect()
+    })
+}
+
+/// Extend one-by-one watching to the whole checkout, except what Git ignores.
+///
+/// Git never ignores a folder with a tracked file, and can list those in one go. Asking about
+/// 100 000 folders instead, for each level again, took most of the time in a large checkout.
+pub async fn cover_all(watch: &Arc<Mutex<Watch>>, shared: &Arc<Shared>) -> Result<()> {
+    let tracked = match shared.git.files(&shared.root, Pick::Tracked).await {
+        Ok(names) => blocking(move || Ok(folders_of(&names))).await?,
+        Err(error) => {
+            tracing::warn!(?error, "could not ask Git what it tracks");
+            FxHashSet::default()
+        }
+    };
+    let mut folders = shared.ignored.shown();
+    folders.push(String::new());
+    extend(watch, shared, folders, &tracked).await
+}
+
+/// Extend one-by-one watching to these folders and everything below them that Git does not ignore.
 pub async fn cover(
     watch: &Arc<Mutex<Watch>>,
     shared: &Arc<Shared>,
     folders: Vec<String>,
 ) -> Result<()> {
+    extend(watch, shared, folders, &FxHashSet::default()).await
+}
+
+/// Goes one level at a time, and asks Git only about folders that are not `known`.
+async fn extend(
+    watch: &Arc<Mutex<Watch>>,
+    shared: &Arc<Shared>,
+    folders: Vec<String>,
+    known: &FxHashSet<String>,
+) -> Result<()> {
     let mut level = folders;
     while !level.is_empty() {
         let (watch, own) = (watch.clone(), shared.clone());
         let inside = blocking(move || Ok(watch.lock().add(&own, &level))).await?;
-        level = shared.ignored.keep(&*shared.git, &shared.root, inside).await;
+        let unknown;
+        (level, unknown) = inside.into_iter().partition(|folder| known.contains(folder));
+        level.extend(shared.ignored.keep(&*shared.git, &shared.root, unknown).await);
         // Below an ignored folder that is shown, nothing more is.
         level.retain(|folder| !shared.ignored.contains(folder));
     }
     Ok(())
+}
+
+/// Every folder above these names, which are separated by zeros and sorted, so that the folders of
+/// one name are mostly those of the last.
+fn folders_of(names: &[u8]) -> FxHashSet<String> {
+    let mut folders = FxHashSet::default();
+    let mut last = "";
+    for name in names.split(|byte| *byte == 0) {
+        let Ok(name) = std::str::from_utf8(name) else { continue };
+        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if folder == last {
+            continue;
+        }
+        last = folder;
+        for (end, _) in folder.rmatch_indices('/') {
+            if !folders.insert(folder[..end].to_owned()) {
+                break;
+            }
+        }
+        folders.insert(folder.to_owned());
+    }
+    folders
 }
 
 pub async fn uncover(watch: &Arc<Mutex<Watch>>, gone: Vec<String>) -> Result<()> {

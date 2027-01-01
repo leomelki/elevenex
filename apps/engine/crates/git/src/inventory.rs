@@ -25,6 +25,15 @@ impl Worktree {
     /// out. A tracked file that was deleted is still named, and one in conflict
     /// more than once.
     pub async fn file_names(&self, which: Which<'_>) -> Result<Bytes> {
+        if matches!(which, Which::New) && self.has_many_files().await? {
+            // A scan finds them without going through all folders again.
+            let status = self.local_status().await?;
+            if status.total == status.changes.len() {
+                let new = status.changes.iter().filter(|change| change.is_new());
+                let names = new.flat_map(|change| [change.path.bytes(), b"\0"]);
+                return Ok(names.flatten().copied().collect::<Vec<u8>>().into());
+            }
+        }
         let list = |options: &[&str]| self.read([&["ls-files", "-z", "-t"], options].concat());
         let calls = match which {
             Which::Tracked => vec![list(&["--cached"])],

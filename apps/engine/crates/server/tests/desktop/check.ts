@@ -365,6 +365,49 @@ await ok('reopen', api.workspaceReopenTask(scope, taskId));
 await eventually('the task is ready again', async () => task(taskId)?.state === 'ready');
 await ok('retry a ready task', api.workspaceRetryTask(scope, taskId));
 await ok('finish', api.workspaceFinishTask(scope, { taskId, confirmStop: true }));
+
+// Both choices offered for a branch checked out outside Elevenex go through
+// the same gateway as the setup buttons. Only the first may see local edits.
+writeFileSync(join(first, 'local.txt'), 'unsaved work');
+for (const recovery of ['use-existing', 'snapshot'] as const) {
+  const { id } = await ok('task on main', api.workspaceCreateTask(scope, {
+    repoId, name: recovery, mode: 'existing', branchName: 'main', requestId: randomUUID(),
+  }));
+  await eventually('checkout consent requested', async () => task(id)?.setupIssue?.code === 'external-checkout');
+  assert.equal(task(id)?.setupIssue?.canUseSnapshot, true);
+  await ok(recovery, api.workspaceRetryTask(scope, id, recovery));
+  await eventually('checkout ready', async () => task(id)?.state === 'ready');
+  assert.equal(task(id)?.branchName, recovery === 'use-existing' ? 'main' : '');
+  const preview = await ok('recovered checkout', api.workspaceClosePreview(scope, id));
+  assert.equal(preview.uncommitted, recovery === 'use-existing' ? 1 : 0);
+  await ok('finish recovered task', api.workspaceFinishTask(scope, { taskId: id, confirmStop: true }));
+  assert.equal(readFileSync(join(first, 'local.txt'), 'utf8'), 'unsaved work');
+}
+
+// Make a local remote unavailable. Consent is for the exact saved revision
+// shown by the desktop, even if an older choice arrives at the engine first.
+const offlineGit = (...args: string[]) => execFileSync('git', args, { cwd: second, encoding: 'utf8' }).trim();
+offlineGit('remote', 'add', 'origin', join(folder, 'offline.git'));
+offlineGit('update-ref', 'refs/remotes/origin/main', 'HEAD');
+const offline = await ok('start offline', api.workspaceCreateTask(scope, {
+  repoId: project.repositories.items.find(item => item.id !== repoId)!.id,
+  name: 'Offline', branchName: 'recover-offline', baseRef: 'refs/remotes/origin/main', requestId: randomUUID(),
+}));
+const saved = await eventually('saved revision offered', async () => task(offline.id)?.setupIssue?.savedCommit);
+assert.equal(saved, offlineGit('rev-parse', 'HEAD'));
+await refused('stale revision', api.workspaceRetryTask(scope, offline.id, 'use-saved-ref', '0'.repeat(saved.length)), 409);
+await ok('saved revision', api.workspaceRetryTask(scope, offline.id, 'use-saved-ref', saved));
+await eventually('offline checkout ready', async () => task(offline.id)?.state === 'ready');
+const finishOffline = () => ok('finish offline task', api.workspaceFinishTask(scope, { taskId: offline.id, confirmStop: true }));
+await finishOffline();
+offlineGit('branch', '-D', 'recover-offline');
+await ok('reopen without branch', api.workspaceReopenTask(scope, offline.id));
+await eventually('branch restoration offered', async () => task(offline.id)?.setupIssue?.workspaceRecovery === 'restore-branch');
+await ok('restore branch', api.workspaceRetryTask(scope, offline.id, 'restore-branch'));
+await eventually('branch restored', async () => task(offline.id)?.state === 'ready');
+assert.equal(offlineGit('rev-parse', 'recover-offline'), saved);
+await finishOffline();
+
 await refused('a task that never was', api.workspaceTask(scope, 999), 404);
 await ok('archive project', api.workspaceArchiveProject(scope, projectId));
 await ok('restore project', api.workspaceRestoreProject(scope, projectId));

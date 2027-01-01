@@ -38,21 +38,29 @@ async fn summary(app: Arc<App>, call: Call) -> Result<Answer> {
     Answer::json(&app.work.git_summary(call.task()?).await?)
 }
 
-/// A checkout and what it is compared with: the branch that new tasks of the
-/// repository start from.
-async fn place(app: &App, task: TaskId) -> Result<review::Place> {
+/// Only a branch comparison depends on the default base. New commits on
+/// origin/main must not invalidate an uncommitted review or a commit preview.
+async fn place(
+    app: &App,
+    task: TaskId,
+    comparison: Comparison,
+    revision: Option<&str>,
+) -> Result<review::Place> {
     let checkout = app.work.checkout(task).await?;
-    let project = app.work.project(checkout.project).await?;
-    let mut linked = project.repositories.items.into_iter();
-    let chosen =
-        linked.find(|linked| linked.id == checkout.repo).and_then(|repo| repo.default_base);
-    let base = match chosen {
-        Some(base) => Some(base),
-        None => app.git.worktree(&checkout.path).await?.repository().default_base().await?,
+    let base = match comparison {
+        Comparison::Branch => match &checkout.base_ref {
+            Some(base) => Some(base.clone()),
+            None => app.git.worktree(&checkout.path).await?.repository().default_base().await?,
+        },
+        Comparison::Uncommitted | Comparison::LastCommit => None,
     };
-    let refs: Vec<&str> =
-        base.iter().map(String::as_str).filter(|b| b.starts_with("refs/")).collect();
-    let state = app.work.checkout_state(task, &refs).await?;
+    // Pinned pages verify their own revision, including after cache eviction.
+    let state = if revision.is_some() {
+        None
+    } else {
+        let refs = base.as_deref().filter(|b| b.starts_with("refs/"));
+        app.work.state_of(&checkout, refs.as_slice()).await?
+    };
     Ok(review::Place { path: checkout.path, base, start: checkout.start_commit, state })
 }
 
@@ -84,7 +92,7 @@ async fn act(app: Arc<App>, call: Call) -> Result<Answer> {
         Action::Sync => work.sync(task, Combine::AsConfigured).await?,
         Action::RenameBranch { branch_name } => work.rename_branch(task, &branch_name).await?,
         Action::Commit { message, selection, revision, push } => {
-            let place = place(&app, task).await?;
+            let place = place(&app, task, Comparison::Uncommitted, revision.as_deref()).await?;
             let everything = Selection { include_unstaged: true, ..Selection::default() };
             let message = if message.trim().is_empty() {
                 let wanted = selection.as_ref().unwrap_or(&everything);
@@ -161,7 +169,7 @@ async fn preview(app: Arc<App>, call: Call) -> Result<Answer> {
     let task = call.task()?;
     let Asked { selection, query, cursor, revision } = call.json()?;
     let read = CommitRead { task_id: task, selection, query, cursor, revision };
-    let place = place(&app, task).await?;
+    let place = place(&app, task, Comparison::Uncommitted, read.revision.as_deref()).await?;
     let busy = ListQuery { task, view: View::Priority, cursor: None, limit: 100 };
     let (preview, busy) =
         tokio::try_join!(app.reviews.commit_preview(&place, &read), app.sessions.list(busy))?;
@@ -186,7 +194,7 @@ async fn files(app: Arc<App>, call: Call) -> Result<Answer> {
     let task_id = call.task()?;
     let exact = exact == Some(1);
     let read = FilesRead { task_id, comparison, offset, revision, query, exact };
-    let place = place(&app, task_id).await?;
+    let place = place(&app, task_id, comparison, read.revision.as_deref()).await?;
     Answer::json(&app.reviews.files(&place, &read).await?)
 }
 
@@ -222,6 +230,6 @@ async fn file(app: Arc<App>, call: Call) -> Result<Answer> {
         file_revision: asked.file_revision,
         context,
     };
-    let place = place(&app, task_id).await?;
+    let place = place(&app, task_id, read.comparison, Some(&read.revision)).await?;
     Answer::json(&app.reviews.file(&place, &read).await?)
 }
