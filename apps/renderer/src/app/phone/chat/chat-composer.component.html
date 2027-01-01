@@ -9,7 +9,7 @@
         <button class="ph-link" [disabled]="!session.connected() || chat.loading()" (click)="chat.refresh()">Reload</button></div>
     } @else if (chat.delivery()?.checking) { <small role="status">Checking delivery…</small> }
     @else if (chat.confirmingLiveState()) { <small role="status">Checking the latest messages…</small> }
-    @if (chat.draftError()) {
+    @if (chat.draftError() && !hub.connection.device?.issue()) {
       <div class="ph-row"><small class="ph-error ph-grow" role="alert">{{ chat.draftError() }}</small>
         <button class="ph-link" (click)="chat.retryDraft()">Retry</button></div>
     }

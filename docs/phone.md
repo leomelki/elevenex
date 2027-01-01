@@ -2,8 +2,9 @@
 
 The phone client is a separate Angular application in
 [`apps/renderer/src/app/phone`](../apps/renderer/src/app/phone).
-It talks to the computer serving it. The computer owns the workspace, agent
-processes and authorization. A project contains tasks, each with a checkout
+It runs in the private Elevenex Connect WebView or in a browser on the
+opt-in desktop HTTPS origin. The selected computer owns the workspace and
+agent processes. A project contains tasks, each with a checkout
 and conversations. A conversation link always includes both task and session.
 
 ## Try it locally
@@ -46,7 +47,68 @@ lease replacement, an explicit send and sign-out. It simulates a software
 keyboard by reducing the visual viewport. Use real devices for system
 keyboards, browser gestures, native navigation, display cutouts and trust.
 
-## Release and pairing
+## Native Elevenex Connect
+
+Sign in and choose an approved machine in the native **Machines** screen.
+The WebView goes directly to your last place on that machine, starting on
+Desk for a new workspace. Tap the machine name on Desk to return to
+Machines or disconnect this workspace. Both leave the account signed in.
+Sign-out belongs to the native app. Save file edits before leaving.
+
+The private host and the Angular entry share this contract.
+
+- Native loads the bundled entry at exactly `http://127.0.0.1:<port>/phone/`
+  on a random handset port. The top-level GET carries a one-use
+  `X-Elevenex-Launch` header and the user agent includes both
+  `ElevenexPhone/1` and `ElevenexConnect/1`. The host supplies the HTML CSP
+  nonce and a distinct document secret in `meta[name="elevenex-connect"]`.
+  Each secret is 64 lowercase hex characters. Neither belongs in a URL.
+  `host/connect-document.ts` removes the marker before Angular routing and
+  refuses invalid launches. The asset base stays at `/`. The router mounts at
+  `/phone/` and Back and Forward use same-document history at that exact URL.
+- Every API request including event streams uses the pinned origin,
+  `credentials: 'omit'`, `X-Elevenex-Phone: 1` and the in-memory
+  `X-Elevenex-Document` header. The host must disable cookies, restrict
+  navigation and assets to its origin, and intercept the top-level GET
+  `/phone/machines`. There is no JavaScript bridge. A viewer uses the same
+  host and port over `ws:` with the sole echoed protocol `elevenex.<secret>`.
+- Before opening the remote lease, `host/connect-device.ts` reads
+  `GET /phone/device`. The native app owns private storage per approved
+  account and machine. A new snapshot is `{"revision":0,"values":{}}`.
+  The mirror coalesces changes and serializes POSTs of the current revision
+  and complete string map. The limit is 3 MiB of UTF-8 JSON, 128 entries and
+  1,024 characters per key. A 200 receipt advances the revision. On a
+  conflict (409) or missing receipt, **Retry save** rereads the snapshot
+  before writing. Copy your writing before leaving if another document
+  changed the same drafts. Storage recovery never sends a message.
+  Conversation drafts and navigation use the same bounds as the browser below,
+  entirely outside Web Storage. An abrupt process kill can lose pending edits.
+- `POST /phone/open` returns the existing remote lease. A renewal must
+  identify the same machine and remote host. Access denial offers a return
+  to Machines. `POST /phone/logout` disconnects only this workspace.
+  A successful disconnect retains drafts and recent places.
+
+### Try the bundled Connect entry locally
+
+Run `pnpm phone:build`, then `pnpm desktop:preview`. From another terminal
+at the root, run the following with a fresh output directory.
+
+```sh
+pnpm desktop:capture scripts/desktop-capture/scenarios/phone-connect.mjs --url http://127.0.0.1:4310 --width 390 --height 844 --out artifacts/phone-connect
+```
+
+The scenario takes sample data from the gallery. It loads the release
+bundle in a separate sandboxed Chromium window without a preload, using a
+disposable authenticated [loopback fixture](../apps/renderer/preview/phone/connect-fixture.mjs).
+It exercises the initial snapshot, retry, keyboard, Back and Forward,
+offline recovery, a second launch with a saved draft, a missing save receipt,
+terminal frames, machine navigation and disconnect. It checks both themes,
+reduced motion, landscape and 32px root text at 320px and 390px widths.
+Check the PNGs and `verified` in `report.json`. This trial simulates the handset.
+Test native authentication, private file storage, clipboard permissions,
+WebCodecs and system keyboards on devices.
+
+## Desktop HTTPS release and pairing
 
 The host serves `apps/desktop/phone` at the origin root over HTTPS, with an
 HTML fallback for document routes. The Angular release entry uses
@@ -61,10 +123,8 @@ There is no service worker caching authenticated documents or API responses.
    The [host guide](phone-host.md) covers the private address, trusted HTTPS
    certificate, key and network settings. Saving the settings and starting
    pairing are separate actions. Keep the computer awake.
-2. In [Elevenex for iOS](../apps/ios/README.md) or
-   [Elevenex for Android](../apps/android/README.md), open **Machines** and
-   enter the HTTPS address exactly as shown. A browser can open the same
-   address. Check the computer name and origin. Enter the phone name and
+2. In a browser, open the exact HTTPS address shown on the computer.
+   Check the computer name and origin. Enter the phone name and
    single-use eight-digit code, then confirm the request on the computer.
    The phone waits up to 100 seconds for confirmation.
 3. On Desk, tap the machine name to inspect trust and device storage.
@@ -72,9 +132,9 @@ There is no service worker caching authenticated documents or API responses.
    clearing this machine's drafts and recent places. If the result is
    uncertain, check access on the computer before trying again.
 
-WKWebView and Android System WebView load the same `/` entry. With the
-standalone user-agent token `ElevenexPhone/1`, both pairing and machine
-settings expose **Change machine** as a real top-level same-origin
+Existing HTTPS clients that load the `/` entry with only the standalone
+user-agent token `ElevenexPhone/1` keep their picker. Both pairing and machine
+settings expose **Change machine** as a top-level same-origin
 `<a href="/phone/machines" target="_top">`. The native app intercepts that
 document navigation. The token controls UI discovery only. It never grants
 access, selects a backend or changes request authentication. Browsers instead
@@ -143,7 +203,7 @@ providers keep their original defaults.
   `connection.engine.request({scopeId, taskId}, resource, decode, {signal, limit})`.
   `host/phone-engine.ts` defines `EngineResource` and `PhoneViewer`. Validate
   the bounded reply and exact resource in the decoder. Pass a view-owned
-  abort signal to `.viewer(target, view, signal)` for the same-origin WSS
+  abort signal to `.viewer(target, view, signal)` for the same-origin WebSocket
   terminal, app or browser stream. For terminal resumption, provide
   `{ kind: 'terminal', terminalId, generation, after }` with the last rendered
   byte offset. File writes require a workspace identity and revision. Use
@@ -164,8 +224,7 @@ providers keep their original defaults.
 The host runs the tools. Without a connection you cannot run commands or
 save changes. Save files and send or copy important briefs before reloading
 or changing machines. Unsaved file edits, attachments and open forms can be
-lost if the system discards the document. Android keeps one signed-in origin
-at a time and clears site data when switching origins.
+lost if the system discards the document.
 
 The browser can fall back to JPEG. Live app pictures require H.264 support
 through WebCodecs. Output and app controls remain available without video.

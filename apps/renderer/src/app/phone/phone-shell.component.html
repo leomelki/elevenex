@@ -1,4 +1,12 @@
 <div class="notices">
+  @if (host.device; as device) {
+    @if (device.issue(); as issue) {
+      <div class="notice" role="alert">
+        <span class="ph-grow">{{ issue }}</span>
+        <button class="ph-link" [disabled]="device.saving()" (click)="retrySave()">Retry save</button>
+      </div>
+    }
+  }
   @if (!host.online()) {
     <div class="notice" role="status">
       <ex-icon name="wifi" [size]="18" />
@@ -8,6 +16,9 @@
         @default {
           <span class="ph-grow">{{ host.message() }}</span>
           <button class="ph-link" (click)="host.open()">Retry</button>
+          @if (host.connect) {
+            <a class="ph-link" href="/phone/machines" target="_top">Machines</a>
+          }
         }
       }
     </div>

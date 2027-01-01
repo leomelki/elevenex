@@ -5,12 +5,13 @@ import { ThemeService } from '../shell/theme.service';
 import { PhoneConnection } from './host/phone-connection';
 import { PhoneViewport } from './host/phone-viewport';
 import { PairingComponent } from './host/pairing.component';
+import { ConnectComponent } from './host/connect.component';
 import { PhoneShellComponent } from './phone-shell.component';
 
 @Component({
   selector: 'ex-phone',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PairingComponent, PhoneShellComponent],
+  imports: [PairingComponent, ConnectComponent, PhoneShellComponent],
   providers: [
     PhoneConnection, PhoneViewport,
     { provide: BackendClientService, useExisting: PhoneConnection },
@@ -19,6 +20,8 @@ import { PhoneShellComponent } from './phone-shell.component';
   template: `
     @if (connection.machine(); as machine) {
       @for (id of [machine.machineId]; track id) { <ex-phone-shell /> }
+    } @else if (connection.connect) {
+      <ex-phone-connect />
     } @else {
       <ex-phone-pairing />
     }

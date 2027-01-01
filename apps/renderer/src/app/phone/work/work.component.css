@@ -1,3 +1,4 @@
-.activity { flex-wrap: wrap; }
+.directory, .activity { flex-wrap: wrap; }
+.directory h2 { flex-basis: max-content; }
 .branch { font: var(--text-code-size)/var(--text-code-line) var(--font-mono); }
 .submit { padding: var(--space-2) var(--phone-gutter); }

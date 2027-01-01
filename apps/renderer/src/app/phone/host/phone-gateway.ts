@@ -2,6 +2,9 @@ import { InjectionToken } from '@angular/core';
 import type { BackendScope } from '@elevenex/shared';
 import { invalidResponse, readJson, type HttpTransport } from '../../backend/http/transport';
 import { object, required } from '../../backend/http/workspace-values';
+import type { PhoneDocument } from './connect-document';
+
+export { hasMachinePicker } from './connect-document';
 
 export interface PhoneLease {
   readonly machineId: string;
@@ -14,10 +17,6 @@ export const PHONE_FETCH = new InjectionToken<typeof fetch>('Phone host fetch', 
   providedIn: 'root', factory: () => (url, init) => fetch(url, init),
 });
 
-export function hasMachinePicker(agent: string): boolean {
-  return /(?:^|\s)ElevenexPhone\/1(?:\s|$)/.test(agent);
-}
-
 export class PhoneRefusal extends Error {
   constructor(readonly status: number, readonly code: string) {
     // In particular, never log or surface an echoed pairing code.
@@ -25,7 +24,7 @@ export class PhoneRefusal extends Error {
   }
 }
 
-function scopeKey(id: unknown): string {
+export function scopeKey(id: unknown): string {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) throw invalidResponse();
   return id;
 }
@@ -55,23 +54,43 @@ async function refusal(response: Response): Promise<PhoneRefusal> {
 
 /** One origin, one lease, including both event streams. No desktop credentials. */
 export class PhoneGateway {
-  constructor(private readonly request: typeof fetch) {}
+  constructor(private readonly request: typeof fetch, private readonly launch: PhoneDocument = { kind: 'browser' }) {}
 
   async open(signal: AbortSignal): Promise<PhoneLease> {
     const response = await this.post('/phone/open', {}, signal);
     try {
       if (response.status !== 200) throw invalidResponse();
-      return readLease(await readJson(response, 4096));
+      const lease = readLease(await readJson(response, 4096));
+      if (this.launch.kind === 'connect') {
+        const environment = lease.scope.environment, secret = this.launch.secret;
+        if (environment.kind !== 'remote' || [lease.name, lease.machineId, lease.scope.id, environment.hostId]
+          .some(value => value.includes(secret) || Array.from(value).some(char => char.charCodeAt(0) < 32))) throw invalidResponse();
+        // The machine ID is the escaped key prefix used by PhoneDevice.
+        if (encodeURIComponent(lease.machineId).length + 'elevenex.phone.v1..navigation'.length > 1024) throw invalidResponse();
+      }
+      return lease;
     } finally { void response.body?.cancel().catch(() => undefined); }
   }
 
   async pair(code: string, name: string, signal: AbortSignal): Promise<void> {
-    if (!/^\d{8}$/.test(code) || !name.trim() || name.length > 64) throw invalidResponse();
+    if (this.launch.kind !== 'browser' || !/^\d{8}$/.test(code) || !name.trim() || name.length > 64) throw invalidResponse();
     await this.post('/phone/pair', { code, name: name.trim() }, signal);
   }
 
   async logout(signal: AbortSignal): Promise<void> {
     await this.post('/phone/logout', {}, signal);
+  }
+
+  async device(signal: AbortSignal, body?: string): Promise<unknown> {
+    if (this.launch.kind !== 'connect') throw invalidResponse();
+    const response = await this.send('/phone/device', {
+      method: body === undefined ? 'GET' : 'POST', signal, body, headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) throw await refusal(response);
+    try {
+      if (response.status !== 200) throw invalidResponse();
+      return await readJson(response, body === undefined ? 3 * 1024 * 1024 : 4096);
+    } finally { void response.body?.cancel().catch(() => undefined); }
   }
 
   async close(scope: string): Promise<void> {
@@ -83,7 +102,10 @@ export class PhoneGateway {
       baseUrl: scope => '/phone/' + scopeKey(scope),
       fetch: async (url, init) => {
         const scope = typeof url === 'string' && /^\/phone\/([\w-]+)\/api\//.exec(url)?.[1];
-        if (!scope || typeof url !== 'string' || !new URL(url, location.origin).pathname.startsWith('/phone/' + scopeKey(scope) + '/api/')) {
+        if (!scope || typeof url !== 'string' ||
+            !new URL(url, location.origin).pathname.startsWith('/phone/' + scopeKey(scope) + '/api/') ||
+            (this.launch.kind === 'connect' && (url.includes('#') ||
+              /\\|%(?:2f|5c|2e)|(?:^|\/)\.{1,2}(?:\/|$)/i.test(url.split('?')[0]!)))) {
           throw invalidResponse();
         }
         let response: Response;
@@ -123,6 +145,11 @@ export class PhoneGateway {
 
   private send(url: string, init: RequestInit): Promise<Response> {
     const headers = new Headers({ 'X-Elevenex-Phone': '1' });
+    if (this.launch.kind === 'invalid') throw invalidResponse();
+    if (this.launch.kind === 'connect') {
+      headers.set('X-Elevenex-Document', this.launch.secret);
+      url = this.launch.origin + url;
+    }
     const requested = new Headers(init.headers);
     for (const key of ['Accept', 'Last-Event-ID']) {
       const value = requested.get(key);
@@ -130,7 +157,7 @@ export class PhoneGateway {
     }
     if (init.body !== undefined) headers.set('Content-Type', 'application/json');
     return this.request(url, {
-      ...init, headers, mode: 'same-origin', credentials: 'same-origin', cache: 'no-store',
+      ...init, headers, mode: 'same-origin', credentials: this.launch.kind === 'connect' ? 'omit' : 'same-origin', cache: 'no-store',
       // Fetch can serialize the Origin of a same-origin write as null under
       // no-referrer. Suppress Referer with an empty source instead. The host
       // still requires the browser's exact Origin, including on bodyless DELETE.

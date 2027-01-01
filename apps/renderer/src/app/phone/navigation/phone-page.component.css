@@ -4,6 +4,10 @@ header {
   padding: var(--space-2) var(--phone-gutter) var(--space-1);
 }
 header.detail { padding-inline: var(--space-2); }
+header:not(.detail) { flex-wrap: wrap; }
+header:not(.detail) .head { flex-basis: max-content; max-width: 100%; }
+header:not(.detail) .actions { margin-inline-start: auto; max-width: 100%; }
+header:not(.detail) h1 { font-size: min(1.75rem, 12vw); }
 .head { min-width: 0; flex: 1; }
 .head > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .detail .head { text-align: center; }

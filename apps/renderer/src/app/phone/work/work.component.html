@@ -43,7 +43,7 @@
         </section>
       }
       <section class="ph-group">
-        <div class="ph-row">
+        <div class="ph-row directory">
           <h2 class="ph-grow">On {{ hub.connection.machine()?.name }}</h2>
           @if (directory.rows().length || directory.earlier()) {
             <button class="ph-link" data-focus="add-project" (click)="start(undefined, true)">
@@ -67,8 +67,8 @@
               <ex-phone-mark [face]="item" />
               <span class="ph-info"><strong>{{ item.name }}</strong>
                 <small class="ph-row activity">
-                  @if (item.attention) { <ex-status-glyph status="attention" /> {{ item.attention }} waiting }
-                  @if (item.running) { <ex-status-glyph status="running" /> {{ item.running }} running }
+                  @if (item.attention) { <span class="ph-row"><ex-status-glyph status="attention" /> {{ item.attention }} waiting</span> }
+                  @if (item.running) { <span class="ph-row"><ex-status-glyph status="running" /> {{ item.running }} running</span> }
                   @if (!item.attention && !item.running) { View tasks }
                 </small>
               </span>

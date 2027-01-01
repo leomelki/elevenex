@@ -7,6 +7,7 @@ import {
 import { id, object, text } from '../../backend/http/workspace-values';
 import type { DraftDevice } from '../../session-chat/session-chat-drafts';
 import type { PhoneLease } from './phone-gateway';
+import { ConnectDevice } from './connect-device';
 
 const limit = 48;
 const maxLength = 512 * 1024;
@@ -49,7 +50,7 @@ export class PhoneDevice implements DraftDevice {
   private erased = false;
   private previous: string | null = null;
 
-  constructor(private readonly lease: PhoneLease, private readonly storage: () => Storage) {
+  constructor(private readonly lease: PhoneLease, private readonly storage: () => Storage | ConnectDevice) {
     this.prefix = 'elevenex.phone.v1.' + encodeURIComponent(lease.machineId) + '.';
     try {
       this.previous = this.storage().getItem(this.prefix + 'drafts');
@@ -92,9 +93,11 @@ export class PhoneDevice implements DraftDevice {
     if (draft.text || draft.pending || draft.retained?.length) next.unshift(entry);
     const value = JSON.stringify(next);
     if (next.length > limit || value.length > maxLength) throw new Error('Draft storage is full.');
-    this.storage().setItem(this.prefix + 'drafts', value);
+    const storage = this.storage();
+    storage.setItem(this.prefix + 'drafts', value);
     this.previous = value;
     this.entries.set(next);
+    if (storage instanceof ConnectDevice && !await storage.committed()) throw new Error('Draft was not saved.');
   }
 
   private check(expected: EnvironmentSelection): void {
@@ -124,8 +127,10 @@ export class PhoneDevice implements DraftDevice {
     this.erased = true;
     this.entries.set([]);
     try {
-      this.storage().removeItem(this.prefix + 'drafts');
-      this.storage().removeItem(this.prefix + 'navigation');
+      const storage = this.storage();
+      if (storage instanceof ConnectDevice) return false;
+      storage.removeItem(this.prefix + 'drafts');
+      storage.removeItem(this.prefix + 'navigation');
       return true;
     } catch { return false; }
   }
