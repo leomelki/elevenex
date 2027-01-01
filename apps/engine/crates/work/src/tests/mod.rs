@@ -3,6 +3,7 @@
 
 mod crashes;
 mod creating;
+mod finding;
 mod finishing;
 mod folders;
 mod git;
@@ -11,6 +12,7 @@ mod pool;
 mod projects;
 mod recovery;
 mod shapes;
+mod starts;
 mod timings;
 mod world;
 

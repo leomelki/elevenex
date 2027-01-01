@@ -1,7 +1,11 @@
 //! Which agent and which settings a conversation starts with: saved presets,
 //! defaults, and what was used last.
 
-use base::{Error, Result};
+use crate::{
+    NamedBy, New, Row, Sessions,
+    row::{self, NewRow},
+};
+use base::{Error, Result, SessionId};
 use harness::{Catalog, Harness, Info, Model, Selection};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -120,11 +124,65 @@ impl Presets {
     }
 }
 
+impl Sessions {
+    /// Create a conversation whose task has no place to work in yet, so that a
+    /// person sees it at once. The settings are only checked as far as that
+    /// takes no agent; [`Sessions::check_choice`] does the rest in time.
+    pub async fn create_ahead(&self, new: New, permission_mode: Option<String>) -> Result<Row> {
+        let hub = &self.0;
+        let start = hub.start_with(new.harness.as_deref()).await?;
+        let selection = new.selection.unwrap_or(start.selection);
+        self.check_ahead(&start.harness, &selection, permission_mode.as_deref())?;
+        let row = NewRow {
+            task: new.task,
+            named_by: if new.name.is_some() { NamedBy::Person } else { NamedBy::Auto },
+            name: new.name,
+            harness: start.harness,
+            selection,
+            permission_mode: permission_mode.or(start.permission_mode),
+            plan: false,
+            near: new.parent,
+            delegated_by: None,
+        };
+        let id = hub.store.write(move |db| row::insert(db, &row)).await?;
+        hub.listed(new.task, [id]);
+        self.row(id).await
+    }
+
+    /// Whether an agent could be set like this at all, as far as is known without
+    /// asking it.
+    pub fn check_ahead(
+        &self,
+        harness: &str,
+        selection: &Selection,
+        permission_mode: Option<&str>,
+    ) -> Result<()> {
+        let info = self.0.harness(harness)?.info();
+        let known = permission_mode.is_none_or(|mode| info.permission_modes.contains(&mode));
+        if known && is_possible(info, selection) { Ok(()) } else { Err(unsupported(info)) }
+    }
+
+    /// Whether the agent offers what this conversation is set to, which can
+    /// take as long as asking it.
+    pub async fn check_choice(&self, id: SessionId) -> Result<()> {
+        let row = self.row(id).await?;
+        check(self.0.harness(&row.harness)?, &row.selection).await
+    }
+
+    /// The agent of new conversations, if nobody chooses another one.
+    pub async fn usual_harness(&self) -> Result<String> {
+        Ok(self.0.start_with(None).await?.harness)
+    }
+}
+
+fn is_possible(info: &Info, selection: &Selection) -> bool {
+    (selection.effort.is_none() || info.can.effort) && (!selection.fast || info.can.fast)
+}
+
 /// Check a selection against what the agent offers. Only a clear contradiction
 /// is refused: the agent is the authority, and its list may be unavailable.
 pub(crate) async fn check(harness: &Arc<dyn Harness>, selection: &Selection) -> Result<()> {
-    let can = harness.info().can;
-    if (selection.effort.is_some() && !can.effort) || (selection.fast && !can.fast) {
+    if !is_possible(harness.info(), selection) {
         return Err(unsupported(harness.info()));
     }
     let Some(mut catalog) = catalog(harness, false).await else { return Ok(()) };

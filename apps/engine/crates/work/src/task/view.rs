@@ -1,5 +1,5 @@
 use super::{Issue, Row, SetupIssue, Stage, State, Step};
-use crate::{Kept, Work, checkout::Look};
+use crate::{Kept, TaskStart, Work, checkout::Look};
 use base::{Millis, ProjectId, RepoId, Result, SessionId, TaskId, clip_utf16};
 use git::Oid;
 use serde::Serialize;
@@ -34,6 +34,9 @@ pub struct Task {
     /// A closed task that still has its checkout, and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept_workspace: Option<Kept>,
+    /// The first message, which is held until the workspace is ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<TaskStart>,
 }
 
 /// Everything about one task that is not for a list.
@@ -92,6 +95,7 @@ impl From<&Row> for Task {
             archived_at: row.finished_at,
             updated_at: row.updated_at,
             kept_workspace: kept,
+            start: row.start.as_ref().and_then(|start| start.view(row)),
         }
     }
 }

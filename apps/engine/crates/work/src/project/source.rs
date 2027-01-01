@@ -169,6 +169,11 @@ fn linked(opened: &Opened) -> Result<Linked> {
 }
 
 fn absolute(path: &str) -> Result<PathBuf> {
+    absolute_in(path, std::env::home_dir())
+}
+
+/// Below `home` if the path begins with `~`.
+pub(crate) fn absolute_in(path: &str, home: Option<PathBuf>) -> Result<PathBuf> {
     let refused = || Error::invalid("Choose a folder with a full path.").code("invalid-path");
     let path = path.trim();
     if path.contains('\0') {
@@ -176,7 +181,7 @@ fn absolute(path: &str) -> Result<PathBuf> {
     }
     let path = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            let home = std::env::home_dir().ok_or_else(refused)?;
+            let home = home.ok_or_else(refused)?;
             home.join(rest.trim_start_matches(['/', '\\']))
         }
         _ => PathBuf::from(path),

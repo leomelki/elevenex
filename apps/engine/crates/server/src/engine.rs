@@ -11,6 +11,7 @@ use crate::{
     listen::Door,
     lock::Lock,
     routes,
+    start::{self, Starts},
     web::clients::Clients,
 };
 use apps::Apps;
@@ -164,6 +165,10 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         data: data.to_owned(),
         limits: work::Limits::default(),
     });
+    let environment = config.environment.clone().unwrap_or_else(proc::Environment::current);
+    if let Some(places) = start::places(&environment) {
+        work.look_in(places);
+    }
     let uploads = canonical_folder(data.join("attachments")).await?;
     let staging = Staging::new(data.join("staging"));
     let attachments = Attachments::new(&uploads, staging.clone());
@@ -264,6 +269,18 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         artefacts: artefacts.clone(),
     };
     leads.restore().await?;
+    let starts = Starts::new(start::Options {
+        store: store.clone(),
+        bus: bus.clone(),
+        life: edge.clone(),
+        work: work.clone(),
+        sessions: sessions.clone(),
+        chat: chat.clone(),
+        leads: leads.clone(),
+        attachments: attachments.clone(),
+        harnesses: harnesses.clone(),
+    });
+    starts.resume().await?;
     let tools = mcp::Tools::new(mcp::Options {
         life: life.child(),
         git: git.clone(),
@@ -305,6 +322,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         reviews,
         tools,
         leads,
+        starts,
         git,
         staging,
         search,

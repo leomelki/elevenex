@@ -2,6 +2,7 @@
 
 mod artefacts;
 mod attachments;
+mod drive;
 mod fault;
 mod folders;
 mod git;
@@ -20,6 +21,7 @@ pub use artefacts::{
     DraftFile, Excerpt, Finding, Format, Issue, Page, Part, Point, SavedFile, Series, Source,
 };
 pub use attachments::{Attachment, Attachments};
+pub use drive::is_remote;
 pub use folders::{FolderSuggestion, repository_name, suggest_folders};
 pub use git::{Answer, GitFiles, Pick};
 pub use kind::content_type;

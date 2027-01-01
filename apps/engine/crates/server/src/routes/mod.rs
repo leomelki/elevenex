@@ -17,6 +17,7 @@ mod mcp;
 mod projects;
 mod server;
 mod sessions;
+mod start;
 mod stream;
 mod tasks;
 mod terminals;
@@ -32,6 +33,7 @@ pub fn table() -> Table {
         branches::routes(),
         tasks::routes(),
         leads::routes(),
+        start::routes(),
         commits::routes(),
         sessions::routes(),
         chat::routes(),

@@ -1,4 +1,4 @@
-use crate::{Hooks, actions::Phases, branches::Freshness, summary::Follows};
+use crate::{Hooks, actions::Phases, branches::Freshness, find::Finder, summary::Follows};
 use base::{Bus, Error, Life, Result, TaskId, TaskResource, Topic};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -64,6 +64,7 @@ pub(crate) struct Inner {
     pub fresh: Freshness,
     pub follows: Follows,
     pub phases: Phases,
+    pub finder: Finder,
     #[cfg(test)]
     pub stops: crate::tests::Stops,
 }
@@ -110,6 +111,7 @@ impl Work {
             fresh: Freshness::default(),
             follows: Follows::default(),
             phases: Phases::default(),
+            finder: Finder::default(),
             #[cfg(test)]
             stops: crate::tests::Stops::default(),
         }))

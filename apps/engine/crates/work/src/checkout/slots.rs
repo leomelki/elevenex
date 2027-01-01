@@ -258,8 +258,18 @@ impl Work {
             self.unregister(repository, turn, path).await?;
         }
         let mut setup = row.setup.clone();
-        setup.start = start;
         setup.plan = None;
+        match (&setup.start, &start) {
+            // Nobody has worked on the branch that was made for a message which
+            // still waits. It stays the task's own, and not one that it found.
+            (Start::New { branch, .. }, Start::Branch(full))
+                if row.start.is_some() && *full == format!("refs/heads/{branch}") =>
+            {
+                let tip = repository.find_ref(full).await?;
+                setup.made = tip.map(|tip| tip.to_string());
+            }
+            _ => setup.start = start,
+        }
         let setup = serde_json::to_string(&setup).map_err(Error::from)?;
         let (id, worktree) = (row.id, row.worktree.map(WorktreeId::get));
         let write = self.0.store.write(move |db| {
