@@ -106,8 +106,25 @@ describe('phone document lease ownership', () => {
     expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/logout', '/phone/one/close']);
   });
 
-  it('offers the same recovery when an invitation is declined or its code is wrong', async () => {
-    const request = vi.fn<typeof fetch>().mockImplementation(async () => refusal(401, 'unpaired'));
+  it('releases an interrupted logout once and ignores its late failure after returning', async () => {
+    let reject!: () => void;
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(lease('one'))
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = () => fail(Error('lost')); }))
+      .mockResolvedValueOnce(done()).mockResolvedValueOnce(lease('two')).mockResolvedValueOnce(done());
+    const connection = connect(request);
+    await ready(connection, 'one');
+    const logout = connection.logout();
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new Event('pageshow'));
+    await ready(connection, 'two');
+    reject();
+    expect(await logout).toBe(false);
+    expect(connection.state().scope?.id).toBe('two');
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/phone/open', '/phone/logout', '/phone/one/close', '/phone/open']);
+  });
+
+  it.each([401, 403])('offers the same recovery for an unconfirmed invitation (%i)', async status => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(refusal(401, 'unpaired')).mockResolvedValueOnce(refusal(status, 'forbidden'));
     const connection = connect(request);
     await vi.waitFor(() => expect(connection.phase()).toBe('pair'));
     await connection.pair('01234567', 'Pocket');

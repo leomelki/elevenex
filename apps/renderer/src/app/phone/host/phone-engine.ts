@@ -5,6 +5,8 @@ import {
 import type { HttpClient } from '../../backend/http/client';
 import { invalidResponse, requestBackendJson } from '../../backend/http/transport';
 import { count, id } from '../../backend/http/workspace-values';
+import type { PhoneDocument } from './connect-document';
+import { scopeKey } from './phone-gateway';
 
 export interface PhoneTarget { readonly scopeId: string; readonly taskId: number }
 export type PhoneViewer =
@@ -118,7 +120,7 @@ export class PhoneEngine {
   private scope: string | null = null;
   private readonly views = new Set<WebSocket>();
 
-  constructor(private readonly client: HttpClient) {}
+  constructor(private readonly client: HttpClient, private readonly launch: PhoneDocument = { kind: 'browser' }) {}
 
   select(scope: string | null): void {
     if (this.scope === scope) return;
@@ -159,11 +161,23 @@ export class PhoneEngine {
 
   /** The caller supplies its view lifetime. Scope replacement always closes remaining viewers. */
   viewer(target: PhoneTarget, view: PhoneViewer, signal: AbortSignal): WebSocket {
-    if (signal.aborted || target.scopeId !== this.scope || location.protocol !== 'https:' || this.views.size >= 4) {
+    if (signal.aborted || target.scopeId !== this.scope || this.launch.kind === 'invalid' ||
+        (this.launch.kind === 'browser' && location.protocol !== 'https:') || this.views.size >= 4) {
       throw new Error('Reopen the viewer on a connected machine.');
     }
-    const path = viewerPath(target.taskId, view);
-    const socket = new WebSocket('wss://' + location.host + '/phone/' + target.scopeId + path);
+    const path = '/phone/' + scopeKey(target.scopeId) + viewerPath(target.taskId, view);
+    const protocol = this.launch.kind === 'connect' ? 'elevenex.' + this.launch.secret : undefined;
+    const socket = this.launch.kind === 'connect'
+      ? new WebSocket('ws://' + new URL(this.launch.origin).host + path, protocol)
+      : new WebSocket('wss://' + location.host + path);
+    if (protocol) {
+      const block = (event: Event) => event.stopImmediatePropagation();
+      socket.addEventListener('message', block);
+      socket.addEventListener('open', event => {
+        if (socket.protocol === protocol) socket.removeEventListener('message', block);
+        else { block(event); socket.close(); }
+      }, { once: true });
+    }
     socket.binaryType = 'arraybuffer';
     this.views.add(socket);
     const close = () => socket.close();

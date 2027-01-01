@@ -43,7 +43,8 @@ export class ChatComposerComponent {
     this.chat.steeringEnabled() && !this.chat.state()?.queueHeld && !this.chat.dispatching() &&
     !this.count() && !this.session.decision());
   protected readonly maxPending = computed(() => this.chat.retained().length >= SESSION_CHAT_RETAINED_SEND_LIMIT);
-  protected readonly sendable = computed(() => this.session.writable() && !this.chat.draftRestoring() && !this.chat.draftError() &&
+  protected readonly sendable = computed(() => this.session.writable() && !this.hub.connection.device?.issue() &&
+    !this.chat.draftRestoring() && !this.chat.draftError() &&
     !this.maxPending() && !this.composing() && !this.chat.submissionBlocked() && !this.session.blocked() &&
     !this.session.decision() && !this.uploading() && !this.failed() && this.chat.draft().length <= this.limit &&
     (!!this.chat.draft().trim() || !!this.uploads.files().length));

@@ -29,9 +29,10 @@ function restoreStack(value: unknown, tab: PhoneTab): PhoneRoute[] {
 @Injectable()
 export class PhoneNavigation {
   private readonly window = inject(DOCUMENT).defaultView!;
-  private readonly base = inject(PHONE_BASE);
+  private readonly connection = inject(PhoneConnection);
+  private readonly base = this.connection.connect ? '/phone' : inject(PHONE_BASE);
   private readonly device = inject(PhoneDevice);
-  private readonly machineId = inject(PhoneConnection).machine()!.machineId;
+  private readonly machineId = this.connection.machine()!.machineId;
   private readonly history = this.window.history;
   private readonly stacks: Stacks = {
     desk: [{ screen: 'desk' }], threads: [{ screen: 'threads' }], projects: [{ screen: 'projects' }], tools: [{ screen: 'tools' }],
@@ -80,9 +81,11 @@ export class PhoneNavigation {
     this.history.scrollRestoration = 'manual';
     const restore = (still: boolean) => {
       const location = this.window.location;
-      const path = location.pathname.slice(this.base.length);
+      // Connect has a single document URL. On launch the native snapshot wins.
+      // Subsequent same-document Back/Forward visits carry their path in state.
+      const item = this.connection.connect && still ? null : this.history.state?.phone;
+      const path = this.connection.connect ? item?.path ?? '/' : location.pathname.slice(this.base.length);
       const link = path + location.search;
-      const item = this.history.state?.phone;
       const foreign = item && item.machine !== this.machineId;
       const destination = foreign || !path || path === '/' ? this.stacks[tab].at(-1)! : parseRoute(link);
       this.invalidLink.set(!foreign && !destination);
@@ -105,7 +108,7 @@ export class PhoneNavigation {
       if (this.base && !this.window.location.pathname.startsWith(this.base + '/')) return;
       restore(false);
     };
-    const persist = () => this.persist();
+    const persist = () => { void this.flush(); };
     this.window.addEventListener('popstate', pop);
     this.window.addEventListener('pagehide', persist);
     this.window.document.addEventListener('visibilitychange', persist);
@@ -161,6 +164,11 @@ export class PhoneNavigation {
   }
 
   position(path: string): PagePosition | undefined { return this.positions.get(path); }
+
+  async flush(): Promise<boolean> {
+    this.persist();
+    return this.connection.device?.flush() ?? true;
+  }
 
   /** After a confirmed revocation a new pairing starts at this machine's home. */
   forget(): boolean {
@@ -227,13 +235,15 @@ export class PhoneNavigation {
     const phone = { machine: this.machineId, path, parent: this.parent, sequence: this.sequence, stack: this.stacks[this.tab()].map(routePath) };
     // Preserve Angular's own history metadata for the surrounding lazy route.
     const state = { ...this.history.state, phone };
-    if (replace) this.history.replaceState(state, '', this.base + path);
-    else this.history.pushState(state, '', this.base + path);
+    const url = this.connection.connect ? '/phone/' : this.base + path;
+    if (replace) this.history.replaceState(state, '', url);
+    else this.history.pushState(state, '', url);
   }
 
   private persist(): void {
     clearTimeout(this.writing);
     this.writing = undefined;
+    if (!this.active || this.connection.connect && this.connection.phase() === 'ended') return;
     this.device.saveNavigation({
       tab: this.tab(), recent: this.recent().map(routePath),
       stacks: Object.fromEntries(phoneTabs.map(({ id }) => [id, this.stacks[id].map(routePath)])),

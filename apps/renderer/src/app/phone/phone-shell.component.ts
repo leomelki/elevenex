@@ -33,7 +33,10 @@ import { WorkPlaces } from './work/work-places';
   providers: [
     WorkspaceStore, LeadStore, SessionChatClient, SessionChatDrafts, SessionChatToolCache, SessionChatWorkCache,
     PhoneWorkspace, PhoneNavigation, ThreadDirectory, WorkPlaces,
-    { provide: PhoneDevice, useFactory: () => new PhoneDevice(inject(PhoneConnection).machine()!, () => localStorage) },
+    { provide: PhoneDevice, useFactory: () => {
+      const connection = inject(PhoneConnection);
+      return new PhoneDevice(connection.machine()!, () => connection.device ?? localStorage);
+    } },
     { provide: DRAFT_DEVICE, useExisting: PhoneDevice },
     { provide: WorkspaceResume, useFactory: () => new WorkspaceResume(null) },
   ],
@@ -51,6 +54,7 @@ export class PhoneShellComponent {
   protected readonly viewport = inject(PhoneViewport);
   protected readonly tabs = phoneTabs;
   protected readonly path = routePath;
+  private readonly drafts = inject(SessionChatDrafts);
   private readonly reduce = matchMedia('(prefers-reduced-motion: reduce)');
   private exit?: () => void;
 
@@ -61,6 +65,14 @@ export class PhoneShellComponent {
       this.reduce.removeEventListener('change', stop);
       stop();
     });
+  }
+
+  protected async retrySave(): Promise<void> {
+    const selection = this.hub.selection();
+    if (!await this.host.device?.retry() || !selection || this.hub.selection() !== selection) return;
+    // Reconcile the active composer's failed receipt. This retries only draft storage.
+    const draft = this.drafts.entry(selection);
+    if (draft.error()) draft.retry();
   }
 
   @HostListener('document:keydown', ['$event'])
