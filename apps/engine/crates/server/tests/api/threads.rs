@@ -94,9 +94,28 @@ async fn all_depths_across_projects_with_status_and_only_navigation_metadata() {
     assert_eq!(archived["items"][0]["session"]["archivedAt"], "1970-01-01T00:00:00.100Z");
     assert_eq!(archived["items"][1]["session"]["status"], "archived");
     assert!(archived["items"][1]["session"].get("archivedAt").is_none());
+    // Interleave archived session, closed task, archived project and stale ID
+    // with queued, nested, failed and root conversations from both projects.
+    let pins = "all&ids=6.7.3.8.4.9.9007199254740991.1";
+    let found = read(pins).await;
+    assert_eq!(
+        found,
+        json!({
+            "items": [all["items"][3], all["items"][0], all["items"][1], all["items"][5]],
+            "nextCursor": null
+        })
+    );
+    assert_eq!(read("all&ids=7.8.9.11").await, json!({"items":[], "nextCursor":null}));
+    assert_eq!(ids(&read("unread").await), [3, 4, 5]);
+    assert!(world.agent.launches().is_empty());
     db.execute("UPDATE session SET seen_at=completed_at WHERE id IN (3,4)", []).unwrap();
     assert_eq!(ids(&read("unread").await), [5]);
     assert_eq!(ids(&read("attention").await), [5]);
+    db.execute("UPDATE session SET archived_at=101 WHERE id=6", []).unwrap();
+    let refreshed = read(pins).await;
+    assert_eq!(ids(&refreshed), [3, 4, 1]);
+    assert_eq!(refreshed["items"][0]["session"]["status"], "done");
+    assert_eq!(refreshed["items"][1]["session"]["status"], "done");
     drop(db);
     world.close().await;
 }
@@ -112,13 +131,17 @@ async fn workspace_access_strict_query_and_continuation_across_changes() {
     )
     .unwrap();
     let path = format!("{THREADS}?view=all&limit=2");
-    assert_eq!(world.receive(world.request(Method::GET, &path, None)).await.status, 403);
     let review = world.open(json!({"role":"review","taskId":1})).await;
-    let request = world.window_request(&review, Method::GET, &path, None);
-    assert_eq!(world.receive(request).await.status, 403);
-    let mut stale = world.window_request(&world.token, Method::GET, &path, None);
-    stale.headers_mut().insert("x-elevenex-client-scope", "stale".parse().unwrap());
-    assert_eq!(world.receive(stale).await.status, 403);
+    let lookup = format!("{THREADS}?ids=1.3&view=all");
+    for url in [&path, &lookup] {
+        assert_eq!(world.receive(world.request(Method::GET, url, None)).await.status, 403);
+        let request = world.window_request(&review, Method::GET, url, None);
+        assert_eq!(world.receive(request).await.status, 403);
+        let mut stale = world.window_request(&world.token, Method::GET, url, None);
+        stale.headers_mut().insert("x-elevenex-client-scope", "stale".parse().unwrap());
+        assert_eq!(world.receive(stale).await.status, 403);
+    }
+    assert_eq!(ids(&world.get(&lookup).await.ok()), [1, 3]);
     let first = world.get(&path).await.ok();
     assert_eq!(ids(&first), [3, 2]);
     assert_eq!(ids(&world.get(format!("{THREADS}?view=running")).await.ok()), [3, 2, 1, 4]);
@@ -136,6 +159,32 @@ async fn workspace_access_strict_query_and_continuation_across_changes() {
         &format!("view=all&cursor={cursor}0"),
         &format!("view=all&query=hi&cursor={cursor}"),
         &format!("view=unread&cursor={cursor}"),
+        "ids=1",
+        "view=all&ids",
+        "view=all&ids=",
+        "view=all&ids=1&ids=2",
+        "view=all&ids=1.2.1",
+        "view=all&ids=1.2.3.4.5.6.7.8.9",
+        "view=all&ids=9007199254740992",
+        "view=all&ids=0",
+        "view=all&ids=2.01",
+        "view=all&ids=-2",
+        "view=all&ids=+1",
+        "view=all&ids=1e2",
+        "view=all&ids=.2",
+        "view=all&ids=1.",
+        "view=all&ids=1..2",
+        "view=all&ids=1,2",
+        "view=all&ids=1%2E2",
+        "ids=%31&view=all",
+        "view=running&ids=1",
+        "view=unread&ids=1",
+        "view=attention&ids=1",
+        "view=archived&ids=1",
+        "view=all&ids=1&limit=1",
+        "view=all&query=&ids=1",
+        &format!("ids=1&cursor={cursor}&view=all"),
+        "view=all&ids=1&projectId=1",
     ] {
         assert_eq!(world.get(format!("{THREADS}?{query}")).await.status, 400, "{query}");
     }
@@ -169,6 +218,9 @@ async fn follows_the_live_agent_then_a_specific_read_receipt() {
                 let page = world.get(format!("{THREADS}?view={view}")).await.ok();
                 if page["items"][0]["session"]["status"] == status {
                     assert_eq!(ids(&page), [id]);
+                    let pin = world.get(format!("{THREADS}?view=all&ids={id}")).await.ok();
+                    assert_eq!(ids(&pin), [id]);
+                    assert_eq!(pin["items"][0]["session"]["status"], status);
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -240,5 +292,21 @@ async fn large_workspace_pages_during_writes_and_continues_a_sparse_search() {
     eprintln!("20k scoped Unicode search, both pages: {:?}", started.elapsed());
     assert_eq!(ids(&next), [1]);
     assert!(next["nextCursor"].is_null());
+    let lookup = format!("{THREADS}?view=all&ids=1.19003.42.8100.20000.4567.12101.13");
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        let page = world.get(&lookup).await.ok();
+        times.push(start.elapsed());
+        assert_eq!(ids(&page), [1, 19003, 42, 8100, 20000, 4567, 12101, 13]);
+        assert_eq!(page["nextCursor"], Value::Null);
+    }
+    let first = times[0];
+    times.sort();
+    eprintln!(
+        "20k sessions / 400 tasks, 20 scoped eight-ID reads: first {first:?}, median {:?}, max {:?}",
+        (times[9] + times[10]) / 2,
+        times[19]
+    );
     world.close().await;
 }

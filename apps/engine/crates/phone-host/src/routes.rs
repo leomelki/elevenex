@@ -127,7 +127,7 @@ pub fn portable(method: &str, path: &str, q: Option<&str>) -> Result<bool> {
         "projects/name-availability" => "name",
         "tasks" => "limit cursor projectId state task session",
         "task-search" => "query projectId state",
-        "threads" => "view query limit cursor",
+        "threads" => "view query limit cursor ids",
         "task-requests" => "repoId requestId",
         "tasks/:id/sessions" => "limit cursor view parent",
         "events" => "task",
@@ -153,8 +153,14 @@ pub fn portable(method: &str, path: &str, q: Option<&str>) -> Result<bool> {
     };
     let pairs = query(q, fields)?;
     if route == "threads" {
-        for (key, value) in pairs {
-            if key == "view" {
+        for &(key, value) in &pairs {
+            if key == "ids" {
+                check(pairs.len() == 2 && pairs.contains(&("view", "all")))?;
+                let mut ids = HashSet::new();
+                for part in value.split('.') {
+                    check(ids.len() < 8 && ids.insert(decimal(part, 1)?))?;
+                }
+            } else if key == "view" {
                 check(matches!(value, "all" | "running" | "attention" | "unread" | "archived"))?;
             }
         }

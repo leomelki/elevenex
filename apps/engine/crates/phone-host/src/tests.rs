@@ -527,8 +527,13 @@ async fn threads_are_read_only_scoped_and_preserve_the_search_and_cursor() {
     p.launch().await;
     let scope = p.open().await;
     let base = format!("/phone/{scope}/api/desktop-workspace/threads");
-    for view in ["all", "running", "attention", "unread", "archived"] {
-        let query = format!("view={view}&query=fix%20%26%20test&limit=20&cursor=next%2Fpage");
+    let pages = ["all", "running", "attention", "unread", "archived"]
+        .map(|view| format!("view={view}&query=fix%20%26%20test&limit=20&cursor=next%2Fpage"));
+    for query in pages.into_iter().chain([
+        "view=all&ids=13.29.401".to_owned(),
+        "ids=9007199254740991.7.6.5.4.3.2.1&view=all".to_owned(),
+        "view=all&ids=1".to_owned(),
+    ]) {
         p.call("GET", &format!("{base}?{query}"), None, 200).await;
         let calls = p.engine.calls.lock();
         let call = calls.last().unwrap();
@@ -548,13 +553,42 @@ async fn threads_are_read_only_scoped_and_preserve_the_search_and_cursor() {
         "limit=10&limit=20",
         "task=1",
         "projectId=1",
+        "ids=1",
+        "view=all&ids=",
+        "view=all&ids=1&ids=2",
+        "view=all&ids=1.2.1",
+        "view=all&ids=1.2.3.4.5.6.7.8.9",
+        "view=all&ids=9007199254740992",
+        "view=all&ids=0",
+        "view=all&ids=1.02",
+        "view=all&ids=-2",
+        "view=all&ids=+1",
+        "view=all&ids=1e2",
+        "view=all&ids=1..2",
+        "view=all&ids=.2",
+        "view=all&ids=1.",
+        "view=all&ids=1,2",
+        "view=all&ids=1%2E2",
+        "ids=%31&view=all",
+        "view=running&ids=1",
+        "view=attention&ids=1",
+        "view=unread&ids=1",
+        "view=archived&ids=1",
+        "view=all&ids=1&limit=1",
+        "view=all&query=&ids=1",
+        "ids=1&cursor=x&view=all",
+        "view=all&ids=1&task=2",
     ] {
         p.call("GET", &format!("{base}?{query}"), None, 400).await;
     }
     for method in ["POST", "PATCH", "DELETE"] {
         p.call(method, &base, None, 403).await;
+        p.call(method, &format!("{base}?view=all&ids=1"), None, 403).await;
     }
     assert_eq!(p.engine.calls.lock().len(), before);
+    let next = p.open().await;
+    assert_ne!(scope, next);
+    p.call("GET", &format!("{base}?view=all&ids=1"), None, 409).await;
     p.close().await;
 }
 

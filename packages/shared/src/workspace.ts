@@ -155,9 +155,16 @@ export interface WorkspaceThread {
   readonly session: WorkspaceSession;
   readonly task: WorkspaceTaskMatch & Pick<WorkspaceTask, 'projectName'>;
 }
-/** Newest update first, then highest session ID. Follow nextCursor even on a
- * short or empty page, since each search examines a bounded window. */
+/** Directory pages sort by newest update, then highest session ID. Follow nextCursor
+ * even on a short or empty page, since each search examines a bounded window.
+ * Exact lookups return active matches in request order with nextCursor null. */
 export type WorkspaceThreadPage = WorkspacePage<WorkspaceThread>;
+/** One to eight distinct positive safe session IDs, sent as period-separated decimals.
+ * Use without search or paging parameters. Missing and archived work is omitted. */
+export interface WorkspaceThreadLookup {
+  readonly view: 'all';
+  readonly ids: readonly number[];
+}
 /** Reuse cursors only within the same view and search. Limit defaults to 50 (1–100). */
 export interface WorkspaceThreadQuery extends WorkspacePageQuery {
   /** All active sessions, a status subset, or archived sessions and finished tasks.

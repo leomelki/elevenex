@@ -143,7 +143,16 @@ async fn threads(app: Arc<App>, call: Call) -> Result<Answer> {
         #[serde(skip_serializing_if = "Option::is_none")]
         order: Option<i64>,
     }
-    let page = app.sessions.threads(call.query()?).await?;
+    // Match the lookup before form decoding: digits and separators must be literal.
+    // The directory's strict ThreadQuery rejects ids in any other combination.
+    let query = call.parts.uri.query().unwrap_or_default();
+    let ids = query
+        .strip_prefix("view=all&ids=")
+        .or_else(|| query.strip_prefix("ids=")?.strip_suffix("&view=all"));
+    let page = match ids {
+        Some(ids) => app.sessions.threads_by_ids(ids).await?,
+        None => app.sessions.threads(call.query()?).await?,
+    };
     let items = page
         .items
         .into_iter()

@@ -6,6 +6,7 @@ use crate::Sessions;
 use base::{Error, Millis, ProjectId, Result, SessionId, TaskId, clip_utf16, digest_hex};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 use store::{Connection, Outcome, params};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -75,6 +76,10 @@ pub struct ThreadTask {
 struct Position(i64, i64);
 
 impl Position {
+    fn read(row: &store::Row<'_>) -> Outcome<Self> {
+        Ok(Self(row.get(0)?, row.get(1)?))
+    }
+
     fn cursor(self, view: ThreadView, query: &str) -> String {
         let key = format!("{}.{}", self.0, self.1);
         let tag = digest_hex([
@@ -114,6 +119,20 @@ impl Sessions {
         let live = self.0.pulses(None);
         self.0.store.read(move |db| page(db, &live, view, &query, after, limit)).await
     }
+
+    pub async fn threads_by_ids(&self, value: &str) -> Result<ThreadPage> {
+        // NULL pads the fixed IN list so every lookup reuses the same statement.
+        let mut ids = [None; 8];
+        for (index, part) in value.split('.').enumerate() {
+            let id = part.parse::<SessionId>()?.get();
+            if index >= ids.len() || ids.contains(&Some(id)) {
+                return Err(Error::invalid("Expected one to eight distinct conversation IDs."));
+            }
+            ids[index] = Some(id);
+        }
+        let live = self.0.pulses(None);
+        self.0.store.read(move |db| lookup(db, &live, ids)).await
+    }
 }
 
 // Bound work even for a sparse filter. Keep the joins in index order and
@@ -121,7 +140,7 @@ impl Sessions {
 const WINDOW: i64 = 16_384;
 pub(crate) const INDEX: &str =
     "CREATE INDEX IF NOT EXISTS session_recent ON session(updated_at, id)";
-const DIRECTORY: &str = "
+const SELECT: &str = "
     SELECT s.updated_at, s.id, p.archived_at IS NULL,
            s.archived_at, s.started_at IS NOT NULL,
            s.completed_at, s.completed_kind, s.seen_at,
@@ -129,12 +148,37 @@ const DIRECTORY: &str = "
                    AND q.body IS NOT NULL AND q.state = 'queued'),
            coalesce(s.name, 'Session'), s.harness, t.name, t.branch, p.name,
            t.id, p.id, s.parent_id, s.nest_order, t.finished_at IS NOT NULL
-    FROM session s INDEXED BY session_recent
+    FROM session s";
+const JOINS: &str = "
     CROSS JOIN task t ON t.id = s.task_id
     CROSS JOIN repo r ON r.id = t.repo_id
-    CROSS JOIN project p ON p.id = r.project_id
+    CROSS JOIN project p ON p.id = r.project_id";
+static DIRECTORY: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{SELECT} INDEXED BY session_recent {JOINS}
     WHERE (s.updated_at, s.id) < (?1, ?2)
-    ORDER BY s.updated_at DESC, s.id DESC LIMIT ?3";
+    ORDER BY s.updated_at DESC, s.id DESC LIMIT ?3"
+    )
+});
+static LOOKUP: LazyLock<String> =
+    LazyLock::new(|| format!("{SELECT} {JOINS} WHERE s.id IN (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"));
+
+fn lookup(
+    db: &Connection,
+    live: &FxHashMap<SessionId, Pulse>,
+    ids: [Option<i64>; 8],
+) -> Outcome<ThreadPage> {
+    let mut statement = db.prepare_cached(&LOOKUP)?;
+    let mut rows = statement.query(ids)?;
+    let mut items = Vec::with_capacity(ids.len());
+    while let Some(row) = rows.next()? {
+        if let Some(item) = thread(row, Position::read(row)?, live, ThreadView::All, &[])? {
+            items.push(item);
+        }
+    }
+    items.sort_by_key(|item| ids.iter().position(|id| *id == Some(item.id.get())));
+    Ok(ThreadPage { items, next: None })
+}
 
 fn page(
     db: &Connection,
@@ -145,7 +189,7 @@ fn page(
     limit: usize,
 ) -> Outcome<ThreadPage> {
     let words: Vec<_> = query.split_whitespace().collect();
-    let mut statement = db.prepare_cached(DIRECTORY)?;
+    let mut statement = db.prepare_cached(&DIRECTORY)?;
     let mut rows = statement.query(params![after.0, after.1, WINDOW + 1])?;
     let mut items = Vec::with_capacity(limit);
     let mut last = after;
@@ -155,58 +199,69 @@ fn page(
             return Ok(ThreadPage { items, next: Some(last.cursor(view, query)) });
         }
         scanned += 1;
-        let position = Position(row.get(0)?, row.get(1)?);
         let previous = last;
-        last = position;
-        let archived_at = row.get::<_, Option<i64>>(3)?.map(Millis);
-        // A finished task puts the conversation in the archive without
-        // changing when (or whether) the session itself was archived.
-        let archived = archived_at.is_some() || row.get::<_, bool>(18)?;
-        if !row.get::<_, bool>(2)? || archived != (view == ThreadView::Archived) {
-            continue;
-        }
-        let id = SessionId::from_row(position.1);
-        let pulse = live.get(&id);
-        let resting = if row.get(4)? { Status::Done } else { Status::New };
-        let completion = completion(row.get(5)?, row.get(6)?, row.get(7)?);
-        let status = resting.current(archived, pulse, completion, row.get(8)?);
-        if !view.includes(status) {
-            continue;
-        }
-        let name: String = row.get(9)?;
-        let harness: String = row.get(10)?;
-        let task: String = row.get(11)?;
-        let branch: String = row.get(12)?;
-        let project: String = row.get(13)?;
-        if !words.is_empty() {
-            let text = format!("{name} {harness} {task} {branch} {project}").to_lowercase();
-            if !words.iter().all(|word| text.contains(word)) {
-                continue;
+        last = Position::read(row)?;
+        if let Some(item) = thread(row, last, live, view, &words)? {
+            if items.len() == limit {
+                return Ok(ThreadPage { items, next: Some(previous.cursor(view, query)) });
             }
+            items.push(item);
         }
-        if items.len() == limit {
-            return Ok(ThreadPage { items, next: Some(previous.cursor(view, query)) });
-        }
-        items.push(Thread {
-            id,
-            task: ThreadTask {
-                id: TaskId::from_row(row.get(14)?),
-                project_id: ProjectId::from_row(row.get(15)?),
-                name: task,
-                project_name: project,
-                branch_name: clip_utf16(&branch, 240).text.to_owned(),
-            },
-            name: clip_utf16(&name, 160).text.to_owned(),
-            harness,
-            status,
-            commands: pulse.map_or(0, |pulse| pulse.commands),
-            updated_at: Millis(position.0),
-            archived_at,
-            parent: row.get::<_, Option<i64>>(16)?.map(SessionId::from_row),
-            order: row.get(17)?,
-        });
     }
     Ok(ThreadPage { items, next: None })
+}
+
+fn thread(
+    row: &store::Row<'_>,
+    position: Position,
+    live: &FxHashMap<SessionId, Pulse>,
+    view: ThreadView,
+    words: &[&str],
+) -> Outcome<Option<Thread>> {
+    let archived_at = row.get::<_, Option<i64>>(3)?.map(Millis);
+    // A finished task puts the conversation in the archive without
+    // changing when (or whether) the session itself was archived.
+    let archived = archived_at.is_some() || row.get::<_, bool>(18)?;
+    if !row.get::<_, bool>(2)? || archived != (view == ThreadView::Archived) {
+        return Ok(None);
+    }
+    let id = SessionId::from_row(position.1);
+    let pulse = live.get(&id);
+    let resting = if row.get(4)? { Status::Done } else { Status::New };
+    let completion = completion(row.get(5)?, row.get(6)?, row.get(7)?);
+    let status = resting.current(archived, pulse, completion, row.get(8)?);
+    if !view.includes(status) {
+        return Ok(None);
+    }
+    let name: String = row.get(9)?;
+    let harness: String = row.get(10)?;
+    let task: String = row.get(11)?;
+    let branch: String = row.get(12)?;
+    let project: String = row.get(13)?;
+    if !words.is_empty() {
+        let text = format!("{name} {harness} {task} {branch} {project}").to_lowercase();
+        if !words.iter().all(|word| text.contains(word)) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Thread {
+        id,
+        task: ThreadTask {
+            id: TaskId::from_row(row.get(14)?),
+            project_id: ProjectId::from_row(row.get(15)?),
+            name: task,
+            project_name: project,
+            branch_name: clip_utf16(&branch, 240).text.to_owned(),
+        },
+        name: clip_utf16(&name, 160).text.to_owned(),
+        harness,
+        status,
+        commands: pulse.map_or(0, |pulse| pulse.commands),
+        updated_at: Millis(position.0),
+        archived_at,
+        parent: row.get::<_, Option<i64>>(16)?.map(SessionId::from_row),
+        order: row.get(17)?,
+    }))
 }
 
 #[cfg(test)]
@@ -214,20 +269,25 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn seek_by_update_without_sorting_or_scanning_prompts() {
+    async fn seek_by_update_or_id_without_sorting_or_scanning_prompts() {
         let dir = testkit::folder().unwrap();
         let store = store::Store::open(&dir.path().join("engine.db")).await.unwrap();
         store
             .write(|db| {
                 db.execute(INDEX, [])?;
-                let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {DIRECTORY}"))?;
-                let plan = statement
-                    .query_map([100, 1, WINDOW], |row| row.get::<_, String>(3))?
-                    .collect::<Result<Vec<_>, _>>()?
-                    .join("\n");
-                assert!(plan.contains("SEARCH s USING INDEX session_recent"), "{plan}");
-                assert!(plan.contains("prompt_open"), "{plan}");
-                assert!(!plan.contains("SCAN ") && !plan.contains("TEMP B-TREE"), "{plan}");
+                for (sql, args, index) in [
+                    (&*DIRECTORY, params![100, 1, WINDOW], "INDEX session_recent"),
+                    (&*LOOKUP, params![1, 2, 3, 4, 5, 6, 7, 8], "INTEGER PRIMARY KEY"),
+                ] {
+                    let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let plan = statement
+                        .query_map(args, |row| row.get::<_, String>(3))?
+                        .collect::<Result<Vec<_>, _>>()?
+                        .join("\n");
+                    assert!(plan.contains(&format!("SEARCH s USING {index}")), "{plan}");
+                    assert!(plan.contains("prompt_open"), "{plan}");
+                    assert!(!plan.contains("SCAN ") && !plan.contains("TEMP B-TREE"), "{plan}");
+                }
                 Ok(())
             })
             .await
@@ -273,6 +333,11 @@ mod tests {
                 assert_eq!(unread[0].status, Status::Unseen);
                 assert!(unread.iter().all(|item| item.commands == 3));
                 assert!(list(ThreadView::Running)?.items.is_empty());
+                let found =
+                    lookup(db, &live, [Some(1), Some(2), None, None, None, None, None, None])?;
+                assert_eq!(found.items[0].status, Status::Waiting);
+                assert_eq!(found.items[1].status, Status::Unseen);
+                assert!(found.items.iter().all(|item| item.commands == 3));
                 Ok(())
             })
             .await
