@@ -58,7 +58,8 @@ test('the actual job and step conditions build the web entry exactly once and on
   for (const paths of [[], ['docs/ci.md'], ['apps/desktop/src/main.ts'], ['apps/engine/crates/git/src/lib.rs'],
     ['apps/android/app/src/checks/java/Policy.java'], ['apps/android/app/src/main/AndroidManifest.xml'],
     ['apps/renderer/src/app/phone/home.spec.ts'], ['apps/renderer/src/app/phone/home.ts'],
-    ['scripts/phone-connect-test.mjs'], ['.github/workflows/pr-checks.yml'], ['.github/workflows/release-assets.yml']]) {
+    ['scripts/phone-connect-test.mjs'], ['apps/engine/crates/remote/src/lib.rs'],
+    ['.github/workflows/pr-checks.yml'], ['.github/workflows/release-assets.yml']]) {
     const { run } = plan('base', paths.map(path => ({ path, change: 'M' })));
     const outputs = Object.fromEntries(Object.entries(run).map(([name, value]) => [name, String(value)]));
     const context = { needs: { plan: { outputs } }, steps: { plan: { outputs } } };
@@ -79,6 +80,8 @@ test('the actual job and step conditions build the web entry exactly once and on
     assert.equal(commands.includes('actions/upload-artifact'), run.apk);
     if (run.apk) assert.ok(commands.indexOf('android.mjs') < commands.indexOf('actions/upload-artifact'));
     if (run.connect) {
+      const trial = steps.find(step => step.run?.includes('scripts/phone-connect-test.mjs'));
+      assert.equal(evaluate(trial.env.ELEVENEX_COMPILE_ENGINE_SUITE, context), String(run.engine));
       assert.match(commands, /electron\/install\.js[^]*cargo fetch --locked[^]*xvfb-run -a node scripts\/phone-connect-test/);
     }
     assert.doesNotMatch(commands, /phone:ios|xcodebuild|assembleRelease/);

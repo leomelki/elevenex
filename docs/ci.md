@@ -56,11 +56,16 @@ and review workflow changes before approving a run on this public repository.
 Desktop checks can occupy one Linux slot while engine and phone work share
 the other. Connect builds the web entry once before Cargo embeds it. An APK
 without Connect builds that entry directly. The checkout is cleaned between
-jobs. The engine runs two test programs at a time with two Rust test threads each.
-Android compilation starts after host tests. The runner retains pnpm and Cargo
-downloads, a PR-specific Cargo target, and Android tools and Gradle caches in
-its tool cache. The debug keystore lives in runner temporary storage. Only the
-specific verified APK is uploaded.
+jobs. The engine runs up to three test programs with three test threads each.
+
+When both Connect and the engine suite run, Connect compiles the workspace
+once with the suite's feature set. The suite asks Cargo for the same binaries
+and reuses them. On a Connect-only run, Cargo selects just the mobile library
+test and the server API test. Android compilation starts after host tests.
+
+The runner retains pnpm and Cargo downloads, a Cargo target for PR builds,
+Android tools and Gradle caches in its tool cache. The debug keystore lives in
+runner temporary storage. Only the verified APK is uploaded.
 
 ## Local trial
 

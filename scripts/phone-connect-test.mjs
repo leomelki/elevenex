@@ -62,27 +62,39 @@ async function run(command, args, cwd, env, seconds, line) {
   }
 }
 
-async function compile(pkg, target, ...selector) {
+async function compile() {
   const cargo = join(process.env.CARGO_HOME ?? join(homedir(), '.cargo'), 'bin');
   const linker = process.env.ELEVENEX_LLVM_MINGW;
   const path = [cargo, ...(linker ? [join(linker, 'bin')] : []), process.env.PATH].join(delimiter);
+  // When the whole engine is scheduled, use the same Cargo feature set as
+  // engine-test.mjs so it can reuse the binaries built for this trial.
+  const selections = process.env.ELEVENEX_COMPILE_ENGINE_SUITE === 'true'
+    ? [['--workspace']]
+    : [['-p', 'mobile', '--lib'], ['-p', 'server', '--test', 'api']];
   const programs = [];
-  await run('cargo', ['test', '--locked', '--offline', '-p', pkg, ...selector,
-    '--no-run', '--message-format=json-render-diagnostics'], engine,
-  { ...build, PATH: path, CARGO_BUILD_JOBS: build.CARGO_BUILD_JOBS ?? '3' }, 1200, line => {
-    const message = JSON.parse(line);
-    if (message.reason === 'compiler-artifact' && message.target.name === target &&
-        message.profile.test && message.executable) programs.push(message.executable);
-  });
-  if (programs.length !== 1) throw new Error('Expected exactly one ' + target + ' test executable.');
-  return programs[0];
+  for (const selector of selections) {
+    await run('cargo', ['test', '--locked', '--offline', ...selector,
+      '--no-run', '--message-format=json-render-diagnostics'], engine,
+    { ...build, PATH: path, CARGO_BUILD_JOBS: build.CARGO_BUILD_JOBS ?? '3' }, 1200, line => {
+      const message = JSON.parse(line);
+      if (message.reason === 'compiler-artifact' && message.profile.test && message.executable) {
+        programs.push({ manifest: message.manifest_path, target: message.target.name, path: message.executable });
+      }
+    });
+  }
+  function executable(pkg, target) {
+    const manifest = join(engine, 'crates', pkg, 'Cargo.toml');
+    const matches = programs.filter(entry => entry.manifest === manifest && entry.target === target);
+    if (matches.length !== 1) throw new Error(`Expected exactly one ${pkg}/${target} test executable.`);
+    return matches[0].path;
+  }
+  return { mobile: executable('mobile', 'elevenex_mobile'), server: executable('server', 'api') };
 }
 
 // Same entry as pnpm phone:build. Build before Cargo embeds the assets.
 await run(process.execPath, ['scripts/desktop-shell.mjs', 'phone-build'], root, build, 300);
 await run(process.execPath, ['apps/browser-host/build.mjs'], root, build, 300);
-const mobile = await compile('mobile', 'elevenex_mobile', '--lib');
-const server = await compile('server', 'api', '--test', 'api');
+const { mobile, server } = await compile();
 const folder = await mkdtemp(join(tmpdir(), 'elevenex-connect-'));
 try {
   const profile = join(folder, 'home');
