@@ -22,7 +22,8 @@ Commands are JSON objects discriminated by `type`. For example, send `{"type":"r
 
 | Command | Other fields |
 | --- | --- |
-| `sign-in` | `provider` is `github` or `google`, `name` is the phone label |
+| `sign-in` | `provider` is `github` or `google`, `name` is the phone label. Android supplies `"waitForBrowser":true`. Omitting it or supplying false keeps automatic polling. |
+| `login-visible` | Exact browser comparison `code` from the current `signing-in` snapshot and boolean `visible`. Only for a login with `waitForBrowser` enabled. |
 | `confirm` | `code` from the pending comparison |
 | `approve`, `revoke` | Reviewed device `id` and matching `code` |
 | `open` | Verified machine `id`. Optional boolean `exports` defaults to false. Enable only if native Files confirmation and picker handling are installed. |
@@ -31,15 +32,38 @@ Commands are JSON objects discriminated by `type`. For example, send `{"type":"r
 
 | Event | Native handling |
 | --- | --- |
-| `state` | Replace the snapshot. `phase` is `signed-out`, `signing-in`, `pending`, `online` or `offline`. Optional fields are `account`, `confirmed`, `code` and `error`. Each entry in `devices` has `id`, `name`, `code`, `host` (server, desktop or null), `local`, `pending` and `online`. |
+| `state` | Replace the snapshot. `phase` is `signed-out`, `signing-in`, `pending`, `online` or `offline`. Optional fields are `account`, `confirmed`, `code`, `error` and `loginIssue`. Each entry in `devices` has `id`, `name`, `code`, `host` (server, desktop or null), `local`, `pending` and `online`. |
 | `browser` | Offer the exact `url` in the system browser after a tap on the page displaying the first code. The only accepted address is `https://connect.elevenex.app/auth/start/` followed by 43 base64url characters. |
 | `store` | Atomically replace the native vault item with opaque string `value`, or delete it on explicit null. Send `stored` with that `id` and the durable result. Never forward the event to UI or WebView. |
 | `workspace` | Use `id`, `name`, `port` and a single-use 64-character lowercase hex `launch` for the requested machine only. |
 | `closed` | Dismiss the opening or active view for `id`. Optional `error` indicates failure. A new open is required to reconnect. |
 
+## Browser return and sign-in failures
+
+For Android, send `{"type":"sign-in","provider":"google","name":"Phone","waitForBrowser":true}`. Keep the first comparison code in memory for this attempt. After successfully launching the browser, send `{"type":"login-visible","code":"<exact current browser comparison code>","visible":true}` on unlocked foreground return. Do this automatically. Offer **Check sign-in** only to recover a missed return while unlocked and foregrounded after a successful launch. While still signing in, send the same command with `false` on leaving the foreground. Forget the handoff on cancellation, completion or handle replacement. The controller ignores stale codes and signals outside that opted-in attempt.
+
+The first true allows claim polling. Hiding pauses new polls, including retries of connection setup. It leaves a dispatched claim running. Only a complete, explicit pending reply allows another claim, with at least 1.8 seconds between polls. Refresh, repeated visibility changes and browser delays neither restart the ten-minute challenge nor authorize a device. Sign-out cancels the attempt. A lost claim reply leaves the result unknown. Start a fresh login and check for a leftover registration on a trusted device.
+
+The opted-in path allows one more connection attempt after 500 ms **before** sending login or claim. The first authenticated device list allows 30 seconds for the reply and one more GET after a transport interruption. HTTP refusals, malformed lists, account mismatches and invalid proofs fail closed. Verification failure after a successful claim triggers best-effort self-removal. No visibility data goes to the service. The ordinary desktop, Linux and phone clients use the same verifier challenge, single-use claim and authenticated directory. iOS and earlier clients can continue omitting both new inputs.
+
+On failed sign-in, a `signed-out` snapshot can include `loginIssue` alongside a safe `error`. Display local recovery text. For an absent or unknown issue with an error, use a generic failure message. Never display server responses, tickets, credentials or comparison codes in errors.
+
+| `loginIssue` | Recovery |
+| --- | --- |
+| `start` | Check connectivity and start sign-in again. |
+| `expired` | Start a new browser session from the app. |
+| `claim-network` | Reconnect and begin a fresh sign-in. |
+| `claim-refused` | Restart with the intended provider and account. |
+| `claim-format` | Check for an app update before retrying. |
+| `directory-network` | Reconnect and sign in again to load devices. |
+| `directory-refused` | Check account access on a trusted device. |
+| `directory-invalid` | Stop and verify membership on a trusted device. |
+| `storage` | Resolve secure storage problems and restart the app. |
+| `limited` | Wait before signing in again. |
+
 ## Authorization and lifetime
 
-Each login uses a fresh identity. Compare the first code in the browser. Sign-out cancels an unfinished login. For a subsequent device, compare the second code on an approved device and this phone. Both explicit local confirmation and a verified upstream grant are required. The account root is already confirmed. Review the current account, ID and comparison before signing a management action. The viewer verifies the signed directory, pins the root, and retains local revocations even across directory rollback.
+Each login uses a fresh identity. Compare the first code in the browser. Sign-out cancels an unfinished login. For a subsequent device, compare the second code on an approved device and this phone. A read-only refresh can overlap local confirmation of the current pending code. Both durable local confirmation and a verified upstream grant are required for access. The account root is already confirmed. Review the current account, ID and comparison before signing a management action. The viewer verifies the signed directory, pins the root, and retains local revocations even across directory rollback.
 
 The vault contains the result of `Viewer::save`. A claim, confirmation or revocation must be acknowledged before using the update. A missing acknowledgment times out after 30 seconds. On failure the controller disables access and requests an erase. A failed erase is terminal for this handle. Surface storage errors and resolve them before restarting. Remote self-removal is best effort. If interrupted or offline, check removal from another approved device.
 
@@ -119,6 +143,7 @@ cd apps/engine
 cargo fmt -p mobile -p phone-host -- --check
 cargo clippy --locked --offline -p mobile -p phone-host --all-targets -- -D warnings
 cargo test --locked --offline -p mobile -p phone-host
+cargo test --locked --offline -p mobile --lib tests::login
 cargo test --locked --offline -p mobile --lib -- tests::trial --ignored
 cargo build --locked --offline -p mobile
 ```

@@ -12,7 +12,7 @@ use base::{Error, Result};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt, future::ready};
 use http::{Method, Request, StatusCode};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use remote::Stream;
@@ -49,7 +49,7 @@ use tokio_tungstenite::{
 use tokio_util::io::{CopyToBytes, SinkWriter, StreamReader};
 
 const HOST: &str = "connect.elevenex.app";
-const PATIENCE: Duration = Duration::from_secs(15);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(15);
 /// Two devices agree on their keys across the world.
 const GREETING: Duration = Duration::from_secs(20);
 const ANSWER: usize = 2_300_000;
@@ -81,6 +81,26 @@ pub const REVOKED: &str = "connect-revoked";
 
 fn revoked() -> Error {
     Error::forbidden("This machine is no longer part of the account.").code(REVOKED)
+}
+
+/// One fresh connection. Only establishing it is safe to retry for a POST.
+pub(crate) struct Http<'a> {
+    host: &'a str,
+    sender: http1::SendRequest<Full<Bytes>>,
+}
+
+pub(crate) enum ReplyError {
+    Transport(Error),
+    Refused(StatusCode, Error),
+    Invalid(Error),
+}
+
+impl ReplyError {
+    pub fn error(self) -> Error {
+        match self {
+            Self::Transport(error) | Self::Refused(_, error) | Self::Invalid(error) => error,
+        }
+    }
 }
 
 impl Relay {
@@ -121,42 +141,76 @@ impl Relay {
         token: Option<&str>,
         body: Option<&impl Serialize>,
     ) -> Result<Bytes> {
-        let failed = |error: hyper::Error| unreachable().source_error(error);
+        self.http().await?.send(path, token, body, PATIENCE).await.map_err(ReplyError::error)
+    }
+
+    pub(crate) async fn http(&self) -> Result<Http<'_>> {
+        let stream = self.stream().await?;
+        let (sender, connection) = http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|error| unreachable().source_error(error))?;
+        // Ends when the single sender and response are dropped.
+        tokio::spawn(connection);
+        Ok(Http { host: &self.host, sender })
+    }
+}
+
+impl Http<'_> {
+    pub async fn send(
+        mut self,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&impl Serialize>,
+        patience: Duration,
+    ) -> Result<Bytes, ReplyError> {
         let mut request = Request::builder()
             .method(if body.is_some() { Method::POST } else { Method::GET })
             .uri(format!("/v1/{path}"))
-            .header("host", &self.host)
+            .header("host", self.host)
             .header("content-type", "application/json")
             .header("x-elevenex-hosts", "1");
         if let Some(token) = token {
             request = request.header("authorization", format!("Bearer {token}"));
         }
-        let body = body.map(serde_json::to_vec).transpose()?.unwrap_or_default();
+        let body = body
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(|e| ReplyError::Invalid(e.into()))?
+            .unwrap_or_default();
         let request = request.body(Full::new(Bytes::from(body)));
-        let request = request
-            .map_err(|error| Error::internal("A request could not be made.").source_error(error))?;
-        let stream = self.stream().await?;
+        let request = request.map_err(|error| {
+            ReplyError::Invalid(Error::internal("A request could not be made.").source_error(error))
+        })?;
         let answered = async {
-            let (mut sender, connection) =
-                http1::handshake(TokioIo::new(stream)).await.map_err(failed)?;
-            // Ends with the answer.
-            tokio::spawn(connection);
-            let reply = sender.send_request(request).await.map_err(failed)?;
+            let reply = self
+                .sender
+                .send_request(request)
+                .await
+                .map_err(|e| ReplyError::Transport(unreachable().source_error(e)))?;
             match reply.status() {
                 status if status.is_success() => {}
                 StatusCode::UNAUTHORIZED if token.is_some() => {
-                    return Err(revoked());
+                    return Err(ReplyError::Refused(StatusCode::UNAUTHORIZED, revoked()));
                 }
                 status => {
-                    return Err(unreachable().source_error(io::Error::other(status.to_string())));
+                    let error = unreachable().source_error(io::Error::other(status.to_string()));
+                    return Err(ReplyError::Refused(status, error));
                 }
             }
             let body = Limited::new(reply.into_body(), ANSWER).collect().await;
-            Ok(body.map_err(|error| unreachable().source_error(error))?.to_bytes())
+            body.map(|body| body.to_bytes()).map_err(|error| {
+                if error.is::<LengthLimitError>() {
+                    ReplyError::Invalid(unreachable().source_error(error))
+                } else {
+                    ReplyError::Transport(unreachable().source_error(error))
+                }
+            })
         };
-        timeout(PATIENCE, answered).await.map_err(|_| unreachable())?
+        timeout(patience, answered).await.map_err(|_| ReplyError::Transport(unreachable()))?
     }
+}
 
+impl Relay {
     pub async fn directory(&self, session: &Session) -> Result<Directory> {
         let listed = self.request("devices", Some(&session.token), None::<&()>).await?;
         Directory::read(&listed, &session.identity.id(), Some((&session.account, &session.root)))

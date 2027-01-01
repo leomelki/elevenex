@@ -1,4 +1,4 @@
-use connect::{Device, Host, Viewer};
+use connect::{Device, Host, LoginIssue, Viewer};
 use serde::{Deserialize, Serialize};
 
 pub const COMMAND_LIMIT: usize = 4096;
@@ -25,6 +25,12 @@ pub enum Command {
     SignIn {
         provider: String,
         name: String,
+        #[serde(default, rename = "waitForBrowser")]
+        wait_for_browser: bool,
+    },
+    LoginVisible {
+        code: String,
+        visible: bool,
     },
     Confirm {
         code: String,
@@ -61,7 +67,7 @@ impl Command {
             |id: &str| id.len() == 64 && id.bytes().all(|c| matches!(c,b'0'..=b'9'|b'a'..=b'f'));
         let valid_code = |code: &str| code.len() <= 64 && !code.chars().any(char::is_control);
         let valid = match &command {
-            Self::SignIn { provider, name } => {
+            Self::SignIn { provider, name, .. } => {
                 matches!(provider.as_str(), "github" | "google")
                     && !name.trim().is_empty()
                     && name.len() <= 160
@@ -71,7 +77,7 @@ impl Command {
                 valid_id(id) && valid_code(code)
             }
             Self::Open { id, .. } => valid_id(id),
-            Self::Confirm { code } => valid_code(code),
+            Self::Confirm { code } | Self::LoginVisible { code, .. } => valid_code(code),
             _ => true,
         };
         valid.then_some(command)
@@ -133,6 +139,8 @@ pub enum Event {
         code: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Problem,
+        #[serde(rename = "loginIssue", skip_serializing_if = "Option::is_none")]
+        login_issue: Option<LoginIssue>,
         devices: Vec<Row>,
     },
     Browser {
@@ -161,12 +169,37 @@ pub enum Event {
 
 impl Event {
     pub fn signed_out(error: Problem) -> Self {
+        Self::signed_out_with(error, None)
+    }
+
+    pub fn login_failed(issue: LoginIssue) -> Self {
+        let error = match issue {
+            LoginIssue::Start => "Could not start sign-in. Check your connection and try again.",
+            LoginIssue::Expired => "Sign-in expired. Start again in the app.",
+            LoginIssue::ClaimNetwork => "Sign-in reply lost. Reconnect and start again.",
+            LoginIssue::ClaimRefused => "Sign-in refused. Start again with the same provider.",
+            LoginIssue::ClaimFormat => "Unexpected sign-in reply. Check for an app update.",
+            LoginIssue::DirectoryNetwork => "Device list unavailable. Reconnect and sign in again.",
+            LoginIssue::DirectoryRefused => {
+                "Device list refused. Check account access and sign in again."
+            }
+            LoginIssue::DirectoryInvalid => {
+                "Could not verify devices. Check them on a trusted device."
+            }
+            LoginIssue::Storage => "Check secure storage and restart the app.",
+            LoginIssue::Limited => "Too many requests. Wait before signing in again.",
+        };
+        Self::signed_out_with(Some(error), Some(issue))
+    }
+
+    fn signed_out_with(error: Problem, login_issue: Option<LoginIssue>) -> Self {
         Self::State {
             phase: Phase::SignedOut,
             account: None,
             confirmed: None,
             code: None,
             error,
+            login_issue,
             devices: vec![],
         }
     }
@@ -178,6 +211,7 @@ impl Event {
             confirmed: None,
             code: Some(code),
             error: None,
+            login_issue: None,
             devices: vec![],
         }
     }
@@ -195,6 +229,7 @@ impl Event {
             confirmed: Some(viewer.confirmed()),
             code: local.map(|d| d.code.clone()),
             error,
+            login_issue: None,
             devices: devices.iter().map(Row::from).collect(),
         }
     }

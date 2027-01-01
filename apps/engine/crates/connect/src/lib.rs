@@ -33,7 +33,7 @@ mod viewer;
 
 pub use directory::{Directory, Entry, Host};
 pub use identity::{Identity, comparison, pairing_code, root_of};
-pub use login::Login;
+pub use login::{Login, LoginIssue};
 pub use relay::{REVOKED, Relay, Socket, bytes};
 pub use remote::{EngineLink, Ready};
 pub use viewer::{Device, Viewer};
