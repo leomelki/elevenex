@@ -6,11 +6,11 @@ const { observe } = require('./traffic.cjs');
 
 // No preload, persistent partition, machine-wide trust or certificate exception
 // on the desktop's default session. Deny even other loopback ports.
-async function openBrowser({ origin, cert, listen }) {
+async function openBrowser({ origin, cert, listen }, connect) {
   assert.equal(listen, '127.0.0.1');
-  assert.match(origin, /^https:\/\/127\.0\.0\.1:\d+$/);
-  const leaf = new X509Certificate(cert);
-  const allowed = new Set([origin, origin.replace('https:', 'wss:')]);
+  assert.match(origin, connect ? /^http:\/\/127\.0\.0\.1:\d+$/ : /^https:\/\/127\.0\.0\.1:\d+$/);
+  const leaf = connect ? null : new X509Certificate(cert);
+  const allowed = new Set([origin, origin.replace(/^http/, 'ws')]);
   const window = new BrowserWindow({
     show: false, width: 390, height: 844, useContentSize: true,
     webPreferences: {
@@ -20,23 +20,32 @@ async function openBrowser({ origin, cert, listen }) {
   });
   const page = window.webContents, session = page.session;
   assert.ok(!session.isPersistent(), 'Phone trust must be isolated in a temporary partition.');
-  session.setCertificateVerifyProc((request, done) => {
+  if (leaf) session.setCertificateVerifyProc((request, done) => {
     const pinned = request.hostname === listen && new X509Certificate(request.certificate.data).raw.equals(leaf.raw);
     done(pinned ? 0 : -2);
   });
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_contents, _permission, done) => done(false));
   page.setWindowOpenHandler(() => ({ action: 'deny' }));
-  page.setUserAgent(page.getUserAgent() + ' ElevenexPhone/1');
-  const traffic = observe(page, origin);
+  page.setUserAgent(page.getUserAgent() + ' ElevenexPhone/1' + (connect ? ' ElevenexConnect/1' : ''));
+  const traffic = observe(page, origin, connect?.launch);
+  let machines = false;
+  if (connect) page.on('will-navigate', event => {
+    event.preventDefault();
+    if (event.url === origin + '/phone/machines' && !machines) machines = true;
+    else traffic.fail('Unexpected top-level Connect navigation.');
+  });
   session.webRequest.onBeforeRequest((request, done) => {
-    const cancel = !allowed.has(new URL(request.url).origin);
+    const url = new URL(request.url);
+    const cancel = !allowed.has(url.origin) || !['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol);
     if (cancel) traffic.fail('A phone request left the pinned origin.');
     else traffic.command(request);
     done({ cancel });
   });
 
+  let detach;
   function dispose() {
+    detach?.();
     traffic.dispose();
     session.webRequest.onBeforeRequest(null);
     session.setCertificateVerifyProc(null);
@@ -56,7 +65,8 @@ async function openBrowser({ origin, cert, listen }) {
       if (value) return value;
       await delay(25);
     }
-    assert.fail('Timed out waiting for ' + label + ' at ' + new URL(page.getURL()).pathname);
+    const screen = await evaluate(doc => doc.querySelector('[data-screen]:not([inert])')?.dataset.screen);
+    assert.fail('Timed out waiting for ' + label + ' at ' + (screen ?? new URL(page.getURL()).pathname));
   }
   const wait = (selector, text = '') => until(selector, () => evaluate((doc, css, expected) =>
     [...doc.querySelectorAll(css)].some(item => item.checkVisibility() && item.textContent.includes(expected)), selector, text));
@@ -94,22 +104,28 @@ async function openBrowser({ origin, cert, listen }) {
   }
 
   try {
-    await window.loadURL(origin);
+    // CDP needs a live renderer before subscribing to the very first GET.
+    await window.loadURL(connect ? 'about:blank' : origin);
     page.debugger.attach();
+    if (connect) {
+      detach = await connect.inspect(page, traffic);
+      await window.loadURL(origin + '/phone/', { extraHeaders: 'X-Elevenex-Launch: ' + connect.launch + '\r\n' });
+    }
     await page.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await page.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
-    await wait('ex-phone-root[ng-version] ex-phone-pairing form');
+    await wait(connect ? 'ex-phone-root[ng-version] ex-phone-shell' : 'ex-phone-root[ng-version] ex-phone-pairing form');
     await evaluate(doc => doc.fonts.ready.then(() => true));
     assert.ok(traffic.documents.has(await evaluate(doc => doc.querySelector('style[nonce]')?.nonce)),
       'Angular did not use the document CSP nonce.');
-    assert.ok(await evaluate(doc => {
+    assert.ok(await evaluate((doc, native) => {
       const win = doc.defaultView;
       return win.isSecureContext && !win.elevenex && !win.require && !win.process &&
-        !doc.cookie && !doc.hidden && doc.querySelector('a[href="/phone/machines"][target="_top"]') !== null;
-    }), 'Expected a sandboxed phone document with the native picker.');
-    return { page, evaluate, until, wait, click, fill, traffic, dispose };
+        !doc.cookie && !doc.hidden && (native ? !doc.querySelector('meta[name="elevenex-connect"], ex-phone-pairing')
+          : doc.querySelector('a[href="/phone/machines"][target="_top"]') !== null);
+    }, !!connect), 'Expected a sandboxed phone document.');
+    return { page, evaluate, until, wait, click, fill, traffic, dispose, machines: () => machines };
   } catch (error) {
     dispose();
     throw error;

@@ -6,11 +6,12 @@ const assert = require('node:assert/strict');
 async function probe({ evaluate, traffic }, task, scope, expired) {
   const path = '/phone/' + scope + '/api/desktop-workspace/tasks/' + task;
   if (expired) traffic.expectStale(path, path + '/commit-preview');
-  const result = await evaluate(async ({ defaultView: win }, prefix, retired) => {
+  const result = await evaluate(async ({ defaultView: win }, prefix, retired, proof) => {
     const request = (path, body) => win.fetch(prefix + path, {
       method: body ? 'POST' : 'GET', body: JSON.stringify(body), mode: 'same-origin',
-      credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrer: '', referrerPolicy: 'strict-origin',
-      headers: { 'X-Elevenex-Phone': '1', ...(body && { 'Content-Type': 'application/json' }) },
+      credentials: proof ? 'omit' : 'same-origin', cache: 'no-store', redirect: 'error', referrer: '', referrerPolicy: 'strict-origin',
+      headers: { 'X-Elevenex-Phone': '1', ...(proof && { 'X-Elevenex-Document': proof }),
+        ...(body && { 'Content-Type': 'application/json' }) },
       signal: win.AbortSignal.timeout(10_000),
     });
     const row = await request('');
@@ -23,7 +24,7 @@ async function probe({ evaluate, traffic }, task, scope, expired) {
     if (!shell.ok) return { ...status, terminal: shell.status };
     const { id, generation } = await shell.json();
     return { ...status, taskId: (await row.json()).id, terminal: { id, generation } };
-  }, path, expired);
+  }, path, expired, traffic.proof);
   if (expired) {
     assert.deepEqual(result, { task: 409, preview: 409, errors: ['stale-scope', 'stale-scope'] });
     return;
@@ -33,9 +34,9 @@ async function probe({ evaluate, traffic }, task, scope, expired) {
   assert.equal(result.preview, 200);
   assert.ok(Number.isSafeInteger(result.terminal.id));
   const { id, generation } = result.terminal;
-  const row = await viewer(evaluate, path + '/terminals/' + id + '/view?after=0&generation=' + generation, 'terminal');
+  const row = await viewer(evaluate, path + '/terminals/' + id + '/view?after=0&generation=' + generation, 'terminal', traffic.proof);
   assert.deepEqual(row, { taskId: task, id, generation, privateOwner: true });
-  assert.deepEqual(traffic.statuses('/phone/open'), [401, 200]);
+  assert.deepEqual(traffic.statuses('/phone/open'), traffic.proof ? [200] : [401, 200]);
   return result.terminal;
 }
 
@@ -43,14 +44,15 @@ async function probe({ evaluate, traffic }, task, scope, expired) {
 // tabs expire. This needs no browser download or external website.
 async function blankTab({ evaluate, traffic }, task) {
   const path = '/phone/' + traffic.scope() + '/api/desktop-browser/runtime/tasks/' + task + '/stream';
-  const id = await viewer(evaluate, path, 'browser');
+  const id = await viewer(evaluate, path, 'browser', traffic.proof);
   assert.match(id, /^[\da-f-]{36}$/);
   return id;
 }
 
-function viewer(evaluate, path, kind) {
-  return evaluate(async ({ defaultView: win }, route, tool) => {
-    const socket = new win.WebSocket('wss://' + win.location.host + route);
+function viewer(evaluate, path, kind, proof) {
+  return evaluate(async ({ defaultView: win }, route, tool, proof) => {
+    const socket = proof ? new win.WebSocket('ws://' + win.location.host + route, 'elevenex.' + proof)
+      : new win.WebSocket('wss://' + win.location.host + route);
     socket.binaryType = 'arraybuffer';
     let timer;
     try {
@@ -82,7 +84,7 @@ function viewer(evaluate, path, kind) {
       clearTimeout(timer);
       socket.close();
     }
-  }, path, kind);
+  }, path, kind, proof);
 }
 
 module.exports = { probe, blankTab };

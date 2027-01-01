@@ -55,7 +55,7 @@ struct PhoneFixture {
     app: String,
 }
 
-/// Both phone trials use the same local checkout, Echo, real browser host and
+/// The phone trials use the same local checkout, Echo, real browser host and
 /// deterministic app helper. The agent's MCP credential stays in this process.
 async fn phone_fixture() -> PhoneFixture {
     use crate::browser::Agent;
@@ -129,10 +129,21 @@ async fn paired_phone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "node scripts/phone-client-test.mjs builds the production phone and isolates Electron"]
 async fn paired_phone_client() {
-    use http::Method;
-    use tokio::io::{AsyncBufReadExt, BufReader};
+    phone_client(None).await;
+}
 
-    let electron = std::env::var_os("PHONE_TEST_ELECTRON").expect("use phone-client-test.mjs");
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "node scripts/phone-connect-test.mjs builds and isolates the mobile and desktop peers"]
+async fn connect_phone_client() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    phone_client(Some(listener)).await;
+}
+
+async fn phone_client(connect: Option<tokio::net::TcpListener>) {
+    use http::Method;
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+
+    let electron = std::env::var_os("PHONE_TEST_ELECTRON").expect("use the phone trial runner");
     let PhoneFixture { mut world, task, session, app, .. } = phone_fixture().await;
     let path = format!("/api/desktop-workspace/tasks/{task}");
     let branch = world.get(&path).await.ok()["branchName"].clone();
@@ -146,12 +157,24 @@ async fn paired_phone_client() {
     });
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let profile = world.folder.path().join("electron");
-    let mut child = tokio::process::Command::new(electron)
-        .arg(root.join("desktop/test/phone-client.cjs"))
+    let mut command = tokio::process::Command::new(electron);
+    // The test fixture joins desktop TLS to remote::run across processes.
+    // Never leave an unauthenticated engine bridge on the loopback interface.
+    let ticket = base::hex_token(32);
+    if let Some(listener) = &connect {
+        command
+            .arg(root.join("desktop/test/phone-connect.cjs"))
+            .env("PHONE_TEST_BRIDGE", listener.local_addr().unwrap().port().to_string())
+            .env("PHONE_TEST_TICKET", &ticket);
+    } else {
+        command
+            .arg(root.join("desktop/test/phone-client.cjs"))
+            .env("PHONE_TEST_ENGINE", &world.base)
+            .env("PHONE_TEST_KEY", KEY);
+    }
+    let mut child = command
         .arg(format!("--user-data-dir={}", profile.display()))
         .env_remove("ELECTRON_RUN_AS_NODE")
-        .env("PHONE_TEST_ENGINE", &world.base)
-        .env("PHONE_TEST_KEY", KEY)
         .env("PHONE_TEST_WORK", work.to_string())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -162,6 +185,7 @@ async fn paired_phone_client() {
     // observed them. This pipe is private to the test process and Electron main.
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut released = false;
+    let mut completed = connect.is_none();
     let run = async {
         while let Some(line) = output.next_line().await? {
             if line == "ECHO_CONTINUE" && !released {
@@ -173,11 +197,39 @@ async fn paired_phone_client() {
                 world.agent.go_on();
                 continue;
             }
-            println!("{line}");
+            if line == "CONNECT_TRIAL_COMPLETE" {
+                completed = true;
+            } else {
+                println!("{line}");
+            }
         }
         child.wait().await
     };
-    let result = tokio::time::timeout(Duration::from_secs(120), run).await;
+    let port = world.engine.as_ref().unwrap().address().unwrap().port();
+    let bridges = async {
+        if let Some(listener) = connect {
+            loop {
+                let mut stream = listener.accept().await.unwrap().0;
+                let mut proof = [0; 64];
+                stream.read_exact(&mut proof).await.unwrap();
+                assert!(proof == ticket.as_bytes());
+                let (input, output) = stream.into_split();
+                let wanted = remote::Wanted::Running {
+                    place: remote::Place::Port(port),
+                    key: remote::Key::new(KEY).unwrap(),
+                };
+                remote::run(input, output, wanted).await;
+            }
+        }
+        std::future::pending::<()>().await
+    };
+    let result = tokio::time::timeout(Duration::from_secs(120), async {
+        tokio::select! {
+            result = run => result,
+            () = bridges => unreachable!(),
+        }
+    })
+    .await;
     if !matches!(result, Ok(Ok(_))) {
         let _ = child.kill().await;
     }
@@ -185,6 +237,7 @@ async fn paired_phone_client() {
     world.close().await;
     assert!(result.expect("phone client timed out").unwrap().success());
     assert!(released, "the phone never saw both streaming turns");
+    assert!(completed, "Connect did not finish revocation and cleanup");
     assert_eq!(remaining.ok()["terminals"], json!([]), "a phone terminal outlived revocation");
     // Deliberately leave follow-up drafts in the UI. Only explicit sends may
     // reach Echo, exactly once each, after the fixture's initial greeting.
