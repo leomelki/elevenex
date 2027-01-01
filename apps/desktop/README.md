@@ -33,21 +33,17 @@ servers, see [servers](REMOTE_DEVELOPMENT.md).
 
 ## Phone access
 
-Use **Elevenex Connect** in the native phone app. For installation, see the
-[iOS device guide](../ios/README.md#device-and-distribution) or the
-[Android build guide](../android/README.md#build-locally).
+The native apps use **Elevenex Connect** only. Follow the
+[phone walkthrough](../../docs/phone-start.md) to share this computer,
+compare codes and open a workspace with the same provider and account.
+Keep Elevenex running. For local installs see
+[Android debug builds](../android/README.md#install-a-debug-build) or
+[iOS simulator and device requirements](../ios/README.md#build-the-native-app).
 
-1. On the computer you want to reach, choose **Machines → Sign in**. Choose
-   **Add this computer**, confirm **Allow remote access** and keep Elevenex running.
-   This gives approved devices shell access as you. Leave other computers private.
-2. In the phone app, use the same Google or GitHub account. On an already
-   approved computer open **Machines → Review access** and choose **Review**.
-   Compare the device code on both screens. Only if it matches, confirm on the
-   phone and approve on the trusted computer.
-3. Open the shared computer in **Machines** on the phone. To remove the phone's
-   access to all shared machines, use **Machines → Account → Revoke…** beside
-   that device. **Stop sharing** instead closes incoming Connect access to
-   this computer for everyone. See [Connect](src/connect/README.md).
+On an approved desktop, **Machines → Review access** opens pending requests.
+In **Account**, **Revoke…** removes a device's access to all shared machines.
+**Stop sharing** ends incoming Connect access to this computer for everyone.
+See [Connect access and security](src/connect/README.md).
 
 ### Optional web browser access
 

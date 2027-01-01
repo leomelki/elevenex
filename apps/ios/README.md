@@ -1,25 +1,31 @@
 # Elevenex for iPhone and iPad
 
-The native **Machines** screen uses [Elevenex Connect](../desktop/src/connect/README.md). Sign in with the same provider as your other devices. Google and GitHub identities are separate even when they share an email address. A phone is an access-only device. Sharing is configured on the desktop or Linux server.
+The app uses **Elevenex Connect** only. Follow the [phone walkthrough](../../docs/phone-start.md) to sign in, compare codes and open a shared machine.
 
 ## Using Connect
 
-1. Choose Google or GitHub. Read the sign-in code **before** tapping **Open browser**. Compare it in the system browser and cancel if it differs. Return to Elevenex after completing provider sign-in.
-2. When approval is required, open **Account** on an approved device. Compare the **second** code on the requesting and approved devices. Confirm on the phone and approve on the other device only when every group matches. Waiting for approval never grants access.
-3. Choose an online desktop or server. Machines lists shared hosts, including offline ones. Account also lists access-only devices and pending requests. Review the name, account and code before approving, rejecting or revoking. Approval grants control of shared machines and the ability to approve other devices.
-4. To switch, tap the machine on Desk or swipe down with two fingers. The leading-edge Back gesture uses page history first. At the root it returns to Machines. A hardware keyboard supports ⌘[ for Back and ⇧⌘M for Machines. VoiceOver has Escape and a Show machines action. The Home Screen shortcut also returns to Machines.
-5. Returning to Machines disconnects and discards the web session. A fresh open or retry may lose unsaved page state. Check durable work before repeating an interrupted action. When offline, check the network and refresh. Check sharing on the host if it stays offline. A stalled workspace can be closed from the Home Screen shortcut and reopened.
-6. In **Account**, enable **Lock Elevenex** to require device authentication after backgrounding or a cold launch. Changing the setting requires authentication. An opaque window covers interruptions even with the lock off. Sign out from Account and check removal on another approved device if connectivity was interrupted.
+- Tap the person icon (**Account and privacy**) on **Machines**. In **Account** you can review devices, enable **Lock Elevenex** and sign out. Changing the lock requires device authentication. Check removal on another approved device if sign-out was interrupted.
+- On Desk, tap the machine name and **Back to Machines**, or swipe down with two fingers in the workspace. The leading-edge Back gesture uses page history first. At the root it returns to Machines. A hardware keyboard supports ⌘[ for Back and ⇧⌘M for Machines. VoiceOver has Escape and a Show machines action. The Home Screen shortcut also returns to Machines.
+- Returning to Machines closes the web session. Reopen the same machine to resume [saved writing](../../docs/phone.md#resume-writing-in-connect). Copy edits with storage warnings before leaving. Check the task or chat before repeating an interrupted action.
 
 ## Build the native app
 
-On a Mac with Xcode 16.3 or later and iOS 18.4 or newer device and simulator SDKs, follow the [local phone build guide](../../docs/phone-build.md) for the offline cache and Rust targets. From the repository root run
+Use a Mac with Xcode 16.3 or later and iOS device and simulator SDKs at 18.4 or later. Prepare the [offline caches and Rust targets](../../docs/phone-build.md#ios). From the repository root run
 
 ```sh
 pnpm phone:ios
 ```
 
-The command builds the production phone assets, compiles the release engine for the Mac's simulator architecture and arm64 devices, checks all five C exports in each archive and calls `sh scripts/ios.sh build` from `apps/ios`. The unsigned simulator app is `apps/ios/artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`.
+This builds the **unsigned simulator app** and Rust libraries for the Mac's simulator architecture and arm64 devices. To try the app on a booted iOS 18.4 or newer simulator, select its UUID from the list. Run from the repository root.
+
+```sh
+xcrun simctl list devices booted
+UDID='replace-with-your-booted-iOS-simulator-UUID'
+xcrun simctl install "$UDID" apps/ios/artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app
+xcrun simctl launch "$UDID" app.elevenex.phone
+```
+
+For a physical iPhone or iPad, the arm64 library alone is insufficient. Use `apps/ios/Elevenex.xcodeproj` in Xcode. Select the **Elevenex** scheme and a connected device running iOS or iPadOS 18.4 or later with Developer Mode enabled. Running on the device requires a separately signed build with an authorized development team, certificate and matching provisioning profile. The pnpm command does not provision, sign or install a device app.
 
 The shared scheme is **Elevenex** and the bundle ID is `app.elevenex.phone`. The 18.4 deployment target provides the WebKit Files panel delegate. Debug and Release link `apps/engine/target/<triple>/release/libelevenex_mobile.a` directly. The Xcode target selects the triple by SDK and architecture. A universal simulator destination needs both simulator triples. The module map in `Elevenex/CMobile` exposes the five C declarations.
 

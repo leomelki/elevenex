@@ -1,6 +1,9 @@
 # Local native phone builds
 
-Run one command from the repository root with the workspace dependencies already present.
+For sign-in and first use, see [Elevenex Connect on your phone](phone-start.md).
+These commands build local files only. Run from the repository root after
+[desktop setup](../apps/desktop/README.md#run) with the locked Electron binary
+available for icon generation.
 
 | Command | Host | Local outputs |
 | --- | --- | --- |
@@ -31,7 +34,11 @@ The wrapper runs `:app:bundleRelease` and `:app:assembleRelease`. Look under `ap
 - `bundle/release/app-release.aab`
 - `apk/release/app-release-unsigned.apk`
 
-The command runs `zipalign -c -P 16 4` on the APK and inspects all four libraries in each archive with NDK `llvm-readelf`. It checks architecture, ELF LOAD alignment, the five Rust exports, the JNI entry points and the JNI dependency on `libelevenex_mobile.so` by basename. See the [Android guide](../apps/android/README.md) for separate low-level Gradle and device trials.
+The command runs `zipalign -c -P 16 4` on the APK and inspects all four libraries in each archive with NDK `llvm-readelf`. It checks architecture, ELF LOAD alignment, the five Rust exports, the JNI entry points and the JNI dependency on `libelevenex_mobile.so` by basename.
+
+Neither release output is directly installable. For a test phone or emulator,
+[assemble and install a debug APK](../apps/android/README.md#install-a-debug-build)
+using the Rust libraries from this build.
 
 ## iOS
 
@@ -39,7 +46,10 @@ Use a native Mac shell, a configured Xcode 16.3 or later and both iOS SDKs at 18
 
 Xcode and `apps/ios/scripts/ios.sh` require `apps/engine/target/<triple>/release/libelevenex_mobile.a`, so iOS uses that directory even when `CARGO_TARGET_DIR` is set. Both archives must define all five C exports. The script's `build` action produces `apps/ios/artifacts/DerivedData/Build/Products/Debug-iphonesimulator/Elevenex.app`.
 
-For hosted tests only, use `pnpm phone:ios --test <UDID>` with the UUID of an already booted, disposable offline iOS simulator. Keep it running throughout the test. The default command selects no device. See the [iOS guide](../apps/ios/README.md) for the test setup and separately authorized signing procedure.
+Follow the [iOS guide](../apps/ios/README.md#build-the-native-app) to run the
+simulator app or prepare a separate signed device build. For hosted tests
+only, use `pnpm phone:ios --test <UDID>` with the UUID of an already booted,
+disposable offline iOS simulator. Keep it running throughout the test.
 
 ## Local regression checks
 

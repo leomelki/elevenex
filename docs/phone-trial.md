@@ -1,8 +1,9 @@
 # Try the production phone workspace offline
 
 Run either trial from the repository root. Both use a hidden Electron window,
-a disposable Git repository and the Rust engine with Echo. For installation
-on a device, follow [Elevenex Connect](../apps/desktop/README.md#phone-access).
+a disposable Git repository and the Rust engine with Echo. For a quick
+[no-account preview](phone-start.md#try-it-without-an-account) or
+[native setup](phone-start.md), start with the phone walkthrough.
 
 ## Connect through the mobile controller
 
@@ -100,25 +101,8 @@ app, exercise an OS vault or verify iOS and Android WebView behavior.
 This separate trial covers [browser pairing](phone-host.md) without a
 Connect account or device approval.
 
-From the repository root, use the [desktop prerequisites](../apps/desktop/README.md#run)
-with a graphical session for Electron, Git, the locked pnpm workspace and a
-Rust toolchain with the engine crates cached. The test uses a hidden window.
-It needs no account, Android SDK, physical phone, trusted development CA or
-network service.
-
-On Windows with Volta, Node 24.16.0 and the local gnullvm toolchain, run
-
-```powershell
-$env:CARGO_BUILD_JOBS = '3'
-$env:ELEVENEX_LLVM_MINGW = Join-Path $env:LOCALAPPDATA 'elevenex-toolchain/mingw/llvm-mingw-20261215-ucrt-x86_64'
-$env:npm_config_offline = 'true'
-pnpm install --frozen-lockfile --config.node-version=24.16.0 --prefer-offline
-node scripts/phone-client-test.mjs
-```
-
-The offline install needs the locked packages and Electron binary in the
-local cache. With dependencies installed and the native linker on PATH,
-run the trial with one command.
+Use the [same offline prerequisites](#connect-through-the-mobile-controller).
+From the repository root, run
 
 ```sh
 node scripts/phone-client-test.mjs
