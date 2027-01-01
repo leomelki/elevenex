@@ -45,7 +45,7 @@ public final class BindingChecks {
         }
         check(((ConnectProtocol.Store) parse("{\"type\":\"store\",\"id\":0,\"value\":null}")).value() == null,
                 "Explicit tombstone");
-        check("github".equals(new JSONObject(ConnectProtocol.signIn(false)).get("provider")), "Provider");
+        login();
         exports();
 
         Path directory = Files.createTempDirectory("connect-client");
@@ -66,12 +66,52 @@ public final class BindingChecks {
             worker.join(2000);
             check(delivered.get() && !worker.isAlive() && !send(h, value), "Store ack, event, cleanup");
             check("téléphone 🔐".equals(vault.read()), "Stored before ack");
+            AtomicBoolean stopped = new AtomicBoolean();
+            EncryptedVault denied = new EncryptedVault(directory.resolve("blocked"), create -> {
+                throw new IOException("private");
+            });
+            ConnectClient failed = new ConnectClient(directory, denied, Runnable::run, received -> {
+                throw new AssertionError("Unexpected event after failed write");
+            }, () -> stopped.set(true));
+            failed.run();
+            check(failed.storageFailed() && stopped.get() && !failed.send(ConnectProtocol.REFRESH),
+                    "Storage failure closes the controller and exposes only the recovery flag");
         } finally {
             Files.deleteIfExists(file);
             Files.deleteIfExists(directory);
         }
         launchRequest();
         System.out.println("Passed JNI, protocol, store acknowledgement, cancellation and loopback checks");
+    }
+
+    private static void login() throws Exception {
+        String code = "1234-5678-90AB-CDEF";
+        for (boolean value : new boolean[]{true, false}) {
+            JSONObject start = new JSONObject(ConnectProtocol.signIn(value));
+            check(start.length() == 4 && start.get("type").equals("sign-in")
+                    && start.get("provider").equals(value ? "google" : "github")
+                    && start.get("name").equals("Android phone") && start.get("waitForBrowser").equals(true),
+                    "Browser opt-in");
+            JSONObject signal = new JSONObject(ConnectProtocol.loginVisible(code, value));
+            check(signal.length() == 3 && signal.get("type").equals("login-visible")
+                    && signal.get("code").equals(code) && signal.get("visible").equals(value), "Login visibility");
+        }
+        String failure = """
+                {"type":"state","phase":"signed-out","devices":[],"error":"private","loginIssue":"%s"}""";
+        for (ConnectState.LoginIssue issue : ConnectState.LoginIssue.values()) {
+            String wire = issue.name().toLowerCase(java.util.Locale.ROOT).replace('_', '-');
+            ConnectState snapshot = ((ConnectProtocol.State) parse(failure.formatted(wire))).snapshot();
+            check(snapshot.error() && snapshot.loginIssue() == issue && !snapshot.toString().contains("private"),
+                    "Only known recovery reasons");
+        }
+        for (String event : new String[]{failure.formatted(code), failure.formatted("private"),
+                failure.formatted("expired").replace("signed-out", "pending"),
+                failure.formatted("expired").replace("\"private\"", "null"),
+                "{\"type\":\"state\",\"phase\":\"signed-out\",\"devices\":[],\"error\":\"private\"}"}) {
+            ConnectState snapshot = ((ConnectProtocol.State) parse(event)).snapshot();
+            check(snapshot.loginIssue() == ConnectState.LoginIssue.UNKNOWN && !snapshot.toString().contains("private")
+                    && !snapshot.toString().contains(code), "Redact unknown or misplaced sign-in details");
+        }
     }
 
     private static void exports() throws Exception {

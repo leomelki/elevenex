@@ -19,6 +19,7 @@ final class ConnectClient implements Runnable, AutoCloseable {
     private final Runnable unavailable;
     private volatile long handle;
     private volatile boolean closed;
+    private volatile boolean storageFailed;
     private volatile ExportEvent.Offer offered;
 
     ConnectClient(Path profile, EncryptedVault vault, Executor main,
@@ -60,6 +61,9 @@ final class ConnectClient implements Runnable, AutoCloseable {
                         vault.write(store.value());
                         ok = true;
                     } catch (IOException | GeneralSecurityException | RuntimeException failed) {
+                        // The failed acknowledgement closes this reader before a
+                        // controller storage issue can reach the sign-in page.
+                        storageFailed = true;
                         ok = false;
                     }
                     if (!send(ConnectProtocol.stored(store.id(), ok)) || !ok) return;
@@ -83,6 +87,10 @@ final class ConnectClient implements Runnable, AutoCloseable {
                 if (!closed) unavailable.run();
             });
         }
+    }
+
+    boolean storageFailed() {
+        return storageFailed;
     }
 
     boolean current(ExportEvent.Offer offer) {

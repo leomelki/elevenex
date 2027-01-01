@@ -73,6 +73,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        loginVisibility(focused);
         if (files == null) return;
         if (focused) files.transfer.resume();
         else files.transfer.lostFocus();
@@ -101,6 +102,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     @Override protected void onPause() {
         resumed = false;
         window.conceal();
+        loginVisibility(false);
         if (files != null) files.transfer.pause();
         if (dialog != null) dialog.dismiss();
         if (workspace != null) workspace.setForeground(false);
@@ -137,6 +139,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
             chooseMachine();
         }
         window.reveal();
+        loginVisibility(hasWindowFocus());
         updateBack();
         if (workspace != null) {
             workspace.setForeground(files == null && (screen == Screen.WORKSPACE || screen == Screen.CONNECTING));
@@ -200,6 +203,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
 
     private void stopClient() {
         window.nativePage.removeCallbacks(serviceTimeout);
+        if (pages != null) pages.detach();
         if (client != null) client.close();
         client = null;
         selected = null;
@@ -207,16 +211,32 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     private void unavailable() {
+        boolean failedLoginStore = client != null && client.storageFailed()
+                && pages.state() != null && pages.state().phase() == Phase.SIGNING_IN;
         stopClient();
         pages = null;
-        PhonePage page = new PhonePage(window.nativePage, R.string.unavailable,
-                getText(R.string.unavailable_hint), null, this::privacy);
+        PhonePage page = new PhonePage(window.nativePage, failedLoginStore ? R.string.login_failed : R.string.unavailable,
+                getText(failedLoginStore ? R.string.login_storage : R.string.unavailable_hint), null, this::privacy);
         page.action(R.string.retry, true, this::startClient);
         show(Screen.UNAVAILABLE, page, null, 0);
     }
 
     @Override public void present(PhonePage page, Runnable leave, int direction) {
         show(Screen.CONNECT, page, leave, direction);
+    }
+
+    private void loginVisibility(boolean focused) {
+        if (pages != null) pages.visibility(unlocked() && screen == Screen.CONNECT, focused, online);
+    }
+
+    @Override public boolean loginVisible(String code, boolean visible) {
+        if (client == null || pages.state().phase() != Phase.SIGNING_IN || !code.equals(pages.state().code())
+                || visible && (!unlocked() || !hasWindowFocus() || screen != Screen.CONNECT)) return false;
+        // Hiding must work even after onPause. Visibility has no acknowledgement
+        // and must never arm the command watchdog or interrupt a pending claim.
+        if (client.send(ConnectProtocol.loginVisible(code, visible))) return true;
+        unavailable();
+        return false;
     }
 
     @Override public boolean send(String command) {
@@ -236,10 +256,10 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
         if (event instanceof ConnectProtocol.Export export) {
             exportEvent(export.value());
         } else if (event instanceof ConnectProtocol.State update) {
-            window.nativePage.removeCallbacks(serviceTimeout);
             ConnectState next = update.snapshot();
             ConnectState before = pages.state();
-            pages.update(next, screen == Screen.CONNECT);
+            if (!pages.update(next, screen == Screen.CONNECT)) return;
+            window.nativePage.removeCallbacks(serviceTimeout);
             if (files != null && !next.canOpen(selected)) files.transfer.cancel();
             window.offline(!online || next.phase() == Phase.OFFLINE);
             if (selected == null) return;
@@ -425,14 +445,14 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     private void networkChanged(boolean connected) {
         boolean recovered = !online && connected;
         online = connected;
+        loginVisibility(hasWindowFocus());
         if (!online && files != null) files.transfer.cancel();
         window.offline(!online || pages != null && pages.state() != null && pages.state().phase() == Phase.OFFLINE);
         if (recovered) refresh();
     }
 
     private void refresh() {
-        if (client != null && pages.state() != null && unlocked() && online
-                && pages.state().phase() != Phase.SIGNED_OUT && pages.state().phase() != Phase.SIGNING_IN) {
+        if (client != null && unlocked() && online && pages.canRefresh()) {
             send(ConnectProtocol.REFRESH);
         }
     }
@@ -448,7 +468,7 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     }
 
     @Override public boolean browse(String url) {
-        if (!unlocked() || screen != Screen.CONNECT || !browserUrl(url)) return false;
+        if (!unlocked() || !hasWindowFocus() || screen != Screen.CONNECT || !browserUrl(url)) return false;
         // Resolve an unrelated HTTPS origin first. A deep-link handler registered
         // just for Connect must never receive the browser capability.
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
@@ -486,9 +506,11 @@ public final class MainActivity extends Activity implements Workspace.Events, Co
     private void show(Screen next, PhonePage page, Runnable leave, int direction) {
         if (workspace != null) workspace.setForeground(false);
         window.show(page, screen == null ? 0 : direction);
+        boolean changed = screen != next;
         screen = next;
         back = leave;
         updateBack();
+        if (changed) loginVisibility(hasWindowFocus());
     }
 
     private void updateBack() {

@@ -204,8 +204,23 @@ final class ConnectProtocol {
         if (phase == Phase.ONLINE && !data.isNull("confirmed") && !confirmed) {
             throw new JSONException("Unconfirmed directory");
         }
+        boolean failed = !data.isNull("error");
+        LoginIssue issue = phase == Phase.SIGNED_OUT && failed && data.opt("loginIssue") instanceof String value
+                ? switch (value) {
+                    case "start" -> LoginIssue.START;
+                    case "expired" -> LoginIssue.EXPIRED;
+                    case "claim-network" -> LoginIssue.CLAIM_NETWORK;
+                    case "claim-refused" -> LoginIssue.CLAIM_REFUSED;
+                    case "claim-format" -> LoginIssue.CLAIM_FORMAT;
+                    case "directory-network" -> LoginIssue.DIRECTORY_NETWORK;
+                    case "directory-refused" -> LoginIssue.DIRECTORY_REFUSED;
+                    case "directory-invalid" -> LoginIssue.DIRECTORY_INVALID;
+                    case "storage" -> LoginIssue.STORAGE;
+                    case "limited" -> LoginIssue.LIMITED;
+                    default -> LoginIssue.UNKNOWN;
+                } : LoginIssue.UNKNOWN;
         return new ConnectState(phase, optional(data, "account"), confirmed, optional(data, "code"),
-                !data.isNull("error"), devices);
+                failed, devices, issue);
     }
 
     private static long unsigned(JSONObject data, String key) throws JSONException {
@@ -231,7 +246,11 @@ final class ConnectProtocol {
 
     static String signIn(boolean google) {
         return new JSONObject(Map.of("type", "sign-in", "provider", google ? "google" : "github",
-                "name", "Android phone")).toString();
+                "name", "Android phone", "waitForBrowser", true)).toString();
+    }
+
+    static String loginVisible(String code, boolean visible) {
+        return new JSONObject(Map.of("type", "login-visible", "code", code, "visible", visible)).toString();
     }
 
     static String confirm(String code) {

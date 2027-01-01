@@ -10,9 +10,18 @@ import java.util.regex.Pattern;
 
 /** Only verified Connect snapshots can supply targets for native actions. */
 record ConnectState(Phase phase, String account, boolean confirmed, String code,
-                    boolean error, List<Device> devices) {
+                    boolean error, List<Device> devices, LoginIssue loginIssue) {
     enum Phase { SIGNED_OUT, SIGNING_IN, PENDING, ONLINE, OFFLINE }
     enum Host { DESKTOP, SERVER }
+    enum LoginIssue {
+        START, EXPIRED, CLAIM_NETWORK, CLAIM_REFUSED, CLAIM_FORMAT, DIRECTORY_NETWORK,
+        DIRECTORY_REFUSED, DIRECTORY_INVALID, STORAGE, LIMITED, UNKNOWN
+    }
+
+    ConnectState(Phase phase, String account, boolean confirmed, String code,
+                 boolean error, List<Device> devices) {
+        this(phase, account, confirmed, code, error, devices, LoginIssue.UNKNOWN);
+    }
 
     private static final Pattern CODE = Pattern.compile("[A-F0-9]{4}(-[A-F0-9]{4}){3}");
     private static final Pattern START = Pattern.compile(
