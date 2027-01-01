@@ -1,0 +1,34 @@
+<ex-chat [exchanges]="exchanges()" [centerComposer]="!message()" [actions]="[]" [stoppable]="false" [promptEditing]="true"
+  (promptEditRequested)="edit()" (retry)="act()">
+  <div chatContent>
+    @if (message(); as shown) { <p class="visually-hidden" role="status">{{ shown.error || shown.activity }}</p> }
+  </div>
+  <div chatComposer class="session-composer">
+    @if (!message()) {
+      <ex-session-welcome (animate.leave)="leaveWelcome($event)" [manageable]="false" [pending]="loading()" [expected]="start.expectedCards()"
+        [presets]="start.agents.cards()" [value]="start.agents.card()" [note]="note()" (selected)="pick($event)" />
+    }
+    @if (start.limit(); as limit) { <p class="limit" role="alert">{{ limit }}</p> }
+    <ex-composer
+      [draft]="start.draft()" (draftChange)="start.write($event)" [clearOnSubmit]="false" (submitted)="submit($event)"
+      [submissionDisabled]="!!message() || !!start.tooLong()"
+      [editorLabel]="message() ? 'Next message' : 'What should we work on?'"
+      [placeholder]="message() ? 'Write the next message…' : 'Describe it in your own words…'"
+      [showSettings]="false" [showTools]="false" [showDictation]="false" [mentionsEnabled]="false"
+      [agent]="start.agents.agent()" [harnesses]="start.agents.harnesses()" [agentLocked]="false" [hideAgent]="!!message()" [showFork]="false" [showSavePreset]="false"
+      [modelsLoading]="start.agents.loading()" [reasoningAvailable]="start.agents.catalog()?.reasoningAvailable ?? false" [fastAvailable]="start.agents.catalog()?.fastAvailable ?? false"
+      (agentChanged)="start.agents.change($event)"
+      [attachmentsEnabled]="!message()" [attachments]="start.files()" (filesAttached)="start.attach($event)" (attachmentRemoved)="detach($event)"
+      (focusLastMessage)="focusMessage()" />
+    <ex-fold [open]="choosing()">
+      <div class="foot">
+        @if (notice(); as shown) {
+          <p class="notice" role="status"><span [title]="shown.text">{{ shown.text }}</span>@if (shown.action) { <button exButton size="sm" variant="ghost" (click)="shown.run?.()">{{ shown.action }}</button> }</p>
+        } @else {
+          <ex-start-place animate.enter="foot-in" [line]="start.line()" [place]="start.place()" [repositories]="start.options()?.repositories ?? []" [projects]="workspace.projects()"
+            [searching]="start.options()?.searching ?? false" [machine]="machine().name" [listFolders]="workspace.folderProvider()" (chosen)="choose($event)" (closed)="composer()?.focusEditor()" />
+        }
+      </div>
+    </ex-fold>
+  </div>
+</ex-chat>

@@ -78,7 +78,7 @@
       (contextmenu)="entry.preset && edit($event, entry.id)"
       (picked)="activate(entry.id)"
     />
-    @if (entry.preset) {
+    @if (entry.preset && manageable()) {
       @if (editing()) {
         @let removeLabel = 'Remove ' + (entry.preset.preset || entry.preset.modelLabel || entry.preset.model);
         <button exButton class="tile-action remove" variant="ghost" size="sm"

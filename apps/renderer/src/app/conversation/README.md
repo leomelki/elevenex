@@ -80,6 +80,8 @@ These standalone OnPush components consume renderer view models and emit typed i
   Edit mode seeds the name and settings from `initial`. Exclude the edited
   record from `names`. Optional `chatSettings` adds a This chat row that copies
   that mix into the draft and reads In use once the draft matches it.
+- `ChatExchange.activity` names what happens before an agent works and takes the place of “Working”, without a time or a disclosure. `errorAction` names what a failed turn offers instead of “Retry”.
+- `PresetPicker.manageable` set to false leaves out editing, for a place where presets can only be chosen.
 - `SessionStart` selects the provided or first preset, offers task/branch rename intents, and accepts a projected composer. Workspace preparation never disables typing by itself. Readiness and deferred first-message delivery belong to the future session controller.
 - `SideThread` is reusable panel content. When hosted in an overlay, set `trapFocus` to true and own dismissal through `closed`; the CDK restores focus to its originating element. The host owns popover placement. Promote is an intent, never a hidden fork operation.
 - `JobBriefComponent` renders the supplied opening brief of a git-helper session. Inputs are `title`, `time`, and `id`; project the brief as text with inline `code`. It never inserts messages in sessions or starts a helper. The owner supplies what happened, what judgement is needed, and when to stop.

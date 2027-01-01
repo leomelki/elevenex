@@ -14,7 +14,8 @@ export class MachineStartupFixture {
     ? window.elevenex.writeClipboardText(text)
     : navigator.clipboard.writeText(text);
   readonly platform = 'darwin' as const;
-  private state: MachineState = { revision: 0, hasOpenedMachine: false, settingsError: null, hosts: [], remoteMachines: [],
+  /** A window that opens on Home. `reset()` makes it the first run, which opens this computer by itself. */
+  private state: MachineState = { revision: 0, hasOpenedMachine: true, settingsError: null, hosts: [], remoteMachines: [],
     localBackend: { phase: 'starting', version: null }, environment: emptyEnvironment(), launchSelection: null };
   private scope: BackendClientState = { revision: 0, scope: null };
   private readonly listeners = new Set<(state: MachineState) => void>();

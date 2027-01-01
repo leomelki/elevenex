@@ -6,13 +6,15 @@ import { WorkspaceStore } from './workspace.store';
 @Component({
   selector: 'ex-workspace-project-rail',
   imports: [ProjectRailComponent],
-  template: `<ex-project-rail [projects]="projects()" [activeId]="store.activeProject()" [all]="all()" (selectProject)="store.selectProject($event)" (addProject)="store.openNewProject($event)" />`,
+  template: `<ex-project-rail [projects]="projects()" [activeId]="store.activeProject()" [all]="all()" (selectProject)="pick($event)" (addProject)="store.openNewProject($event)" />`,
   styles: `:host { display: block; height: 100%; }`,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WorkspaceProjectRailComponent {
   protected readonly store = inject(WorkspaceStore);
   private readonly leads = inject(LeadStore, { optional: true });
+  /** Somebody who is about to start something picks where. What was open there last stays out of the way. */
+  protected pick(id: string): void { void this.store.selectProject(id, this.leads?.creating() ? { restoreSession: false } : {}); }
   /** Open questions of leads wait for a person like a conversation that asks. */
   private readonly questions = computed(() => {
     const counts = new Map<string, number>();

@@ -13,8 +13,10 @@ import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 import { SmartAppControlDialogComponent } from './smart-app-control-dialog.component';
 
 async function flush(): Promise<void> { await Promise.resolve(); await Promise.resolve(); TestBed.tick(); }
-function setup() {
+/** A window that opens on Home, unless it is about the first run. */
+function setup(firstRun = false) {
   TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, MachineLauncherService, MachineActionsService, SshSetupService, BackendClientService, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
+  TestBed.inject(MachineStartupFixture).reset(!firstRun);
   return { platform: TestBed.inject(MachineStartupFixture), connection: TestBed.inject(MachineConnectionService), launcher: TestBed.inject(MachineLauncherService) };
 }
 
@@ -138,6 +140,47 @@ describe('Production machine application', () => {
     expect(machineCards(separate, null)).toHaveLength(3);
   });
 
+  it('opens this computer by itself on the first run of the app, and stays on Home after that', async () => {
+    const { platform, launcher } = setup(true);
+    const select = vi.spyOn(platform, 'selectEnvironment');
+    platform.setLocal({ phase: 'idle', version: null });
+    await flush();
+    expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'local' });
+    expect(launcher.pendingId()).toBe('local');
+    expect(launcher.direct()).toBe(true);
+    launcher.workspacePrepared('local', launcher.workspaceGeneration()); await flush();
+    // Writing can begin while the engine still starts.
+    expect(launcher.open()).toBe(true); expect(launcher.pendingId()).toBe('local');
+    expect((await platform.machineState()).hasOpenedMachine).toBe(false);
+    platform.ready(); await flush();
+    expect(launcher.pendingId()).toBeNull();
+    expect((await platform.machineState()).hasOpenedMachine).toBe(true);
+    launcher.home(); await flush();
+    expect(launcher.open()).toBe(false); expect(launcher.direct()).toBe(false); expect(launcher.pendingId()).toBeNull();
+  });
+
+  it('opens again when it is picked between leaving and the next render, ready or not', async () => {
+    const { platform, launcher } = setup(); await flush();
+    await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration()); await flush();
+    expect(launcher.open()).toBe(true); expect(launcher.pendingId()).toBe('local');
+    for (const ready of [false, true]) {
+      if (ready) { platform.ready(); await flush(); }
+      launcher.home(); await launcher.choose('local'); await flush();
+      expect(launcher.open()).toBe(true); expect(launcher.pendingId()).toBe(ready ? null : 'local');
+    }
+  });
+
+  it('stays in the open view with its failure, and tries again from there', async () => {
+    const { platform, launcher } = setup(true); await flush();
+    launcher.workspacePrepared('local', launcher.workspaceGeneration()); await flush();
+    platform.fail(); await flush();
+    expect(launcher.open()).toBe(true); expect(launcher.pendingId()).toBeNull();
+    expect(launcher.current()?.error?.step).toContain('download was interrupted');
+    await launcher.retry(); await flush(); platform.ready(); await flush();
+    expect(launcher.open()).toBe(true);
+    expect((await platform.machineState()).hasOpenedMachine).toBe(true);
+  });
+
   it('leaves the local engine idle on Home until its card is chosen', async () => {
     const { platform, launcher } = setup();
     const select = vi.spyOn(platform, 'selectEnvironment');
@@ -175,10 +218,11 @@ describe('Production machine application', () => {
     expect(fixture.nativeElement.querySelector('button').disabled).toBe(true);
   });
 
-  for (const fromMenu of [false, true]) it(`cancels a settling launch when disconnected ${fromMenu ? 'through its menu' : 'by another window'}`, async () => {
+  for (const fromMenu of [false, true]) it(`goes back Home when a first connection is ended ${fromMenu ? 'through its menu' : 'by another window'}`, async () => {
     const { platform, launcher, connection } = setup(), actions = TestBed.inject(MachineActionsService); await flush();
     const host = await connection.addHost({ name: 'Dev', host: 'dev' });
-    await launcher.choose(host.id); launcher.workspacePrepared(host.id, launcher.workspaceGeneration()); platform.ready(); await flush(); expect(launcher.pendingId()).toBe(host.id);
+    await launcher.choose(host.id); launcher.workspacePrepared(host.id, launcher.workspaceGeneration()); await flush();
+    expect(launcher.pendingId()).toBe(host.id); expect(launcher.open()).toBe(true);
     if (fromMenu) await actions.act({ action: 'disconnect', event: { machine: actions.machines().find(machine => machine.id === host.id)!, card: document.createElement('button'), x: 0, y: 0, fromButton: true } });
     else await platform.disconnectRemote();
     await flush(); await vi.advanceTimersByTimeAsync(1000); await flush();
@@ -237,36 +281,35 @@ describe('Production machine application', () => {
     expect(stop).toHaveBeenCalledOnce(); expect(connection.state()?.localBackend.phase).toBe('ready');
   });
 
-  it('waits for preparation to settle, persists only after opening and returns to the same Home', async () => {
-    const { platform, launcher } = setup(); await flush();
+  it('opens before the machine is ready, persists only once it is and returns to the same Home', async () => {
+    const { platform, launcher } = setup(true); await flush(); launcher.home(); await flush();
     await launcher.choose('local'); await flush();
     launcher.workspacePrepared('local', launcher.workspaceGeneration());
     expect(launcher.firstRun()).toBe(true); expect(launcher.open()).toBe(false);
+    await flush(); await launcher.choose('local'); // Repeated clicks coalesce.
+    expect(launcher.open()).toBe(true); expect(launcher.pendingId()).toBe('local'); expect(launcher.firstRun()).toBe(true);
     platform.ready(); await flush();
-    await launcher.choose('local'); // Repeated clicks coalesce during the settling beat.
-    await vi.advanceTimersByTimeAsync(449); expect(launcher.open()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1); await flush();
-    expect(launcher.open()).toBe(true); expect(launcher.firstRun()).toBe(false);
+    expect(launcher.pendingId()).toBeNull(); expect(launcher.open()).toBe(true); expect(launcher.firstRun()).toBe(false);
     expect((await platform.machineState()).hasOpenedMachine).toBe(true);
     launcher.home(); await flush();
     expect(launcher.open()).toBe(false); expect(launcher.machines()[0]?.conn).toBe('live');
   });
 
   it('cancels pending opening on navigation, failure and destruction', async () => {
-    const { platform, launcher } = setup(); await flush();
+    const { platform, launcher } = setup(true); await flush(); launcher.home();
     await launcher.choose('local'); launcher.home(); platform.ready(); await flush();
     await vi.advanceTimersByTimeAsync(1000); expect(launcher.open()).toBe(false);
     platform.setLocal({ phase: 'starting', version: null }); await launcher.choose('local'); await flush();
     platform.fail(); await flush(); expect(launcher.pendingId()).toBeNull();
-    platform.setLocal({ phase: 'starting', version: null }); await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration()); platform.ready(); await flush();
-    TestBed.resetTestingModule(); await vi.advanceTimersByTimeAsync(1000);
+    platform.setLocal({ phase: 'starting', version: null }); await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration());
+    TestBed.resetTestingModule(); platform.ready(); await vi.advanceTimersByTimeAsync(1000);
     expect(launcher.open()).toBe(false); expect((await platform.machineState()).hasOpenedMachine).toBe(false);
   });
 
   it('lets the last selection win and opens a separate window without changing this one', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'Dev', host: 'dev' });
-    await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration()); platform.ready(); await flush();
+    await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration());
     await launcher.choose(host.id); await flush();
     await vi.advanceTimersByTimeAsync(500); expect(launcher.open()).toBe(false);
     platform.ready(); await flush();

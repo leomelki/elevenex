@@ -1,0 +1,35 @@
+@let text = line();
+<p class="line" cdkOverlayOrigin #origin="cdkOverlayOrigin">
+  @if (text.name) {
+    <span>{{ text.before }}</span><button #trigger type="button" [disabled]="disabled()" [attr.aria-label]="label()" aria-haspopup="dialog" [attr.aria-expanded]="open()" (click)="open() ? close() : show()"><bdi>{{ text.name }}</bdi><ex-icon name="chevron-down" [size]="12" /></button><span class="after">{{ text.after }}</span>
+  }
+</p>
+<ng-template cdkConnectedOverlay [cdkConnectedOverlayOrigin]="origin" [cdkConnectedOverlayOpen]="open()" [cdkConnectedOverlayPositions]="positions"
+  [cdkConnectedOverlayPush]="true" [cdkConnectedOverlayViewportMargin]="12" (overlayOutsideClick)="outside($event)" (detach)="open.set(false)">
+  <section class="menu" role="dialog" aria-label="Where to start" cdkTrapFocus (keydown.escape)="escape($event)">
+    @if (adding()) {
+      <header>
+        @if (rows().length) { <button type="button" class="back" aria-label="Back to the list" (click)="back()"><ex-icon name="back" [size]="14" /></button> }
+        <span>A folder on {{ machine() }}, or the address of a repository</span>
+      </header>
+      <ex-folder-suggestions [machine]="machine()" [(query)]="location" [listFolders]="listFolders()" [listOpen]="!!location()" (selected)="folder($event)" />
+    } @else {
+      <label class="search"><ex-icon name="search" [size]="14" />
+        <input #field [id]="id + '-search'" role="combobox" aria-autocomplete="list" aria-expanded="true" [attr.aria-controls]="id" [attr.aria-activedescendant]="id + '-' + at()"
+          aria-label="Find a repository, or paste a path or address" placeholder="Find a repository, or paste an address" autocomplete="off" spellcheck="false" [value]="query()" (input)="search(field.value)" (keydown)="key($event)" />
+      </label>
+      <div class="rows" role="listbox" [id]="id" aria-label="Repositories" [attr.aria-busy]="searching()" exFittedHighlight='[aria-selected="true"]' [highlightKey]="at() + ':' + rows().length + query()">
+        @for (row of rows(); track row.key; let index = $index) {
+          <button type="button" role="option" tabindex="-1" [id]="id + '-' + index" [attr.aria-selected]="at() === index" (mousedown)="$event.preventDefault()" (click)="pick(row.place)">
+            <ex-icon [name]="row.detail ? 'repo' : 'layers'" [size]="14" /><span class="name">{{ row.name }}</span><small><bdi>{{ row.detail }}</bdi></small>
+            @if (current(row)) { <ex-icon name="check" [size]="13" /> } @else if (at() === index) { <ex-kbd>↵</ex-kbd> }
+          </button>
+        }
+        @if (!rows().length && query()) { <p>Nothing here is called “{{ query() }}”.</p> }
+        @if (more()) { <p>Type to find the others.</p> }
+        @if (searching()) { <p role="status">Still looking…</p> }
+        <button type="button" role="option" tabindex="-1" class="add" [id]="id + '-' + rows().length" [attr.aria-selected]="at() === rows().length" (mousedown)="$event.preventDefault()" (click)="add(query())"><ex-icon name="plus" [size]="14" /><span class="name">Add a folder or an address…</span></button>
+      </div>
+    }
+  </section>
+</ng-template>

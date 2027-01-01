@@ -35,7 +35,6 @@ import {
   ChatLoadingComponent,
   ComposerComponent,
   QuestionCardComponent,
-  PresetPickerComponent,
   PresetCreatorComponent,
   ToolContentComponent,
   agentIdentity,
@@ -57,7 +56,6 @@ import {
 import {
   ButtonComponent,
   IconComponent,
-  DropdownComponent,
   FoldComponent,
   PresenceComponent,
   ToastComponent,
@@ -72,6 +70,9 @@ import { SessionPromptEditorComponent } from './session-prompt-editor.component'
 import { SessionAgentComponent, sessionInspectionKey, type InspectableAgent, type SessionAgentNavigation } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
+import { chatHarnesses, chatModels } from './chat-agents';
+import { FirstMessageTurns, type FirstMessage } from './session-chat-first-message';
+import { SessionWelcomeComponent } from './session-welcome.component';
 import { SessionPresetChangesComponent } from "./session-preset-changes.component";
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
@@ -115,13 +116,12 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     AgentUsageNoticeComponent,
     AgentMarkComponent,
     QuestionCardComponent,
-    PresetPickerComponent,
+    SessionWelcomeComponent,
     PresetCreatorComponent,
     SessionPresetChangesComponent,
     ToolContentComponent,
     ButtonComponent,
     IconComponent,
-    DropdownComponent,
     FoldComponent,
     PresenceComponent,
     ToastComponent,
@@ -129,7 +129,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     TickerComponent,
   ],
   templateUrl: "./session-chat.component.html",
-  styleUrl: "./session-chat.component.css",
+  styleUrls: ["./session-chat.component.css", "./session-start-layout.css"],
   host: {
     "(keydown)": "onKey($event)",
     "(dragover)": "dragOver($event)",
@@ -159,6 +159,22 @@ export class SessionChatComponent {
   readonly creationRetry = output<void>();
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
+  /** The first message of this conversation, until the transcript has it. */
+  readonly firstMessage = input<FirstMessage | null>(null);
+  readonly firstMessageAction = output<void>();
+  /** Kept after the task let go of it: the transcript can be a moment behind. */
+  private readonly begun = linkedSignal<{ readonly key: string; readonly message: FirstMessage | null }, FirstMessage | null>({
+    source: () => ({ key: this.identity(), message: this.firstMessage() }),
+    computation: (now, before) => now.message ?? (before?.source.key === now.key && !before.value?.error ? before.value : null),
+  });
+  /** The turn that took the place of the first message. History above it never does. */
+  private readonly firstTurn = linkedSignal<{ readonly key: string | undefined; readonly id: string | undefined }, string | undefined>({
+    source: () => ({ key: this.begun()?.key, id: this.store.before() ? undefined : this.agentExchanges()[0]?.id }),
+    computation: (now, before) => !now.key ? undefined : before?.source.key === now.key && before.value ? before.value : now.id,
+  });
+  private readonly firstTurns = new FirstMessageTurns();
+  /** Nobody has answered yet: the message waits for its workspace, or could not be sent. */
+  protected readonly waitingToStart = computed(() => !!this.begun() && !this.agentExchanges().length);
   readonly archived = input(false);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
@@ -233,7 +249,9 @@ export class SessionChatComponent {
     return true;
   }
   private readonly agentTurns = new SessionAgentTurnProjection();
-  protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
+  private readonly agentExchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
+    { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
+  readonly exchanges = computed(() => this.firstTurns.project(this.agentExchanges(), this.begun(), this.firstTurn()),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
   protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
@@ -471,32 +489,17 @@ export class SessionChatComponent {
     const catalog = this.modelCatalog.value();
     const catalogModels = state && catalog?.provider === state.provider ? catalog.models : [];
     const models = state?.models.length ? state.models : catalogModels;
-    return models.map((model) => ({
-      id: model.id,
-      label: model.label,
-      thinking: model.reasoningEfforts,
-      supportsFastMode: model.supportsFastMode,
-      ...limitFor(limits, model.id),
-    }));
+    return chatModels(models).map(model => ({ ...model, ...limitFor(limits, model.id) }));
   }, { equal: equalViewData });
   readonly providers = computed(() => this.store.state()?.providers ?? [], { equal: equalViewData });
   readonly harnesses = computed<readonly AgentHarness[]>(() => {
     const state = this.store.state();
     if (!state) return [];
-    return this.providers().map((provider) => ({
-      ...provider,
-      mark:
-        (
-          { claude: "Cl", codex: "Cx", pi: "Pi", opencode: "Oc" } as Readonly<
-            Record<string, string>
-          >
-        )[provider.id] ?? provider.label.slice(0, 2),
-      models: provider.id === state.provider ? this.models() : [],
-    }));
+    return chatHarnesses(this.providers(), state.provider, this.models());
   }, { equal: equalViewData });
   readonly showWelcome = computed(
     () =>
-      !this.archived() && !this.destination() &&
+      !this.archived() && !this.destination() && !this.begun() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&
@@ -521,9 +524,10 @@ export class SessionChatComponent {
     this.showWelcome() && this.presetFlow.editing() &&
     !this.store.starting(),
   );
-  protected readonly presetHeadingActions = computed<readonly ("edit" | "new")[]>(() => {
-    if (!this.presetFlow.presets().length && !this.presetEditing()) return ["new"];
-    return this.presetEditing() ? ["new", "edit"] : ["edit", "new"];
+  protected readonly welcomeStatus = computed(() => {
+    if (!this.store.starting()) return '';
+    const creation = this.creation();
+    return creation?.status === 'creating' ? 'Creating session… You can start writing.' : creation ? 'Your draft stays here while you finish creating the session.' : 'Getting your agent ready… You can keep writing.';
   });
   focusPreset(id?: string): void {
     afterNextRender(() => {
@@ -1032,6 +1036,7 @@ export class SessionChatComponent {
     void this.store.perform({ type: 'resume-queue' });
   }
   continue(): void {
+    if (this.waitingToStart()) { this.firstMessageAction.emit(); return; }
     this.store.setDraft("Please continue.");
     this.focusComposer();
   }

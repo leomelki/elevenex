@@ -135,6 +135,10 @@ export class TurnComponent implements OnChanges {
   readonly filesDiff = input<{ readonly add: number; readonly del: number }>();
   readonly sharedChanges = input(false);
   readonly error = input("");
+  /** What a failed turn offers instead of “Retry”. */
+  readonly errorAction = input<string>();
+  /** What happens before the agent works. A live turn says this instead of “Working”. */
+  readonly activity = input<string>();
   readonly open = input(false);
   readonly maxVisible = input(5);
   readonly author = input("Agent");
@@ -200,9 +204,10 @@ export class TurnComponent implements OnChanges {
   readonly workLabel = computed(() => {
     const status = this.status();
     const live = status === "live";
-    const seconds = live ? this.liveSeconds() : this.duration();
+    const activity = live ? this.activity() : undefined;
+    const seconds = activity ? 0 : live ? this.liveSeconds() : this.duration();
     const verb = live
-      ? "Working"
+      ? activity ?? "Working"
       : status === "stopped"
         ? "Stopped"
         : status === "failed"

@@ -20,6 +20,11 @@ import { WorkspacePanelHistory } from './workspace-panel-history';
 })
 export class WorkspaceNavigationComponent {
   readonly toolSearch = input(false);
+  /** The projects are there and nothing was started in them. */
+  protected readonly bare = computed(() => this.fresh() && !this.store.loading() && !this.store.tasks().length && !this.store.taskPage() && !this.leads?.cards().length);
+  /** Nothing was ever started here, so there is nothing to find, filter or go back to. */
+  readonly fresh = input(false);
+  protected readonly first = computed(() => this.fresh() && !this.store.projects().length && !this.store.closed() && !this.store.error());
   readonly searchRequested = output<void>();
   protected readonly tools = inject(PanelToolIntents);
   protected readonly searchShortcut = /Mac/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K';
@@ -46,6 +51,8 @@ export class WorkspaceNavigationComponent {
     return (issue?.closeFailed || issue?.message === error ? null : error) ?? this.store.resumeError();
   });
   protected readonly label = computed(() => this.store.selectedProject()?.name ?? 'All projects');
+  /** Four zeros tell nobody anything. */
+  protected readonly counted = computed(() => !!this.store.filter() || Object.values(this.store.counts()).some(count => count > 0));
   protected readonly projectMark = computed(() => this.store.projects().find(project => project.id === this.store.activeProject()));
   protected async removeSession(intent: { readonly taskId: string; readonly session: TaskSession }, deleting = false): Promise<void> {
     const origin = this.root.ownerDocument.activeElement, scope = this.store.scopeId();

@@ -12,6 +12,8 @@
 .desk-link :is(.replies, strong) { display: inline-flex; align-items: center; gap: var(--space-1); }
 .desk-link .replies { color: var(--accent); }
 @container workspace-sidebar (max-width: 220px) {
+  /* Alt with an arrow goes back and forward as well. What waits for somebody has no other place. */
+  .places > ex-icon-button { display: none; }
   .desk-link { gap: var(--space-1); }
   .desk-link:has(.replies + strong) > ex-icon { display: none; }
 }
@@ -69,6 +71,7 @@ h2 { margin: 0; font-size: var(--text-caption-size); color: var(--ink-muted); fo
 ex-status-summary { flex: none; }
 .notice { display: grid; gap: var(--space-2); padding: var(--space-3); color: var(--danger); font-size: var(--text-caption-size); }
 .notice button { justify-self: start; }
+.first { margin: 0; padding: var(--space-2) var(--space-3); color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); }
 .loading { color: var(--ink-muted); padding: var(--space-3); font-size: var(--text-caption-size); }
 .closed-tasks { padding: 0 var(--space-1) var(--space-2); }
 .section-heading {

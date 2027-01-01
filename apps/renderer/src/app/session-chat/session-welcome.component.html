@@ -1,0 +1,68 @@
+<div class="content">
+  <h1>{{ heading() }}</h1>
+  @if (status()) {
+    <p role="status">{{ status() }}</p>
+  } @else {
+    @if (manageable()) {
+      <div class="preset-heading">
+        @if (editing()) {
+          <span>Edit presets</span>
+        } @else if (defaultOptions().length) {
+          <ex-dropdown
+            class="default-preset"
+            label="Default preset for new chats"
+            prefix="Default:"
+            appearance="quiet"
+            [options]="defaultOptions()"
+            [value]="defaultPreset()"
+            placeholder="Choose preset"
+            [disabled]="disabled()"
+            (changed)="defaultChanged.emit($event)"
+          />
+        } @else {
+          <span>{{ presets().length ? 'Start with a preset' : 'Agent setup' }}</span>
+        }
+        @for (action of actions(); track action) {
+          @if (action === 'edit') {
+            <button exButton [variant]="editing() ? 'primary' : 'ghost'" size="sm"
+              data-preset-edit [disabled]="!editing() && disabled()"
+              [attr.aria-pressed]="editing()"
+              [attr.aria-keyshortcuts]="editing() ? 'Escape' : null"
+              (click)="editingChanged.emit(!editing())">
+              <ex-icon [name]="editing() ? 'check' : 'pencil'" [size]="13" />
+              {{ editing() ? 'Done' : 'Edit' }}
+            </button>
+          } @else {
+            <button exButton variant="ghost" size="sm" data-preset-new
+              [disabled]="disabled() || full()"
+              [title]="full() ? 'You can save up to 24 presets' : 'Save a starting configuration'"
+              (click)="presetRequested.emit()">
+              <ex-icon name="plus" [size]="13" />New preset
+            </button>
+          }
+        }
+      </div>
+    }
+    @if (pending()) {
+      <!-- Blank cards, so that the real ones take exactly this place. -->
+      <ex-preset-picker class="pending" inert aria-hidden="true" [adaptive]="true" [presets]="blanks()" [custom]="false" [manageable]="false" [disabled]="true" />
+      <p class="visually-hidden" role="status">Loading agents…</p>
+    } @else {
+      <ex-preset-picker
+        [adaptive]="true"
+        [presets]="presets()"
+        [value]="value()"
+        [custom]="manageable()"
+        [manageable]="manageable()"
+        [editedPreset]="editedPreset()"
+        [editing]="editing()"
+        [disabled]="disabled()"
+        (selected)="selected.emit($event)"
+        (editRequested)="editRequested.emit($event)"
+        (removed)="removed.emit($event)"
+        (moved)="moved.emit($event)"
+      />
+    }
+    @if (note()) { <p>{{ note() }}</p> }
+  }
+</div>

@@ -13,6 +13,8 @@ import { LaunchRect, MachineLaunchMotion, measureLaunchRect } from './machine-la
 export class MachineLaunchComponent implements OnChanges {
   readonly open = input(false);
   readonly machineId = input<string | null>(null);
+  /** Without it the view is simply there, as on the first run, where no card was picked. */
+  readonly animated = input(true);
   readonly transitionFinished = output<boolean>();
   private readonly transitioning = signal(false);
   readonly homeHeld = computed(() => this.open() || this.transitioning());
@@ -50,7 +52,7 @@ export class MachineLaunchComponent implements OnChanges {
       });
       this.motion ??= new MachineLaunchMotion({ host, home, pane, zoom, faces });
       const card = this.card(this.lastMachine), from = this.from; this.from = undefined;
-      void this.motion.play(opening, card, opening ? from : undefined).then(completed => {
+      void (this.animated() ? this.motion.play(opening, card, opening ? from : undefined) : Promise.resolve(true)).then(completed => {
         if (!completed || this.destroyRef.destroyed) return;
         this.transitioning.set(false);
         const destination = opening ? pane : home;

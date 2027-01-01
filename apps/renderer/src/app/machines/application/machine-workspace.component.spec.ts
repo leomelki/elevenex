@@ -518,20 +518,106 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(closed.componentInstance.wideReview()).toBe(false);
   });
 
-  it('shows project onboarding over inert shell regions and surfaces a read failure with recovery', async () => {
-    const { fixture, component, platform, root } = setup();
-    await settle(fixture);
-    platform.empty();
-    await settle(fixture);
-    expect(root.querySelector('ex-workspace-onboarding')).not.toBeNull();
-    expect(root.querySelector('.workspace-frame')?.hasAttribute('inert')).toBe(true);
-    platform.failure();
-    await settle(fixture);
-    expect(component.store.error()).toBeTruthy();
-    expect(root.textContent).toContain('Workspace unavailable');
-    platform.recoverWorkspace();
-    await settle(fixture);
-    expect(root.querySelector('ex-workspace-onboarding')).not.toBeNull();
+  describe('the chat that work begins in', () => {
+    beforeEach(() => { localStorage.clear(); sessionStorage.clear(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false); });
+    const field = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>('ex-start-chat textarea');
+    function type(root: HTMLElement, text: string): void {
+      const area = field(root)!;
+      area.value = text; area.dispatchEvent(new Event('input'));
+    }
+    const enter = (root: HTMLElement) => field(root)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    const bubble = (root: HTMLElement, within = '') => root.querySelector(within + ' ex-message')?.textContent?.trim();
+
+    it('is there before the machine and with no projects, and says what it could not read', async () => {
+      const { fixture, component, platform, root } = setup();
+      platform.empty(); platform.setLocal({ phase: 'starting', version: null });
+      await settle(fixture);
+      expect(field(root)).not.toBeNull();
+      expect(document.activeElement === field(root) || !root.isConnected).toBe(true);
+      expect(root.querySelector('ex-start-chat .notice')?.textContent).toContain('Connecting to This Mac');
+      platform.ready(); await settle(fixture);
+      expect(root.querySelector('ex-start-place')?.textContent).toContain('website');
+      platform.failure(); await settle(fixture);
+      expect(component.store.error()).toBeTruthy();
+      expect(root.querySelector('ex-start-chat .notice button')?.textContent).toContain('Try again');
+      platform.recoverWorkspace(); await settle(fixture);
+      expect(root.querySelector('ex-start-place')).not.toBeNull();
+    });
+
+    it('sends what was written while the machine connected, once, and keeps the field through the connection', async () => {
+      const { fixture, component, platform, root } = setup();
+      platform.empty(); platform.starts.pace = null; platform.setLocal({ phase: 'starting', version: null });
+      await settle(fixture);
+      type(root, 'Add dark mode'); enter(root); await settle(fixture);
+      expect(bubble(root, 'ex-start-chat')).toContain('Add dark mode');
+      expect(platform.starts.requests).toHaveLength(0);
+      type(root, 'And a switch for it');
+      platform.ready(); await settle(fixture);
+      expect(platform.starts.requests).toEqual([{ requestId: expect.any(String), text: 'Add dark mode', paths: ['/preview/website'] }]);
+      expect(component.store.selected()?.sessionId).toBe([...platform.starts.receipts.values()][0]?.session);
+      // Still the start view: the conversation waits for the workspace behind it.
+      expect(field(root)?.value).toBe('And a switch for it');
+      for (let step = 0; step < 3; step++) { platform.starts.next(); await settle(fixture); }
+      // The plan of the lead is read a moment after the engine told about it.
+      await vi.waitFor(async () => { await settle(fixture); expect(root.querySelector('ex-start-chat') === null).toBe(true); }, { timeout: 3000 });
+      expect(bubble(root, 'ex-session-chat')).toContain('Add dark mode');
+      expect(root.querySelector<HTMLTextAreaElement>('ex-session-chat textarea')?.value).toBe('And a switch for it');
+      expect(component.leads.tab()).toBe('Conversation');
+      expect(platform.starts.requests).toHaveLength(1);
+    });
+
+    it('opens with N and New, starts in the project of the rail, and goes back with Escape', async () => {
+      const { fixture, component, platform, root } = setup();
+      await settle(fixture);
+      component.store.selectSession({ taskId: '11', sessionId: '101' }); await settle(fixture);
+      expect(root.querySelector('ex-start-chat')).toBeNull();
+      component.shortcut(new KeyboardEvent('keydown', { key: 'n' })); await settle(fixture);
+      expect(root.querySelector('ex-start-chat')).not.toBeNull();
+      field(root)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle(fixture);
+      expect(root.querySelector('ex-start-chat')).toBeNull();
+      expect(component.store.selected()?.sessionId).toBe(101);
+      component.leads.creating.set(true); await settle(fixture);
+      type(root, 'Faster'); root.querySelector<HTMLButtonElement>('ex-project-rail [data-project-id="2"] button, ex-project-rail button[data-project-id="2"]')!.click(); await settle(fixture);
+      expect(component.store.activeProject()).toBe('2');
+      expect(root.querySelector('ex-start-place')?.textContent).toContain('Storefront');
+      expect(field(root)?.value).toBe('Faster');
+      type(root, 'Faster checkout'); enter(root); await settle(fixture);
+      expect(platform.starts.requests[0]).toMatchObject({ projectId: 2, text: 'Faster checkout' });
+      expect(platform.starts.requests[0]?.paths).toBeUndefined();
+    });
+
+    it('gives way to a conversation opened in another project, and keeps what was written', async () => {
+      const { fixture, component, root } = setup();
+      await settle(fixture);
+      await component.store.selectProject('1'); component.leads.creating.set(true); await settle(fixture);
+      type(root, 'Later'); await settle(fixture);
+      await component.store.selectProject('2'); component.store.selectSession({ taskId: '13', sessionId: '104' });
+      await settle(fixture);
+      expect(component.store.selected()?.sessionId).toBe(104);
+      expect(field(root)).toBeNull();
+      component.leads.creating.set(true); await settle(fixture);
+      expect(field(root)?.value).toBe('Later');
+    });
+
+    it('shows a message that the engine still holds after a reload, and what stopped it', async () => {
+      const { fixture, component, platform, root } = setup();
+      await settle(fixture);
+      platform.starts.pace = null;
+      const receipt = await platform.workspaceStart('scope', { requestId: 'f5a4d1f0-6f2b-4c0e-9d3e-1f2a3b4c5d6e', text: 'Sent from another window' });
+      if (!receipt.ok) throw new Error('No receipt');
+      await settle(fixture);
+      await component.store.openSession(component.store.scopeId()!, { taskId: receipt.value.task, sessionId: receipt.value.session }); await settle(fixture);
+      expect(bubble(root, 'ex-session-chat')).toContain('Sent from another window');
+      expect(root.querySelector('ex-session-chat ex-turn')?.textContent).toContain('Preparing the workspace');
+      expect(root.querySelector('.workspace-recovery')).toBeNull();
+      await vi.waitFor(() => expect(platform.rows.followers).toBe(1));
+      platform.starts.fail('message'); await settle(fixture);
+      const action = () => [...root.querySelectorAll<HTMLButtonElement>('ex-session-chat ex-turn button')].find(button => button.textContent?.includes('Edit and send'));
+      expect(root.querySelector('ex-session-chat ex-turn')?.textContent).toContain('signed out');
+      action()!.click(); await settle(fixture);
+      expect(root.querySelector<HTMLTextAreaElement>('ex-session-chat textarea')?.value).toBe('Sent from another window');
+      expect(action()).toBeUndefined();
+    });
   });
   it('stages terminal context only in the matching selected conversation and never sends it', async () => {
     const { fixture, component, platform } = setup(); await settle(fixture);

@@ -300,4 +300,8 @@ export interface ChatExchange {
   readonly filesDiff?: { readonly add: number; readonly del: number };
   readonly sharedChanges?: boolean;
   readonly error?: string;
+  /** What happens before the agent works, such as preparing its workspace. Takes the place of “Working”. */
+  readonly activity?: string;
+  /** What a failed turn offers. “Retry” without it. */
+  readonly errorAction?: string;
 }

@@ -23,6 +23,7 @@ void bootstrapApplication(PreviewComponent, {
         { path: 'reconnect', loadComponent: () => import('./reconnect-demo.component').then(module => module.ReconnectDemoComponent) },
         { path: 'connected-workspace', loadComponent: () => import('./connected-workspace-demo.component').then(module => module.ConnectedWorkspaceDemoComponent) },
         { path: 'lead-next', loadComponent: () => import('./lead-next/lead-next-demo.component').then(module => module.LeadNextDemoComponent) },
+        { path: 'start', loadComponent: () => import('./start/start-demo.component').then(module => module.StartDemoComponent) },
         { path: 'machine-startup', loadComponent: () => import('./machine-startup-demo.component').then(module => module.MachineStartupDemoComponent) },
         { path: 'machine-flow', loadComponent: () => import('./machine-flow-demo.component').then(module => module.MachineFlowDemoComponent) },
         { path: 'task-setup', loadComponent: () => import('./task-setup-demo.component').then(module => module.TaskSetupDemoComponent) },
