@@ -5,9 +5,12 @@ mod coordination;
 mod desk;
 mod evidence;
 mod journal;
+mod lengths;
 mod lifecycle;
 mod model;
+mod naming;
 mod prompts;
+mod reminders;
 mod replies;
 mod repos;
 mod team;
@@ -96,6 +99,7 @@ impl Leads {
         {
             return Err(Error::forbidden("This goal belongs to another session."));
         }
+        request.command.check_lines()?;
         let service = self.clone();
         let task = request.task;
         let key = digest_hex([
@@ -194,6 +198,11 @@ impl Leads {
         let mut send = Delivery::None;
         let mut intro = None;
         let resuming = matches!(command, Command::Pause { paused: false });
+        // What the candidate has now and nobody has looked at.
+        let combines = matches!(command, Command::Commit { .. } | Command::Integrate { .. });
+        let titled = matches!(command, Command::Plan { title: Some(_), .. });
+        let plans = matches!(command, Command::Add { .. });
+        let starts = matches!(command, Command::Dispatch { .. });
         let deciding = matches!(command, Command::Decide { .. });
         if let Some(previous) = previous {
             goal = previous;
@@ -259,12 +268,9 @@ impl Leads {
                     self.close_goal(&mut goal, candidate, remote, remotes, key).await?;
                 }
                 Command::Reopen => self.reopen_goal(&mut goal).await?,
-                Command::Plan { summary, next, criteria } => {
-                    short("Summary", &summary, 60)?;
-                    short("Next step", &next, 60)?;
+                Command::Plan { summary, next, criteria, title } => {
                     lines(&criteria, 8)?;
                     for (index, criterion) in criteria.iter().enumerate() {
-                        short(&format!("Outcome {}", index + 1), criterion, 40)?;
                         if criteria[..index]
                             .iter()
                             .any(|c| c.trim().eq_ignore_ascii_case(criterion.trim()))
@@ -272,7 +278,7 @@ impl Leads {
                             return Err(Error::invalid("Give each outcome a distinct name."));
                         }
                     }
-                    for (root, tip) in self.tips(&goal).await? {
+                    for (root, tip) in self.reconciled(&goal).await? {
                         if root.candidate != tip {
                             goal.advance(root.task, tip);
                         }
@@ -290,6 +296,9 @@ impl Leads {
                     goal.summary = summary;
                     goal.next = next;
                     goal.criteria = criteria;
+                    if let Some(title) = title {
+                        self.call_it(&mut goal, title).await;
+                    }
                 }
                 Command::Limits { limits } => {
                     limits.validate()?;
@@ -328,8 +337,8 @@ impl Leads {
                         );
                     }
                 }
-                Command::Dispatch { child, instruction, model, effort } => {
-                    let raise = Raise { model, effort };
+                Command::Dispatch { child, instruction, scope, model, effort } => {
+                    let raise = Raise { scope: scope.unwrap_or_default(), model, effort };
                     send = self.dispatch(&mut goal, child, instruction, raise, false).await?
                 }
                 Command::Commit { files, message, repo, candidate } => {
@@ -467,6 +476,7 @@ impl Leads {
             let started = self.start(task, session, &brief, limits);
             let (started, roster) = tokio::join!(started, self.sessions.roster(session));
             goal = started?;
+            self.tidy_name(&mut goal).await;
             // Before the goal exists: once it does, its lead has to be told.
             let repos = self.likely(&goal).await?;
             intro = Some(prompts::start(&goal, &roster, &repos));
@@ -482,6 +492,10 @@ impl Leads {
         if let Some(worker) =
             goal.workers.iter().find(|w| Some(w.session) == caller && w.state != State::Assigned)
         {
+            // Its lead is told at the end of this turn, also if it was told of an earlier one.
+            if let Err(error) = self.sessions.take_up_again(worker.session, &worker.ticket).await {
+                tracing::warn!(?error, task = %worker.task, "a late report may not wake its lead");
+            }
             self.sessions.hold_after_report(worker.task);
         }
         for worker in goal.workers.iter().filter(|w| w.changed == goal.revision) {
@@ -552,10 +566,11 @@ impl Leads {
             && !goal.repos.is_empty()
             && let Ok(root) = goal.root(goal.worker(added)?.repo)
         {
-            // Where the lead reads, and where it makes a small change itself.
+            // Where the lead reads, and where it makes a small change itself. Not the task of
+            // that checkout: it is none of the goal's own, and was taken for one.
             let folder = self.work.checkout(root.task).await.ok().map(|checkout| checkout.path);
-            result["repo"] = json!({"repo":root.repo,"name":root.name,"task":root.task,
-                "candidate":root.candidate,"checkout":folder});
+            result["repo"] = json!({"repo":root.repo,"name":root.name,
+                "candidate":root.candidate,"yourCheckout":folder});
             if caller.is_some() && self.coordination.is_outdated(task) {
                 result["repo"]["access"] = "Your agent can build and write in this checkout from your next turn. Until then it may be refused. Leave changes there to a builder, or end this turn first.".into();
             }
@@ -563,6 +578,17 @@ impl Leads {
         if let Some(id) = caller {
             let since = self.coordination.receipt(id, revision, goal.revision);
             result["updates"] = goal.updates(id, since);
+            if plans {
+                result["next"] =
+                    "It is planned and does not run yet. Start it with lead_dispatch.".into();
+            } else if starts {
+                result["next"] = "It runs. Its result wakes you, so do not look after it. Go on with independent work, or end your turn.".into();
+            } else if combines && goal.workers.iter().all(|w| w.state != State::Assigned) {
+                result["next"] = "Nobody has checked this candidate. If nothing else is to be built, add one verifier with lead_task and dispatch it.".into();
+            }
+            if titled {
+                result["title"] = goal.title.as_str().into();
+            }
         }
         if let Some(closed) = &goal.closed {
             // Desktops refuse a receipt with a task that they did not name themselves. Those of

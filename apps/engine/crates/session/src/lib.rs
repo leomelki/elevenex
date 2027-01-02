@@ -5,6 +5,7 @@
 //! Adapters translate a protocol, `chat` displays, `server` and `mcp` expose;
 //! none of them decides when a prompt is sent or whether it was.
 
+mod able;
 mod actor;
 mod archive;
 mod choice;
@@ -17,6 +18,7 @@ mod ledger;
 mod prefs;
 mod prompt;
 mod recover;
+mod reminder;
 mod row;
 mod sessions;
 mod tail;
@@ -38,7 +40,7 @@ pub use prompt::{
     Draft, Mode, Origin, PROMPT_BYTES, PromptState, Queued, QueuedImage, Receipt, Undelivered,
 };
 pub use row::{Brief, Children, ListQuery, NamedBy, Outline, Page, Row, Status, View};
-pub use sessions::{By, New, Sessions};
+pub use sessions::{By, New, Rest, Sessions};
 pub use tail::{Anchor, Change, Cursor, Entry, Read, Spot, overlay};
 pub use view::{
     Activity, AgentState, Completion, CompletionKind, Live, Phase, Settings, SettingsChange,

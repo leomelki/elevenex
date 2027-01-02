@@ -64,7 +64,15 @@ impl Two {
         let mut new = json!({"name":name,"role":role,"group":"Code","scope":["src"],
             "brief":"Show the price","after":[]});
         new.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        self.act("lead_task", name, new).await
+        let mut made = self.act("lead_task", name, new).await?;
+        if made.get("repo").is_some() {
+            assert!(made["repo"].get("task").is_none(), "a lead took it for a child: {made}");
+            // For the tests, from the plan.
+            let task =
+                find(&self.goal().await["repos"], "repo", &made["repo"]["repo"])["task"].clone();
+            made["repo"]["task"] = task;
+        }
+        Ok(made)
     }
     /// The agent at work on it, its ticket and what it was told.
     async fn dispatch(&self, child: i64) -> (Agent, Value, String) {
@@ -122,7 +130,7 @@ impl Two {
         let base = find(&self.goal().await["workers"], "task", &json!(child))["base"].clone();
         let report = json!({"requestId":format!("checked {ticket}"),"ticket":ticket,
             "status":"checked","note":"Checked","evidence":{"candidate":base,"checks":[
-                {"criterion":"Price is shown","verdict":verdict,"observation":"Ran both together"}]}});
+                {"criterion":"Price is shown","ran":"cargo test","verdict":verdict,"observation":"Ran both together"}]}});
         checker.call(&self.w, "worker_report", report).await.unwrap();
         self.w.until(child, "finished").await;
         note
@@ -255,7 +263,17 @@ async fn work_runs_in_two_repositories_side_by_side() {
     let early = json!({"child":id(&after),"instruction":"Begin"});
     let refused = two.act("lead_dispatch", "early", early.clone()).await.unwrap_err();
     assert!(refused["message"].as_str().unwrap().contains("not complete"), "{refused}");
-    let (worker, ticket, _) = two.dispatch(id(&api)).await;
+    let (worker, ticket, note) = two.dispatch(id(&api)).await;
+    // It is told where the work of the other repository is, which its own folder does not have.
+    let context: Value = serde_json::from_str(&note[note.rfind("\n{").unwrap()..]).unwrap();
+    let [home] = &context["alongside"].as_array().unwrap()[..] else { panic!("{context}") };
+    assert_eq!(
+        (&home["repository"], &home["candidate"]),
+        (&json!("Web-files"), &two.goal().await["candidate"])
+    );
+    let there = Path::new(home["path"].as_str().unwrap()).join("src/main.rs");
+    assert_eq!(std::fs::read_to_string(there).unwrap().trim(), "web");
+    assert!(note.contains("never change them"), "{note}");
     let same = json!({"child":id(&more),"instruction":"Begin"});
     let refused = two.act("lead_dispatch", "overlap", same).await.unwrap_err();
     assert!(refused["message"].as_str().unwrap().contains("overlapping"), "{refused}");
@@ -277,7 +295,7 @@ async fn work_runs_in_two_repositories_side_by_side() {
     two.act("lead_integrate", "right", join(&root["candidate"])).await.unwrap();
     two.act("lead_dispatch", "now", early).await.unwrap();
 
-    let checkout = Path::new(root["checkout"].as_str().unwrap()).to_path_buf();
+    let checkout = Path::new(root["yourCheckout"].as_str().unwrap()).to_path_buf();
     assert_eq!(std::fs::read_to_string(checkout.join("src/main.rs")).unwrap().trim(), "api");
     let home = two.w.checkout(two.task).await;
     assert_eq!(std::fs::read_to_string(home.join("src/main.rs")).unwrap().trim(), "web");
@@ -309,7 +327,7 @@ async fn one_proof_is_about_both_and_both_are_published() {
     let beside = &context["alongside"][0];
     assert_eq!(beside["candidate"], goal["repos"][1]["candidate"]);
     let copy = Path::new(beside["path"].as_str().unwrap());
-    assert_ne!(beside["path"], root["checkout"]);
+    assert_ne!(beside["path"], root["yourCheckout"]);
     assert_eq!(git(copy, &["rev-parse", "HEAD"]), beside["candidate"].as_str().unwrap());
     assert_eq!(std::fs::read_to_string(copy.join("src/main.rs")).unwrap().trim(), "api");
 
@@ -322,7 +340,7 @@ async fn one_proof_is_about_both_and_both_are_published() {
 
     // Any change in the second repository ends that proof, also one that is not committed.
     let accept = |goal: &Value| json!({"action":"accept","candidate":goal["candidate"]});
-    let checkout = Path::new(root["checkout"].as_str().unwrap());
+    let checkout = Path::new(root["yourCheckout"].as_str().unwrap());
     std::fs::write(checkout.join("README.md"), "# Price\n").unwrap();
     assert_eq!(two.goal().await["proof"]["stale"], true);
     assert_eq!(two.say("dirty", accept(&goal)).await.status, 409);
@@ -632,7 +650,7 @@ async fn each_agent_gets_the_folders_of_its_own_part_and_no_others() {
     let web = two.add("Web", "builder", json!({})).await.unwrap()["child"].as_i64().unwrap();
     let made = two.add("Api", "builder", json!({"repo":two.api})).await.unwrap();
     let api = made["child"].as_i64().unwrap();
-    let checkout = PathBuf::from(made["repo"]["checkout"].as_str().unwrap());
+    let checkout = PathBuf::from(made["repo"]["yourCheckout"].as_str().unwrap());
 
     // The agent of the lead started before. It is told so, in the answer and when it tries.
     assert!(made["repo"]["access"].as_str().unwrap().contains("from your next turn"), "{made}");
@@ -757,7 +775,22 @@ async fn a_card_names_the_tasks_nobody_converses_in() {
     let check = two.add("Check", "verifier", json!({})).await.unwrap()["child"].as_i64().unwrap();
     let copy = find(&two.goal().await["workers"], "task", &json!(check))["pins"][0]["task"].clone();
     assert_eq!(two.card().await["support"], json!([root, copy]));
-    two.judge(check, "passed").await;
+    // Whoever reads it while the copy goes does not hear that it was left open.
+    let (judged, seen) = tokio::join!(two.judge(check, "passed"), async {
+        for _ in 0..400 {
+            let card = two.card().await;
+            if card.get("troubles").is_some() {
+                return card;
+            }
+            let verifier = two.w.get(format!("{TASKS}/{check}")).await.ok();
+            if card["support"] == json!([root]) && verifier["state"] == "finished" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Value::Null
+    });
+    assert!(!judged.is_empty() && seen.is_null(), "{seen}");
     two.w.until(copy.as_i64().unwrap(), "finished").await;
     let card = two.card().await;
     assert_eq!(card["support"], json!([root]), "the copy is gone");
@@ -828,7 +861,7 @@ async fn a_message_while_the_lead_starts_again_is_for_the_new_agent() {
     two.quiet().await;
     assert_eq!((asked("In the chat"), asked("On the Desk")), (1, 1));
     assert_eq!(two.starts(two.task).await, 2);
-    let checkout = PathBuf::from(made["repo"]["checkout"].as_str().unwrap());
+    let checkout = PathBuf::from(made["repo"]["yourCheckout"].as_str().unwrap());
     assert_eq!(two.agent(two.task).await.1, [checkout]);
     let page = two.w.get(format!("{chat}?opening=1")).await.ok();
     assert_eq!(page["state"]["queue"].as_array().map_or(0, Vec::len), 0, "{}", page["state"]);

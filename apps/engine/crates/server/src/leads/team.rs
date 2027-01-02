@@ -1,7 +1,7 @@
 use super::{Delivery, Leads, model::*, repos::TEAM};
 use base::{Error, Result, TaskId, TaskResource, Topic};
 use git::{NewCommit, Oid, Pick, RepoPath};
-use session::{ListQuery, Mode, View};
+use session::{ListQuery, Mode, NamedBy, View};
 use std::time::Duration;
 use work::{NewTask, StartWith};
 
@@ -19,11 +19,26 @@ pub(super) fn overlaps(a: &str, b: &str) -> bool {
         || b.starts_with(&format!("{a}/"))
 }
 
-/// More for a correction than it was first given.
+/// More than it was first given.
 #[derive(Default)]
 pub(super) struct Raise {
+    pub scope: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+}
+
+fn check_scope(scope: &[String]) -> Result<()> {
+    lines(scope, 12)?;
+    for path in scope.iter().filter(|path| *path != ".") {
+        RepoPath::parse(path.trim_end_matches('/'))?;
+    }
+    Ok(())
+}
+
+fn is_within(file: &str, scope: &[String]) -> bool {
+    scope.iter().any(|path| {
+        path == "." || file == path || file.starts_with(&format!("{}/", path.trim_end_matches('/')))
+    })
 }
 
 impl Leads {
@@ -77,7 +92,7 @@ impl Leads {
             role,
             brief,
             scope,
-            after,
+            mut after,
             replaces,
             mine,
             repo,
@@ -89,25 +104,20 @@ impl Leads {
         else {
             return Err(stale());
         };
-        short("Task name", &name, 40)?;
-        short("Group", &group, 32)?;
+        // What the lead did itself is there already. Some name the goal for it.
+        after.retain(|id| *id != goal.task);
         check(&brief, 4000)?;
-        lines(&scope, 12)?;
-        for path in &scope {
-            if path != "." {
-                RepoPath::parse(path.trim_end_matches('/'))?;
-            }
-        }
+        check_scope(&scope)?;
         if goal.workers.len() + goal.others().len() >= TEAM || after.len() > 16 {
             return Err(Error::invalid(
                 "Use at most 64 tasks and other repositories, and 16 prerequisites per task.",
             ));
         }
-        if let Some(why) = &why {
-            short("Why", why, 60)?;
-        }
-        for id in &after {
-            goal.worker(*id)?;
+        if let Some(other) = after.iter().find(|id| goal.worker(**id).is_err()) {
+            return Err(Error::invalid(format!(
+                "after names task {other}, which is not a task of this goal. {}",
+                goal.children()
+            )));
         }
         if let Some(old) = replaces
             && (role != Role::Verifier
@@ -153,10 +163,20 @@ impl Leads {
             let (task, _) = self.prepared(child.id).await?;
             let query = ListQuery { task: task.id, view: View::Roots, cursor: None, limit: 1 };
             let row = self.sessions.list(query).await?.rows.into_iter().next().ok_or_else(stale)?;
+            // Its lead and the person read of it by this name. Without one the agent would make
+            // one up from its brief.
+            self.sessions.rename(row.id, Some(name.clone()), NamedBy::Agent).await?;
             if let Some((harness, selection)) = chosen {
                 self.sessions.staff(goal.session, row.id, &harness, selection).await?;
             } else if let Some(preset) = &preset {
                 self.sessions.apply_preset(row.id, preset).await?;
+            } else {
+                let (harness, selection) = self.sessions.usual_agent(goal.session).await?;
+                if row.harness != harness {
+                    self.sessions.staff(goal.session, row.id, &harness, selection).await?;
+                } else if row.selection != selection {
+                    self.sessions.reselect(row.id, selection).await?;
+                }
             }
             self.stop(task.id).await?;
             Ok::<_, Error>((task, self.sessions.row(row.id).await?))
@@ -208,7 +228,13 @@ impl Leads {
         handback: bool,
     ) -> Result<Delivery> {
         check(&instruction, 4000)?;
-        let w = goal.worker(child)?.clone();
+        let mut w = goal.worker(child)?.clone();
+        for path in &raise.scope {
+            if !w.scope.contains(path) {
+                w.scope.push(path.clone());
+            }
+        }
+        check_scope(&w.scope)?;
         let root = goal.root(w.repo)?;
         let correction = w.role == Role::Builder
             && w.state == State::Integrated
@@ -262,8 +288,13 @@ impl Leads {
         if raised && let Some(preset) = goal.limits.preset(w.role) {
             return Err(self.preset_wins(w.role, preset).await?);
         }
+        if w.role == Role::Verifier && goal.criteria.is_empty() {
+            return Err(Error::conflict(
+                "There is nothing to check yet. Set the outcomes with lead_plan first.",
+            ));
+        }
         let selection = if raised {
-            let Raise { model, effort } = raise;
+            let Raise { model, effort, .. } = raise;
             Some(self.sessions.choose_again(w.session, model, effort).await?)
         } else {
             None
@@ -315,7 +346,10 @@ impl Leads {
         } else {
             instruction
         };
-        let beside = self.beside(&w.pins).await?;
+        let beside = match w.role {
+            Role::Verifier => self.beside(&w.pins).await?,
+            _ => self.combined(goal, &root).await?,
+        };
         if let Some(selection) = &selection {
             // Its settings can only be changed while it may write.
             self.sessions.reserve_checkout(child, Some(w.session)).await?;
@@ -336,6 +370,7 @@ impl Leads {
             worker.model = selection.model;
             worker.effort = selection.effort;
         }
+        worker.scope = w.scope;
         worker.ticket = base::uuid();
         worker.note = base::clip(&direction, 600).text.to_owned();
         worker.base = base;
@@ -373,7 +408,7 @@ impl Leads {
         session: base::SessionId,
         command: Command,
     ) -> Result<()> {
-        let Command::Report { ticket, status, note, files, evidence } = command else {
+        let Command::Report { ticket, status, mut note, files, evidence } = command else {
             return Err(stale());
         };
         check(&note, 2400)?;
@@ -397,20 +432,19 @@ impl Leads {
                     if files.len() > 256 || w.role != Role::Builder {
                         return Err(Error::forbidden("Only a builder may submit changed files."));
                     }
+                    let outside: Vec<_> =
+                        files.iter().filter(|file| !is_within(file, &w.scope)).take(8).collect();
+                    if !outside.is_empty() {
+                        let outside = outside.into_iter().cloned().collect::<Vec<_>>().join(", ");
+                        return Err(Error::forbidden(format!(
+                            "{outside} is outside this assignment, which has {}. Leave it out, or report blocked and name it, so that the lead can widen the scope.",
+                            w.scope.join(", ")
+                        ))
+                        .code("outside-scope"));
+                    }
                     let paths = files
                         .iter()
-                        .map(|file| {
-                            if !w.scope.iter().any(|s| {
-                                s == "."
-                                    || file == s
-                                    || file.starts_with(&format!("{}/", s.trim_end_matches('/')))
-                            }) {
-                                return Err(Error::forbidden(
-                                    "A submitted path is outside this assignment.",
-                                ));
-                            }
-                            RepoPath::parse(file).map(Pick::file)
-                        })
+                        .map(|file| RepoPath::parse(file).map(Pick::file))
                         .collect::<Result<Vec<_>>>()?;
                     let tree = self.tree(id).await?;
                     let head = tree.head().await?;
@@ -431,6 +465,9 @@ impl Leads {
             Report::Checked if w.role == Role::Verifier => {
                 let e = evidence
                     .ok_or_else(|| Error::invalid("Provide the observations for this revision."))?;
+                if let Some(runs) = e.runs() {
+                    note = base::clip(&format!("{note}\n{runs}"), 2400).text.to_owned();
+                }
                 let proof = self.verify(goal, &w, e).await?;
                 let passed = proof.checks.iter().all(|c| c.verdict == Verdict::Passed);
                 goal.proof = Some(proof);

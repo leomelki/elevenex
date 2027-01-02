@@ -1,7 +1,10 @@
 use super::{Leads, model::*};
-use base::{Error, Millis, Result, SessionId, TaskId, Topic, digest_hex};
+use base::{Error, Kind, Millis, Result, SessionId, TaskId, Topic, digest_hex};
 use serde_json::{Value, json};
 use store::{OptionalExtension, Transaction, params};
+
+/// In place of a digest: the request was refused and changed nothing, so it is free again.
+const REFUSED: &str = "refused";
 
 pub enum Claim {
     Replay(Value),
@@ -16,6 +19,7 @@ impl Leads {
                  WHERE result IS NULL AND problem IS NULL", [])?;
             Ok(())
         }).await?;
+        self.remind_leads();
         let mut cursor = 0;
         loop {
             let page=self.store.read(move |db| {
@@ -70,11 +74,14 @@ impl Leads {
                         },
                     )
                     .optional()?;
-                if let Some((saved, result, problem)) = previous {
+                if previous.as_ref().is_some_and(|(saved, ..)| caller.is_some() && saved == REFUSED) {
+                    db.execute("DELETE FROM lead_action WHERE request=?1", [&key])?;
+                } else if let Some((saved, result, problem)) = previous {
                     if saved != digest {
-                        return Err(
-                            Error::invalid("Use the same arguments with this request ID.").into()
-                        );
+                        return Err(Error::invalid(
+                            "This requestId belongs to an earlier call with other arguments. Use a new one for this call.",
+                        )
+                        .into());
                     }
                     if let Some(result) = result {
                         return Ok(Claim::Replay(serde_json::from_str(&result)?));
@@ -165,11 +172,19 @@ impl Leads {
     pub async fn complete(&self, task: TaskId, key: String, outcome: &Result<Value>) -> Result<()> {
         let result = outcome.as_ref().ok().map(Value::to_string);
         let problem = outcome.as_ref().err().map(|e| e.message().to_owned());
+        // A clear no, and nothing in the plan: an agent corrects its call and repeats it, often
+        // with the same id. What is made for a request has that id too, so it is not made twice.
+        let refused = outcome.as_ref().err().is_some_and(|error| {
+            let clear = [Kind::Invalid, Kind::Forbidden, Kind::NotFound, Kind::Conflict];
+            clear.contains(&error.kind())
+        });
         self.store
             .write(move |db| {
                 db.execute(
-                    "UPDATE lead_action SET result=?2,problem=?3 WHERE request=?1",
-                    params![key, result, problem],
+                    "UPDATE lead_action SET result=?2, problem=?3,
+                            digest=CASE WHEN ?4 AND plan IS NULL THEN ?5 ELSE digest END
+                     WHERE request=?1",
+                    params![key, result, problem, refused, REFUSED],
                 )?;
                 Ok(())
             })

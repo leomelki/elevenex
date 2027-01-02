@@ -3,7 +3,7 @@
 use super::model::*;
 use base::{SessionId, TaskId};
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 use tokio::sync::{Mutex as Turn, OwnedMutexGuard};
@@ -14,6 +14,10 @@ pub struct Coordination {
     cursors: Mutex<FxHashMap<SessionId, Cursor>>,
     /// Goals whose lead has an agent from before a repository joined, with how many did since.
     outdated: Mutex<FxHashMap<TaskId, usize>>,
+    /// What the engine told a lead since somebody else last gave it something to do.
+    told: Mutex<FxHashMap<SessionId, Vec<&'static str>>>,
+    /// Tickets of verifiers that were asked to run what they had only read.
+    insisted: Mutex<FxHashSet<String>>,
 }
 
 #[derive(Default)]
@@ -53,6 +57,28 @@ impl Coordination {
                 outdated.remove(&lead);
             }
         }
+    }
+
+    /// True once for each ticket: some changes have nothing that could run.
+    pub fn insist(&self, ticket: &str) -> bool {
+        let mut insisted = self.insisted.lock();
+        if insisted.len() >= 1024 {
+            insisted.clear();
+        }
+        insisted.insert(ticket.to_owned())
+    }
+
+    /// A lead came to rest. After a reminder it is not told of the same kind of thing again, so
+    /// that reminders alone never keep it going.
+    pub fn told(&self, rest: session::Rest) -> Vec<&'static str> {
+        let mut told = self.told.lock();
+        if !rest.reminded {
+            told.remove(&rest.session);
+        }
+        told.get(&rest.session).cloned().unwrap_or_default()
+    }
+    pub fn tell(&self, lead: SessionId, kind: &'static str) {
+        self.told.lock().entry(lead).or_default().push(kind);
     }
 
     /// Omitted revisions must not turn every receipt into another full roster.
@@ -136,10 +162,22 @@ impl Request {
             Command::Report { .. } => revision == 0 || revision >= goal.direction,
             // A commit names the candidate it starts from.
             Command::Add { .. } | Command::Commit { .. } if caller.is_some() => true,
+            // These name the exact tip, candidate or document. Another worker that reports
+            // meanwhile changes nothing about it, a message of the person may.
+            Command::Integrate { .. } | Command::Result { .. } if caller.is_some() => {
+                revision >= goal.direction
+            }
             Command::Dispatch { child, .. } | Command::Hold { child, .. } => {
                 revision == 0 || goal.worker(*child).is_ok_and(|w| w.changed <= revision)
             }
-            Command::Tell { .. } => revision > 0, // exact question/candidate checked by apply
+            // These name what they are about: a question, a candidate, or whether the goal is
+            // paused. `apply` refuses if that has changed. An agent that reports in the same
+            // moment changes nothing about it.
+            Command::Tell { .. }
+            | Command::Decide { .. }
+            | Command::Defer { .. }
+            | Command::Accept { .. }
+            | Command::Pause { .. } => revision > 0,
             _ => revision >= basis,
         }
     }

@@ -6,9 +6,9 @@ use crate::{
     actor::{Command, saved},
     choice::{self, PRESETS, Start, UsedSettings},
     hub::Hub,
-    prefs,
+    ledger, prefs,
     prompt::{self, NewPrompt},
-    recover,
+    recover, reminder,
     row::{self, NewRow},
     token,
 };
@@ -27,6 +27,14 @@ pub struct Sessions(pub(crate) Arc<Hub>);
 pub enum By {
     Person,
     Agent(SessionId),
+}
+
+/// A conversation whose turn ended well and that has nothing else to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rest {
+    pub session: SessionId,
+    /// The turn began with a reminder of the engine and was about nothing else.
+    pub reminded: bool,
 }
 
 /// A conversation to create.
@@ -342,6 +350,33 @@ impl Sessions {
         let mut new = self.prepare(id, draft).await?;
         new.desk = Some(prompt::DeskAsk { text, reply_to });
         self.submit(id, new).await
+    }
+
+    /// Conversations that come to rest, each time once. One listener at a time.
+    pub fn resting(&self) -> tokio::sync::mpsc::UnboundedReceiver<Rest> {
+        self.0.resting()
+    }
+
+    /// Say something in the engine's own name to a conversation at rest. `about` names the
+    /// state it is about, for which it is said once, also across restarts. False if it was said
+    /// before, or if there is something else to do by now.
+    pub async fn remind(&self, id: SessionId, about: &[&str], text: String) -> Result<bool> {
+        let new = Box::new(reminder::compose(id, about, text)?);
+        self.0.ask(id, |reply| Command::Remind { new, reply }).await
+    }
+
+    /// Work that was settled as done is taken up again in the turn that runs: a report that
+    /// comes late. The end of that turn settles it, so whoever gave it hears of that.
+    pub async fn take_up_again(&self, worker: SessionId, request: &str) -> Result<()> {
+        let request = request.to_owned();
+        let write = move |db: &store::Transaction<'_>| {
+            let running = "SELECT running_since IS NOT NULL FROM session WHERE id = ?1";
+            if db.query_row(running, [worker.get()], |row| row.get(0))? {
+                ledger::reopen(db, worker, &request)?;
+            }
+            Ok(())
+        };
+        self.0.store.write(write).await
     }
 
     /// Replace an earlier prompt of a person and everything after it.

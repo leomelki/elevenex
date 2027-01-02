@@ -46,6 +46,10 @@ pub(crate) struct Hub {
     usage: Mutex<Usage>,
     /// Counts changes that a call waiting for another conversation may want.
     stirred: watch::Sender<u64>,
+    /// Which agents can answer, for a machine on which none was used before.
+    able: crate::able::Able,
+    /// Who wants to hear of conversations that came to rest.
+    resting: Mutex<Option<mpsc::UnboundedSender<crate::Rest>>>,
 }
 
 #[derive(Default)]
@@ -98,6 +102,8 @@ impl Hub {
             warm: Mutex::default(),
             usage: Mutex::default(),
             stirred: watch::channel(0).0,
+            able: Default::default(),
+            resting: Mutex::default(),
         }
     }
 
@@ -320,6 +326,21 @@ impl Hub {
         waits.keys().filter(|(by, _)| *by == caller).map(|(_, child)| *child).collect()
     }
 
+    // Coming to rest.
+
+    /// A turn ended well and nothing followed: no prompt, news, background work or decision.
+    pub fn rested(&self, rest: crate::Rest) {
+        if let Some(resting) = &*self.resting.lock() {
+            // Nobody listens any more when the engine closes.
+            let _ = resting.send(rest);
+        }
+    }
+    pub fn resting(&self) -> mpsc::UnboundedReceiver<crate::Rest> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *self.resting.lock() = Some(sender);
+        receiver
+    }
+
     // Idle agents.
 
     /// An agent became idle. Returns one to close if there are too many.
@@ -378,7 +399,14 @@ impl Hub {
         }
         let presets: Setting<Presets> = self.store.setting(crate::choice::PRESETS).await?;
         let used: Setting<Used> = self.store.setting(USED).await?;
-        Ok(presets.value.start(&used.value, harness, &self.harness_ids()))
+        let mut known = self.harness_ids();
+        let chosen = harness.is_some() || presets.value.is_chosen(&used.value, &known);
+        if !chosen && let Some(able) = self.able.first(&self.life, &self.harnesses).await {
+            // In front of the others, one of which may be signed out.
+            known.retain(|id| *id != able);
+            known.insert(0, able);
+        }
+        Ok(presets.value.start(&used.value, harness, &known))
     }
 }
 

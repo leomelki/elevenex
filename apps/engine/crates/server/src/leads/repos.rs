@@ -3,7 +3,7 @@
 //! others get theirs when the lead first gives out work in them, and nobody
 //! but the engine writes there.
 
-use super::{Leads, model::*, team::overlaps};
+use super::{Leads, model::*, naming, team::overlaps};
 use base::{Error, RepoId, Result, TaskId};
 use futures_util::future::{join_all, try_join_all};
 use git::{NewCommit, Oid, Pick, RepoPath};
@@ -70,7 +70,7 @@ pub(super) struct Search {
     after: Option<RepoId>,
 }
 
-/// What a verifier can use beside its own snapshot.
+/// What a worker can use beside its own checkout.
 pub(super) struct Beside {
     pub name: String,
     pub path: PathBuf,
@@ -390,6 +390,20 @@ impl Leads {
         .await
     }
 
+    /// Where the plan says each repository is, and where a clean checkout has moved on. Edits
+    /// that the lead has not delivered yet do not matter while the commit is the same.
+    pub(super) async fn reconciled(&self, goal: &Goal) -> Result<Vec<(Root, String)>> {
+        try_join_all(goal.roots().into_iter().map(async |root| {
+            let status = self.tree(root.task).await?.status().await?;
+            let same = status.head.branch.as_deref() == Some(&root.branch)
+                && status.head.commit.is_some_and(|tip| tip.to_string() == root.candidate)
+                && status.operation.is_none();
+            let tip = if same { root.candidate.clone() } else { self.tip(&root).await? };
+            Ok((root, tip))
+        }))
+        .await
+    }
+
     /// Whether every repository is clean and where the plan says.
     pub(super) async fn standing(&self, goal: &Goal) -> Result<bool> {
         Ok(self.tips(goal).await?.iter().all(|(root, tip)| root.candidate == *tip))
@@ -461,12 +475,17 @@ impl Leads {
     }
 
     pub(super) async fn release_pins(&self, goal: &Goal, pins: &[Pin]) {
-        for task in pins.iter().filter_map(|pin| pin.task) {
+        join_all(pins.iter().filter_map(|pin| pin.task).map(async |task| {
+            let released = async {
+                self.work.finish_temporary(task, goal.session).await?;
+                self.work.settled(task, SETTLE).await
+            };
             // What a check left behind there stays for a person to look at.
-            if let Err(error) = self.work.finish_temporary(task, goal.session).await {
+            if let Err(error) = released.await {
                 tracing::debug!(?error, %task, "leaving a pinned checkout in place");
             }
-        }
+        }))
+        .await;
     }
 
     /// Whether every repository is still where the verifier saw it.
@@ -494,6 +513,17 @@ impl Leads {
         try_join_all(pins.map(async |(pin, task)| {
             let path = self.work.checkout(task).await?.path;
             Ok(Beside { name: pin.name.clone(), path, candidate: pin.candidate.clone() })
+        }))
+        .await
+    }
+
+    /// Where a worker finds what was combined in the other repositories so far. The person's own
+    /// folders do not have it.
+    pub(super) async fn combined(&self, goal: &Goal, own: &Root) -> Result<Vec<Beside>> {
+        let others = goal.roots().into_iter().filter(|root| root.task != own.task);
+        try_join_all(others.map(async |root| {
+            let path = self.work.checkout(root.task).await?.path;
+            Ok(Beside { name: root.name.unwrap_or_default(), path, candidate: root.candidate })
         }))
         .await
     }
@@ -576,11 +606,20 @@ impl Leads {
             .code("more-changes"));
         }
         let title = message.lines().next().unwrap_or_default().to_owned();
+        let subject = naming::subject(&message);
         let files = paths.into_iter().map(Pick::file).collect();
         let commit = NewCommit { message, files, on: status.head.commit };
         self.work.commit(root.task, commit, false).await?;
         // Also if a hook left something behind, which the next step will find.
         let tip = tree.head().await?.commit.ok_or_else(stale)?;
+        if goal.criteria.is_empty() {
+            // A small change needs no plan of its own before it.
+            goal.criteria = vec![naming::cut(&subject, OUTCOME)];
+            goal.summary = naming::cut(&subject, 60);
+            goal.next = "Have it checked independently".into();
+            goal.moment(MomentKind::Plan, "Planned 1 check".into(), None);
+            self.call_it(goal, naming::cut(&subject, TITLE)).await;
+        }
         goal.progressed(title, None);
         goal.advance(root.task, tip.to_string());
         Ok(())

@@ -65,8 +65,11 @@ fn question(text: &str) -> String {
 fn first_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let short = clip(line, 60);
-    let whole_words = short.text.rsplit_once(' ').filter(|_| short.cut).map(|(start, _)| start);
-    Some(whole_words.unwrap_or(short.text).to_owned())
+    if !short.cut {
+        return Some(line.to_owned());
+    }
+    let words = short.text.rsplit_once(' ').map_or(short.text, |(start, _)| start);
+    Some(format!("{}…", words.trim_end_matches([',', '.', ':', ';', ' '])))
 }
 
 /// Models decorate even when asked not to.
@@ -100,7 +103,7 @@ mod tests {
         assert_eq!(tidy("```\n\n```"), None);
         let long = "Please make the backend of this application smaller and faster everywhere";
         let first = first_line(&format!("\n {long}\nmore")).unwrap();
-        assert_eq!(first, "Please make the backend of this application smaller and");
+        assert_eq!(first, "Please make the backend of this application smaller and…");
         assert_eq!(first_line(" \n"), None);
     }
 }

@@ -1,13 +1,13 @@
 //! What wakes a lead: one message with all it needs for its next step.
 
 use crate::{
-    fake::Call,
-    world::{TASK, World, pass},
+    fake::{Call, Talk},
+    world::{OTHER_TASK, TASK, World, pass, settle},
 };
-use base::{SessionId, TaskId};
-use harness::{Event, Outcome as Ended};
+use base::{Millis, SessionId, TaskId};
+use harness::{Ask, AskKind, Event, Outcome as Ended, Selection, Work, WorkKind, WorkStatus};
 use serde_json::{Value, json};
-use session::{By, Envelope, Message, New};
+use session::{By, Envelope, Message, Mode, New, Outcome, Phase, Preset, Presets, Purpose, Rest};
 use std::time::Duration;
 use store::params;
 
@@ -164,4 +164,427 @@ async fn a_goal_in_one_repository_is_told_what_it_always_was() {
          {\"task\":2,\"state\":\"returned\",\"tip\":\"tip0\",\"note\":\"Built\"},\
          {\"task\":3,\"state\":\"returned\",\"tip\":\"tip1\",\"note\":\"Built\"}]}"
     );
+}
+
+/// A goal with one worker at work, its ticket as the plan has it, and both agents.
+struct AtWork {
+    goal: Goal,
+    boss: Talk,
+    worker: Talk,
+}
+
+impl AtWork {
+    async fn new() -> Self {
+        let goal = Goal::new(Value::Null, [Value::Null, Value::Null]).await;
+        goal.world.send(goal.lead, "Begin").await;
+        let mut boss = goal.world.fake.next().await;
+        boss.turn("I gave it out.").await;
+        goal.world.idle(goal.lead).await;
+        goal.assign("t1").await;
+        let mut worker = goal.world.fake.next().await;
+        let prompt = worker.takes().await;
+        worker.starts(&prompt).await;
+        goal.world.until(goal.workers[0], |now| now.turn.item.is_some()).await;
+        Self { goal, boss, worker }
+    }
+    async fn nothing_more(&mut self) {
+        pass(self.goal.world.limits.linger * 2).await;
+        assert!(self.worker.calls.try_recv().is_err(), "the worker was told something");
+        assert!(self.boss.calls.try_recv().is_err(), "the lead was told something");
+    }
+}
+
+impl Goal {
+    async fn plan(&self, set: &'static str) {
+        self.world.store.write(move |db| Ok(db.execute(set, [])?)).await.unwrap();
+    }
+    /// As `lead_dispatch` does: the plan has the ticket before the agent hears of it.
+    async fn assign(&self, ticket: &'static str) {
+        let (lead, worker) = (self.lead, self.workers[0]);
+        self.world
+            .store
+            .write(move |db| {
+                let set = "UPDATE lead SET plan = json_set(plan, '$.workers[0].ticket', ?1,
+                    '$.workers[0].state', 'assigned', '$.workers[0].role', 'builder')";
+                Ok(db.execute(set, [ticket])?)
+            })
+            .await
+            .unwrap();
+        let brief = Message {
+            request: ticket.into(),
+            text: format!("Build {ticket}"),
+            ..Message::default()
+        };
+        self.world.sessions.assign_linked(lead, worker, brief, "Context".into()).await.unwrap();
+    }
+}
+
+fn task() -> Work {
+    Work {
+        id: "w".into(),
+        kind: WorkKind::Task,
+        title: "tests".into(),
+        detail: String::new(),
+        status: WorkStatus::Running,
+        started_at: None,
+        background: true,
+        can_stop: true,
+        can_background: false,
+        call_id: None,
+        tokens: None,
+        tool_uses: None,
+    }
+}
+
+fn by_the_engine(text: &str) -> Envelope {
+    let told = Envelope::decode(text);
+    let from = told.from.as_ref().expect("nobody takes it for a message of the person");
+    assert_eq!((from.title.as_deref(), from.purpose), (Some("Elevenex"), Purpose::Message));
+    assert!(text.contains("not the person and approves nothing"), "{text}");
+    told
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_does_not_hand_in_is_told_once_and_then_its_lead() {
+    let mut at = AtWork::new().await;
+    at.worker.says("All done, I changed two files.").await;
+    at.worker.ends().await;
+    let told = at.worker.takes().await;
+    let text = by_the_engine(&told.text).text;
+    assert!(text.contains("worker_report now: ticket t1") && text.contains("exact relative files"));
+    at.nothing_more().await;
+    at.worker.starts(&told).await;
+    at.worker.says("I did say so.").await;
+    at.worker.ends().await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    let [update] = &told.updates[..] else { panic!("{told:?}") };
+    assert_eq!((update.outcome, update.reply.as_str()), (Outcome::Done, "I did say so."));
+    let returned = data(&told.note.unwrap())["returns"][0].clone();
+    assert_eq!(returned["state"], "assigned");
+    assert!(returned["note"].as_str().unwrap().starts_with("Not handed in"), "{returned}");
+
+    // Whoever makes it go on does not bring the reminder back, and neither does a new run.
+    let worker = at.goal.workers[0];
+    at.goal.world.send(worker, "Go on").await;
+    at.worker.turn("Went on.").await;
+    at.nothing_more().await;
+    let world = at.goal.world.crash().await;
+    world.sessions.resume(worker).await.unwrap();
+    world.send(worker, "And now?").await;
+    let mut agent = world.fake.next().await;
+    agent.turn("Still here.").await;
+    pass(world.limits.linger).await;
+    assert!(agent.calls.try_recv().is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_after_the_reminder_is_one_return() {
+    let mut at = AtWork::new().await;
+    at.worker.says("Done.").await;
+    at.worker.ends().await;
+    let told = at.worker.takes().await;
+    at.worker.starts(&told).await;
+    at.goal
+        .plan(
+            "UPDATE lead SET plan = json_set(plan, '$.workers[0].state', 'returned',
+             '$.workers[0].tip', 'abc', '$.workers[0].note', 'Two files')",
+        )
+        .await;
+    at.worker.says("Handed in.").await;
+    at.worker.ends().await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    assert_eq!(told.updates.len(), 1);
+    let returned = &data(&told.note.unwrap())["returns"][0];
+    assert_eq!((&returned["tip"], &returned["note"]), (&json!("abc"), &json!("Two files")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_is_reminded_while_paused_taken_over_closed_or_stopped() {
+    for set in [
+        "UPDATE lead SET plan = json_set(plan, '$.paused', json('true'))",
+        "UPDATE lead SET plan = json_set(plan, '$.closed', json('{\"at\":1}'))",
+        "UPDATE lead_member SET held = 1 WHERE task_id = 2",
+    ] {
+        let mut at = AtWork::new().await;
+        at.goal.plan(set).await;
+        at.worker.says("Done.").await;
+        at.worker.ends().await;
+        // The end of its turn is told as ever.
+        at.boss.turn("I see.").await;
+        at.nothing_more().await;
+    }
+    let mut at = AtWork::new().await;
+    let world = &at.goal.world;
+    let (stopped, ()) =
+        tokio::join!(world.sessions.interrupt(at.goal.workers[0], By::Person), async {
+            let Call::Interrupt(reply) = at.worker.next().await else { panic!() };
+            reply.send(Ok(())).unwrap();
+            at.worker.ends().await;
+        });
+    stopped.unwrap();
+    at.boss.turn("I see.").await;
+    at.nothing_more().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reminder_waits_for_background_work_and_decisions() {
+    let mut at = AtWork::new().await;
+    at.worker.emit(Event::Work(vec![task()])).await;
+    at.worker.says("The tests run.").await;
+    at.worker.ends().await;
+    at.nothing_more().await;
+    at.worker.emit(Event::Work(vec![])).await;
+    pass(at.goal.world.limits.linger).await;
+    by_the_engine(&at.worker.takes().await.text);
+
+    let mut at = AtWork::new().await;
+    let kind = AskKind::Plan { text: "1. Do it".into() };
+    let ask = Ask { id: "q".into(), at: Millis::now(), kind, call_id: None, agent_id: None };
+    at.worker.emit(Event::Asked(ask)).await;
+    at.worker.says("Which one?").await;
+    at.worker.ends().await;
+    pass(at.goal.world.limits.linger * 2).await;
+    assert!(at.worker.calls.try_recv().is_err(), "a person has to answer first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reminder_gives_way_to_a_new_assignment() {
+    let mut at = AtWork::new().await;
+    at.worker.says("Done.").await;
+    at.worker.ends().await;
+    // It is on its way while the lead gives out the next one.
+    let Call::Send(told, reply) = at.worker.next().await else { panic!() };
+    by_the_engine(&told.text);
+    at.goal.assign("t2").await;
+    reply.send(Ok(())).unwrap();
+    at.worker.starts(&told).await;
+    let more = at.worker.takes_steer().await;
+    assert!(more.text.contains("Build t2"));
+    at.worker.shows(&more).await;
+    at.worker.says("Both done.").await;
+    at.worker.ends().await;
+    // The new ticket has a reminder of its own, and the lead still hears of the end only.
+    let told = at.worker.takes().await;
+    assert!(by_the_engine(&told.text).text.contains("ticket t2"));
+    at.nothing_more().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_was_steered_twice_returns_once() {
+    let mut at = AtWork::new().await;
+    for ticket in ["t2", "t3"] {
+        at.goal.assign(ticket).await;
+        let more = at.worker.takes_steer().await;
+        at.worker.shows(&more).await;
+    }
+    let reported = "UPDATE lead SET plan = json_set(plan, '$.workers[0].state', 'returned')";
+    at.goal.plan(reported).await;
+    at.worker.says(&"All of it. ".repeat(500)).await;
+    at.worker.ends().await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    let [update] = &told.updates[..] else { panic!("{} updates", told.updates.len()) };
+    assert_eq!(update.reply.len(), "All of it. ".len() * 500 - 1, "the whole reply");
+    at.nothing_more().await;
+    let owed = "SELECT count(*) || '' FROM delegation WHERE reported_at IS NULL";
+    assert_eq!(at.goal.world.sql(owed).await, "0");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_with_a_later_assignment_has_not_returned() {
+    let mut at = AtWork::new().await;
+    let world = &at.goal.world;
+    let later = Message {
+        request: "t2".into(),
+        text: "Then the docs".into(),
+        mode: Mode::Queue,
+        ..Message::default()
+    };
+    at.goal.plan("UPDATE lead SET plan = json_set(plan, '$.workers[0].ticket', 't2')").await;
+    let (lead, worker) = (at.goal.lead, at.goal.workers[0]);
+    world.sessions.assign_linked(lead, worker, later, "Context".into()).await.unwrap();
+    at.worker.says("First part.").await;
+    at.worker.ends().await;
+    let next = at.worker.takes().await;
+    at.worker.starts(&next).await;
+    pass(world.limits.linger).await;
+    assert!(at.boss.calls.try_recv().is_err(), "it goes on");
+    at.goal.plan("UPDATE lead SET plan = json_set(plan, '$.workers[0].state', 'returned')").await;
+    at.worker.says("Second part.").await;
+    at.worker.ends().await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    assert_eq!(told.updates.len(), 1);
+    assert_eq!(told.updates[0].reply, "Second part.");
+    at.nothing_more().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_rests_is_told_once_for_each_state() {
+    let goal = Goal::new(Value::Null, [Value::Null, Value::Null]).await;
+    let world = &goal.world;
+    let mut resting = world.sessions.resting();
+    world.send(goal.lead, "Change it").await;
+    let mut boss = world.fake.next().await;
+    let prompt = boss.takes().await;
+    boss.starts(&prompt).await;
+    let say = async |state: &str| {
+        world.sessions.remind(goal.lead, &["edits", state], "Look".into()).await.unwrap()
+    };
+    world.until(goal.lead, |now| now.turn.item.is_some()).await;
+    assert!(!say("one").await, "it is at work");
+    boss.says("Changed.").await;
+    boss.ends().await;
+    let rest = |reminded| Rest { session: goal.lead, reminded };
+    assert_eq!(resting.recv().await, Some(rest(false)));
+    assert!(say("one").await);
+    let told = boss.takes().await;
+    by_the_engine(&told.text);
+    boss.starts(&told).await;
+    boss.says("It stays.").await;
+    boss.ends().await;
+    assert_eq!(resting.recv().await, Some(rest(true)), "whoever listens can tell them apart");
+    assert!(!say("one").await);
+
+    // Also not after a restart, while another state is news.
+    let world = goal.world.crash().await;
+    let say = async |state: &str| {
+        world.sessions.remind(goal.lead, &["edits", state], "Look".into()).await.unwrap()
+    };
+    world.sessions.resume(goal.lead).await.unwrap();
+    assert!(!say("one").await);
+    assert!(say("two").await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reminder_that_never_arrived_was_not_said() {
+    let goal = Goal::new(Value::Null, [Value::Null, Value::Null]).await;
+    let world = &goal.world;
+    world.send(goal.lead, "Change it").await;
+    world.fake.next().await.turn("Changed.").await;
+    world.idle(goal.lead).await;
+    pass(world.limits.idle).await;
+    // The agent takes its time to start, and the engine stops meanwhile.
+    world.fake.refuse.lock().push_back(None);
+    let about = ["edits", "one"];
+    assert!(world.sessions.remind(goal.lead, &about, "Look".into()).await.unwrap());
+    world.until(goal.lead, |now| now.turn.phase == Phase::Starting).await;
+    let world = goal.world.crash().await;
+    let now = world.sessions.snapshot(goal.lead).await.unwrap();
+    assert!(now.queue.is_empty() && now.undelivered.is_empty() && !now.paused);
+    world.fake.refuse.lock().push_back(None);
+    assert!(world.sessions.remind(goal.lead, &about, "Look".into()).await.unwrap());
+
+    // A person who writes meanwhile goes first, and the end of that turn looks again.
+    world.until(goal.lead, |now| now.turn.phase == Phase::Starting).await;
+    settle().await;
+    world.send(goal.lead, "Something else").await;
+    let now = world.sessions.snapshot(goal.lead).await.unwrap();
+    let waiting =
+        now.queue.iter().chain(now.sent.iter()).map(|prompt| &*prompt.text).collect::<Vec<_>>();
+    assert_eq!(waiting, ["Something else"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_report_still_wakes_the_lead() {
+    let mut at = AtWork::new().await;
+    at.worker.turn_ends("Done.").await;
+    let told = at.worker.takes().await;
+    at.worker.starts(&told).await;
+    at.worker.turn_ends("I did say so.").await;
+    at.boss.turn("It has to hand in.").await;
+    // Its person makes it go on, and this time it reports.
+    let (world, worker) = (&at.goal.world, at.goal.workers[0]);
+    world.send(worker, "Hand it in").await;
+    let prompt = at.worker.takes().await;
+    at.worker.starts(&prompt).await;
+    world.until(worker, |now| now.turn.item.is_some()).await;
+    at.goal.plan("UPDATE lead SET plan = json_set(plan, '$.workers[0].state', 'returned')").await;
+    world.sessions.take_up_again(worker, "t1").await.unwrap();
+    at.worker.turn_ends("Handed in.").await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    assert_eq!(told.updates[0].reply, "Handed in.");
+    // At rest there is no turn that could settle it again.
+    world.sessions.take_up_again(worker, "t1").await.unwrap();
+    let open = "SELECT count(*) || '' FROM delegation WHERE settled_at IS NULL";
+    world.idle(worker).await;
+    assert_eq!(world.sql(open).await, "0");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lead_with_background_work_is_not_at_rest() {
+    let goal = Goal::new(Value::Null, [Value::Null, Value::Null]).await;
+    let world = &goal.world;
+    let mut resting = world.sessions.resting();
+    world.send(goal.lead, "Change it").await;
+    let mut boss = world.fake.next().await;
+    let prompt = boss.takes().await;
+    boss.starts(&prompt).await;
+    boss.emit(Event::Work(vec![task()])).await;
+    boss.turn_ends("The tests run.").await;
+    pass(world.limits.linger * 3).await;
+    assert!(resting.try_recv().is_err());
+    let about = ["edits", "one"];
+    assert!(!world.sessions.remind(goal.lead, &about, "Look".into()).await.unwrap());
+    boss.emit(Event::Work(vec![])).await;
+    settle().await;
+    assert!(resting.try_recv().is_err(), "it may wake up to say how they went");
+    for _ in 0..50 {
+        pass(world.limits.linger).await;
+        if let Ok(rested) = resting.try_recv() {
+            return assert_eq!(rested, Rest { session: goal.lead, reminded: false });
+        }
+    }
+    panic!("nobody was told");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_gets_the_agent_of_its_lead_or_the_persons_default() {
+    let world = World::new().await;
+    let choice = |model: &str, effort: Option<&str>| Selection {
+        model: Some(model.into()),
+        effort: effort.map(Into::into),
+        fast: false,
+    };
+    let own = choice("big", Some("high"));
+    let new = New {
+        task: TASK,
+        name: None,
+        harness: Some("fake".into()),
+        selection: Some(own.clone()),
+        parent: None,
+    };
+    let lead = world.create(new).await.id;
+    // The person used the other agent a moment ago, somewhere else.
+    let other = New {
+        task: OTHER_TASK,
+        name: None,
+        harness: Some("other".into()),
+        selection: None,
+        parent: None,
+    };
+    let other = world.create(other).await.id;
+    world.send(other, "Hello").await;
+    world.other.next().await.turn("Hi.").await;
+    world.idle(other).await;
+    settle().await;
+    let usual = async || world.sessions.usual_agent(lead).await.unwrap();
+    assert_eq!(usual().await, ("fake".into(), own.clone()));
+    let chosen = world.sessions.choose_agent(lead, None, None, Some("low".into())).await.unwrap();
+    assert_eq!(chosen, ("fake".into(), choice("big", Some("low"))));
+
+    // What they saved as their default wins over both.
+    let preset = |id: &str, harness: &str| Preset {
+        id: id.into(),
+        name: id.into(),
+        harness: harness.into(),
+        selection: choice("small", None),
+    };
+    let mut presets =
+        Presets { presets: vec![preset("a", "fake"), preset("b", "other")], ..Presets::default() };
+    presets.defaults.insert("fake".into(), "a".into());
+    let revision = world.sessions.save_presets(presets.clone(), 0).await.unwrap().revision;
+    assert_eq!(usual().await, ("fake".into(), choice("small", None)));
+    presets.harness = Some("other".into());
+    presets.defaults.insert("other".into(), "b".into());
+    world.sessions.save_presets(presets, revision).await.unwrap();
+    assert_eq!(usual().await, ("other".into(), choice("small", None)));
 }
