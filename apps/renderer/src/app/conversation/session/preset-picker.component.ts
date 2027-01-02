@@ -10,20 +10,19 @@ import {
   viewChild,
   type ElementRef,
 } from "@angular/core";
-import { AutoHeightDirective, ButtonComponent, FlipDirective, IconComponent, TooltipDirective } from "../../ui";
+import { AutoHeightDirective, ButtonComponent, FlipDirective, IconComponent, KeysPipe, TooltipDirective } from "../../ui";
 import { NgTemplateOutlet } from "@angular/common";
 import type { AgentConfig } from "../conversation.models";
 import { PresetCardComponent } from "./preset-card.component";
 @Component({
   selector: "ex-preset-picker",
-  imports: [PresetCardComponent, AutoHeightDirective, FlipDirective, ButtonComponent, IconComponent, TooltipDirective, NgTemplateOutlet],
+  imports: [PresetCardComponent, AutoHeightDirective, FlipDirective, ButtonComponent, IconComponent, KeysPipe, TooltipDirective, NgTemplateOutlet],
   templateUrl: "./preset-picker.component.html",
   styleUrl: "./preset-picker.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { "(keydown)": "onKey($event)" },
 })
 export class PresetPickerComponent {
-  protected readonly alt = /Mac/i.test(navigator.userAgent) ? "⌥" : "Alt ";
   protected readonly ready = signal(false);
   private readonly slimGrid = viewChild<ElementRef<HTMLElement>>("slimGrid");
   protected readonly columns = signal(1);

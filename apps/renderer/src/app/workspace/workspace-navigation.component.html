@@ -20,7 +20,7 @@
     }
   </header>
   @if (toolSearch() && !empty) {
-    <button class="tool-search" type="button" aria-label="Search tasks and tools" aria-haspopup="dialog" (click)="searchRequested.emit()"><ex-icon name="search" [size]="14" /><span>Search tasks and tools</span><ex-kbd>{{ searchShortcut }}</ex-kbd></button>
+    <button class="tool-search" type="button" aria-label="Search tasks and tools" aria-haspopup="dialog" (click)="searchRequested.emit()"><ex-icon name="search" [size]="14" /><span>Search tasks and tools</span><ex-kbd>{{ 'Mod+K' | keys }}</ex-kbd></button>
   }
   @if (!store.closed() && !empty) {
     @if (leads) {

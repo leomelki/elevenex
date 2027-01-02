@@ -3,7 +3,7 @@ import { TASK_APP_PICTURE_LIMITS, taskAppShown, type TaskAppInput, type TaskAppP
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { H264Decoder } from '../media/h264-decoder';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
-import { ButtonComponent, KbdComponent } from '../ui';
+import { ButtonComponent, KbdComponent, KeysPipe } from '../ui';
 import { AppInputs, appKey, appPoint, appText } from './app-input';
 import { refusalNotice, sightMessage, type AppPlace } from './app-recovery';
 
@@ -13,7 +13,7 @@ const LONGEST_PASTE = 16_384;
 
 /** Shows one app and passes on what is done in it, for as long as it is mounted and can be seen. */
 @Component({
-  selector: 'ex-app-stream', imports: [ButtonComponent, KbdComponent],
+  selector: 'ex-app-stream', imports: [ButtonComponent, KbdComponent, KeysPipe],
   templateUrl: './app-stream.component.html', styleUrl: './app-stream.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

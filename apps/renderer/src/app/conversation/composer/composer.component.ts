@@ -24,6 +24,7 @@ import {
   IconButtonComponent,
   IconComponent,
   PresenceComponent,
+  KeysPipe,
 } from "../../ui";
 import type {
   AgentConfig,
@@ -55,6 +56,7 @@ import { ToolsMenuComponent } from "./tools-menu.component";
 @Component({
   selector: "ex-composer",
   imports: [
+    KeysPipe,
     OverlayModule,
     AutoHeightDirective,
     PresenceComponent,

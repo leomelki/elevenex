@@ -20,7 +20,7 @@
         label="Toggle side panel"
         [active]="enabled()"
         (pressed)="enabled.set(!enabled())"
-      /><ex-kbd>⌘N</ex-kbd>
+      /><ex-kbd>{{ 'Mod+N' | keys }}</ex-kbd>
     </div>
     <ex-git-bar
       [files]="7"
@@ -93,10 +93,10 @@
   <section>
     <h2>Tooltips and icons</h2>
     <div class="row">
-      <ex-tooltip label="Toggle side panel" kbd="⌘\" /><button
+      <ex-tooltip label="Toggle side panel" [kbd]="'Mod+\\' | keys" /><button
         exButton
         exTooltip="New session"
-        tooltipShortcut="⌘N"
+        [tooltipShortcut]="'Mod+N' | keys"
       >
         Hover or focus
       </button>

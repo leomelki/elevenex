@@ -71,12 +71,17 @@ export class LeadOutlineComponent {
   }
   protected toggle(card: LeadCard): void { this.chosen.set({ task: card.task, open: !this.shown(card) }); }
   /** The plan of the goal on screen knows more than its row does. */
+  private planned(card: LeadCard, child: LeadChild) { return this.leads.current()?.task === card.task ? this.leads.rows().find(item => item.worker.task === child.task) : undefined; }
+  protected why(card: LeadCard, child: LeadChild): string {
+    const row = this.planned(card, child);
+    return row?.mark === 'stopped' ? '\nStopped. ' + row.line : '';
+  }
   protected mark(card: LeadCard, child: LeadChild): WorkerMark {
-    const row = this.leads.current()?.task === card.task ? this.leads.rows().find(item => item.worker.task === child.task) : undefined;
+    const row = this.planned(card, child);
     if (row) return row.mark;
     if (child.finished || child.state === 'checked' || child.state === 'integrated') return 'done';
     if (this.leads.atWork(child.session)) return 'running';
     if (child.state === 'failed' || child.state === 'returned') return child.state;
-    return child.state === 'held' ? 'yours' : child.state === 'blocked' ? 'waiting' : 'planned';
+    return child.state === 'held' ? 'yours' : child.state === 'blocked' ? 'stopped' : 'planned';
   }
 }

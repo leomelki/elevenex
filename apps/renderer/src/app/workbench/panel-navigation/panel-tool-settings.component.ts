@@ -1,12 +1,12 @@
 import { CdkDrag, CdkDragHandle, CdkDropList, type CdkDragDrop } from '@angular/cdk/drag-drop';
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, output, signal, viewChild } from '@angular/core';
-import { ButtonComponent, IconComponent, KbdComponent, ModalLayerComponent, SwitchComponent, TooltipDirective } from '../../ui';
+import { ButtonComponent, IconComponent, KbdComponent, KeysPipe, ModalLayerComponent, SwitchComponent, TooltipDirective } from '../../ui';
 import type { PanelToolItem } from './panel-navigation.models';
 import { PanelToolPreferences } from './panel-tool-preferences';
 
 @Component({
   selector: 'ex-panel-tool-settings',
-  imports: [ButtonComponent, CdkDrag, CdkDragHandle, CdkDropList, IconComponent, KbdComponent, ModalLayerComponent, SwitchComponent, TooltipDirective],
+  imports: [ButtonComponent, CdkDrag, CdkDragHandle, CdkDropList, IconComponent, KbdComponent, KeysPipe, ModalLayerComponent, SwitchComponent, TooltipDirective],
   templateUrl: './panel-tool-settings.component.html',
   styleUrl: './panel-tool-settings.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

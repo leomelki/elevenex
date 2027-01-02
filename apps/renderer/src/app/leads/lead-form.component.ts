@@ -1,20 +1,19 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, inject, input, linkedSignal, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadLimits, LeadRole, SessionChatPreset } from '@elevenex/shared';
-import { ButtonComponent, DropdownComponent, FoldComponent, IconComponent, KbdComponent, SwitchComponent } from '../ui';
+import { ButtonComponent, DropdownComponent, FoldComponent, IconComponent, KbdComponent, KeysPipe, SwitchComponent } from '../ui';
 import { LeadStore, type LeadExtra } from './lead.store';
 
 /** What a lead may use, and how a task that is there already gets one. New work begins in the start chat. */
 @Component({
   selector:'ex-lead-form', changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl:'./lead-form.component.html', styleUrl:'./lead-form.component.css',
-  imports: [ButtonComponent, DropdownComponent, FoldComponent, IconComponent, KbdComponent, SwitchComponent],
+  imports: [ButtonComponent, DropdownComponent, FoldComponent, IconComponent, KbdComponent, KeysPipe, SwitchComponent],
 })
 export class LeadFormComponent {
   protected readonly leads = inject(LeadStore);
   readonly form = input.required<LeadExtra>();
   readonly presets = input<readonly SessionChatPreset[]>([]);
   readonly leaving = output<void>();
-  protected readonly mac = /Mac/i.test(navigator.userAgent);
   protected readonly titles: Readonly<Record<LeadExtra, string>> = { limits: 'Agents and limits', promote: 'Give this task to a lead' };
   protected readonly roles: readonly { readonly id: LeadRole; readonly name: string }[] = [
     { id: 'builder', name: 'Building' }, { id: 'investigator', name: 'Research' }, { id: 'verifier', name: 'Checking' }];

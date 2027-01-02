@@ -5,7 +5,7 @@ import { MachineConnectionService } from './machine-connection.service';
 import { machineId, machineSelection, presentMachines } from './machine-presentation';
 
 const OPEN = 'elevenex.machine.open';
-/** The machine this window showed before it was reloaded. Another start of the app begins at Home. */
+/** The machine this window showed before it was reloaded. */
 function shownBefore(): string | null {
   try {
     const [page] = performance.getEntriesByType('navigation');
@@ -39,6 +39,8 @@ export class MachineLauncherService {
   private readonly request = signal(0);
   /** The app opened this machine by itself, so there is no card to launch from. */
   readonly direct = signal(false);
+  /** The server that was open last. Home begins on it, and Enter opens it. */
+  readonly suggested = signal<string | null>(null);
   /** A machine whose first connection was announced. A later reconnect is not another opening. */
   private reached: string | null = null;
   private initialRequestConsumed = false;
@@ -140,8 +142,10 @@ export class MachineLauncherService {
       if (!state || this.initialRequestConsumed) return;
       this.initialRequestConsumed = true;
       const selection = state.launchSelection, before = this.before && this.before === this.selectedId() ? this.before : null;
-      // Nobody has to pick a machine before they know what one is. The others are behind the island.
-      const own = before ?? (state.hasOpenedMachine ? null : 'local');
+      // Nobody has to pick a machine before they know what one is, or this computer when it was the last one. The others
+      // are behind the island. A server can ask for a password, so opening that again stays a choice of somebody.
+      const last = state.lastMachine ? machineId(state.lastMachine) : null, own = before ?? (last === 'local' || !last && !state.hasOpenedMachine ? 'local' : null);
+      if (!selection && !own) this.suggested.set(last);
       if (!selection && own) this.direct.set(true);
       if (selection || own) untracked(() => { void this.choose(selection ? machineId(selection) : own!); });
     });

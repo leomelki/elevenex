@@ -8,11 +8,11 @@ import {
   output,
   signal,
 } from "@angular/core";
-import { IconComponent } from "../../ui";
+import { IconComponent, KeysPipe } from "../../ui";
 import type { McpServer } from "../conversation.models";
 @Component({
   selector: "ex-tools-menu",
-  imports: [OverlayModule, A11yModule, IconComponent],
+  imports: [OverlayModule, A11yModule, IconComponent, KeysPipe],
   templateUrl: "./tools-menu.component.html",
   styleUrl: "./picker.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,

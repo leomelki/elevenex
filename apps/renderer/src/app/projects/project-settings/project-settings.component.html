@@ -27,7 +27,7 @@
   <ng-template exSheetSection="tasks" label="Tasks" icon="task">
     <ex-set-group>
       <ex-set-row label="Branch prefix" [sub]="(preferences().prefix ?? '') + 'rate-limit-refunds'"><ex-set-field label="Branch prefix" [value]="preferences().prefix ?? ''" [mono]="true" (valueChanged)="preferencesChanged.emit({prefix: $event})" /></ex-set-row>
-      <ex-set-row label="New tasks" sub="Where ⌘N puts them"><ex-segmented label="New tasks" [value]="preferences().newTasks ?? 'active'" [options]="taskOptions" (changed)="changeTaskStage($event)" /></ex-set-row>
+      <ex-set-row label="New tasks" [sub]="'Where ' + ('Mod+N' | keys) + ' puts them'"><ex-segmented label="New tasks" [value]="preferences().newTasks ?? 'active'" [options]="taskOptions" (changed)="changeTaskStage($event)" /></ex-set-row>
     </ex-set-group>
     <ex-set-group title="Closing">
       <ex-set-row label="Suggest closing" sub="When its PR merges"><ex-switch label="Suggest closing" [on]="preferences().suggestClosing ?? true" (changed)="preferencesChanged.emit({suggestClosing: $event})" /></ex-set-row>

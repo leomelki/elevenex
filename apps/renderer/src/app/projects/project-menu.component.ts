@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
-import { DropdownMenuComponent, DropdownItemComponent, IconComponent, KbdComponent } from '../ui';
+import { DropdownMenuComponent, DropdownItemComponent, IconComponent, KbdComponent, KeysPipe } from '../ui';
 import { ProjectMarkComponent } from '../tasks/projects/project-mark.component';
 import type { ProjectMark } from '../tasks/task.models';
 
@@ -8,7 +8,7 @@ export type ProjectMenuAction = 'settings' | 'add-repository' | 'closed-tasks' |
  * arrow keys, typeahead, Escape and focus restoration at window level. */
 @Component({
   selector: 'ex-project-menu',
-  imports: [DropdownMenuComponent, DropdownItemComponent, IconComponent, KbdComponent, ProjectMarkComponent],
+  imports: [DropdownMenuComponent, DropdownItemComponent, IconComponent, KbdComponent, KeysPipe, ProjectMarkComponent],
   templateUrl: './project-menu.component.html',
   styleUrl: './project-menu.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -64,12 +64,12 @@ export default async function* (capture) {
     await capture.evaluate(() => { document.querySelector('ex-browser-demo').style.width = '440px'; });
     for (let i = 0; i < 4; i++) {
       const before = await state();
-      await capture.click(`${root} [aria-label="New browser tab (⌘T)"]`);
+      await capture.click(`${root} [aria-label^="New browser tab ("]`);
       await settled();
       await revealed();
       current = await state();
       assert.equal(current.documentScroll, before.documentScroll, 'Revelation leaves the document still');
-      assert.equal(current.focused, 'New browser tab (⌘T)', 'Revelation does not steal focus');
+      assert.match(current.focused, /^New browser tab \(/u, 'Revelation does not steal focus');
     }
     assert.equal(current.before, true);
     assert.equal(current.after, false);
@@ -125,7 +125,7 @@ export default async function* (capture) {
     await revealed();
     assert.equal((await state()).active, 'tab-1');
 
-    await capture.click(`${root} [aria-label="New browser tab (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New browser tab ("]`);
     await capture.evaluate(() => {
       for (const animation of document.querySelector('ex-browser-demo .tab-shell.on').getAnimations()) {
         animation.pause(); animation.currentTime = 140;
@@ -134,7 +134,7 @@ export default async function* (capture) {
     await capture.settle();
     assert.equal((await state()).visible, true, 'Selection follows animated entry');
     yield { name: `${theme}-entering`, selector: root, metadata: await state() };
-    await capture.click(`${root} [aria-label="New browser tab (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New browser tab ("]`);
     await capture.evaluate(() => {
       for (const animation of document.querySelector('ex-browser-demo').getAnimations({ subtree: true })) {
         if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
@@ -145,7 +145,7 @@ export default async function* (capture) {
 
     await capture.reducedMotion(true);
     await capture.evaluate(() => { document.querySelector('ex-browser-demo').style.width = '320px'; });
-    await capture.click(`${root} [aria-label="New browser tab (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New browser tab ("]`);
     await settled();
     assert.equal((await state()).visible, true, 'New selection fits a narrow strip with reduced motion');
     yield { name: `${theme}-narrow-reduced-motion`, selector: root, metadata: await state() };

@@ -1,5 +1,5 @@
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, output, signal, viewChild } from '@angular/core';
-import { ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, IconButtonComponent, KbdComponent, StatusGlyphComponent, type Status } from '../ui';
+import { ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, IconButtonComponent, KbdComponent, KeysPipe, StatusGlyphComponent, type Status } from '../ui';
 import { BrowserDriver, BrowserQuestion, BrowserStep, BrowserTab, BrowserTarget, ViewTab, type ViewTabMove, type BrowserCursor } from './view.models';
 import { ViewTabsComponent } from './view-tabs.component';
 import { CdkMenuTrigger } from '@angular/cdk/menu';
@@ -29,7 +29,7 @@ const LABEL_ROOM = 24;
 /** Browser chrome. The owner supplies a trusted platform adapter through the preview slot. */
 @Component({
   selector: 'ex-browser-view',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, IconButtonComponent, KbdComponent, ViewTabsComponent, StatusGlyphComponent, CdkMenuTrigger, DropdownMenuComponent, DropdownItemComponent, TooltipDirective],
+  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, IconButtonComponent, KbdComponent, KeysPipe, ViewTabsComponent, StatusGlyphComponent, CdkMenuTrigger, DropdownMenuComponent, DropdownItemComponent, TooltipDirective],
   templateUrl: './browser-view.component.html',
   styleUrl: './browser-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

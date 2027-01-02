@@ -93,7 +93,9 @@ const remoteOptions: RemoteManagerOptions = {
   files: new EngineFiles(join(runtimeRoot, 'server-engines')),
   namespace: remoteDevelopment?.namespace,
 };
-const remote: RemoteManager = new RemoteManager({ ...remoteOptions, connectDevice: options => account.connect(options) });
+const remote: RemoteManager = new RemoteManager({ ...remoteOptions, connectDevice: options => account.connect(options),
+  // Only where the next start begins depends on it.
+  selected: machine => { void machinePreferences.use(machine).catch(() => undefined); } });
 const account = new ConnectDesktop(remote, remoteOptions, backend, localEngine, join(userData, 'connect.v1'), url => shell.openExternal(url),
   async (windowId, accountId) => {
     const window = BrowserWindow.getAllWindows().find(item => !item.isDestroyed() && item.webContents.id === windowId);

@@ -378,7 +378,7 @@
           <span class="position">{{ position() + 1 }} of {{ siblings().length }}</span>
           <ex-icon-button icon="chevron-down" size="sm" [label]="next() ? 'Next agent: ' + next()!.title : 'No next agent'"
             [disabled]="!next()" (pressed)="step(next())" />
-          <kbd aria-hidden="true">{{ altKey }}↑</kbd><kbd aria-hidden="true">{{ altKey }}↓</kbd>
+          <kbd aria-hidden="true">{{ 'Alt+Up' | keys }}</kbd><kbd aria-hidden="true">{{ 'Alt+Down' | keys }}</kbd>
         </div>
       }
       <span class="snapshot" role="status">

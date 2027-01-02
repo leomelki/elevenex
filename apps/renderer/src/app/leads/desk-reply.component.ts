@@ -28,7 +28,7 @@ export class DeskReplyComponent {
   protected readonly writing = linkedSignal({ source: this.draft, computation: key => !!this.leads.draft(key) });
   protected readonly text = linkedSignal({ source: this.draft, computation: key => this.leads.draft(key) });
   private readonly box = viewChild<ElementRef<HTMLTextAreaElement>>('box');
-  private readonly reply = viewChild<ElementRef<HTMLButtonElement>>('reply');
+  private readonly reply = viewChild<unknown, ElementRef<HTMLButtonElement>>('reply', { read: ElementRef });
   constructor() {
     afterRenderEffect(() => { if (this.writing()) this.box()?.nativeElement.focus({ preventScroll: true }); });
   }

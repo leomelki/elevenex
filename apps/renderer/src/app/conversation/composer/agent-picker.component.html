@@ -8,7 +8,7 @@
   aria-haspopup="dialog"
   [attr.aria-describedby]="usageOpen() ? usageId : null"
   [attr.aria-label]="'Adjust ' + (purpose().toLowerCase() || 'agent') + ': ' + harnessLabel() + ', ' + modelLabel() + (value().presetEdited ? ', changed from saved preset' : '')"
-  [attr.title]="hasUsage() ? null : 'Agent · ⌘J'"
+  [attr.title]="hasUsage() ? null : 'Agent · ' + ('Mod+J' | keys)"
   (click)="toggle()"
 >
   @if (purpose()) { <span class="sub">{{ purpose() }}</span> }
@@ -121,7 +121,7 @@
   >
     <ex-agent-usage [agent]="usage.data()" />
     <div class="usage-footer">
-      <span>Adjust the agent</span><ex-kbd>⌘J</ex-kbd>
+      <span>Adjust the agent</span><ex-kbd>{{ 'Mod+J' | keys }}</ex-kbd>
     </div>
   </div>
 </ng-template>

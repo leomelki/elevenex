@@ -9,7 +9,7 @@ for it. `MachineWorkspaceComponent` mounts it, and puts the real conversation be
 | `StartStore` | What is written, where it starts, who answers, and what became of the message. One per connected workspace, longer lived than the view |
 | `StartAgents` | The cards and the agent of the first message, from `StartOptions` |
 | `start-place.ts` | Places, the sentence about them, and the search |
-| `StartMemory` | What survives a reload, and what the next first frame can show |
+| `StartMemory` | What outlives the window, and what the next first frame can show |
 | `OlderStart` | The same on an engine without `workspaceStart` |
 | `StartHandover` | Motion between the start view and the conversation |
 
@@ -28,6 +28,11 @@ Change the question, the cards or the composer there, never here.
 - It starts where the line under the field says. That is what somebody picked, or the project in the
   rail, or what the message itself names (`writtenPlace`), or else what was used last. A pick is for
   one message.
+- A name in the message counts when it is marked as one: in quotes, after `@`, in a path, or beside the
+  word repository or project. Unmarked it counts with a hyphen or a digit, or right after a word like
+  `in` if only one repository has that name. Very common names such as `app` or `docs` have to be marked.
+  The engine reads by the same rule (`apps/engine/crates/work/src/find/mention.rs`). Change both
+  together, with an example in the `mentions.json` beside it, which the specs of both read.
 - An address or a folder in the message is left to the engine, which finds or clones it. An address
   from the list of places is cloned, and a folder without Git is set up, as a project before the
   start. After a lost reply the repository is looked for. It is not made again unless somebody says
@@ -39,8 +44,17 @@ Change the question, the cards or the composer there, never here.
 - `WorkspaceTask.start` has the text until the agent has it. `messageOf(task)` turns that into the
   `firstMessage` of `SessionChatComponent`, so a reload and a second window show the same.
 
-Writing and an unfinished attempt are kept in `sessionStorage`: they survive a reload of the window
-and end with it. Presets and whether there were goals are in `localStorage`, for the first frame.
+Writing and a message on its way are kept by the main process (`startWritingRead`, `startWritingSave`),
+for each machine. They outlive the window, the app and a crash:
+
+- A message leaves for the disk with the Enter that sent it. Its exact request is on the disk before it
+  goes to the engine, so after a restart it is looked up with that request and never sent as another one.
+- One window has it at a time. What a closed window had goes to the next window that opens the machine.
+- A repository that was being cloned is looked for first.
+- Files are not kept. A message whose files had not been announced yet goes back to the field, and the
+  files are named. If the disk cannot be written, the view says so and sends all the same.
+
+Presets and whether there were goals are in `localStorage`, for the first frame.
 
 ## The handover
 
@@ -66,7 +80,7 @@ Escape keeps what was written. A project picked in the rail changes where it sta
 
 `/start?state=…` in the preview runs the whole app on a controlled engine: `connecting`, `many`,
 `none`, `sending`, `cloning`, `failed`, `offline` and `older`. `&standalone` hides the buttons and
-`&keep` shows what a reload brings back. `preview/start/start-engine-fixture.ts` answers as the
+`&keep` shows what the next window would bring back. `preview/start/start-engine-fixture.ts` answers as the
 engine does.
 
 ```sh
@@ -76,4 +90,5 @@ pnpm desktop:capture scripts/desktop-capture/scenarios/start-chat.mjs --url http
 It follows the message frame by frame from Enter to the conversation, and measures the time to a
 focused field and to the visible message.
 
-`scripts/desktop-capture/scenarios/first-run-real.mjs` goes the same ways with a real engine.
+`scripts/desktop-capture/scenarios/first-run-real.mjs` goes the same ways with a real engine. Its parts
+`typing`, `closing` and `crash` write on through the handover, close the window and end the engine.

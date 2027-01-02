@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import type { MachineState } from '@elevenex/shared';
+import type { EnvironmentSelection, MachineState } from '@elevenex/shared';
 import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { MachineStartupFixture } from '../../../../preview/machine-startup-fixture';
 import { MachineConnectionService } from './machine-connection.service';
@@ -14,9 +14,9 @@ import { SmartAppControlDialogComponent } from './smart-app-control-dialog.compo
 
 async function flush(): Promise<void> { await Promise.resolve(); await Promise.resolve(); TestBed.tick(); }
 /** A window that opens on Home, unless it is about the first run. */
-function setup(firstRun = false) {
+function setup(firstRun = false, lastMachine: EnvironmentSelection | null = null) {
   TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, MachineLauncherService, MachineActionsService, SshSetupService, BackendClientService, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
-  TestBed.inject(MachineStartupFixture).reset(!firstRun);
+  TestBed.inject(MachineStartupFixture).reset(!firstRun, lastMachine);
   return { platform: TestBed.inject(MachineStartupFixture), connection: TestBed.inject(MachineConnectionService), launcher: TestBed.inject(MachineLauncherService) };
 }
 
@@ -140,7 +140,7 @@ describe('Production machine application', () => {
     expect(machineCards(separate, null)).toHaveLength(3);
   });
 
-  it('opens this computer by itself on the first run of the app, and stays on Home after that', async () => {
+  it('opens this computer by itself on the first run of the app, and leads Home when somebody asks', async () => {
     const { platform, launcher } = setup(true);
     const select = vi.spyOn(platform, 'selectEnvironment');
     platform.setLocal({ phase: 'idle', version: null });
@@ -157,6 +157,24 @@ describe('Production machine application', () => {
     expect((await platform.machineState()).hasOpenedMachine).toBe(true);
     launcher.home(); await flush();
     expect(launcher.open()).toBe(false); expect(launcher.direct()).toBe(false); expect(launcher.pendingId()).toBeNull();
+  });
+
+  it('goes on with this computer when it was the last one, and only puts a server in front', async () => {
+    const begin = async (lastMachine: EnvironmentSelection | null) => {
+      TestBed.resetTestingModule();
+      const { platform, launcher } = setup(false, lastMachine), select = vi.spyOn(platform, 'selectEnvironment');
+      await flush();
+      return { launcher, select };
+    };
+    const own = await begin({ kind: 'local' });
+    expect([own.launcher.pendingId(), own.launcher.direct(), own.launcher.suggested()]).toEqual(['local', true, null]);
+    // A server can ask for a password, so only somebody's Enter opens it.
+    const server = await begin({ kind: 'remote', hostId: 'dev' });
+    expect([server.launcher.pendingId(), server.launcher.open(), server.launcher.suggested()]).toEqual([null, false, 'dev']);
+    expect(server.select).not.toHaveBeenCalled();
+    // A window that joins others says nothing of the last machine.
+    const another = await begin(null);
+    expect([another.launcher.pendingId(), another.launcher.suggested()]).toEqual([null, null]);
   });
 
   it('comes back to the machine it was on when the window is reloaded, and only then', async () => {

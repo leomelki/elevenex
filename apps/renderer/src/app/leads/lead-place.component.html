@@ -54,6 +54,9 @@
       @if (leads.canTake() || worker.state === 'held') {
         <button exButton size="sm" class="take" [disabled]="worker.state === 'held' || leads.disabled()" exTooltip="Stop the agent and continue here yourself (H)" tooltipSide="bottom" (click)="leads.command({ action: 'take', child: worker.task })"><ex-icon name="hand" [size]="13" />{{ worker.state === 'held' ? 'Yours' : 'Take over' }}</button>
       }
+      @if (row()?.mark === 'stopped') {
+        <p class="halt" role="status" animate.enter="arrive"><ex-worker-glyph mark="stopped" /><span><b>Stopped.</b> {{ row()!.line }}</span></p>
+      }
       <ex-fold [open]="briefOpen()"><div class="lines">
         <p>{{ worker.brief }}</p>
         <dl>

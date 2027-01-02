@@ -27,6 +27,7 @@ import {
   IconButtonComponent,
   IconComponent,
   KbdComponent,
+  KeysPipe,
 } from "../src/app/ui";
 import type {
   CreatedTask,
@@ -50,6 +51,7 @@ import type {
 @Component({
   selector: "ex-workspace-demo",
   imports: [
+    KeysPipe,
     A11yModule,
     OverlayModule,
     AppShellComponent,

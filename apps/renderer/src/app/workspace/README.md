@@ -108,11 +108,16 @@ any push in place.
 `LeadStore.keys` only when no field, menu, dialog, terminal or tool owns them.
 Enter and Space always press a focused control, except the link to the page that
 is already shown. A page whose way in has disappeared takes the focus at its
-title (`h1[exArrive]`).
+title (`h1[exArrive]`). A control that did its work can be gone as well: `keepFocus` in `leads/kept-focus.ts`
+follows the focused control of a page, gives the focus back to one that was only closed while its work
+ran, and otherwise moves it to what took its place, such as the next step, the next question, or the
+conversation. Use it for every new place with such actions instead of moving the focus after each of them.
 
 The `leads` folder owns the page components and one `LeadStore` per connected
 workspace. `goal-view.ts` and `lead-view.ts` hold the rules for checks, phases, marks and labels as pure
-functions, so the sidebar, the Desk and Progress cannot disagree about a task.
+functions, so the sidebar, the Desk and Progress cannot disagree about a task. A task that is `blocked`
+without a decision to wait for has an agent that stopped. It is marked `stopped`, under **Now**, and its
+note says why in Progress, in the tooltip of its row and over its conversation.
 `WorkspaceStore` owns selection and per-project session memory. `LeadTravel`
 remembers where a goal's name stood on the Desk, so that it can move to the title
 of its page. The connected preview and

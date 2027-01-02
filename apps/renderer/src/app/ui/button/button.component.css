@@ -27,8 +27,7 @@
 :host([data-variant="primary"]) {
   --kbd-background: transparent;
   --kbd-color: var(--on-accent);
-  --kbd-border: currentColor;
-  --kbd-opacity: .8;
+  --kbd-border: color-mix(in oklab, currentColor 60%, transparent);
   background: var(--accent);
   color: var(--on-accent);
 }

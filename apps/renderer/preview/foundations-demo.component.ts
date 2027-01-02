@@ -23,11 +23,13 @@ import {
   type ToastNotice,
   TooltipComponent,
   TooltipDirective,
+  KeysPipe,
 } from "../src/app/ui";
 
 @Component({
   selector: "ex-foundations-demo",
   imports: [
+    KeysPipe,
     ButtonComponent,
     ContextMeterComponent,
     DropdownComponent,

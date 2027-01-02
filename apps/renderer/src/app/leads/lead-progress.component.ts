@@ -12,7 +12,7 @@ import { DoingLineComponent } from './doing-line.component';
 import { goalView, stagesOf, working } from './goal-view';
 import { LiveClockComponent } from './live-clock.component';
 
-const NOW: readonly WorkerMark[] = ['running', 'you', 'yours', 'returned'];
+const NOW: readonly WorkerMark[] = ['running', 'you', 'yours', 'stopped', 'returned'];
 const RECENT = 5;
 /** A long plan shows what comes soon. More running agents than this take one line each. */
 const SOON = 6, CROWD = 6;

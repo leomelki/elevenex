@@ -50,12 +50,12 @@ export default async function* (capture) {
     assert.equal(fitting.before || fitting.after, false, 'No edge fades for a fitting tab');
     for (let index = 0; index < 7; index++) {
       const before = await state();
-      await capture.click(`${root} [aria-label="New terminal (⌘T)"]`);
+      await capture.click(`${root} [aria-label^="New terminal ("]`);
       await settled();
       const after = await state();
       assert.equal(after.visible, true, 'Every newly selected terminal is fully visible after entry');
       assert.equal(after.documentScroll, before.documentScroll, 'Tab revelation leaves ancestors still');
-      assert.equal(after.focused, 'New terminal (⌘T)', 'Revelation does not move keyboard focus');
+      assert.match(after.focused, /^New terminal \(/u, 'Revelation does not move keyboard focus');
     }
     let current = await state();
     assert.ok(current.scroll > 0);
@@ -93,7 +93,7 @@ export default async function* (capture) {
     await revealed();
     assert.equal((await state()).visible, true, 'Closing reveals the selected neighbour');
 
-    await capture.click(`${root} [aria-label="New terminal (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New terminal ("]`);
     await capture.evaluate(() => {
       for (const animation of document.querySelector('ex-terminal-view .tab-shell.on').getAnimations()) {
         animation.pause();
@@ -103,7 +103,7 @@ export default async function* (capture) {
     await capture.settle();
     assert.equal((await state()).visible, true, 'Selection follows a tab during entry');
     yield { name: `${theme}-entering`, selector: root, metadata: await state() };
-    await capture.click(`${root} [aria-label="New terminal (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New terminal ("]`);
     await capture.evaluate(() => {
       for (const animation of document.querySelector('ex-terminal-view').getAnimations({ subtree: true })) {
         if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
@@ -114,7 +114,7 @@ export default async function* (capture) {
 
     await capture.reducedMotion(true);
     await capture.evaluate(() => { document.querySelector('.terminal-demo').style.width = '320px'; });
-    await capture.click(`${root} [aria-label="New terminal (⌘T)"]`);
+    await capture.click(`${root} [aria-label^="New terminal ("]`);
     await settled();
     const narrow = await state();
     assert.equal(narrow.visible, true, `New selection fits a narrow reduced-motion strip: ${JSON.stringify(narrow)}`);

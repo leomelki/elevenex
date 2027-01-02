@@ -535,7 +535,8 @@ transitions and reduced-motion behavior.
 transcript while the lead's Question or Result is visible. `Chat.taskId`
 identifies assignments from a different checkout. The connected adapter passes
 the visible destination and `reserved`, the reason why nothing can be sent there
-now, which replaces the destination line and disables submission. It captures the
+now, which replaces the destination line and closes the field. While the plan is still being read,
+`settling` only keeps messages back. It captures the
 exact candidate or question with the first edit. Switching tabs does not retarget
 a draft. The destination session owns attachments and sends. `composerHidden`
 removes the composer without losing its draft while a person works in a task

@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { LeadAnswer, LeadQuestion } from '@elevenex/shared';
-import { ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent } from '../ui';
+import { ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent, KeysPipe } from '../ui';
 import { LeadStore } from './lead.store';
 
 /**
@@ -14,7 +14,7 @@ import { LeadStore } from './lead.store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-answer.component.html',
   styleUrl: './lead-answer.component.css',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent],
+  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent, KeysPipe],
 })
 export class LeadAnswerComponent {
   protected readonly leads = inject(LeadStore);
@@ -36,8 +36,8 @@ export class LeadAnswerComponent {
     if (this.own()) return 'Use my answer';
     return this.option()?.title ?? 'Choose';
   });
+  private readonly injector = inject(Injector);
   private readonly editor = viewChild<ElementRef<HTMLTextAreaElement>>('editor');
-  protected readonly alt = /Mac/i.test(navigator.userAgent) ? '⌥' : 'Alt ';
 
   constructor() {
     this.leads.keys.pipe(takeUntilDestroyed()).subscribe(event => {
@@ -60,7 +60,8 @@ export class LeadAnswerComponent {
   protected later(): void { void this.leads.command({ action: 'defer', question: this.question().id }); }
   protected toggleOwn(): void {
     this.own.update(own => !own);
-    if (this.own()) queueMicrotask(() => this.editor()?.nativeElement.focus({ preventScroll: true }));
+    // Its fold lets nothing in before it is open.
+    if (this.own()) afterNextRender(() => this.editor()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
   }
   protected async answer(answer: LeadAnswer): Promise<void> {
     const key = this.key();

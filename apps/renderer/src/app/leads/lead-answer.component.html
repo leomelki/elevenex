@@ -24,7 +24,7 @@
     <span class="note">{{ writing || own() ? '' : 'You can undo this' }}</span>
     <span class="answers">
       @if (writing && option(); as picked) {
-        <button exButton class="with" [disabled]="disabled()" [attr.aria-label]="picked.title + ', with this condition'" (click)="take(text().trim())"><span class="kept"><span>{{ picked.title }}</span>, with this</span><ex-kbd>{{ alt }}↵</ex-kbd></button>
+        <button exButton class="with" [disabled]="disabled()" [attr.aria-label]="picked.title + ', with this condition'" (click)="take(text().trim())"><span class="kept"><span>{{ picked.title }}</span>, with this</span><ex-kbd>{{ 'Alt+Enter' | keys }}</ex-kbd></button>
       }
       <button exButton class="main" variant="primary" [disabled]="disabled() || own() && !this.writing()" [attr.aria-busy]="leads.busy()" (click)="main()">
         <ex-ease-swap [value]="label()" /><ex-kbd>↵</ex-kbd>

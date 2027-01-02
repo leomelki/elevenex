@@ -141,6 +141,7 @@ offers **View error details…** and emits the `details` action. The application
 owner retains that diagnostic in a scrollable, selectable text dialog; opening
 details never retries the connection. The modal owns Escape and focus return.
 
+`MachineHome.suggested` names the card that begins with the focus, unless somebody is at work already.
 `MachineHome.firstRun` shows one grid and the two dashed `MachineAdd` cards.
 Later visits show the same single grid plus footer actions. `addServer` and
 `pairComputer` return the actual clicked element. Use it as `ModalLayer.from`;

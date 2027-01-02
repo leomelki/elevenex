@@ -52,7 +52,7 @@ describe('Side-view interactions', () => {
     fixture.componentRef.setInput('output', [{ id: 'one', kind: 'cmd', text: 'pnpm test' }, { id: 'two', kind: 'ok', text: 'Passed' }]);
     fixture.detectChanges();
     await fixture.whenStable();
-    const trigger = fixture.nativeElement.querySelector('[aria-label="Find in terminal (⌘F)"]') as HTMLButtonElement;
+    const trigger = fixture.nativeElement.querySelector('[aria-label="Find in terminal (Ctrl+F)"]') as HTMLButtonElement;
     trigger.focus();
     trigger.click();
     fixture.detectChanges();
@@ -86,7 +86,7 @@ describe('Side-view interactions', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const root = fixture.nativeElement as HTMLElement;
-    const trigger = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (⌘F)"]')!;
+    const trigger = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (Ctrl+F)"]')!;
     const previous = root.querySelector<HTMLButtonElement>('[aria-label="Previous match (Shift+Enter)"]')!;
     const next = root.querySelector<HTMLButtonElement>('[aria-label="Next match (Enter)"]')!;
     trigger.focus(); trigger.click(); fixture.detectChanges(); await fixture.whenStable();
@@ -126,7 +126,7 @@ describe('Side-view interactions', () => {
     const root = fixture.nativeElement as HTMLElement;
     const terminal = root.querySelector<HTMLElement>('.terminal')!;
     const input = root.querySelector<HTMLInputElement>('input[type="search"]')!;
-    const trigger = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (⌘F)"]')!;
+    const trigger = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (Ctrl+F)"]')!;
     expect(trigger.closest('ex-view-tabs')).not.toBeNull();
     expect(input.closest('ex-fold')?.hasAttribute('inert')).toBe(true);
     terminal.focus();
@@ -212,7 +212,7 @@ describe('Side-view interactions', () => {
     fixture.componentRef.setInput('disabled', true); fixture.detectChanges();
     expect(open().disabled).toBe(true); expect(copy().disabled).toBe(true); expect(stop().disabled).toBe(true);
     fixture.componentRef.setInput('disabled', false); fixture.detectChanges();
-    const find = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (⌘F)"]')!;
+    const find = root.querySelector<HTMLButtonElement>('[aria-label="Find in terminal (Ctrl+F)"]')!;
     find.focus(); find.click(); fixture.detectChanges(); await fixture.whenStable();
     expect(root.querySelector<HTMLElement>('.server')?.hidden).toBe(true);
     expect(root.querySelector('.server')?.hasAttribute('inert')).toBe(true);
@@ -387,7 +387,7 @@ describe('Side-view interactions', () => {
     expect(root.querySelector('.driving-frame, .agent-cursor')).toBeNull();
     expect(root.querySelectorAll('.target')).toHaveLength(1);
     expect(root.querySelector('.target.hover')?.textContent).toContain('h3.title');
-    expect(root.querySelector('[aria-label="Point and ask (⇧⌘C)"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('[aria-label="Point and ask (Ctrl+Shift+C)"]')?.getAttribute('aria-pressed')).toBe('true');
     const picking = vi.fn();
     fixture.componentInstance.pickingChange.subscribe(picking);
     root.querySelector('.preview')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -409,7 +409,7 @@ describe('Side-view interactions', () => {
     fixture.componentInstance.pickingChange.subscribe(picking);
     root.querySelector<HTMLButtonElement>('[aria-label="Pick another element"]')!.click();
     expect(picking).toHaveBeenLastCalledWith(true);
-    const toggle = root.querySelector<HTMLButtonElement>('[aria-label="Point and ask (⇧⌘C)"]')!;
+    const toggle = root.querySelector<HTMLButtonElement>('[aria-label="Point and ask (Ctrl+Shift+C)"]')!;
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     toggle.click();
     expect(picking).toHaveBeenLastCalledWith(false);

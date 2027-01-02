@@ -1,9 +1,9 @@
 import { signal, type WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
-import type { BackendResult, StartOptions, StartReceipt, StartRequest, WorkspaceTask } from '@elevenex/shared';
+import type { BackendResult, EnvironmentSelection, StartOptions, StartReceipt, StartRequest, StartWriting, WorkspaceTask } from '@elevenex/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACKEND_API } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatClient } from '../backend/session-chat-client.service';
 import { workspaceSession, workspaceTask } from '../testing/samples';
 import { WorkspaceStore } from '../workspace/workspace.store';
@@ -20,7 +20,19 @@ const options: StartOptions = {
   catalog: { provider: 'claude', label: 'Claude Code', model: 'sonnet', models: [{ id: 'sonnet', label: 'Sonnet', reasoningEfforts: ['low', 'high'], supportsFastMode: false }], reasoning: 'low', fast: false, reasoningAvailable: true, fastAvailable: false, error: null },
 };
 
-function setup({ live = true, start = [ok(receipt)] as BackendResult<StartReceipt>[], read = ok(options) as BackendResult<StartOptions> } = {}) {
+const nothing: StartWriting = { draft: '', files: [], attempt: null };
+/** What the main process keeps for one machine, across windows and starts of the app. */
+function disk() {
+  const kept = { now: nothing, saves: [] as StartWriting[], fails: false };
+  const bridge = {
+    startWritingRead: vi.fn(async (machine: EnvironmentSelection) => { void machine; return { identity: 'here', ...structuredClone(kept.now) }; }),
+    // It counts from the moment it was sent, also if nobody is there any more for the answer.
+    startWritingSave: vi.fn((_machine: EnvironmentSelection, _identity: string, writing: StartWriting) => { if (kept.fails) return Promise.reject(new Error('Full')); kept.now = structuredClone(writing); kept.saves.push(kept.now); return Promise.resolve(); }),
+  };
+  return { kept, bridge };
+}
+
+function setup({ live = true, start = [ok(receipt)] as BackendResult<StartReceipt>[], read = ok(options) as BackendResult<StartOptions>, computer = disk() } = {}) {
   const scope: WritableSignal<string | null> = signal(live ? 'scope' : null), selectedProject = signal<{ id: number; name: string } | null>(null);
   const workspace = {
     scopeId: scope, canRead: () => !!scope(), restoring: signal(false), machine: signal<{ id: string; name: string; busy?: { step: string; meta?: string; retrying?: boolean } }>({ id: 'local', name: 'This PC' }), activeProject: signal('all'), selectedProject, projects: signal([{ id: '3', name: 'Shop' }]),
@@ -39,10 +51,10 @@ function setup({ live = true, start = [ok(receipt)] as BackendResult<StartReceip
     workspaceLeads: vi.fn(async () => ok({ items: [], more: false })), workspaceLead: vi.fn(async () => lost), workspaceChangeLead: vi.fn(async () => ok({ task: 7 })), sessionChatCommand: vi.fn(async () => ok({ accepted: true })),
   };
   const upload = vi.fn(async (_scope: string, part: { id: string; size: number; offset: number; data: string }) => ok({ id: part.id, offset: part.size, path: '/files/' + part.id }));
-  TestBed.configureTestingModule({ providers: [StartStore, { provide: WorkspaceStore, useValue: workspace }, { provide: BACKEND_API, useValue: api }, { provide: SessionChatClient, useValue: { upload } }] });
+  TestBed.configureTestingModule({ providers: [StartStore, { provide: WorkspaceStore, useValue: workspace }, { provide: BACKEND_API, useValue: api }, { provide: ELEVENEX_BRIDGE, useValue: computer.bridge }, { provide: SessionChatClient, useValue: { upload } }] });
   const store = TestBed.inject(StartStore);
   store.watched.set(1);
-  return { store, workspace, api, upload, scope, selectedProject };
+  return { store, workspace, api, upload, scope, selectedProject, computer };
 }
 async function pass(time = 0): Promise<void> {
   for (let turn = 0; turn < 12; turn++) { TestBed.tick(); await Promise.resolve(); }
@@ -104,16 +116,103 @@ describe('the first message', () => {
     expect(store.draft()).toBe('First\n\nSecond'); expect(store.files()).toHaveLength(1); expect(store.attempt()).toBeNull();
   });
 
-  it('survives a reload: what was sent is looked up, and what was not is sent', async () => {
-    const { store, api } = setup({ start: [lost] });
-    await pass(); store.submit('Before the reload'); store.write('next'); await pass();
+  it('outlives its window: what was sent is looked up, and the text beside it comes back', async () => {
+    const { store, api, computer } = setup({ start: [lost] });
+    await pass(); store.submit('Before the window closed'); store.write('next'); await pass();
     const request = api.workspaceStart.mock.calls[0]?.[1];
     globalThis.dispatchEvent(new Event('pagehide'));
     TestBed.resetTestingModule();
-    const later = setup();
+    const later = setup({ computer });
     await pass(1);
-    expect(later.api.workspaceStart.mock.calls[0]?.[1]).toEqual(request);
+    expect(later.api.workspaceStart.mock.calls.map(call => call[1])).toEqual([request]);
     expect(later.store.draft()).toBe('next');
+    later.store.release(); await pass(300);
+    expect(computer.kept.now).toEqual(nothing);
+  });
+
+  it('keeps a message with the Enter that sent it, and its exact request before it goes out', async () => {
+    const { store, api, computer, scope } = setup({ live: false });
+    await pass(); store.agents.choose('harness:pi'); store.submit('Right away');
+    // Nothing in between: the window can be gone with the next key.
+    expect(computer.kept.now.attempt).toMatchObject({ sent: false, request: { text: 'Right away', requestId: expect.any(String) } });
+    expect(computer.kept.now.draft).toBe('');
+    TestBed.resetTestingModule();
+    const later = setup({ live: false, computer }); await pass();
+    expect(later.store.message()).toMatchObject({ text: 'Right away', activity: 'Goes out when This PC is ready', editable: true });
+    const keptFirst: boolean[] = [];
+    later.api.workspaceStart.mockImplementation(async (_scope, request) => { keptFirst.push(computer.kept.now.attempt?.sent === true && JSON.stringify(computer.kept.now.attempt.request) === JSON.stringify(request)); return ok(receipt); });
+    later.scope.set('scope'); await pass();
+    expect(later.api.workspaceStart).toHaveBeenCalledOnce(); expect(keptFirst).toEqual([true]);
+    expect(later.api.workspaceStart.mock.calls[0]?.[1].requestId).toBe(computer.kept.saves[0]?.attempt?.request.requestId);
+    expect(api.workspaceStart).not.toHaveBeenCalled(); void scope;
+  });
+
+  it('goes to the agent that was picked, also after the app was closed', async () => {
+    const first = setup(); await pass();
+    first.store.agents.choose('harness:codex'); await pass(); first.scope.set(null); await pass();
+    first.store.submit('For this agent'); await pass(); const wanted = first.computer.kept.now.attempt?.request;
+    expect(wanted).toMatchObject({ agent: { provider: 'codex' } });
+    TestBed.resetTestingModule();
+    const later = setup({ computer: first.computer }); await pass();
+    expect(later.api.workspaceStart.mock.calls[0]?.[1]).toMatchObject({ agent: wanted!.agent });
+  });
+
+  it('gives a message back whose files are gone, and names them', async () => {
+    const first = setup({ live: false }); await pass();
+    first.store.attach([new File(['a'], 'plan.pdf'), new File(['b'], 'notes.txt')]); first.store.submit('Read these');
+    TestBed.resetTestingModule();
+    const later = setup({ computer: first.computer }); await pass();
+    expect(later.store.attempt()).toBeNull(); expect(later.api.workspaceStart).not.toHaveBeenCalled();
+    expect(later.store.draft()).toBe('Read these');
+    expect(later.store.limit()).toBe('plan.pdf and notes.txt were not kept when the window closed. Attach them again.');
+    // The same for files that were not sent off yet.
+    later.store.attach([new File(['c'], 'one.png')]); await pass(300); TestBed.resetTestingModule();
+    const last = setup({ computer: first.computer }); await pass();
+    expect(last.store.limit()).toBe('one.png was not kept when the window closed. Attach it again.');
+  });
+
+  it('names files that the engine still waits for when their window closed', async () => {
+    const first = setup({ start: [lost] }); await pass();
+    first.store.attach([new File(['a'], 'plan.pdf')]); first.store.submit('Read this'); await pass();
+    expect(first.computer.kept.now.attempt).toMatchObject({ sent: true, request: { files: [{ name: 'plan.pdf' }] } });
+    TestBed.resetTestingModule();
+    const later = setup({ computer: first.computer }); later.store.watched.set(0); await pass(1);
+    expect(later.api.workspaceStart.mock.calls[0]?.[1]).toEqual(first.api.workspaceStart.mock.calls[0]?.[1]);
+    const task = workspaceTask(7, { start: { requestId: first.computer.kept.saves[0]!.attempt!.request.requestId, text: 'Read this', state: 'waiting' } });
+    expect(later.store.messageOf(task)).toMatchObject({ text: 'Read this', activity: 'Waits for plan.pdf, not kept when the window closed' });
+  });
+
+  it('puts what was kept before what somebody typed meanwhile, and lets nothing new go before that', async () => {
+    const computer = disk(); computer.kept.now = { ...nothing, draft: 'Kept' };
+    const { store } = setup({ computer, live: false });
+    TestBed.tick(); store.write('typed');
+    expect(store.submit('typed')).toBe(false);
+    await pass(300);
+    expect(store.draft()).toBe('Kept\n\ntyped'); expect(computer.kept.now.draft).toBe('Kept\n\ntyped');
+  });
+
+  it('says so when it cannot be kept, and goes out all the same', async () => {
+    const { store, api, computer } = setup(); await pass();
+    computer.kept.fails = true; store.write('Hello'); await pass(300);
+    expect(store.limit()).toContain('cannot be kept on this computer');
+    store.submit('Hello'); await pass();
+    expect(api.workspaceStart).toHaveBeenCalledOnce();
+    computer.kept.fails = false; store.release(); store.write('Again'); await pass(300);
+    expect(store.limit()).toBe('');
+  });
+
+  it('looks for a clone that was under way when the app closed, instead of starting another', async () => {
+    const first = setup(); await pass();
+    first.api.workspaceCreateProject.mockImplementation(() => new Promise(() => undefined));
+    first.store.choose({ kind: 'setup', path: '/code/tool', name: 'tool', clone: 'https://example.com/tool.git' });
+    first.store.submit('Look around'); await pass();
+    expect(first.computer.kept.now.attempt).toMatchObject({ sent: false, making: true });
+    TestBed.resetTestingModule();
+    const later = setup({ computer: first.computer });
+    later.api.workspaceStartOptions.mockResolvedValue(ok({ ...options, repositories: [{ path: '/code/tool', name: 'tool', repoId: 8, projectId: 12, usedAt: null }] }));
+    await pass();
+    expect(later.api.workspaceCreateProject).not.toHaveBeenCalled();
+    expect(later.api.workspaceStart.mock.calls[0]?.[1]).toMatchObject({ projectId: 12, text: 'Look around' });
   });
 
   it('uploads files to the new conversation under the names it announced, and says which limit was met', async () => {

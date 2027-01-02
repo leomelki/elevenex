@@ -16,7 +16,7 @@
 @if (live()) {
   <!-- Hints sit over the surface and never take the pointer, so the app keeps its full size. -->
   @if (notice(); as notice) { <span class="hint error" role="status"><span>{{ notice.title }}</span><span class="next">{{ notice.body }}</span></span> }
-  @else if (controlling()) { <span class="hint" aria-hidden="true"><ex-kbd>⇧ Esc</ex-kbd> to release</span> }
+  @else if (controlling()) { <span class="hint" aria-hidden="true"><ex-kbd>{{ 'Shift+Esc' | keys }}</ex-kbd> to release</span> }
   @else { <span class="hint idle" aria-hidden="true"><ex-kbd>↵</ex-kbd> to control</span> }
 }
 <textarea #keyboard class="keyboard" aria-label="Type in the app. Shift Escape releases the keyboard." tabindex="-1" autocapitalize="off" autocomplete="off" spellcheck="false"

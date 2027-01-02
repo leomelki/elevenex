@@ -78,11 +78,16 @@ async function main() {
     const engine = options.engine && resolve(root, options.engine);
     if (engine) await access(engine);
     const config = join(temporary, 'config.json');
-    await writeFile(config, JSON.stringify({ ...options, engine, scenario, root, out, temporary, url, startupMs: Math.round(performance.now() - started) }));
-    await processes.start(desktopRequire('electron'), [join(desktop, 'test/capture-runner.cjs'), config], root).done;
-    // Electron can quit with code zero before a scenario completes (for example
-    // when its window closes). Only a verified native report establishes success.
-    const report = JSON.parse(await readFile(join(out, 'report.json'), 'utf8'));
+    let report;
+    // A scenario that returns `restart` goes on in another start of the app, with the same data folder.
+    for (let run = 0; !stopReason && (!run || report.restart); run++) {
+      if (run > 5) throw new Error('A scenario can restart the app five times');
+      await writeFile(config, JSON.stringify({ ...options, engine, scenario, root, out, temporary, url, run, startupMs: Math.round(performance.now() - started) }));
+      await processes.start(desktopRequire('electron'), [join(desktop, 'test/capture-runner.cjs'), config], root).done;
+      // Electron can quit with code zero before a scenario completes (for example
+      // when its window closes). Only a verified native report establishes success.
+      report = JSON.parse(await readFile(join(out, 'report.json'), 'utf8'));
+    }
     if (stopReason || !report.verified) throw new Error(stopReason ?? report.failure ?? 'Electron exited before verification');
     console.log(`CAPTURE_REPORT=${join(out, 'report.json')}\nCAPTURE_GALLERY=${join(out, 'index.html')}`);
   } catch (error) {

@@ -1,19 +1,5 @@
-import type { SessionChatPreset, StartRequest } from '@elevenex/shared';
-import { startRequest } from '../backend/http/start';
-import type { StartPlace } from './start-place';
+import type { ElevenexBridge, EnvironmentSelection, SessionChatPreset, StartWriting } from '@elevenex/shared';
 
-/** What was asked for and may have reached the engine. */
-export interface KeptAttempt {
-  readonly requestId: string;
-  readonly text: string;
-  readonly place: StartPlace | null;
-  /** Exactly what was sent, if it was. Only this may be repeated under the same ID. */
-  readonly request: StartRequest | null;
-  /** It was sent to an engine that starts step by step. */
-  readonly older: boolean;
-  /** Files are not kept. A message that had some is given back instead of sent without them. */
-  readonly files: number;
-}
 /** What the first frame can show before the machine answers. */
 export interface StartGlimpse {
   /** This machine had goals, so its Desk is what opens. */
@@ -22,32 +8,7 @@ export interface StartGlimpse {
   readonly defaultPreset: string | null;
 }
 
-const TEXT = 64_000;
-const store = (name: 'localStorage' | 'sessionStorage'): Storage | null => {
-  try { return globalThis[name] ?? null; } catch { return null; }
-};
-function read(storage: Storage | null, key: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(storage?.getItem(key) ?? 'null');
-    return value && typeof value === 'object' ? value as Record<string, unknown> : null;
-  } catch { return null; }
-}
-function write(storage: Storage | null, key: string, value: unknown): void {
-  try { if (value === null) storage?.removeItem(key); else storage?.setItem(key, JSON.stringify(value)); }
-  catch { /* A full or blocked storage only costs the next first frame. */ }
-}
 const text = (value: unknown, most: number): value is string => typeof value === 'string' && value.length <= most;
-
-function place(value: unknown): StartPlace | null {
-  if (!value || typeof value !== 'object') return null;
-  const row = value as Record<string, unknown>;
-  if (!text(row['name'], 1000)) return null;
-  if (row['kind'] === 'project') return Number.isSafeInteger(row['id']) ? { kind: 'project', id: Number(row['id']), name: row['name'] } : null;
-  if (row['kind'] === 'text') return { kind: 'text', name: row['name'] };
-  if (!text(row['path'], 4096)) return null;
-  return row['kind'] === 'repository' ? { kind: 'repository', path: row['path'], name: row['name'] }
-    : { kind: 'setup', path: row['path'], name: row['name'], ...(text(row['clone'], 4096) ? { clone: row['clone'] } : {}) };
-}
 function preset(value: unknown): readonly SessionChatPreset[] {
   if (!value || typeof value !== 'object') return [];
   const { id, name, provider, providerLabel, model, modelLabel, reasoning, fast } = value as Record<string, unknown>;
@@ -56,32 +17,50 @@ function preset(value: unknown): readonly SessionChatPreset[] {
     ? [{ id, name, provider, providerLabel, modelLabel, model: model as string | null, reasoning: reasoning as string | null, fast: fast === true }] : [];
 }
 
-function request(value: unknown): StartRequest | null {
-  try { return value ? startRequest(value) : null; } catch { return null; }
-}
-
-/** Writing survives a reload of this window. What the next first frame shows is shared by all windows. */
+/** What is written for new work on one machine. The main process keeps it, so that it outlives the window, and gives it
+ * to one window at a time. What the next first frame shows stays in this browser, and losing that costs nothing else. */
 export class StartMemory {
-  constructor(private readonly machine: string) {}
+  private readonly selection: EnvironmentSelection;
+  private identity: string | null = null;
+  private saved = '';
+  constructor(private readonly machine: string, private readonly bridge: Pick<ElevenexBridge, 'startWritingRead' | 'startWritingSave'> | null) {
+    this.selection = machine === 'local' ? { kind: 'local' } : { kind: 'remote', hostId: machine };
+  }
 
   glimpse(): StartGlimpse {
-    const row = read(store('localStorage'), this.key('look'));
+    const row = this.look();
     const presets = Array.isArray(row?.['presets']) ? row['presets'].slice(0, 24).flatMap(preset) : [];
     return { goals: row?.['goals'] === true, presets, defaultPreset: text(row?.['defaultPreset'], 200) ? row['defaultPreset'] : null };
   }
-  remember(patch: Partial<StartGlimpse>): void { write(store('localStorage'), this.key('look'), { ...this.glimpse(), ...patch }); }
-
-  writing(): { readonly draft: string; readonly attempt: KeptAttempt | null } {
-    const row = read(store('sessionStorage'), this.key('writing')), kept = row?.['attempt'];
-    const attempt = kept && typeof kept === 'object' ? kept as Record<string, unknown> : null;
-    return {
-      draft: text(row?.['draft'], TEXT * 2) ? row['draft'] : '',
-      attempt: attempt && text(attempt['requestId'], 100) && text(attempt['text'], TEXT)
-        ? { requestId: attempt['requestId'], text: attempt['text'], place: place(attempt['place']), request: request(attempt['request']),
-            older: attempt['older'] === true, files: Number(attempt['files']) || 0 } : null,
-    };
+  remember(patch: Partial<StartGlimpse>): void {
+    try { globalThis.localStorage?.setItem(this.key, JSON.stringify({ ...this.glimpse(), ...patch })); } catch { /* A full or blocked storage only costs the next first frame. */ }
   }
-  keep(draft: string, attempt: KeptAttempt | null): void { write(store('sessionStorage'), this.key('writing'), draft || attempt ? { draft, attempt } : null); }
+  private look(): Record<string, unknown> | null {
+    try {
+      const value: unknown = JSON.parse(globalThis.localStorage?.getItem(this.key) ?? 'null');
+      return value && typeof value === 'object' ? value as Record<string, unknown> : null;
+    } catch { return null; }
+  }
+  private get key(): string { return 'elevenex.start.look.v1:' + this.machine; }
 
-  private key(part: string): string { return `elevenex.start.${part}.v1:${this.machine}`; }
+  /** What waits on this machine and is in no other window. Without a main process, as in a preview, nothing does. */
+  async open(): Promise<StartWriting | null> {
+    if (typeof this.bridge?.startWritingRead !== 'function') return null;
+    const { identity, ...writing } = await this.bridge.startWritingRead(this.selection);
+    this.identity = identity; this.saved = JSON.stringify(writing);
+    return writing;
+  }
+  /** Leaves this window at once. Answers when it is on the disk, or that it could not be kept. */
+  async keep(writing: StartWriting): Promise<boolean> {
+    if (this.identity === null) return typeof this.bridge?.startWritingSave !== 'function';
+    const next = JSON.stringify(writing);
+    if (next === this.saved) return this.last;
+    this.saved = next;
+    return this.last = this.bridge!.startWritingSave(this.selection, this.identity, writing).then(() => true, () => {
+      // The same again is another try.
+      if (this.saved === next) this.saved = '';
+      return false;
+    });
+  }
+  private last = Promise.resolve(true);
 }

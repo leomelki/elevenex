@@ -2,7 +2,7 @@ import { A11yModule } from '@angular/cdk/a11y';
 import type { ListRange } from '@angular/cdk/collections';
 import { OverlayModule } from '@angular/cdk/overlay';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, linkedSignal, output, signal, untracked, viewChild, viewChildren } from '@angular/core';
-import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, SkeletonComponent } from '../ui';
+import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, KeysPipe, SkeletonComponent } from '../ui';
 import { ChangeListComponent } from './change-list.component';
 import { DiffFileComponent, type DiffFileBookmark } from './diff-file.component';
 import { DiffStreamLayout, ESTIMATED_DIFF_HEIGHT } from './diff-stream-layout';
@@ -27,7 +27,7 @@ interface GapAnchor {
 
 @Component({
   selector: 'ex-diff-review',
-  imports: [A11yModule, OverlayModule, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, ChangeListComponent, DiffFileComponent, SkeletonComponent],
+  imports: [A11yModule, OverlayModule, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, KeysPipe, ChangeListComponent, DiffFileComponent, SkeletonComponent],
   templateUrl: './diff-review.component.html',
   styleUrl: './diff-review.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

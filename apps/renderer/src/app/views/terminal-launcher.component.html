@@ -10,7 +10,7 @@
         @if (option.kind === 'script' && (index === 0 || options()[index - 1]?.kind === 'shell')) { <div class="heading" role="presentation">Scripts</div> }
         <div class="option" role="option" tabindex="-1" [id]="option.id" [class.active]="index === activeIndex()" [attr.aria-selected]="index === activeIndex()" (pointermove)="activeIndex.set(index)" (mousedown)="$event.preventDefault()" (click)="choose(option)" (keydown.enter)="choose(option)">
           @if (option.kind === 'shell') {
-            <ex-icon name="terminal" [size]="13" /><span class="name">New shell</span><ex-kbd>⌘T</ex-kbd>
+            <ex-icon name="terminal" [size]="13" /><span class="name">New shell</span><ex-kbd>{{ 'Mod+T' | keys }}</ex-kbd>
           } @else {
             <ex-icon name="play" [size]="12" /><span class="name">{{ option.script.name }}</span><code [title]="option.script.cmd">{{ option.script.cmd }}</code>
           }
