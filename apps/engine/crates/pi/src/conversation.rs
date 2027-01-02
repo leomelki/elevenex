@@ -364,11 +364,15 @@ impl Driver {
         if self.stop_by.is_some_and(|at| at <= now) {
             // Its history is on disk. The next prompt continues from there.
             tracing::warn!("Pi did not stop when asked and was ended");
-            self.process = None;
+            let process = self.process.take();
             for pending in std::mem::take(&mut self.pending).into_values() {
                 pending.unknown();
             }
             self.end(Outcome::Interrupted).await;
+            // Two of them must never write to one conversation.
+            if let Some(process) = process {
+                process.stop().await;
+            }
         }
     }
 

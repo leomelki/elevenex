@@ -7,23 +7,35 @@ use proc::{Child, Environment, Lines, Spec, StderrTail, write_json_line};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{process::ChildStdout, sync::mpsc, time::timeout};
-use tokio_util::sync::DropGuard;
+use tokio::{
+    process::{ChildStderr, ChildStdin, ChildStdout},
+    sync::{Mutex, mpsc},
+    time::{sleep, timeout},
+};
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// A run's closing event repeats every message in it, images included.
 const LINE_LIMIT: usize = 256 * 1024 * 1024;
 /// Connecting the engine's tools may take 20 s of this.
 const START_LIMIT: Duration = Duration::from_secs(45);
+/// What is still queued for Pi may take this long to reach it.
+const WRITE_LIMIT: Duration = Duration::from_secs(1);
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+const KILL_LIMIT: Duration = Duration::from_secs(1);
+/// From its first answer on, Pi brings its model lists up to date. It gives up
+/// after 15 s.
+const REFRESH_LIMIT: Duration = Duration::from_secs(16);
 
+/// Dropping it closes Pi's input, which makes Pi leave by itself, and only ends
+/// one that does not. Pi guards its files with locks and ending it leaves them
+/// behind: the next Pi then waits 30 s. [`Life::close`] waits for all of this.
 pub struct Process {
-    child: Child,
-    lines: Lines<ChildStdout>,
+    lines: Arc<Mutex<Lines<ChildStdout>>>,
     input: mpsc::UnboundedSender<Value>,
-    writer: tokio::task::JoinHandle<Option<()>>,
     errors: StderrTail,
     last_id: u64,
-    _tasks: DropGuard,
+    gone: CancellationToken,
+    _released: DropGuard,
 }
 
 /// A line from Pi, still to be decoded.
@@ -48,26 +60,28 @@ pub enum Incoming {
 
 impl Process {
     pub fn start(spec: &Spec, life: &Life) -> Result<Self> {
+        if life.ended() {
+            return Err(Error::unavailable("Elevenex is closing.").code("closing"));
+        }
         let mut child = spec.spawn()?;
         let missing = || Error::internal("Pi started without its pipes.");
         let stdout = child.stdout.take().ok_or_else(missing)?;
         let stderr = child.stderr.take().ok_or_else(missing)?;
-        let mut stdin = child.stdin.take().ok_or_else(missing)?;
-        let life = life.child();
+        let stdin = child.stdin.take().ok_or_else(missing)?;
         let errors = StderrTail::default();
-        life.spawn(errors.drain(stderr));
-        // A writer of its own, so that a full pipe never stops us reading.
-        let (input, mut queued) = mpsc::unbounded_channel::<Value>();
-        let writer = life.spawn(async move {
-            while let Some(line) = queued.recv().await {
-                if write_json_line(&mut stdin, &line).await.is_err() {
-                    break;
-                }
-            }
-        });
-        let lines = Lines::new(stdout, LINE_LIMIT);
-        let _tasks = life.end_on_drop();
-        Ok(Self { child, lines, input, writer, errors, last_id: 0, _tasks })
+        let lines = Arc::new(Mutex::new(Lines::new(stdout, LINE_LIMIT)));
+        let (input, queued) = mpsc::unbounded_channel::<Value>();
+        let (released, gone) = (CancellationToken::new(), CancellationToken::new());
+        let keeper = Keeper {
+            child,
+            lines: lines.clone(),
+            released: released.clone(),
+            life: life.clone(),
+            _gone: gone.clone().drop_guard(),
+        };
+        life.spawn_graceful(keeper.run(stdin, queued, stderr, errors.clone()));
+        let _released = released.drop_guard();
+        Ok(Self { lines, input, errors, last_id: 0, gone, _released })
     }
 
     /// Queue a message. If Pi is gone the end of its output says so.
@@ -84,7 +98,7 @@ impl Process {
     /// The next message, or `None` when Pi has ended. Cancel-safe.
     pub async fn next(&mut self) -> Result<Option<Incoming>> {
         loop {
-            let Some(line) = self.lines.next().await? else { return Ok(None) };
+            let Some(line) = self.lines.lock().await.next().await? else { return Ok(None) };
             let Ok(head) = serde_json::from_slice::<Head>(&line) else {
                 // Something else in the process printed to the same pipe.
                 tracing::debug!("Pi wrote a line that is not a message");
@@ -122,7 +136,7 @@ impl Process {
 
     /// Why it ended, once its output has.
     pub async fn died(&mut self) -> Error {
-        let _ = timeout(Duration::from_secs(2), self.child.wait()).await;
+        let _ = timeout(Duration::from_secs(2), self.gone.cancelled()).await;
         let text = self.errors.text();
         let line = text.lines().rev().map(str::trim).find(|line| {
             // Pi closes an error with advice for a terminal.
@@ -136,13 +150,78 @@ impl Process {
         Error::unavailable(message).code("agent-exited")
     }
 
-    /// Close its input, which makes it save and leave, then insist.
-    pub async fn stop(mut self) {
-        drop(self.input);
-        // On Windows the closed pipe is the only request to leave.
-        let _ = timeout(Duration::from_secs(1), &mut self.writer).await;
-        if let Err(error) = self.child.stop(STOP_LIMIT).await {
+    /// Drop it and wait until it has left.
+    pub async fn stop(self) {
+        let gone = self.gone.clone();
+        drop(self);
+        gone.cancelled().await;
+    }
+
+    /// End one that has answered, once it has finished what it does by itself
+    /// after that. Even leaving on its own in the middle would leave a lock.
+    pub async fn finish(mut self) {
+        let rest = async { while let Ok(Some(_)) = self.next().await {} };
+        let _ = timeout(REFRESH_LIMIT, rest).await;
+        self.stop().await;
+    }
+}
+
+/// Owns the running program, so that it ends in order whatever becomes of
+/// whoever talks to it.
+struct Keeper {
+    child: Child,
+    lines: Arc<Mutex<Lines<ChildStdout>>>,
+    /// Nobody talks to it any more.
+    released: CancellationToken,
+    life: Life,
+    _gone: DropGuard,
+}
+
+impl Keeper {
+    async fn run(
+        mut self,
+        mut stdin: ChildStdin,
+        mut queued: mpsc::UnboundedReceiver<Value>,
+        stderr: ChildStderr,
+        errors: StderrTail,
+    ) {
+        let mut reader = self.life.spawn_graceful(errors.drain(stderr));
+        // Apart from reading, so that a full pipe never stops that.
+        let write = async move {
+            while let Some(line) = queued.recv().await {
+                if write_json_line(&mut stdin, &line).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let late = async {
+            self.released.cancelled().await;
+            sleep(WRITE_LIMIT).await;
+        };
+        tokio::select! {
+            () = write => {}
+            () = late => {}
+            () = self.life.until_end() => {}
+            _ = self.child.wait() => {}
+        }
+        // Its input is closed now, which makes it save and leave.
+        let drain = async {
+            self.released.cancelled().await;
+            // A full pipe would keep it from leaving.
+            while let Ok(Some(_)) = self.lines.lock().await.next().await {}
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            _ = timeout(STOP_LIMIT, self.child.wait()) => {}
+            () = drain => {}
+        }
+        // Ends what it left running as well.
+        if let Err(error) = self.child.stop(KILL_LIMIT).await {
             tracing::debug!(?error, "Pi could not be observed leaving");
+        }
+        // Its last words may still be on their way.
+        if timeout(KILL_LIMIT, &mut reader).await.is_err() {
+            reader.abort();
         }
     }
 }
@@ -222,6 +301,7 @@ impl Setup {
             && asked != using
         {
             let message = format!("Pi cannot use the model {asked}. Choose another one.");
+            self.life.spawn(process.finish());
             return Err(Error::invalid(message).code("unknown-model"));
         }
         Ok((process, ready))

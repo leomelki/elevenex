@@ -2,14 +2,19 @@
 //!
 //! `FAKE_SCRIPT` names a folder with `1.json`, `2.json`, … for the first,
 //! second, … start. A script has `replies`, given whenever a message matches,
-//! and `steps`, taken in order. Everything received goes to `<n>.log`.
+//! and `steps`, taken in order. Everything received goes to `<n>.log`, and
+//! `<n>.alive` stays locked until the process has ended.
 //!
 //! ```json
 //! { "replies": [{ "when": { "type": "get_state" }, "send": [{ "id": "$id" }] }],
 //!   "steps": [{ "wait": { "type": "prompt" } }, { "send": {} }, { "pause": 20 },
 //!             { "print": "not json" }, { "complain": "stderr" }, { "exit": 1 },
-//!             { "append": { "to": "a file", "line": {} } }] }
+//!             { "append": { "to": "a file", "line": {} } },
+//!             { "lock": "a name" }, { "unlock": "a name" }] }
 //! ```
+//! A lock is a folder beside the script, as Pi's are. It waits for one that is
+//! there and takes it over after 30 s. Ending leaves it. Steps in `starting` come
+//! before it listens, so it notices the end of its input only after them.
 //! `"$id"` is the id of the request being answered; in steps, the last one
 //! waited for. A reply with `"times": 1` is given once. At the end of its input it
 //! leaves, unless the script says `"stubborn": true`.
@@ -21,13 +26,15 @@ use std::{
     io::{BufRead, Write},
     path::Path,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn main() {
     let folder = std::env::var("FAKE_SCRIPT").expect("FAKE_SCRIPT is not set");
     let folder = Path::new(&folder);
     let run = (1..).find(|n| File::create_new(folder.join(format!("{n}.log"))).is_ok()).unwrap();
+    let alive = File::create(folder.join(format!("{run}.alive"))).unwrap();
+    alive.lock().unwrap();
     let mut log = File::options().append(true).open(folder.join(format!("{run}.log"))).unwrap();
     let args: Vec<String> = std::env::args().skip(1).collect();
     writeln!(log, "{}", json!({ "args": args })).unwrap();
@@ -35,6 +42,10 @@ fn main() {
     let script: Value = serde_json::from_str(&script).unwrap();
     let mut replies = script["replies"].as_array().cloned().unwrap_or_default();
     let stubborn = script["stubborn"] == true;
+    for step in script["starting"].as_array().into_iter().flatten() {
+        guard(step, folder);
+        pause(step);
+    }
 
     let (sender, unmatched) = mpsc::channel::<Value>();
     std::thread::spawn(move || {
@@ -91,15 +102,34 @@ fn main() {
             let mut file = File::options().create(true).append(true).open(path).unwrap();
             writeln!(file, "{}", step["append"]["line"]).unwrap();
         }
-        if let Some(pause) = step["pause"].as_u64() {
-            std::thread::sleep(Duration::from_millis(pause));
-        }
+        guard(&step, folder);
+        pause(&step);
         if let Some(code) = step["exit"].as_i64() {
             std::process::exit(code as i32);
         }
     }
     loop {
         std::thread::park();
+    }
+}
+
+fn guard(step: &Value, folder: &Path) {
+    if let Some(name) = step["lock"].as_str() {
+        let since = Instant::now();
+        while std::fs::create_dir(folder.join(name)).is_err()
+            && since.elapsed() < Duration::from_secs(30)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    if let Some(name) = step["unlock"].as_str() {
+        std::fs::remove_dir(folder.join(name)).unwrap();
+    }
+}
+
+fn pause(step: &Value) {
+    if let Some(pause) = step["pause"].as_u64() {
+        std::thread::sleep(Duration::from_millis(pause));
     }
 }
 

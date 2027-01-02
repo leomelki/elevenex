@@ -36,6 +36,14 @@ pub async fn serve(home: &Path) -> String {
     url
 }
 
+/// Name the same server as the person's own model server. Pi fetches the list of
+/// its models by itself at each start, a moment after it can be asked something.
+pub fn add_own_server(home: &Path, url: &str) {
+    let server = json!({ "LLAMA_BASE_URL": url.trim_end_matches("/v1") });
+    let auth = json!({ "llama.cpp": { "type": "api_key", "key": "k", "env": server } });
+    std::fs::write(home.join("auth.json"), auth.to_string()).unwrap();
+}
+
 /// Read one request's body. Enough HTTP for the clients under test.
 pub async fn request(stream: &mut TcpStream) -> Option<(String, Value)> {
     let mut bytes = Vec::new();
@@ -64,7 +72,15 @@ fn text(message: &Value) -> String {
 }
 
 async fn answer(mut stream: TcpStream) {
-    let Some((_, body)) = request(&mut stream).await else { return };
+    let Some((head, body)) = request(&mut stream).await else { return };
+    if head.starts_with("get ") {
+        let model = json!({ "id": "own", "object": "model", "status": { "value": "loaded" } });
+        let list = json!({ "object": "list", "data": [model] }).to_string();
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n", list.len());
+        let head = format!("{head}content-type: application/json\r\nconnection: close\r\n\r\n");
+        let _ = stream.write_all(format!("{head}{list}").as_bytes()).await;
+        return;
+    }
     let messages = body["messages"].as_array().cloned().unwrap_or_default();
     let last = messages.iter().rposition(|message| message["role"] == "user").unwrap_or(0);
     let prompt = messages.get(last).map(text).unwrap_or_default();

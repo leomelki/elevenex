@@ -6,7 +6,10 @@ use harness::{Catalog, Command, Model, OneShot};
 use proc::{Environment, Spec};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::time::timeout;
+use tokio::{
+    sync::{OwnedSemaphorePermit, oneshot},
+    time::timeout,
+};
 
 use crate::{
     process::{Incoming, Process, model_id, refusal},
@@ -32,6 +35,8 @@ impl Probe {
         ])
     }
 
+    /// Started `--offline`, Pi does nothing by itself after it has answered, so it
+    /// can end right then.
     async fn within<T>(
         limit: Duration,
         mut process: Process,
@@ -39,26 +44,34 @@ impl Probe {
     ) -> Result<T> {
         let result = timeout(limit, work(&mut process)).await;
         process.stop().await;
-        result.unwrap_or_else(|_| Err(Error::timeout("Pi did not answer in time.")))
+        result.unwrap_or_else(|_| Err(late()))
     }
 
-    pub async fn catalog(&self) -> Result<Catalog> {
-        let process = Process::start(&self.spec(&std::env::temp_dir()), &self.life)?;
-        Self::within(PROBE_LIMIT, process, async |pi| {
-            let models = pi.ask(json!({ "type": "get_available_models" })).await?;
-            let state = pi.ask(json!({ "type": "get_state" })).await?;
-            let models: Vec<_> =
-                models["models"].as_array().into_iter().flatten().filter_map(model).collect();
-            // Pi lists only models it has credentials for.
-            let unavailable = models.is_empty().then(|| SIGN_IN.to_owned());
-            Ok(Catalog {
-                default_model: model_id(&state["model"]).filter(|_| !models.is_empty()),
-                default_effort: state["thinkingLevel"].as_str().map(str::to_owned),
-                models,
-                unavailable,
-            })
-        })
-        .await
+    /// Pi answers with the lists it has on disk and then fetches newer ones, also
+    /// from the person's own servers. Offline they would never change, so one Pi at
+    /// a time, the one with `refresh`, stays for that after it has answered.
+    pub async fn catalog(&self, refresh: Option<OwnedSemaphorePermit>) -> Result<Catalog> {
+        let spec = self.spec(&std::env::temp_dir());
+        let Some(refresh) = refresh else {
+            let process = Process::start(&spec.arg("--offline"), &self.life)?;
+            return Self::within(PROBE_LIMIT, process, list).await;
+        };
+        let mut process = Process::start(&spec, &self.life)?;
+        let (answer, answered) = oneshot::channel();
+        // On its own, because whoever asked may not wait for the answer.
+        self.life.spawn(async move {
+            let listed = timeout(PROBE_LIMIT, list(&mut process)).await;
+            let listed = listed.unwrap_or_else(|_| Err(late()));
+            let ready = listed.is_ok();
+            let _ = answer.send(listed);
+            if ready {
+                process.finish().await;
+            } else {
+                process.stop().await;
+            }
+            drop(refresh);
+        });
+        answered.await.unwrap_or_else(|_| Err(Error::unavailable("Elevenex is closing.")))
     }
 
     pub async fn commands(&self, cwd: &Path) -> Result<Vec<Command>> {
@@ -80,7 +93,8 @@ impl Probe {
     pub async fn complete(&self, request: OneShot, model: Option<String>) -> Result<String> {
         let mut spec = self
             .spec(&request.cwd)
-            .args(["--no-tools", "--no-skills", "--no-context-files", "--no-prompt-templates"])
+            .args(["--offline", "--no-tools", "--no-skills", "--no-context-files"])
+            .arg("--no-prompt-templates")
             .args(["--thinking", "off"])
             .args(["--system-prompt", "Answer the request directly and briefly."]);
         if let Some(model) = &model {
@@ -122,6 +136,25 @@ impl Probe {
         })
         .await
     }
+}
+
+fn late() -> Error {
+    Error::timeout("Pi did not answer in time.")
+}
+
+async fn list(pi: &mut Process) -> Result<Catalog> {
+    let models = pi.ask(json!({ "type": "get_available_models" })).await?;
+    let state = pi.ask(json!({ "type": "get_state" })).await?;
+    let models: Vec<_> =
+        models["models"].as_array().into_iter().flatten().filter_map(model).collect();
+    // Pi lists only models it has credentials for.
+    let unavailable = models.is_empty().then(|| SIGN_IN.to_owned());
+    Ok(Catalog {
+        default_model: model_id(&state["model"]).filter(|_| !models.is_empty()),
+        default_effort: state["thinkingLevel"].as_str().map(str::to_owned),
+        models,
+        unavailable,
+    })
 }
 
 pub const SIGN_IN: &str =
