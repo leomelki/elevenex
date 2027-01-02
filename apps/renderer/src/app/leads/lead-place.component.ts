@@ -7,11 +7,13 @@ import { ProjectMarkComponent } from '../tasks';
 import { ButtonComponent, DropdownItemComponent, DropdownMenuComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
 import { WorkspaceToolAccess } from '../workspace/workspace-tool-access';
 import { working, type Step } from './goal-view';
+import { keepFocus } from './kept-focus';
 import { LeadCloseComponent } from './lead-close.component';
 import { LeadDockComponent } from './lead-dock.component';
 import { LeadFormComponent } from './lead-form.component';
 import { LeadResultComponent } from './lead-result.component';
 import { LeadStripComponent } from './lead-strip.component';
+import { WorkerGlyphComponent } from './worker-glyph.component';
 import { ArriveDirective, TravelToDirective } from './lead-travel';
 import { repoOf, repositories } from './lead-view';
 import { LeadStore, type LeadExtra, type LeadTab } from './lead.store';
@@ -26,7 +28,7 @@ import { LeadStore, type LeadExtra, type LeadTab } from './lead.store';
   templateUrl: './lead-place.component.html',
   styleUrls: ['./lead-scroll.css', './lead-place.component.css'],
   imports: [AgentMarkComponent, ArriveDirective, ButtonComponent, CdkMenuTrigger, DropdownItemComponent, DropdownMenuComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent,
-    LeadCloseComponent, LeadFormComponent, LeadResultComponent, LeadStripComponent, ProjectMarkComponent, TooltipDirective, TravelToDirective],
+    LeadCloseComponent, LeadFormComponent, LeadResultComponent, LeadStripComponent, ProjectMarkComponent, TooltipDirective, TravelToDirective, WorkerGlyphComponent],
   host: { '[class.opening]': 'opening()', '[style.--hue]': 'hue()' },
 })
 export class LeadPlaceComponent {
@@ -38,6 +40,8 @@ export class LeadPlaceComponent {
   readonly ask = output<string>();
   readonly trial = output<TaskArtefactAddress>();
   readonly panelToggle = output<void>();
+  /** What had the focus is done, and the conversation is what goes on. */
+  readonly conversationFocused = output<void>();
   readonly panelOpen = input(false);
   protected readonly view = this.leads.view;
   protected readonly busy = computed(() => working(this.view().phase));
@@ -60,21 +64,16 @@ export class LeadPlaceComponent {
       case 'recheck': await this.leads.tell(goal, 'Verify the current candidate again.'); break;
       case 'fix': await this.leads.tell(goal, 'Address the failed or untested checks, then verify the result.'); break;
     }
-    this.keepFocus();
   }
   /** The workspace opens the changes of the goal itself. Another repository has a task of its own for its branch. */
   protected seeChanges(task: number): void {
     if (task === this.leads.goal()?.task) this.changes.emit();
     else this.access?.visit({ taskId: task, tool: 'changes' }, { comparison: 'branch' });
   }
-  /** A control that did its work can be gone. What took its place gets the focus, so the keyboard goes on from there. */
-  private keepFocus(): void {
-    afterNextRender(() => {
-      const focused = this.document.activeElement;
-      // On its way out it still has the focus, and takes it along.
-      if (focused && focused !== this.document.body && !focused.closest('.gone')) return;
-      if (this.leads.composerOnly() || !this.dock()?.focus()) this.strip()?.focus();
-    }, { injector: this.injector });
+  /** What took the place of a control that did its work, so that the keyboard goes on from there. */
+  private moveOn(): void {
+    if (this.leads.composerOnly()) this.strip()?.focus();
+    else if (!this.dock()?.focus()) this.conversationFocused.emit();
   }
   /** Kept while its fold closes. Opening again starts a new form. */
   protected readonly form = linkedSignal<LeadExtra | null, { readonly kind: LeadExtra; readonly id: number } | null>({
@@ -95,6 +94,7 @@ export class LeadPlaceComponent {
   protected restoreMenu(): void { this.menu()?.nativeElement.focus({ preventScroll: true }); }
 
   constructor() {
+    keepFocus({ within: 'ex-lead-dock, ex-lead-strip, .reading, .path, .assignment, .yours', pending: () => this.leads.busy(), moved: () => this.moveOn() });
     this.leads.keys.pipe(takeUntilDestroyed()).subscribe(event => this.keyed(event));
   }
 
@@ -116,7 +116,8 @@ export class LeadPlaceComponent {
   show(tab: LeadTab): void {
     this.opening.set(false);
     this.leads.showTab(tab);
-    this.keepFocus();
+    // Somebody with a plain key had the focus nowhere.
+    afterNextRender(() => { const now = this.document.activeElement; if (!now || now === this.document.body) this.moveOn(); }, { injector: this.injector });
   }
   protected write(text: string): void { this.note.set(text); this.leads.write('back-' + this.leads.worker()?.task, text); }
   protected async handback(child: number): Promise<void> {

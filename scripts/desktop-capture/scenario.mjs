@@ -3,13 +3,16 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkpoint } from './options.mjs';
 
-/** Execute one scenario against the existing capture; retain every completed artifact. */
+/** Execute one scenario against the existing capture; retain every completed artifact. Answers whether the scenario
+ * asks for another start of the app on the same computer, which it does by returning `restart`. */
 export async function runScenario(capture, config, report, started) {
   const source = config.scenario.url ?? `data:text/javascript;base64,${Buffer.from(config.scenario.source).toString('base64')}`;
   const scenario = await import(source);
   if (typeof scenario.default !== 'function') throw new Error('Scenario must default-export an async generator function');
-  const names = new Set();
-  for await (const value of scenario.default(capture)) {
+  const names = new Set(report.captures.map(point => point.name)), steps = scenario.default(capture);
+  let step;
+  while (!(step = await steps.next()).done) {
+    const value = step.value;
     if (report.captures.length >= 300) throw new Error('Run exceeds 300 checkpoints; split the scenario');
     const point = checkpoint(value, names);
     await capture.settle();
@@ -36,6 +39,7 @@ export async function runScenario(capture, config, report, started) {
       nativeSurfaces: pixels.surfaces, viewport: snapshot.viewport, theme: config.theme, reducedMotion: config.reducedMotion, metadata: point.metadata, native: !!point.native, nativeCapture, elapsedMs: Math.round(performance.now() - started) });
     console.log(`CAPTURE_IMAGE=${join(config.out, `${stem}.png`)}`);
   }
-  if (!report.captures.length) throw new Error('Scenario yielded no checkpoints');
+  if (!report.captures.length && step.value !== 'restart') throw new Error('Scenario yielded no checkpoints');
   if (report.errors.length) throw new Error(`Capture reported ${report.errors.length} renderer errors; see report.json`);
+  return step.value === 'restart';
 }

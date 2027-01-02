@@ -2,11 +2,11 @@ import type { LeadCard, LeadGoal, LeadLive, LeadOption, LeadRepo, LeadWorker } f
 import { agentIdentity, type AgentMember, type AgentReturnOutcome } from '../conversation';
 
 /** The current responsibility of one task in the goal. */
-export type WorkerMark = 'done' | 'running' | 'yours' | 'returned' | 'you' | 'failed' | 'waiting' | 'planned';
+export type WorkerMark = 'done' | 'running' | 'yours' | 'returned' | 'you' | 'failed' | 'stopped' | 'waiting' | 'planned';
 
 export const WORKER_LABELS: Readonly<Record<WorkerMark, string>> = {
   done: 'Finished', running: 'Running', yours: 'Yours', returned: 'Returned', you: 'Needs you',
-  failed: 'Failed', waiting: 'Waiting', planned: 'Not started',
+  failed: 'Failed', stopped: 'Stopped', waiting: 'Waiting', planned: 'Not started',
 };
 
 /** One row of Progress. `line` says what matters now, `tone` how loudly. */
@@ -59,9 +59,9 @@ export function waitsFor(worker: LeadWorker, goal: LeadGoal): readonly LeadWorke
   return worker.after.flatMap(id => goal.workers.find(other => other.task === id && !finished(other)) ?? []);
 }
 
-/** Whether the open question decides what this task does. */
-function asks(worker: LeadWorker, goal: LeadGoal): boolean {
-  return !!goal.question && !goal.question.deferred && goal.question.choice.options.some(option => option.impacts.some(impact => impact.task === worker.task));
+/** Whether the question decides what this task does. */
+function decides(question: LeadGoal['question'], worker: LeadWorker): boolean {
+  return !!question?.choice.options.some(option => option.impacts.some(impact => impact.task === worker.task));
 }
 
 export function markOf(worker: LeadWorker, goal: LeadGoal, live?: LeadLive): WorkerMark {
@@ -70,11 +70,13 @@ export function markOf(worker: LeadWorker, goal: LeadGoal, live?: LeadLive): Wor
   if (worker.state === 'held') return 'yours';
   if (live?.status === 'running') return 'running';
   if (worker.state === 'failed' || live?.status === 'failed') return 'failed';
-  if (worker.state === 'blocked') return asks(worker, goal) ? 'you' : 'waiting';
+  // Without a decision to wait for, its agent said that it cannot go on, or ended without handing in.
+  if (worker.state === 'blocked') return !decides(goal.question, worker) ? 'stopped' : goal.question!.deferred ? 'waiting' : 'you';
   if (worker.state === 'returned') return 'returned';
   if (waitsFor(worker, goal).length || goal.paused) return 'waiting';
-  // Assigned, and its conversation has ended its turn or not begun one.
-  return worker.state === 'assigned' && live?.status !== 'queued' ? 'returned' : 'planned';
+  if (worker.state !== 'assigned' || live?.status === 'queued' || live?.status === 'new') return 'planned';
+  // Its turn is over and nothing was handed in, as after somebody stopped it. Without news of it nobody can tell.
+  return live ? 'stopped' : 'returned';
 }
 
 /** The plan remembers the last moments of a goal. The state of a task says how its last turn ended, also after that. */
@@ -100,6 +102,7 @@ export function workerRow(worker: LeadWorker, goal: LeadGoal, live?: LeadLive, o
     ?? (mark === 'you' ? live?.status === 'waiting' ? 'Asked something in its conversation' : 'Waits for your answer'
       : mark === 'running' ? activity && activity !== worker.name ? activity : 'Starting'
       : mark === 'yours' ? 'With you. Hand it back when you are done'
+      : mark === 'stopped' ? worker.state === 'assigned' ? 'Write in its conversation to go on' : worker.note || 'The lead decides what happens next'
       : before.length ? 'After ' + before.map(other => other.name).join(', ')
       : goal.paused && mark === 'waiting' ? 'Paused with the goal'
       : mark === 'returned' && worker.state === 'returned' ? 'Back with the lead'

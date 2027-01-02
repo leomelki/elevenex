@@ -1,6 +1,6 @@
 import { CdkConnectedOverlay, CdkOverlayOrigin, type ConnectedPosition } from '@angular/cdk/overlay';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, output, signal, viewChild } from '@angular/core';
-import { IconComponent, KbdComponent } from '../ui';
+import { IconComponent, KbdComponent, KeysPipe } from '../ui';
 import { TerminalScript } from './view.models';
 
 /** Bounds rendering for repositories with very large script catalogs; the field narrows the rest. */
@@ -19,7 +19,7 @@ let nextLauncherId = 0;
  */
 @Component({
   selector: 'ex-terminal-launcher',
-  imports: [CdkConnectedOverlay, CdkOverlayOrigin, IconComponent, KbdComponent],
+  imports: [CdkConnectedOverlay, CdkOverlayOrigin, IconComponent, KbdComponent, KeysPipe],
   templateUrl: './terminal-launcher.component.html',
   styleUrl: './terminal-launcher.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

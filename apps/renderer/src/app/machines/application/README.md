@@ -39,11 +39,16 @@ selected or active SSH route. The card menu still offers the other route. The
 Existing RemoteManager callers retain their default
 restoration semantics; main explicitly requests passive Home for ordinary windows.
 
-A reload of the window comes back to the machine it was on (`sessionStorage`). Another start of the
-app begins at Home.
+A reload of the window comes back to the machine it was on (`sessionStorage`).
 
-The first run of the app opens this computer by itself. Home stays out of sight until then
-and is one step away in the title island. Later windows open on Home.
+The first window after the app starts goes on where somebody was. Main remembers the machine that was
+chosen last (`MachineState.lastMachine`, in the machine preferences), also if it could not be reached:
+
+- This computer opens by itself, as on the first run. Home is one step away in the title island.
+- For a server or a computer of the account, Home opens with that card focused (`suggested`), so Enter
+  opens it. It is never opened by itself, because that can ask for a password.
+
+A window that joins others opens on Home.
 
 A machine opens once it is selected and its workspace has painted, whether or not it is
 ready. `pendingId` stays until it is, and `MachineApp.connecting` tells this first

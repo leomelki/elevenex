@@ -1,8 +1,9 @@
 import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
-import { SESSION_CHAT_PROMPT_LIMIT, type LeadLimits, type StartOptions, type StartReceipt, type StartRequest, type WorkspaceTask } from '@elevenex/shared';
-import { BACKEND_API } from '../backend/backend-client.service';
+import { SESSION_CHAT_PROMPT_LIMIT, type LeadLimits, type SavedStartAttempt, type StartWriting, type StartOptions, type StartReceipt, type StartRequest, type WorkspaceTask } from '@elevenex/shared';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatClient } from '../backend/session-chat-client.service';
 import type { MessageSendOrigin } from '../conversation';
+import { listed } from '../leads/lead-view';
 import { LeadStore } from '../leads/lead.store';
 import { projectHue } from '../projects';
 import { acceptChatFiles, ChatFileReader, CHAT_FILE_LIMITS, uploadChatFile } from '../session-chat/chat-files';
@@ -38,7 +39,7 @@ interface Attempt {
   readonly request: StartRequest | null;
   readonly older: boolean;
   /** Its repository is being made. Unconfirmed, it is looked for and not made again. */
-  readonly setup?: 'uncertain';
+  readonly setup?: 'making' | 'uncertain';
   readonly receipt?: StartReceipt;
   readonly sendOrigin?: MessageSendOrigin;
   readonly isNew: boolean;
@@ -56,6 +57,15 @@ interface Begun {
   readonly left: number;
   readonly percent: number;
   readonly error?: string;
+  /** Files that the engine was told of and that went with an earlier window. It waits for them, and then gives the text back. */
+  readonly missing: readonly string[];
+}
+
+const UNKEPT = 'What you write here cannot be kept on this computer. Leave this window open until it was sent.';
+
+function savedAttempt({ request, requestId, text, choice, files, place, setup, older }: Attempt): SavedStartAttempt {
+  return { request: request ?? { requestId, text, ...choice, ...(files.length ? { files: files.map(({ id, name, file }) => ({ id, name, size: file.size })) } : {}) },
+    sent: !!request, place, ...(setup ? { making: true } : {}), ...(older ? { older } : {}) };
 }
 
 export const startKey = (requestId: string): string => 'start:' + requestId;
@@ -76,9 +86,12 @@ export class StartStore {
   readonly draft = signal('');
   readonly files = signal<readonly AttachmentDraft[]>([]);
   private readonly fileError = signal('');
+  private readonly unkept = signal('');
+  /** What this machine still has to say or send is on its way here. Until then nothing new is sent off. */
+  readonly restoring = signal(false);
   readonly tooLong = computed(() => Math.max(0, this.draft().trim().length - SESSION_CHAT_PROMPT_LIMIT));
   readonly limit = computed(() => this.tooLong()
-    ? `A message can have up to ${SESSION_CHAT_PROMPT_LIMIT.toLocaleString('en')} characters. Remove ${this.tooLong().toLocaleString('en')}, or attach it as a file.` : this.fileError());
+    ? `A message can have up to ${SESSION_CHAT_PROMPT_LIMIT.toLocaleString('en')} characters. Remove ${this.tooLong().toLocaleString('en')}, or attach it as a file.` : this.fileError() || this.unkept());
 
   // What the machine offers.
   readonly options = signal<StartOptions | null>(null);
@@ -127,6 +140,7 @@ export class StartStore {
   });
   /** The scope requests can go to, once the workspace is open in it. */
   private readonly live = computed(() => this.workspace.canRead() && !this.workspace.restoring() ? this.workspace.scopeId() : null);
+  private readonly bridge = inject(ELEVENEX_BRIDGE, { optional: true });
   private memory: StartMemory | null = null;
   private machineId = '';
   private disposed = false;
@@ -166,7 +180,7 @@ export class StartStore {
     });
     effect(onCleanup => {
       const draft = this.draft(), attempt = this.attempted();
-      const timer = setTimeout(() => this.keep(), 250);
+      const timer = setTimeout(() => void this.keep(), 250);
       onCleanup(() => clearTimeout(timer));
       void draft; void attempt;
     });
@@ -176,11 +190,11 @@ export class StartStore {
       const goals = leads.cards().length > 0;
       untracked(() => { if (goals !== this.glimpse().goals) { this.glimpse.update(look => ({ ...look, goals })); this.memory?.remember({ goals }); } });
     });
-    const keep = () => this.keep();
+    const keep = () => void this.keep();
     globalThis.addEventListener?.('pagehide', keep);
     this.destroy.onDestroy(() => {
       globalThis.removeEventListener?.('pagehide', keep);
-      this.keep(); this.disposed = true; this.reader.stop();
+      void this.keep(); this.disposed = true; this.reader.stop();
     });
   }
 
@@ -204,13 +218,15 @@ export class StartStore {
 
   /** Shows the message at once. It goes now, or when the machine can take it. */
   submit(text: string, sendOrigin?: MessageSendOrigin): boolean {
-    if (this.attempted() || this.tooLong() || this.placeNeeded() || !text.trim() && !this.files().length) return false;
+    if (this.attempted() || this.restoring() || this.tooLong() || this.placeNeeded() || !text.trim() && !this.files().length) return false;
     this.attempted.set({
       requestId: crypto.randomUUID(), text: text.trim(), files: this.files(), place: this.placeOf(text), choice: this.agents.request(), state: 'waiting', activity: '',
       agent: this.answering(),
       checks: 0, request: null, older: false, isNew: true, ...(sendOrigin && !this.files().length ? { sendOrigin } : {}),
     });
     this.draft.set(''); this.files.set([]); this.fileError.set('');
+    // The window can close with the next key.
+    void this.keep();
     return true;
   }
   private answering(): FirstMessage['agent'] {
@@ -256,7 +272,7 @@ export class StartStore {
     if (mine?.error) return { ...shown, error: mine.error, action: 'Try again' };
     if (task.state === 'failed') return { ...shown, error: task.setupIssue?.message ?? 'The workspace could not be prepared.', action: this.plainRetry(task) ? 'Try again' : 'Review setup' };
     if (start?.state === 'failed') return { ...shown, error: start.message ?? 'The message could not be handed over.', action: 'Edit and send' };
-    return { ...shown, held: !!start || !!mine?.handing, activity: mine?.left ? `Uploading ${mine.left === 1 ? 'a file' : mine.left + ' files'} · ${mine.percent}%` : setupActivity(task) };
+    return { ...shown, held: !!start || !!mine?.handing, activity: mine?.missing.length ? `Waits for ${listed(mine.missing, 3)}, not kept when the window closed` : mine?.left ? `Uploading ${mine.left === 1 ? 'a file' : mine.left + ' files'} · ${mine.percent}%` : setupActivity(task) };
   }
   /** What `messageOf` offers. Answers with text that belongs in the field. */
   async actOn(task: WorkspaceTask): Promise<string | null> {
@@ -289,23 +305,40 @@ export class StartStore {
   reload(): void { const scope = this.live(); this.optionsError.set(''); if (scope) void this.read(scope, true); }
 
   private open(machine: string): void {
-    this.keep();
-    this.machineId = machine; this.memory = new StartMemory(machine);
+    void this.keep();
+    const memory = this.memory = new StartMemory(machine, this.bridge);
+    this.machineId = machine;
     this.options.set(null); this.optionsError.set(''); this.older.set(false); this.agents.reset(); this.readAt = 0; this.reading = undefined;
     this.glimpse.set(this.memory.glimpse());
     this.chosen.set(null); this.begun.set(null); this.files.set([]); this.fileError.set('');
-    const { draft, attempt } = this.memory.writing();
-    const back = attempt && attempt.files && !attempt.request;
-    this.draft.set(back ? attempt.text + (draft ? '\n\n' + draft : '') : draft);
-    if (back) this.fileError.set('The files are gone after the reload. Attach them again.');
-    this.attempted.set(attempt && !back ? { ...attempt, files: [], choice: {}, agent: undefined, checks: 0, activity: '', isNew: false,
-      state: attempt.request || attempt.older ? 'checking' : 'waiting' } : null);
+    this.draft.set(''); this.attempted.set(null); this.unkept.set(''); this.restoring.set(true);
+    void memory.open().then(writing => {
+      if (this.disposed || this.memory !== memory) return;
+      if (writing) this.restore(writing);
+      this.restoring.set(false);
+    }, () => {
+      if (this.disposed || this.memory !== memory) return;
+      this.restoring.set(false); this.unkept.set(UNKEPT);
+    });
   }
-  private keep(): void {
-    const attempt = this.attempted();
-    if (this.disposed || !this.memory) return;
-    const { requestId, text, place, request, older, files, receipt } = attempt ?? {};
-    this.memory.keep(this.draft(), requestId && text !== undefined && (!receipt || older) ? { requestId, text, place: place ?? null, request: request ?? null, older: !!older, files: files?.length ?? 0 } : null);
+  /** What another window left here, or this one before it was loaded again. */
+  private restore({ draft, files, attempt }: StartWriting): void {
+    // Without its files a message is not what somebody sent off. It is theirs to complete.
+    const back = attempt && !attempt.sent && !attempt.older && attempt.request.files?.length ? attempt.request : null;
+    const names = [...files, ...back?.files?.map(file => file.name) ?? []];
+    this.draft.update(typed => [back?.text, draft, typed].filter(part => part?.trim()).join('\n\n'));
+    if (names.length) this.fileError.set(`${listed(names, 8)} ${names.length === 1 ? 'was' : 'were'} not kept when the window closed. Attach ${names.length === 1 ? 'it' : 'them'} again.`);
+    if (!attempt || back) return;
+    const { request, sent, place, making, older = false } = attempt, { requestId, text, preset, agent } = request;
+    this.attempted.set({ requestId, text, files: [], place, older, request: sent ? request : null, choice: { ...(preset ? { preset } : {}), ...(agent ? { agent } : {}) },
+      agent: undefined, checks: 0, activity: '', isNew: false, ...(making ? { setup: 'uncertain' as const } : {}), state: sent || older || making ? 'checking' : 'waiting' });
+  }
+  /** Answers once it is on the disk of this computer, so that not even a crash sends a message as another one. */
+  private async keep(): Promise<void> {
+    const memory = this.memory, attempt = this.attempted();
+    if (this.disposed || !memory || this.restoring()) return;
+    const kept = await memory.keep({ draft: this.draft(), files: this.files().map(({ name }) => name.replace(/\p{Cc}/gu, ' ')), attempt: attempt && savedAttempt(attempt) });
+    if (!this.disposed && this.memory === memory) this.unkept.set(kept ? '' : UNKEPT);
   }
 
   private read(scope: string, again = false): Promise<void> {
@@ -375,7 +408,8 @@ export class StartStore {
         request = { requestId, text: attempt.text, ...(projectId !== undefined ? { projectId } : place?.kind === 'repository' ? { paths: [place.path] } : {}), ...attempt.choice,
           ...(attempt.files.length ? { files: attempt.files.map(({ id, name, file }) => ({ id, name, size: file.size })) } : {}) };
         this.patch({ request, place });
-        this.keep();
+        await this.keep();
+        if (!this.current(requestId)) return;
       }
       const reply = await this.api.workspaceStart(scope, request);
       if (!reply.ok) throw new StartFailure(reply.error.message, uncertain(reply.error));
@@ -402,7 +436,7 @@ export class StartStore {
       const reply = await this.api.workspaceStartOptions(scope, {}).catch(() => null);
       return reply?.ok ? reply.value.repositories.find(row => row.path === place.path)?.projectId ?? null : null;
     };
-    if (attempt.setup) {
+    if (attempt.setup === 'uncertain') {
       const id = await found();
       if (id === null) throw new StartFailure('', true);
       this.patch({ setup: undefined });
@@ -414,6 +448,8 @@ export class StartStore {
       if (!free.ok || free.value.available) break;
       name = `${place.name} ${copy}`;
     }
+    this.patch({ setup: 'making' });
+    await this.keep();
     const reply = await this.api.workspaceCreateProject(scope, { name, path: place.path, additionalPaths: [],
       repositorySetup: [{ path: place.path, ...(place.kind !== 'setup' ? {} : place.clone ? { clone: place.clone } : { initialize: true }) }], appearance: { look: 'letters', hue: projectHue(name) } });
     if (reply.ok) return reply.value.project.id;
@@ -426,7 +462,7 @@ export class StartStore {
     const known = place.kind === 'project' ? place : { kind: 'project' as const, name: place.name, id: await this.makeProject(scope, attempt, place) };
     if (!this.current(attempt.requestId)) return;
     this.patch({ older: true, place: known });
-    this.keep();
+    await this.keep();
     const receipt = await this.olderStart.prepare(scope, attempt.requestId, attempt.text, known, repeated || attempt.older);
     const prepared = this.current(attempt.requestId);
     if (prepared) this.arrived(scope, prepared, receipt);
@@ -434,10 +470,11 @@ export class StartStore {
 
   private arrived(scope: string, attempt: Attempt, receipt: StartReceipt): void {
     const { requestId, text, files, older } = attempt, agent = this.agentOf(attempt);
-    const begun: Begun = { requestId, text, files, agent, receipt, older, handing: !!files.length || older, left: files.length, percent: 0 };
+    const begun: Begun = { requestId, text, files, agent, receipt, older, handing: !!files.length || older, left: files.length, percent: 0,
+      missing: (attempt.request?.files ?? []).flatMap(({ id, name }) => files.some(file => file.id === id) ? [] : [name]) };
     this.begun.set(begun);
     this.patch({ state: 'started', receipt });
-    this.keep();
+    void this.keep();
     // The choice was for this message. What it was used in is now the last used, also if it had to be made or cloned.
     this.chosen.set(null);
     void this.read(scope, true);
@@ -465,7 +502,6 @@ export class StartStore {
       if (!mine()) return;
       if (older) await this.olderStart.deliver(scope, receipt, [text, ...files.map(file => `[${file.name.replace(/[[\]\r\n]/gu, '_')}](<${paths.get(file.id) ?? ''}>)`)].filter(Boolean).join('\n\n'), this.leads?.limitRules().defaults ?? UNLIMITED);
       update({ handing: false });
-      this.keep();
     } catch (error) {
       if (mine()) update({ error: this.begun()?.left ? 'The files could not be uploaded.' : error instanceof Error && error.message ? error.message : 'The message could not be handed over.' });
     }
@@ -486,7 +522,7 @@ export class StartStore {
   private activity({ state, place, receipt, setup }: Attempt): string {
     if (state === 'started') return receipt ? this.messageOf(this.workspace.taskRecord(receipt.task))?.activity || 'Starting' : 'Starting';
     if (!this.live()) return state === 'waiting' ? `Goes out when ${this.machine()} is ready${this.trouble() && ' · ' + this.trouble()}` : `Waiting for ${this.machine()} to answer`;
-    if (place?.kind === 'setup' && !this.attempted()?.request) return setup ? `Looking for ${place.name}` : place.clone ? `Cloning ${place.name}` : `Setting up ${place.name}`;
+    if (place?.kind === 'setup' && !this.attempted()?.request) return setup === 'uncertain' ? `Looking for ${place.name}` : place.clone ? `Cloning ${place.name}` : `Setting up ${place.name}`;
     return state === 'checking' ? 'Checking whether it arrived' : 'Starting';
   }
 }

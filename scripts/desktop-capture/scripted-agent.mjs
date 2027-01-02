@@ -51,24 +51,30 @@ function steps(messages) {
 
 /**
  * Plays a lead, its builders and its checker. It knows only what the engine tells it. A message
- * with "both" becomes a goal over two repositories, `shop` and `shop-api`, with a question.
+ * with "both" becomes a goal over two repositories, `shop` and `shop-api`, with a question. If it
+ * also says "cannot", one of its tasks stops and says why.
  * Everything else is answered at once.
  */
 export function play(messages, tools) {
   const asked = messages.filter(message => message.role === 'user').map(textOf), done = steps(messages);
   const person = asked[0]?.split('<elevenex-context>')[0] ?? '', note = asked.findLast(text => text.includes('"ticket":'));
   if (!tools.length) return [{ text: person.includes('both') ? 'Price on the site' : 'A first look' }];
-  if (note) return work(JSON.parse(/^\{.*"ticket":.*\}$/mu.exec(note)[0]), note.includes('Independently try to break'), done);
+  if (note) return work(JSON.parse(/^\{.*"ticket":.*\}$/mu.exec(note)[0]), done);
   if (!/\bboth\b/u.test(person)) return [{ pause: person.includes('slowly') ? 8000 : 0 }, { text: 'I looked at the files. There is one small module, and nothing is broken.' }];
   return direct(asked, done, name => messages.some(message => message.tool_calls?.some(call => call.function.name === engine(name))));
 }
 
-function work({ ticket, candidate, acceptance }, checks, done) {
+/** An agent with a ticket. What it is there for stands in the plan. The words of its assignment can change. */
+function work({ ticket, task, candidate, acceptance }, done) {
   const report = (status, more) => ({ call: [engine('worker_report'), { requestId: `${status}-${ticket}`, ticket, status, ...more }] });
   if (done.at(-1)?.name === 'worker_report') return [{ text: 'Done.' }];
-  if (checks) return [{ text: 'I run both together.' }, { pause: 300 }, report('checked', { note: 'Ran both together.', evidence: { candidate, headline: 'The price is shown, and the API has it',
-    checks: acceptance.map(criterion => ({ criterion, verdict: 'passed', observation: 'Opened the page with the API running and read the price.' })) } })];
-  return done.length ? [{ pause: 800 }, report('ready', { note: 'Added the price.', files: ['src/price.js'] })]
+  const plan = done.find(step => step.name === 'lead_brief' && step.answer.goal)?.answer.goal, self = plan?.workers.find(worker => worker.task === task);
+  if (!plan) return [{ call: [engine('lead_brief'), { full: true }] }];
+  if (!self) return [{ text: 'The plan does not have my task.' }];
+  if (self.role === 'verifier') return [{ text: 'I run both together.' }, { pause: 300 }, report('checked', { note: 'Ran both together.', evidence: { candidate, headline: 'The price is shown, and the API has it',
+    checks: acceptance.map(criterion => ({ criterion, verdict: 'passed', ran: 'node src/main.js', observation: 'Opened the page with the API running and read the price.' })) } })];
+  if (self.brief.includes('cannot')) return [{ text: 'I look for the prices.' }, { pause: 300 }, report('blocked', { note: 'There is no price list in this repository. Say where the prices are.' })];
+  return done.length > 1 ? [{ pause: 800 }, report('ready', { note: 'Added the price.', files: ['src/price.js'] })]
     : [{ text: 'I add the price.' }, { call: ['write', { path: 'src/price.js', content: 'export const price = 42;\n' }] }];
 }
 
@@ -85,7 +91,7 @@ function direct(asked, done, ever) {
   const task = more => act('lead_task', { group: 'Price', role: 'builder', brief: 'Add the price.', scope: ['src'], after: [], why: 'A small change', ...more });
   if (!criteria.length) return [act('lead_plan', { revision, summary: 'Price on the site, served by the API', next: 'Build both sides', criteria: ['The price is shown', 'The API answers with it'] })];
   if (!builders.length) return [task({ name: 'Show the price' })];
-  if (builders.length === 1) return [task({ name: 'Serve the price', repo: /^- \d* ?shop(?:-api)? (?!.*home\) )(?:\(.*?\) )?(.+)$/mu.exec(asked[0])[1] })];
+  if (builders.length === 1) return [task({ name: 'Serve the price', ...(asked[0].includes('cannot') ? { brief: 'Serve it, which cannot be done without the prices.' } : {}), repo: /^- \d* ?shop(?:-api)? (?!.*home\) )(?:\(.*?\) )?(.+)$/mu.exec(asked[0])[1] })];
   if (planned.length) return planned.map(worker => act('lead_dispatch', { child: worker.task, instruction: 'Begin.' }));
   if (!ever('lead_question')) return [act('lead_question', { revision, choice: {
     title: 'How should the price look?', reason: 'Both are quick to build.', evidence: 'The design has room for either.', measures: ['Width', 'Clear abroad'],

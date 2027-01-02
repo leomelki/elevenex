@@ -98,7 +98,7 @@ export class MachineWorkspaceComponent {
   /** Where somebody lands who has nothing here yet. Once for each machine, so that leaving it leads to the Desk. */
   private readonly offered = linkedSignal({ source: () => this.machine().id, computation: () => false });
   /** A Desk without goals has nothing to show. What was closed can still be undone there. */
-  private readonly goalless = computed(() => this.leads.known() && !this.leads.error() && !this.leads.cards().length && !this.leads.requests().length &&
+  private readonly goalless = computed(() => this.leads.known() && !this.leads.error() && !this.leads.cards().length && !this.leads.beginning().length && !this.leads.requests().length &&
     !this.leads.closed().length && !this.leads.more());
   readonly starting = computed(() => {
     if (this.leads.creating() || this.kept()) return true;
@@ -565,7 +565,7 @@ export class MachineWorkspaceComponent {
     this.access.visit({ taskId: request.taskId, tool: 'browser' });
     this.pendingPick.set({ selection: selected, tabId: request.tabId });
   }
-  private readonly chat = viewChild(SessionChatComponent);
+  protected readonly chat = viewChild(SessionChatComponent);
   protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);
 
   protected showProgress(): void {

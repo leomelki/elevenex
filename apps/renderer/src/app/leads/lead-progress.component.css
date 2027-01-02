@@ -41,6 +41,10 @@ h3 + h4 { margin-top: var(--space-1); }
 .repo { flex: none; max-width: 38%; overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
 .repo:not(:last-child)::after { content: '·'; margin-left: var(--space-2); color: var(--ink-muted); }
 [data-mark="you"] .line { color: var(--attention); }
+.line b { margin-right: 4px; color: var(--ink); font-weight: var(--text-ui-weight); }
+/* Why it stopped is what somebody has to read, so it may take more than one line. */
+.task:not(.preview)[data-mark="stopped"] .under { align-items: flex-start; }
+.task:not(.preview)[data-mark="stopped"] .line { display: -webkit-box; white-space: normal; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 /* Many at once: a line each, and what one of them does is a click away. */
 .crowd .task { min-height: 32px; padding-block: 5px; grid-template-columns: 14px minmax(0, 1fr) auto auto; }
 .crowd .under { display: contents; }

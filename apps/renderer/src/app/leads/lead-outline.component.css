@@ -1,6 +1,6 @@
 :host { display: block; min-width: 0; }
 h2 { position: sticky; top: calc(-1 * var(--outline-heading-gap)); z-index: 5; display: flex; align-items: center; gap: 6px; box-sizing: content-box; height: var(--outline-heading-height); margin: 0; padding: var(--outline-heading-gap) var(--space-1) 0; background: var(--outline-sticky-surface, var(--surface)); color: var(--ink-muted); font-size: var(--text-overline-size); font-weight: var(--text-overline-weight); letter-spacing: var(--text-overline-tracking); text-transform: uppercase; }
-h2 span { opacity: .8; letter-spacing: 0; }
+h2 span { letter-spacing: 0; }
 .project { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--space-1); color: var(--ink-muted); font-size: var(--text-caption-size); font-weight: var(--text-ui-weight); }
 ex-fold + .project { margin-top: var(--space-1); }
 .row, .child, .goal, .toggle { display: flex; align-items: center; min-width: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }

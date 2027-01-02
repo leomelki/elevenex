@@ -1,10 +1,10 @@
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, linkedSignal, OnChanges, output, viewChild, viewChildren } from '@angular/core';
-import { IconComponent, KbdComponent, TooltipDirective } from '../ui';
+import { IconComponent, KbdComponent, KeysPipe, TooltipDirective } from '../ui';
 import { Machine, MachineDestination, MachineDestinationRequest, MachineGuest, machineIcon, NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from './machine.models';
 
 @Component({
   selector: 'ex-machine-panel',
-  imports: [IconComponent, KbdComponent, TooltipDirective],
+  imports: [IconComponent, KbdComponent, KeysPipe, TooltipDirective],
   templateUrl: './machine-panel.component.html',
   styleUrls: ['./island-controls.css', './machine-panel.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,

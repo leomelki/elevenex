@@ -2,7 +2,7 @@ import { afterRenderEffect, ChangeDetectionStrategy, Component, DestroyRef, Elem
 import { DOCUMENT } from '@angular/common';
 import type { CodeAction, CodeFileIntent, CodeSurfaceState, CodeTarget } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
-import { ButtonComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent, ProgressLineComponent } from '../ui';
+import { ButtonComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent, ProgressLineComponent, keys } from '../ui';
 import { CodeFramePool } from './code-frame-pool.service';
 import { CodeWorkspaceStore } from './code-workspace.store';
 import { CodeViewportDirective } from './code-viewport.directive';
@@ -49,13 +49,13 @@ export class CodePanelComponent {
   private readonly presentedFrame = signal<string | null>(null);
   readonly frameLoading = computed(() => this.store.state()?.phase === 'loading' || this.presentedFrame() !== this.frameResource());
   readonly title = computed(() => this.launching() ? 'Opening your workspace' : this.store.error() || this.store.state()?.phase === 'failed' ? 'Code couldn’t open' : !this.target() ? 'Choose a task to open Code' : this.store.state() ? 'Continue in your editor' : 'Your task, in Code');
-  readonly modifier = computed(() => this.bridge.platform === 'darwin' ? '⌘' : 'Ctrl+');
-  readonly browsing = computed(() => this.compact() && this.store.state()?.filesOpen === true && this.store.state()?.hasEditors === true);
-  readonly browseLabel = computed(() => this.browsing() ? 'Back to editor · Esc' : this.bridge.platform === 'darwin' ? 'Browse files · ⇧⌘E' : 'Browse files · Ctrl+Shift+E');
-  readonly findShortcut = computed(() => this.modifier() + 'P');
-  readonly searchShortcut = computed(() => this.bridge.platform === 'darwin' ? '⇧⌘F' : 'Ctrl+Shift+F');
-  readonly returnShortcut = computed(() => this.bridge.platform === 'darwin' ? '⇧⌘R' : 'Ctrl+Shift+R');
   private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly mac = this.bridge.platform === 'darwin';
+  readonly browsing = computed(() => this.compact() && this.store.state()?.filesOpen === true && this.store.state()?.hasEditors === true);
+  readonly browseLabel = computed(() => this.browsing() ? 'Back to editor · Esc' : 'Browse files · ' + keys('Mod+Shift+E', this.mac));
+  readonly findShortcut = computed(() => keys('Mod+P', this.mac));
+  readonly searchShortcut = computed(() => keys('Mod+Shift+F', this.mac));
+  readonly returnShortcut = computed(() => keys('Mod+Shift+R', this.mac));
   private readonly document = inject(DOCUMENT);
   private readonly frames = inject(CodeFramePool);
   private readonly frameResource = computed(() => {

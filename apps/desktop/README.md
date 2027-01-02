@@ -517,6 +517,19 @@ so offline persistence needs no live backend scope. Backend dispatch still uses
 its ordinary current-scope and resource validation. Task creation reconciliation
 uses the additive, capability-gated `workspaceTaskRequest` read.
 
+## The first message of new work
+
+`startWritingRead` and `startWritingSave` keep what is written before there is a conversation, in the
+private `remote-settings.json.start-writing.json`. It is a file of its own, so that earlier releases keep
+reading theirs. `StartWritingStore` gives each message to one window at a time. A closed window leaves
+it to the next one that reads for the same machine, and nobody has it after a restart. Main validates
+every field. Files are kept by name only. If a saved server leads to another destination, or the
+machine was removed, nothing is sent there: the text comes back as a draft, or is deleted with the
+machine. A damaged file is left as it is.
+
+These two operations name a machine instead of requiring the selected one, because somebody can write
+before the machine is selected or reached.
+
 ## Chat drafts
 
 Unsent composer text is stored separately in the private

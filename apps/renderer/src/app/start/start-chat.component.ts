@@ -134,7 +134,8 @@ export class StartChatComponent {
       event.preventDefault(); event.stopPropagation();
       this.left.emit();
     } else if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !this.message()) {
-      const card = this.start.agents.cards()[Number(/^Digit([1-9])$/u.exec(event.code)?.[1]) - 1];
+      // A Mac writes another sign with Alt, and not every keyboard says which key it was.
+      const card = this.start.agents.cards()[Number(/^Digit([1-9])$/u.exec(event.code)?.[1] ?? event.key) - 1];
       if (card?.id) { event.preventDefault(); this.pick(card.id); }
     }
   }

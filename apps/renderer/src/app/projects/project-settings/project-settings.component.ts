@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, outp
 import { ProjectMarkComponent } from '../../tasks/projects/project-mark.component';
 import { ButtonComponent } from '../../ui/button/button.component';
 import { IconComponent } from '../../ui/icon/icon.component';
+import { KeysPipe } from '../../ui/controls/keys.pipe';
 import { SegmentedComponent } from '../../ui/controls/segmented.component';
 import { SwitchComponent } from '../../ui/controls/switch.component';
 import { ModalLayerComponent } from '../../ui/sheet/modal-layer.component';
@@ -17,7 +18,7 @@ import type { ProjectPreferences, ProjectRepository, ProjectSettingsProject, Pro
 
 @Component({
   selector: 'ex-project-settings',
-  imports: [A11yModule, ProjectMarkComponent, ButtonComponent, IconComponent, SegmentedComponent, SwitchComponent, ModalLayerComponent, SheetComponent, SheetSectionDirective, SetGroupComponent, SetRowComponent, SetFieldComponent, SetChoiceComponent, DeleteProjectComponent, AddProjectRepositoryComponent, ProjectRepositoryComponent],
+  imports: [A11yModule, ProjectMarkComponent, ButtonComponent, IconComponent, KeysPipe, SegmentedComponent, SwitchComponent, ModalLayerComponent, SheetComponent, SheetSectionDirective, SetGroupComponent, SetRowComponent, SetFieldComponent, SetChoiceComponent, DeleteProjectComponent, AddProjectRepositoryComponent, ProjectRepositoryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-settings.component.html', styleUrl: './project-settings.component.css',
 })

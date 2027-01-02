@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, EventEmitter, OnChanges, Output, afterRenderEffect, computed, ElementRef, inject, input, linkedSignal, model, output, viewChild } from '@angular/core';
-import { ButtonComponent, IconComponent, KbdComponent } from '../ui';
+import { ButtonComponent, IconComponent, KbdComponent, KeysPipe } from '../ui';
 import { MachineAddComponent } from './machine-add.component';
 import { MachineCardComponent } from './machine-card.component';
 import { MachineGridMotionDirective } from './machine-grid-motion.directive';
@@ -8,7 +8,7 @@ import { Machine, MachineOpenEvent, MachineMenuEvent } from './machine.models';
 
 @Component({
   selector: 'ex-machine-home',
-  imports: [ButtonComponent, IconComponent, KbdComponent, MachineCardComponent, MachineAddComponent, MachineGridMotionDirective],
+  imports: [ButtonComponent, IconComponent, KbdComponent, KeysPipe, MachineCardComponent, MachineAddComponent, MachineGridMotionDirective],
   templateUrl: './machine-home.component.html',
   styleUrl: './machine-home.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -21,6 +21,8 @@ export class MachineHomeComponent implements OnChanges {
   @Output() readonly menuRequested = new EventEmitter<MachineMenuEvent>();
   readonly pending = input<string | readonly string[] | null>(null);
   readonly firstRun = input(false);
+  /** The machine that somebody most likely wants. It begins with the focus, so that Enter opens it. */
+  readonly suggested = input<string | null>(null);
   readonly title = input<string>();
   readonly subtitle = input<string>();
   readonly ping = input<{ readonly id: string; readonly at: number } | null>(null);
@@ -110,6 +112,15 @@ export class MachineHomeComponent implements OnChanges {
       this.pingAnimations = [card.animate([{ scale: '1' }, { scale: '1.025', offset: .35 }, { scale: '1' }], { duration, easing: style.getPropertyValue('--ease-spring').trim() }),
         ring.animate([{ opacity: '.65', scale: '1' }, { opacity: '0', scale: '1.12' }], { duration: duration * 1.5, easing: style.getPropertyValue('--ease-out').trim() })];
       void Promise.all(this.pingAnimations.map(animation => animation.finished)).then(() => { if (this.ring === ring) this.clearPing(); }, () => undefined);
+    });
+    let offered = false;
+    afterRenderEffect(() => {
+      const id = this.suggested();
+      if (offered || !id || this.held() || !this.filtered().some(machine => machine.id === id)) return;
+      // Computers of the account arrive later. By then somebody can be at work here.
+      offered = true;
+      const document = this.root.ownerDocument;
+      if (!document.activeElement || document.activeElement === document.body) this.root.querySelector<HTMLElement>(`[data-machine="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     });
     let wasFinding = false;
     afterRenderEffect(() => {

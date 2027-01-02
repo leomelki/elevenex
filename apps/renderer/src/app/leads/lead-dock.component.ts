@@ -27,12 +27,14 @@ export class LeadDockComponent {
   protected readonly step = computed(() => this.blocked() ? null : stepOf(this.view().phase, this.leads.canPush()));
   protected readonly asksInside = computed(() => this.resultOpen() && this.leads.live().get(this.leads.goal()?.session ?? 0)?.status === 'waiting');
   private readonly title = viewChild<ElementRef<HTMLButtonElement>>('title');
-  private readonly main = viewChild<ElementRef<HTMLButtonElement>>('main');
+  private readonly main = viewChild<unknown, ElementRef<HTMLButtonElement>>('main', { read: ElementRef });
+  private readonly asked = viewChild(LeadQuestionComponent);
 
   protected turn(): void { this.leads.showTab(this.unfolded() ? 'Conversation' : 'Question'); }
   focusQuestion(): void { this.title()?.nativeElement.focus({ preventScroll: true }); }
   /** For whoever had the focus on something here that is done now. */
   focus(): boolean {
+    if (!this.main() && this.unfolded() && this.asked()?.focus()) return true;
     const target = this.main() ?? this.title();
     target?.nativeElement.focus({ preventScroll: true });
     return !!target;

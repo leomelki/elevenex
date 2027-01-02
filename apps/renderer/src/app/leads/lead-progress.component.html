@@ -24,7 +24,8 @@
           @if (row.mark === 'running') { <ex-live-clock class="time" [since]="startOf(row.worker.session)" /> }
           <span class="under">
             @if (row.repo) { <span class="repo">{{ row.repo }}</span> }
-            @if (row.mark === 'running' && !row.preview) { <ex-doing-line class="line" [text]="row.line" /> } @else { <span class="line">{{ row.line }}</span> }
+            @if (row.mark === 'running' && !row.preview) { <ex-doing-line class="line" [text]="row.line" /> }
+            @else { <span class="line" [title]="row.mark === 'stopped' ? row.line : ''">@if (row.mark === 'stopped' && !row.preview) { <b>Stopped.</b> }{{ row.line }}</span> }
             @if (row.harness) { <ng-container [ngTemplateOutlet]="agent" [ngTemplateOutletContext]="{ $implicit: row }" /> }
           </span>
         </button>

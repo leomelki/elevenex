@@ -5,7 +5,7 @@
   @if (!machine().connect) {
     <button exDropdownItem [disabled]="disabled()" (triggered)="action.emit('edit')"><ex-icon name="pencil" [size]="15" /><span>Edit…</span></button>
   }
-  <button exDropdownItem [disabled]="disabled()" (triggered)="action.emit('new-window')"><ex-icon name="window" [size]="15" /><span>Open in a new window</span><ex-kbd>⌘↵</ex-kbd></button>
+  <button exDropdownItem [disabled]="disabled()" (triggered)="action.emit('new-window')"><ex-icon name="window" [size]="15" /><span>Open in a new window</span><ex-kbd>{{ 'Mod+Enter' | keys }}</ex-kbd></button>
   @if (machine().kind !== 'local') {
     @if (machine().canEnroll) {
       <button exDropdownItem [disabled]="disabled()" (triggered)="action.emit('enroll')"><ex-icon name="peer" [size]="15" /><span>Add to account…</span></button>

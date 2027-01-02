@@ -18,7 +18,8 @@ process.env.ELEVENEX_TASK_APP_RUNTIME_DIR = root;
 // The first window looks for repositories and agents at once, and not in the home folder of whoever runs this.
 for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'XDG_DATA_HOME']) delete process.env[name];
 process.env.HOME = process.env.USERPROFILE = join(root, 'home');
-mkdirSync(process.env.HOME);
+// Codex finds the folder of the person whatever the home folder is, and on a Mac Claude Code asks the keychain.
+for (const [name, folder] of [['CODEX_HOME', '.codex'], ['CLAUDE_CONFIG_DIR', '.claude']]) mkdirSync(process.env[name] = join(process.env.HOME, folder), { recursive: true });
 app.setPath('appData', root);
 
 const repository = join(root, 'repository');
@@ -358,6 +359,16 @@ void (async () => {
   assert.equal((await window.webContents.executeJavaScript('window.elevenex.workspaceWaitingRead({kind:"local"})')).chat[0].status, 'waiting');
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.workspaceWaitingSave({kind:"local"}, '${journal.identity}', { chat: [{ id: 'bad', taskId: 1, sessionId: 2, action: { type: 'credential', answer: 'forbidden' }, label: '', turnId: null, status: 'waiting' }], tasks: [] }).then(() => false, () => true)`), true);
   await window.webContents.executeJavaScript(`window.elevenex.workspaceWaitingSave({kind:"local"}, '${journal.identity}', { chat: [], tasks: [] })`);
+
+  // The first message of new work, before there is a conversation. Only what one has gets through.
+  const startWriting = (method, ...args) => window.webContents.executeJavaScript(`window.elevenex.${method}({kind:"local"}${args.map(value => ', ' + JSON.stringify(value)).join('')})`);
+  const { identity: startIdentity, ...startEmpty } = await startWriting('startWritingRead');
+  assert.equal(startIdentity, journal.identity); assert.deepEqual(startEmpty, { draft: '', files: [], attempt: null });
+  const startKept = { draft: 'next', files: ['a.png'], attempt: { request: { requestId: 'smoke', text: 'Kept,\nnot sent' }, sent: false, place: null } };
+  await startWriting('startWritingSave', startIdentity, startKept);
+  assert.deepEqual(await startWriting('startWritingRead'), { identity: startIdentity, ...startKept });
+  for (const [identity, wrong] of [['another', startKept], [startIdentity, { ...startKept, secret: 'forbidden' }]]) await assert.rejects(startWriting('startWritingSave', identity, wrong));
+  await startWriting('startWritingSave', startIdentity, startEmpty);
 
   const draftTarget = { taskId: 1, sessionId: 2 };
   const draftText = '  A local draft\nwith café and 👩🏽‍💻  ';

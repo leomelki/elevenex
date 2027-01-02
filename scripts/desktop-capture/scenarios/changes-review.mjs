@@ -104,10 +104,10 @@ export default async function* (capture) {
     await capture.click('ex-diff-review .modes button:first-child'); await finish();
     assert.ok(Math.abs(await lineY() - beforeMode) < 1, 'Returning to Changes preserves the same reading position');
 
-    await capture.click('ex-diff-review [aria-label="Wider review (⇧⌘R)"]');
+    await capture.click('ex-diff-review [aria-label^="Wider review ("]');
     await position(); await finish();
     yield { name: `${theme}-wide`, inspect: ['ex-diff-review aside', '.old-number', '.new-number'], metadata: { layout: await assertFits() } };
-    await capture.click('ex-diff-review [aria-label="Leave wider review (⇧⌘R)"]'); await finish();
+    await capture.click('ex-diff-review [aria-label^="Leave wider review ("]'); await finish();
     await position(320); await finish();
     yield { name: `${theme}-narrow`, metadata: { layout: await assertFits() } };
 

@@ -2,6 +2,7 @@ export * from "./icon/icon.component";
 export * from "./button/button.component";
 export * from "./button/icon-button.component";
 export * from "./controls/kbd.component";
+export * from "./controls/keys.pipe";
 export * from "./controls/switch.component";
 export * from "./controls/segmented.component";
 export * from './dropdown';

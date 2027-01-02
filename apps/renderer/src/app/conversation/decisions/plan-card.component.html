@@ -26,7 +26,7 @@
     @if (status() === "proposed") {
       <footer>
         <button exButton variant="primary" size="sm" (click)="start.emit()">
-          Start coding <span aria-hidden="true">⇧⇥</span></button
+          Start coding <span aria-hidden="true">{{ 'Shift+Tab' | keys }}</span></button
         ><button exButton variant="ghost" size="sm" (click)="refine.emit()">
           Refine
         </button>

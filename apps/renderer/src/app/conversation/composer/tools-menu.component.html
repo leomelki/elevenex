@@ -42,7 +42,7 @@
       (click)="attach.emit(); open.set(false)"
     >
       <ex-icon name="attach" [size]="14" /><span>Attach files</span
-      ><small>⌘U</small></button
+      ><small>{{ 'Mod+U' | keys }}</small></button
     ><button type="button" class="choice" (click)="requestMention()">
       <ex-icon name="at" [size]="14" />Mention a session, task or file
     </button>

@@ -156,11 +156,13 @@ export class LeadStore {
   });
   readonly worker = computed(() => this.goal()?.workers.find(w => w.task === this.workspace.selected()?.taskId));
   readonly assigned = computed(() => this.worker()?.session ?? this.current()?.session);
+  /** The plan says who may write here, and it is still being read. Messages wait for that, the field does not:
+   * it would close under somebody who already writes. */
+  readonly settling = computed(() => !!this.current() && !this.goal());
   /** Why nothing can be sent here now, in the words of the person who wants to. */
   readonly reserved = computed(() => {
-    if (!this.current()) return '';
     const goal = this.goal(), worker = this.worker();
-    if (!goal) return 'Reading the plan';
+    if (!goal) return '';
     if (goal.closed) return 'Reopen this goal to continue';
     if (goal.paused) return 'Paused with its goal. Resume the lead to continue here';
     if (this.workspace.selected()?.sessionId !== this.assigned()) return 'An earlier conversation. The work goes on in the assigned one';

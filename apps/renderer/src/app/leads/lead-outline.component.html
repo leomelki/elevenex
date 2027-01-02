@@ -32,7 +32,7 @@
           <div class="children">
             @for (child of card.children; track child.task) {
               @if (!replaced().has(child.task) || selected() === child.task) {
-                <button type="button" class="child" [class.chosen]="selected() === child.task" [attr.aria-current]="selected() === child.task ? 'page' : null" [exTooltip]="child.name" (click)="leads.open(child)">
+                <button type="button" class="child" [class.chosen]="selected() === child.task" [attr.aria-current]="selected() === child.task ? 'page' : null" [exTooltip]="child.name + why(card, child)" (click)="leads.open(child)">
                   <ex-worker-glyph [mark]="mark(card, child)" [size]="12" /><span class="name">{{ child.name }}</span>
                 </button>
               }

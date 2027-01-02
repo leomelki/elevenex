@@ -47,6 +47,12 @@ export class LeadQuestionComponent {
     this.pointing = setTimeout(() => this.leads.preview.set(option), option ? POINT : POINT / 2);
   }
   protected take(option: number): void { this.leads.pick.set(option); }
+  /** On the picked option, where Enter takes it and the arrow keys change it. */
+  focus(): boolean {
+    const option = this.root.querySelector<HTMLElement>('.option[aria-checked="true"]');
+    option?.focus({ preventScroll: true });
+    return !!option && option === this.root.ownerDocument.activeElement;
+  }
   /** Arrow keys move the choice, like in any group of radio buttons. */
   protected move(event: KeyboardEvent): void {
     const by = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;

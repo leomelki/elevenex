@@ -24,7 +24,6 @@ import type {
   SessionChatWorkStatus,
 } from "@elevenex/shared";
 import { SessionChatClient } from "../backend/session-chat-client.service";
-import { ELEVENEX_BRIDGE } from "../backend/backend-client.service";
 import {
   ChatScrollComponent,
   AgentMarkComponent,
@@ -45,6 +44,7 @@ import {
   SkeletonComponent,
   StatusBadgeComponent,
   StatusGlyphComponent,
+  KeysPipe,
 } from "../ui";
 import type { ChatSelection } from "./session-chat.store";
 import {
@@ -92,6 +92,7 @@ const LIVE_REFRESH_MS = 5000;
 @Component({
   selector: "ex-session-agent",
   imports: [
+    KeysPipe,
     NgTemplateOutlet,
     ChatScrollComponent,
     AgentMarkComponent,
@@ -244,7 +245,6 @@ export class SessionAgentComponent {
     if (target && this.open()) this.stepped.emit(target);
   }
   protected readonly titleId = `session-agent-${crypto.randomUUID()}`;
-  protected readonly altKey = inject(ELEVENEX_BRIDGE)?.platform === 'darwin' ? '⌥' : 'Alt+';
   protected readonly pageNotice =
     "Open page previews from the main conversation.";
   /** Long assignments start folded so the transcript keeps the space. */

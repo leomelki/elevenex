@@ -90,7 +90,7 @@ describe('Browser responsiveness controls', () => {
     await render(fixture);
     fixture.componentInstance.store.pending.set(1);
     fixture.detectChanges();
-    const add = fixture.nativeElement.querySelector('[aria-label="New browser tab (⌘T)"]') as HTMLButtonElement;
+    const add = fixture.nativeElement.querySelector('[aria-label="New browser tab (Ctrl+T)"]') as HTMLButtonElement;
     expect(add.disabled).toBe(false);
     add.click();
     expect(bridge.taskBrowserCommand).toHaveBeenCalledWith('scope', 1, { kind: 'new-tab' });
@@ -230,7 +230,7 @@ describe('Task browser start tabs', () => {
   it('adds tabs immediately from + and the keyboard, and navigates in the selected tab', async () => {
     const { fixture, bridge } = setup();
     fixture.componentRef.setInput('active', true); await render(fixture);
-    (fixture.nativeElement.querySelector('[aria-label="New browser tab (⌘T)"]') as HTMLButtonElement).click();
+    (fixture.nativeElement.querySelector('[aria-label="New browser tab (Ctrl+T)"]') as HTMLButtonElement).click();
     await render(fixture);
     expect(fixture.componentInstance.store.state()?.tabs).toHaveLength(2);
     expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
@@ -314,7 +314,7 @@ describe('Local tabs on a remote task', () => {
     await render(fixture);
     const root = fixture.nativeElement as HTMLElement;
     expect(root.querySelector('.local-only')?.textContent?.trim()).toBe(routing === 'server' ? 'Local · Proxied' : 'Local');
-    expect(root.querySelector('[aria-label="Point and ask (⇧⌘C)"]')).toBeNull();
+    expect(root.querySelector('[aria-label="Point and ask (Ctrl+Shift+C)"]')).toBeNull();
     expect(root.textContent).not.toContain('Send to agent');
     await fixture.componentInstance.beginElementPick();
     expect(bridge.taskBrowserCommand).not.toHaveBeenCalledWith('scope', 1, { kind: 'pick', enabled: true });

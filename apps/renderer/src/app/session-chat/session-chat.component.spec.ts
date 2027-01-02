@@ -202,6 +202,47 @@ describe('a first message that the task still holds', () => {
     expect(said()).toEqual([]);
   });
 
+  it('never closes the field for what passes by itself', async () => {
+    const { fixture, root, publish } = setup(), field = () => root.querySelector('textarea')!, send = () => root.querySelector<HTMLButtonElement>('ex-composer .send')!;
+    document.body.append(root);
+    const inputs = (values: Record<string, unknown>) => { for (const [name, value] of Object.entries(values)) fixture.componentRef.setInput(name, value); };
+    inputs({ firstMessage: waiting, workspaceUnavailable: true, destination: 'the lead' }); await settle(fixture);
+    field().focus(); field().value = 'round every n'; field().dispatchEvent(new Event('input'));
+    const closed: unknown[] = [], watch = new MutationObserver(rows => closed.push(...rows)); watch.observe(field(), { attributes: true, attributeFilter: ['disabled'] });
+    // What the engine says of a start arrives one by one, in any order.
+    for (const step of [() => inputs({ settling: true }), () => inputs({ firstMessage: null }), () => publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }),
+      () => inputs({ workspaceUnavailable: false }), () => inputs({ settling: false })]) {
+      step(); await settle(fixture);
+      expect(document.activeElement).toBe(field());
+    }
+    watch.disconnect(); expect(closed).toEqual([]);
+    expect(field().value).toBe('round every n'); expect(send().disabled).toBe(false);
+    // Until somebody knows whose it is, nothing goes out.
+    inputs({ settling: true }); await settle(fixture);
+    expect([field().disabled, send().disabled]).toEqual([false, true]);
+    inputs({ settling: false, reserved: 'Yours. Hand it back to continue here' }); await settle(fixture);
+    expect(field().disabled).toBe(true);
+    root.remove();
+  });
+
+  it('shows a message that the engine held back once, with one action that sends it', async () => {
+    const held = { ...state, queueHeld: 'waiting' as const, queue: [{ id: 'q', text: 'Add dark mode' }, { id: 'next', text: 'And a switch' }] };
+    const { fixture, root, bridge, publish } = setup([], held);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: false }); fixture.componentRef.setInput('destination', 'the lead'); await settle(fixture);
+    const said = (text: string) => [...root.querySelectorAll('ex-message, ex-composer-queue .item, .undelivered-item')].filter(element => element.textContent?.includes(text)).length;
+    const actions = () => [...root.querySelectorAll('button')].map(button => button.textContent?.trim()).filter(text => /send|resume|again/iu.test(text ?? ''));
+    expect(said('Add dark mode')).toBe(1); expect(said('And a switch')).toBeGreaterThan(0);
+    expect(root.querySelector('ex-turn .error')?.textContent).toContain('stopped before it answered');
+    expect(actions()).toEqual(['Send again']);
+    // The app was opened again, so only the conversation knows of it.
+    fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 3 }); fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(said('Add dark mode')).toBe(1); expect(actions()).toEqual(['Send again']);
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click(); await settle(fixture);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledExactlyOnceWith('scope', expect.objectContaining({ action: { type: 'resume-queue' } }));
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }); await settle(fixture);
+    expect(said('Add dark mode')).toBe(1); expect(actions()).toEqual([]);
+  });
+
   it('names the agents that come back to a lead after their tasks', async () => {
     const back = { ...item('back', 'user', 'Begin. finished.'), sender: { session: { sessionId: 9, title: 'Begin.' }, purpose: 'message' as const, startsTurn: true as const,
       updates: [{ session: { sessionId: 9, title: 'Begin.' }, outcome: 'completed' as const, reply: 'Done.' }] } };

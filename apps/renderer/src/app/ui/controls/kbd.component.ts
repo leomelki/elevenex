@@ -7,7 +7,6 @@ import { ChangeDetectionStrategy, Component } from "@angular/core";
     :host {
       display: inline-flex;
       margin-left: var(--kbd-margin, 0);
-      opacity: var(--kbd-opacity, 1);
     }
     kbd {
       font-family: var(--font-mono);

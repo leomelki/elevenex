@@ -11,7 +11,7 @@
     @if (start.limit(); as limit) { <p class="limit" role="alert">{{ limit }}</p> }
     <ex-composer
       [draft]="start.draft()" (draftChange)="start.write($event)" [clearOnSubmit]="false" (submitted)="submit($event)"
-      [submissionDisabled]="!!message() || !!start.tooLong()"
+      [submissionDisabled]="!!message() || start.restoring() || !!start.tooLong()"
       [editorLabel]="message() ? 'Next message' : 'What should we work on?'"
       [placeholder]="message() ? 'Write the next message…' : 'Describe it in your own words…'"
       [showSettings]="false" [showTools]="false" [showDictation]="false" [mentionsEnabled]="false"

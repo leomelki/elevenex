@@ -11,6 +11,11 @@ workspace recovery. The owner supplies it separately from `archived`; it blocks
 commands and the composer without suggesting the conversation was archived.
 Changing it preserves the draft and reopens live updates once setup completes.
 
+Only what lasts closes the field: `archived`, a `reserved` reason, and a workspace that needs recovery.
+What passes by itself keeps messages back and leaves the field open, because a field that is disabled
+for one frame loses the focus and everything typed after that. This goes for `settling` (the owner still
+reads whose conversation this is) and for the workspace of a start that is being handed over.
+
 ## Over the composer, and the first message
 
 `<… aboveComposer>` inside `ex-session-chat` stands first over the composer. It belongs to the owner
@@ -18,8 +23,10 @@ and is kept when the chat itself is replaced.
 
 `firstMessage` is shown until the transcript has the same turn, which then goes on in the same bubble.
 What stops it is said once, in that turn: a workspace that could not be prepared, an agent that did
-not take it (the first of `undelivered`, also after a reload), and a conversation that stays quiet
-for five seconds after the message was handed over. The last one gives the text back.
+not take it (the first of `undelivered`, also after a reload), an engine that stopped while the agent
+started and holds the message (`queueHeld`), and a conversation that stays quiet for five seconds after
+the message was handed over. The last one gives the text back. A held first message is not listed in the
+queue as well: it is shown once, and its one action resumes the queue.
 
 ## Skills and slash commands
 

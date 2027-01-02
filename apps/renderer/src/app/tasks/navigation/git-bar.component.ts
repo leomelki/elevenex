@@ -24,6 +24,7 @@ import {
   IconComponent,
   KbdComponent,
   StatusGlyphComponent,
+  KeysPipe,
 } from "../../ui";
 import type { GitAction, GitJob } from "../task.models";
 import { GitJobMenuComponent } from "./git-job-menu.component";
@@ -49,6 +50,7 @@ interface StatContent {
   selector: "ex-git-bar",
   host: { "[class.toolbar]": "toolbar()" },
   imports: [
+    KeysPipe,
     CdkMenuTrigger,
     OverlayModule,
     A11yModule,

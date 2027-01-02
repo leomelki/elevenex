@@ -4,7 +4,7 @@
     @let label = item.label + (item.badge ? ', ' + item.badge.label : '');
     <button class="tool" type="button" [attr.data-panel-tool]="item.id" [attr.aria-label]="label"
       [attr.aria-keyshortcuts]="'Alt+' + (i + 1)" [attr.aria-pressed]="selected"
-      [exTooltip]="(selected ? 'Hide ' : 'Open ') + label" [tooltipShortcut]="(mac() ? '⌥' : 'Alt+') + (i + 1)" tooltipSide="end"
+      [exTooltip]="(selected ? 'Hide ' : 'Open ') + label" [tooltipShortcut]="'Alt+' + (i + 1) | keys: mac()" tooltipSide="end"
       [attr.tabindex]="focusKey() === item.id ? 0 : -1" (keydown)="focusNeighbor($event)"
       (focus)="focusKey.set(item.id)" (click)="toolRequested.emit(item.id)">
       <ex-icon [name]="item.icon" [size]="17" />
@@ -18,7 +18,7 @@
 </div>
 <div class="utilities">
   <button type="button" aria-label="Find a task or tool" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
-    exTooltip="Find a task or tool" [tooltipShortcut]="modifier() + 'K'" tooltipSide="end" [tooltipDescribe]="false" (click)="paletteRequested.emit()">
+    exTooltip="Find a task or tool" [tooltipShortcut]="'Mod+K' | keys: mac()" tooltipSide="end" [tooltipDescribe]="false" (click)="paletteRequested.emit()">
     <ex-icon name="search" />
   </button>
   <button type="button" aria-label="Customize tools" aria-haspopup="dialog" [attr.aria-expanded]="customizing()"

@@ -223,6 +223,10 @@ preview-only backend adapter. Its fixture never enters the production build.
   containers only while `FocusNavigationService` reports Tab/F6 navigation. A
   container component may shape that edge (`outline-offset`, `border-radius`,
   `outline-color`) but must not set its own ring, `box-shadow` or `outline: none`.
+- Shortcuts in labels, tooltips and `ex-kbd` come from `keys('Mod+Shift+N')` or the `keys` pipe in
+  `ui`, which writes ⇧⌘N on a Mac and Ctrl+Shift+N elsewhere. Never write a key sign into a template.
+- `TypingGuardService` runs before every other key handler of the window. Letters typed within a second
+  of writing in a field that closed or lost the focus by itself reach no shortcut and no button.
 
 Use the shared [dropdown components](src/app/ui/dropdown/README.md) for ordinary
 single-choice controls and action menus. Task stages, workspace selection,

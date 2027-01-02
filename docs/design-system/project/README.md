@@ -211,7 +211,7 @@ One row of quiet controls under the input; everything else is one click deeper. 
 
 One machine per window. A window is always in one of three states, and they never mix:
 
-- **Home**: no machine yet. New window (⇧⌘N) always opens here. A reload of a window does not: it comes back to the machine it was on. Every machine is a card (`MachineHome`) in one stable grid: connected ones are drawn live in place with their status, not-connected ones are dimmed with what we knew last, dated. Cards never move when their connection changes. Home connects to nothing on its own.
+- **Home**: no machine yet. New window (⇧⌘N) always opens here. A reload of a window does not: it comes back to the machine it was on. Neither does the first window after the app starts, if This Mac was open last: it goes straight on there. If that was a server, Home opens with its card focused, so ↵ opens it. A server can ask for a password, so it never opens by itself. Every machine is a card (`MachineHome`) in one stable grid: connected ones are drawn live in place with their status, not-connected ones are dimmed with what we knew last, dated. Cards never move when their connection changes. Home connects to nothing on its own.
 - **Getting ready** happens on the machine's card on Home (`MachineCard`'s `busy`): connecting, installing, the engine downloading on first launch. The card says the step, a line along its foot fills, its dot breathes in `running`, and the island says it too. A machine opens as soon as you pick it, also while it gets ready: the start chat is there to write in, and the message waits for the machine. The line under the field says what it waits for, or why it could not be reached. **When it fails,** the card on Home says so too: amber (red only for safety, like a changed host key), one line on what failed, the bar stopped where it did, and Try again in the tag's place; the card is the action, and the island says it too. A download picks up where it stopped.
 - **On a machine**: the app.
 
@@ -302,6 +302,10 @@ The calls we made, and why, so the next person doesn't relitigate them.
 ### Keyboard
 
 One meaning per shortcut, everywhere. Check this table before giving anything a new one.
+
+This table uses the signs of a Mac. Elsewhere the app says Ctrl, Alt and Shift: everything that names a shortcut takes it from `keys()`.
+
+A plain key is a shortcut only while nobody writes. If a field closes, is replaced or loses the focus by itself, the next letters go back into it or nowhere, for about a second after the last one. Leaving a field on purpose (a click, Tab, Esc, a shortcut) ends that at once.
 
 | Keys | Does |
 | --- | --- |

@@ -9,7 +9,7 @@ import { editInput } from './validation';
 
 /** Composes lifecycle data; owns no engine or SSH process. Windows own their leases. */
 export class MachineApplication {
-  private readonly windows = new Map<number, { revision: number; launchSelection: EnvironmentSelection | null }>();
+  private readonly windows = new Map<number, { revision: number; launchSelection: EnvironmentSelection | null; readonly first: boolean }>();
   private readonly stops: readonly (() => void)[];
   private readonly removals = new Map<string, { readonly windowId: number; readonly host: RemoteHost; readonly index: number }>();
   constructor(
@@ -22,7 +22,7 @@ export class MachineApplication {
     this.stops = [backend.subscribe(() => this.publish()), remote.subscribeDirectory(() => this.publish())];
   }
   attach(windowId: number, launchSelection: EnvironmentSelection | null = null): void {
-    this.windows.set(windowId, { revision: 0, launchSelection });
+    this.windows.set(windowId, { revision: 0, launchSelection, first: !this.windows.size });
   }
   detach(windowId: number): void { this.windows.delete(windowId); for (const [token, removal] of this.removals) if (removal.windowId === windowId) this.removals.delete(token); }
   dispose(): void { for (const stop of this.stops) stop(); this.windows.clear(); this.removals.clear(); }
@@ -36,7 +36,7 @@ export class MachineApplication {
     catch { settingsError = 'Saved machines could not be read. Your saved settings have been preserved.'; }
     return { revision: window.revision, hasOpenedMachine: this.preferences.hasOpenedMachine, settingsError,
       localAppearance: this.preferences.localAppearance,
-      connect: this.account?.snapshot(), hosts, remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection };
+      connect: this.account?.snapshot(), hosts, remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection, lastMachine: window.first ? this.preferences.lastMachine : null };
   }
 
   async connectAction(windowId: number, action: import('@elevenex/shared').ConnectAction): Promise<MachineState> {
@@ -103,7 +103,7 @@ export class MachineApplication {
     const current = this.remote.snapshot(windowId).selection;
     if (!expected || expected.kind !== current.kind || expected.kind === 'remote' && (current.kind !== 'remote' || expected.hostId !== current.hostId)) throw new Error('The selected machine changed');
     if (this.remote.backendStatus(windowId, this.backend.snapshot()).phase !== 'ready') throw new Error('The machine is not ready');
-    await this.preferences.markOpened();
+    await this.preferences.markOpened(expected);
     const window = this.windows.get(windowId);
     if (!window) throw new Error('Window is no longer available');
     window.launchSelection = null;

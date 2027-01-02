@@ -34,6 +34,6 @@
   </ex-fold>
   <div class="actions">
     <button exButton variant="ghost" (click)="cancel()">Cancel</button>
-    <button exButton variant="primary" [disabled]="!valid()" [attr.aria-busy]="leads.busy()" (click)="submit()">{{ mode === 'limits' ? 'Save' : 'Make a plan' }}<ex-kbd>{{ mac ? '⌘↵' : 'Ctrl ↵' }}</ex-kbd></button>
+    <button exButton variant="primary" [disabled]="!valid()" [attr.aria-busy]="leads.busy()" (click)="submit()">{{ mode === 'limits' ? 'Save' : 'Make a plan' }}<ex-kbd>{{ 'Mod+Enter' | keys }}</ex-kbd></button>
   </div>
 </form>

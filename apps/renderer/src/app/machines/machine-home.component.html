@@ -2,7 +2,7 @@
   <div class="column" [attr.data-columns]="columns()" [class.first-run]="showFirstRun()">
     <header><img class="app-icon" src="icons/icon.svg" alt="Elevenex" width="40" height="40" />
       <div class="heading"><h1>{{ heading() }}</h1>@if (subtitle()) { <p>{{ subtitle() }}</p> }</div>
-      @if (!showFirstRun()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>⌘O</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>⌘O</ex-kbd></button> } }
+      @if (!showFirstRun()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>{{ 'Mod+O' | keys }}</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>{{ 'Mod+O' | keys }}</ex-kbd></button> } }
       <ng-content select="[machineAccount]" />
     </header>
     <div class="grid" [exMachineGridMotion]="gridKeys()" [still]="held()">

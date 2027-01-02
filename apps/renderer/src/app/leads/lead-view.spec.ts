@@ -19,10 +19,20 @@ const card = (more: Partial<LeadCard> = {}): LeadCard => ({ task: 1, session: 1,
 describe('how a task of a goal is doing', () => {
   it('says what a person has to do before what an agent does', () => {
     const asked = goal([worker(2, 'blocked'), worker(4, 'blocked')], { question: question() });
-    expect(asked.workers.map(row => markOf(row, asked))).toEqual(['you', 'waiting']);
+    expect(asked.workers.map(row => markOf(row, asked))).toEqual(['you', 'stopped']);
     expect(markOf(worker(2, 'blocked'), goal([], { question: question(true) }))).toBe('waiting');
     expect(markOf(worker(2, 'assigned'), asked, live('waiting'))).toBe('you');
     expect(markOf(worker(2, 'held'), asked, live('running'))).toBe('yours');
+  });
+  it('shows a task whose agent stopped as stopped, and says why', () => {
+    const plan = goal([worker(3, 'assigned'), worker(2, 'blocked', { note: 'It ended three times without handing in.', after: [3] })]), stopped = plan.workers[1]!;
+    expect(workerRow(stopped, plan, live('done'))).toMatchObject({ mark: 'stopped', line: 'It ended three times without handing in.' });
+    expect(workerRow({ ...stopped, note: '' }, plan)).toMatchObject({ mark: 'stopped', line: 'The lead decides what happens next' });
+    expect(markOf(stopped, plan, live('running'))).toBe('running');
+    // Somebody stopped it, so it stays theirs to continue. Its last note says nothing about that.
+    const halted = worker(4, 'assigned', { note: 'Half way' });
+    expect(workerRow(halted, plan, live('done'))).toMatchObject({ mark: 'stopped', line: 'Write in its conversation to go on' });
+    expect([markOf(halted, plan, live('queued')), markOf(halted, plan)]).toEqual(['planned', 'returned']);
   });
   it('calls a task finished only when its result counts', () => {
     const plan = goal([]);

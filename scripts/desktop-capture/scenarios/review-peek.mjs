@@ -47,7 +47,7 @@ export default async function* (capture) {
     assert.equal(normal.peekVisible, false);
 
     await capture.motion.freeze();
-    await capture.click('[aria-label="Wider review (⇧⌘R)"]');
+    await capture.click('[aria-label^="Wider review ("]');
     for (const time of [0, 140, 280]) {
       await seek(time);
       yield { name: `${theme}-peek-enter-${time}`, inspect };
@@ -90,7 +90,7 @@ export default async function* (capture) {
   }
 
   // Keyboard: the peek is a labelled control just before the review in tab order.
-  await capture.click('[aria-label="Wider review (⇧⌘R)"]');
+  await capture.click('[aria-label^="Wider review ("]');
   await finish();
   await capture.evaluate(() => document.querySelector('ex-app-shell .panel').querySelector('button:not(:disabled)').focus());
   await capture.press('Tab', 8);
@@ -117,7 +117,7 @@ export default async function* (capture) {
   await capture.reducedMotion(true);
   await capture.viewport(1300, 900);
   await capture.component('ex-workspace-demo', component => component.panelOpen.set(true));
-  await capture.click('[aria-label="Wider review (⇧⌘R)"]');
+  await capture.click('[aria-label^="Wider review ("]');
   const reduced = await state();
   assert.equal(reduced.wide, true);
   yield { name: 'reduced-motion-peek', inspect };

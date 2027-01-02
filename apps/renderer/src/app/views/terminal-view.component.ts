@@ -1,13 +1,13 @@
 import { ScrollingModule } from '@angular/cdk/scrolling';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, output, signal, viewChild } from '@angular/core';
-import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, TooltipDirective } from '../ui';
+import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, KeysPipe, TooltipDirective } from '../ui';
 import { TerminalFailure, TerminalFailureEvent, TerminalLine, TerminalScript, TerminalTab } from './view.models';
 import { ViewTabsComponent } from './view-tabs.component';
 import { TerminalLauncherComponent } from './terminal-launcher.component';
 
 @Component({
   selector: 'ex-terminal-view',
-  imports: [ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, TooltipDirective, ViewTabsComponent, TerminalLauncherComponent, ScrollingModule],
+  imports: [ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, KeysPipe, TooltipDirective, ViewTabsComponent, TerminalLauncherComponent, ScrollingModule],
   templateUrl: './terminal-view.component.html',
   styleUrl: './terminal-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

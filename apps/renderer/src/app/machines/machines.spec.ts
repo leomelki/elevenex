@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { HostKeyCheckComponent } from './host-key-check.component';
 import { HostFieldComponent } from './host-field.component';
 import { MachineCardComponent } from './machine-card.component';
+import { MachineHomeComponent } from './machine-home.component';
 import { MachinePanelComponent } from './machine-panel.component';
 import { IslandNameComponent } from './island-name.component';
 import { AddMachineComponent } from './add-machine.component';
@@ -237,6 +238,25 @@ describe('Machine presentation boundaries', () => {
     fixture.detectChanges();
     button.click();
     expect(paired).toHaveBeenCalledWith({ kind: 'peer', text: 'pairing-text', computer: { id: 'peer', name: 'Studio Mac', detail: 'On your network' } });
+  });
+
+  it('begins on the suggested machine, unless somebody is at work already', async () => {
+    const machine = (id: string) => ({ id, name: id, kind: 'ssh', conn: 'idle' });
+    const begin = async (first: readonly unknown[]) => {
+      const fixture = TestBed.createComponent(MachineHomeComponent), root: HTMLElement = fixture.nativeElement; document.body.append(root);
+      fixture.componentRef.setInput('suggested', 'dev'); fixture.componentRef.setInput('machines', first); await fixture.whenStable();
+      return { fixture, root, focused: () => (document.activeElement as HTMLElement | null)?.dataset['machine'] };
+    };
+    const ready = await begin([machine('local'), machine('dev')]);
+    expect(ready.focused()).toBe('dev');
+    ready.fixture.destroy();
+    // A computer of the account shows up a moment later.
+    const late = await begin([machine('local')]);
+    expect(late.focused()).toBeUndefined();
+    late.root.querySelector<HTMLElement>('[data-machine="local"]')!.focus();
+    late.fixture.componentRef.setInput('machines', [machine('local'), machine('dev')]); await late.fixture.whenStable();
+    expect(late.focused()).toBe('local');
+    late.fixture.destroy();
   });
 
   it('opens a machine in a new window with Command or Control Enter', () => {
