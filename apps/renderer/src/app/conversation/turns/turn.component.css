@@ -166,7 +166,8 @@ footer {
     transition-delay: calc(var(--fact-index) * 35ms);
   }
 }
-.work-item.failure {
+.work-item.failure,
+.work-item.notice {
   opacity: 1;
   transform: none;
 }
@@ -236,6 +237,9 @@ footer {
 .failure,
 .failed {
   color: var(--danger);
+}
+.notice {
+  color: var(--attention);
 }
 .answer {
   min-width: 0;

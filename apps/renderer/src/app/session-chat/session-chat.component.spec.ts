@@ -202,6 +202,20 @@ describe('a first message that the task still holds', () => {
     expect(said()).toEqual([]);
   });
 
+  it('names the agents that come back to a lead after their tasks', async () => {
+    const back = { ...item('back', 'user', 'Begin. finished.'), sender: { session: { sessionId: 9, title: 'Begin.' }, purpose: 'message' as const, startsTurn: true as const,
+      updates: [{ session: { sessionId: 9, title: 'Begin.' }, outcome: 'completed' as const, reply: 'Done.' }] } };
+    const { fixture, root } = setup([item('p', 'user', 'Add dark mode'), item('a', 'assistant', 'On its way.'), back, item('b', 'assistant', 'It is in.')]);
+    await settle(fixture);
+    const line = () => root.querySelector('ex-agent-returns button')?.getAttribute('aria-label');
+    expect(line()).toBe('Begin.: returned');
+    fixture.componentRef.setInput('destination', 'the lead');
+    fixture.componentRef.setInput('leadRows', [{ worker: { task: 4, session: 9, name: 'Dark colors' }, harness: 'codex', repo: 'app', ends: { reports: [], latest: undefined } }]);
+    await settle(fixture);
+    expect(line()).toBe('Dark colors, app, Codex: returned');
+    expect(root.querySelectorAll('ex-message')).toHaveLength(1);
+  });
+
   it('gives back a message that its conversation lost', async () => {
     vi.useFakeTimers();
     const { fixture, root } = setup(), act = vi.fn();

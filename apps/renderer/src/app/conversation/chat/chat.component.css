@@ -47,9 +47,7 @@ ex-turn-nav {
   padding-block-start: var(--space-3);
 }
 
-.message-sender {
-  display: flex; min-width: 0; max-width: 100%; color: var(--ink-muted);
-  margin-block-end: var(--space-1); padding-inline: var(--space-1);
-}
-.message-sender span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.message-sender ex-agent-mark { --agent-mark-size: 14px; }
+/* An event stands closer to what it led to than messages stand to each other. */
+ex-agent-returns { margin-block-start: calc(-1 * var(--space-6)); }
+ex-agent-returns:first-child { margin-block-start: 0; }
+ex-agent-returns.before-turn { margin-block-end: calc(-1 * var(--space-4)); }

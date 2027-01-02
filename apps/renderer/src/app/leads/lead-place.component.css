@@ -56,6 +56,8 @@ textarea::placeholder { color: var(--ink-muted); opacity: 1; }
   .path { padding-left: var(--space-3); }
   .path > button span { display: none; }
   .crumb, .slash { display: none; }
+  /* A long title reads on, in the same height. */
+  h1 span { display: -webkit-box; font-size: var(--text-body-size); line-height: var(--text-ui-line); white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   ex-lead-strip, .unread { margin-inline: var(--space-3); }
   .sheet { padding-inline: var(--space-1); }
   .who { display: none; }

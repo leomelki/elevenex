@@ -1,5 +1,5 @@
 import type { LeadCard, LeadGoal, LeadLive, LeadOption, LeadRepo, LeadWorker } from '@elevenex/shared';
-import { agentIdentity } from '../conversation';
+import { agentIdentity, type AgentMember, type AgentReturnOutcome } from '../conversation';
 
 /** The current responsibility of one task in the goal. */
 export type WorkerMark = 'done' | 'running' | 'yours' | 'returned' | 'you' | 'failed' | 'waiting' | 'planned';
@@ -23,6 +23,8 @@ export interface WorkerRow {
   readonly repo?: string;
   /** The brief this task would get from the option being looked at. */
   readonly preview: boolean;
+  /** How its turns ended, as far as the plan remembers. */
+  readonly ends: Pick<AgentMember, 'reports' | 'latest'>;
 }
 
 /** The repositories to tell apart. One repository needs no name, so it gives none. */
@@ -75,6 +77,21 @@ export function markOf(worker: LeadWorker, goal: LeadGoal, live?: LeadLive): Wor
   return worker.state === 'assigned' && live?.status !== 'queued' ? 'returned' : 'planned';
 }
 
+/** The plan remembers the last moments of a goal. The state of a task says how its last turn ended, also after that. */
+function endsOf(worker: LeadWorker, goal: LeadGoal): WorkerRow['ends'] {
+  const reports = (goal.moments ?? []).flatMap(({ task, at, kind, text }): readonly { at: number; outcome: AgentReturnOutcome }[] =>
+    task !== worker.task ? [] : kind === 'passed' || kind === 'blocked' ? [{ at, outcome: kind }]
+      : kind === 'failed' ? [{ at, outcome: text.startsWith('Untested') ? 'checks-open' : 'checks-failed' }] : []);
+  const checks = worker.role === 'verifier' && goal.proof?.task === worker.task && !goal.proof.checks.some(check => check.verdict === 'failed') ? 'checks-open' : 'checks-failed';
+  const latest = worker.state === 'checked' ? 'passed' : worker.state === 'held' ? 'stopped' : worker.state === 'failed' && worker.role === 'verifier' ? checks : undefined;
+  return { reports, latest };
+}
+
+/** The agents of a goal by their conversation, for the chat of its lead. */
+export function goalMembers(rows: readonly WorkerRow[]): Readonly<Record<string, AgentMember>> {
+  return Object.fromEntries(rows.map(({ worker, repo, harness, ends }) => [worker.session, { task: worker.task, name: worker.name, repo, harness, ...ends }]));
+}
+
 export function workerRow(worker: LeadWorker, goal: LeadGoal, live?: LeadLive, option?: LeadOption | null): WorkerRow {
   const mark = markOf(worker, goal, live), impact = option?.impacts.find(change => change.task === worker.task);
   const before = waitsFor(worker, goal);
@@ -89,7 +106,7 @@ export function workerRow(worker: LeadWorker, goal: LeadGoal, live?: LeadLive, o
       : worker.note || worker.brief);
   const harness = worker.harness ?? live?.harness, who = agentOf(worker, harness);
   return { worker, mark, line, harness, agent: agentOf(worker, harness, true), who: worker.why ? who + '\n' + worker.why : who,
-    repo: repositories(goal).length ? repoOf(worker, goal)?.name : undefined, preview: !!impact };
+    repo: repositories(goal).length ? repoOf(worker, goal)?.name : undefined, preview: !!impact, ends: endsOf(worker, goal) };
 }
 
 export function count(number: number, one: string, many = one + 's'): string {

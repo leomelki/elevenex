@@ -1,7 +1,7 @@
 import type { LeadCard, LeadGoal, LeadLive, LeadWorker } from '@elevenex/shared';
 import { cardView, clock, goalView } from './goal-view';
 import { describe, expect, it } from 'vitest';
-import { aboutQuestion, aboutResult, ago, listed, markOf, repositories, whyNow, withoutContext, workerRow } from './lead-view';
+import { aboutQuestion, aboutResult, ago, goalMembers, listed, markOf, repositories, whyNow, withoutContext, workerRow } from './lead-view';
 
 function worker(task: number, state: LeadWorker['state'], more: Partial<LeadWorker> = {}): LeadWorker {
   return { task, session: 100 + task, name: 'Task ' + task, group: 'Work', role: 'builder', agent: 'opus', state, branch: 'b' + task, brief: 'Do it', scope: ['.'], after: [], note: '', changed: 1, tip: null, ...more };
@@ -42,6 +42,17 @@ describe('how a task of a goal is doing', () => {
     expect(workerRow(opus, plan)).toMatchObject({ harness: 'claude', agent: 'opus · High', who: 'Claude Code · opus · High\nReads closely' });
     expect(workerRow(worker(3, 'planned', { harness: 'codex', model: null, effort: null }), plan)).toMatchObject({ harness: 'codex', agent: 'Codex' });
     expect(workerRow(worker(4, 'assigned'), plan, { ...live('running'), harness: 'claude' })).toMatchObject({ harness: 'claude', agent: '', who: 'opus' });
+  });
+  it('tells the chat of the lead how the turns of a task ended, by its conversation', () => {
+    const moment = (kind: 'passed' | 'failed' | 'blocked' | 'joined', at: number, task: number, text = '') => ({ revision: 1, kind, at, task, text });
+    const plan = goal([worker(2, 'integrated', { harness: 'codex' }), worker(3, 'checked', { role: 'verifier' }), worker(4, 'failed', { role: 'verifier' }), worker(5, 'held')],
+      { moments: [moment('passed', 9, 3), moment('joined', 8, 2), moment('blocked', 5, 2), moment('failed', 4, 3, 'Untested · Works'), moment('failed', 3, 3, 'Failed · Works')] });
+    const members = goalMembers(plan.workers.map(row => workerRow(row, plan)));
+    expect(members[102]).toMatchObject({ task: 2, name: 'Task 2', harness: 'codex', reports: [{ at: 5, outcome: 'blocked' }], latest: undefined });
+    expect(members[103]).toMatchObject({ reports: [{ at: 9, outcome: 'passed' }, { at: 4, outcome: 'checks-open' }, { at: 3, outcome: 'checks-failed' }], latest: 'passed' });
+    expect([members[104]?.latest, members[105]?.latest]).toEqual(['checks-failed', 'stopped']);
+    // An older engine keeps no moments.
+    expect(workerRow(worker(2, 'blocked'), goal([])).ends).toEqual({ reports: [], latest: undefined });
   });
   it('names repositories only where there are several', () => {
     const repo = (id: number, name: string) => ({ repo: id, name, path: '/' + name, task: id, branch: 'work', candidate: 'abc' });

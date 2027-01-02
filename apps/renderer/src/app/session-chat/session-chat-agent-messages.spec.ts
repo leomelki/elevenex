@@ -104,6 +104,16 @@ describe('agent messages in the conversation', () => {
     expect(titled[0]!.steps[1]!.agentReply?.sender).toEqual({ kind: 'session', session: { ...child, taskId: undefined } });
   });
 
+  it('completes a return with the title and the agent of a session that is known', () => {
+    const wake = item('wake', 'user', 23, { sender: { session: { sessionId: 7 }, purpose: 'message', startsTurn: true, updates: [
+      { session: { sessionId: 7 }, outcome: 'completed', reply: 'Fixed.' }, { session: { sessionId: 8, title: 'Own title' }, outcome: 'failed' }] } });
+    const other = { sessionId: 8, taskId: 4, title: 'Another title', selection: { provider: 'codex' } };
+    const known: SessionChatState = { ...idle, work: { running: [], recent: [], totalRunning: 0, sessions: [child, other].map(session =>
+      ({ session, status: 'completed', detail: '', startedAt: null, endedAt: null })) } };
+    const [exchange] = new SessionAgentTurnProjection().project(chatExchanges([wake], idle, fresh), known);
+    expect(exchange!.sender).toMatchObject({ session: child, updates: [{ session: child, outcome: 'completed' }, { session: { ...other, title: 'Own title' }, outcome: 'failed' }] });
+  });
+
   it('shows two collected replies once each when a background update echoes one and omits the other', () => {
     const second = { ...child, sessionId: 8, title: 'Review retries' };
     const launch = (session: SessionAgentReference) => {
