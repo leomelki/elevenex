@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 mod agents;
 mod delivery;
 mod desk;
+mod ending;
 mod repos;
 const API: &str = "/api/desktop-workspace/leads";
 
@@ -334,6 +335,7 @@ async fn real_checkout_return_integration_and_independent_check() {
         assert!(note.contains("own shell tool") && note.contains("read-only Git"), "{note}");
         assert!(note.contains("run_terminal only") && note.contains("take over"), "{note}");
         assert!(note.contains("Never stage, commit or merge with Git"), "{note}");
+        assert!(note.contains("Only they make branches and worktrees"), "{note}");
     }
     let update = received
         .into_iter()

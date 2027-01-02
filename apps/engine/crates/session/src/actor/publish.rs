@@ -129,6 +129,9 @@ impl Actor {
             self.hub.bus.publish(Topic::Chat(self.id));
         }
         self.hub.pulse(self.id, self.facts.task, pulse, listed);
+        if std::mem::take(&mut self.settled) {
+            self.hub.settled(self.id);
+        }
         self.answers.drain(..).for_each(|answer| answer());
     }
 

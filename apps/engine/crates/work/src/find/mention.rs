@@ -8,6 +8,7 @@ use std::{ops::Range, path::PathBuf};
 pub(super) struct Mentions {
     pub paths: Vec<PathBuf>,
     pub addresses: Vec<(usize, Address)>,
+    text: String,
     /// The text without the two above, so that a part of them is no name.
     rest: String,
 }
@@ -47,7 +48,7 @@ const PAGES: &[&str] = &[
 
 impl Mentions {
     pub fn of(text: &str, home: &std::path::Path) -> Self {
-        let mut found = Self { rest: text.to_owned(), ..Self::default() };
+        let mut found = Self { text: text.to_owned(), rest: text.to_owned(), ..Self::default() };
         let mut covered: Vec<Range<usize>> = Vec::new();
         for (range, word) in words(text) {
             if covered.iter().any(|known| known.contains(&range.start)) {
@@ -68,28 +69,51 @@ impl Mentions {
         found
     }
 
-    /// Where the message names a repository that is called this, if it does. A
-    /// name that is also an ordinary word has to be marked as one.
-    pub fn named(&self, name: &str) -> Option<usize> {
-        if name.chars().count() < 2 {
-            return None;
-        }
-        let text = self.rest.to_lowercase();
-        let name = name.to_lowercase();
-        // Lower case can have another length, in which case places are not exact.
-        let mut from = 0;
-        while let Some(at) = text[from..].find(&name).map(|at| at + from) {
-            let (before, after) = (&text[..at], &text[at + name.len()..]);
-            if is_edge(before.chars().next_back(), None)
-                && is_edge(after.chars().next(), after.chars().nth(1))
-                && (!is_ordinary(&name) || is_marked(before, after))
-            {
-                return Some(at);
-            }
-            from = at + name.len();
-        }
-        None
+    /// The repository that the message names first, by where it does and by its
+    /// place in the list of names and paths. At one place the longest name, and
+    /// of one name the first of the list. `mentions.json` has examples, which the desktop app
+    /// follows too, because it says where a message goes before it is sent.
+    pub fn first<'a>(
+        &self,
+        known: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Option<(usize, usize)> {
+        let (text, whole) = (self.rest.to_lowercase(), plain(&self.text));
+        let named = known.enumerate().filter_map(|(index, (name, path))| {
+            let places = [named(&text, &name.to_lowercase()), within(&whole, &plain(path))];
+            Some((places.into_iter().flatten().min()?, std::cmp::Reverse(name.len()), index))
+        });
+        named.min().map(|(at, _, index)| (at, index))
     }
+}
+
+/// A path in the one way that makes two comparable.
+fn plain(path: &str) -> String {
+    if cfg!(windows) { path.replace('\\', "/").to_lowercase() } else { path.to_owned() }
+}
+
+/// Where a text has the path of a repository, or of something in it. People do
+/// not put those with a space in quotes, so they are in no list of words.
+fn within(text: &str, path: &str) -> Option<usize> {
+    let ends = |at: &usize| {
+        let mut after = text[at + path.len()..].chars();
+        is_edge(after.next(), after.next())
+    };
+    text.match_indices(path).map(|(at, _)| at).find(|at| !path.is_empty() && ends(at))
+}
+
+/// Where a text names a repository, both in lower case.
+fn named(text: &str, name: &str) -> Option<usize> {
+    if name.chars().count() < 2 {
+        return None;
+    }
+    let (ordinary, own) = (is_ordinary(name), is_own(name));
+    let named = |at: usize| {
+        let (before, after) = (&text[..at], &text[at + name.len()..]);
+        let whole = is_edge(before.chars().next_back(), None)
+            && is_edge(after.chars().next(), after.chars().nth(1));
+        whole && (!ordinary && (own || leads_to(before)) || is_marked(before, after))
+    };
+    text.match_indices(name).map(|(at, _)| at).find(|at| named(*at))
 }
 
 /// Parts of a name would make it another one. A dot ends a sentence unless
@@ -102,105 +126,55 @@ fn is_edge(c: Option<char>, then: Option<char>) -> bool {
     }
 }
 
-/// Folder names that people also use for what is inside another repository.
+/// Folder names that people also use for what is inside another repository, and
+/// words that often follow those of [`leads_to`].
 fn is_ordinary(name: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "admin",
-        "agent",
-        "agents",
-        "android",
-        "api",
-        "app",
-        "apps",
-        "assets",
-        "auth",
-        "back",
-        "backend",
-        "blog",
-        "bot",
-        "chat",
-        "cli",
-        "client",
-        "code",
-        "common",
-        "config",
-        "core",
-        "dashboard",
-        "data",
-        "database",
-        "demo",
-        "design",
-        "desktop",
-        "dev",
-        "docs",
-        "engine",
-        "example",
-        "examples",
-        "frontend",
-        "game",
-        "git",
-        "home",
-        "infra",
-        "ios",
-        "landing",
-        "lib",
-        "library",
-        "login",
-        "main",
-        "mobile",
-        "new",
-        "notes",
-        "old",
-        "package",
-        "phone",
-        "playground",
-        "plugin",
-        "portfolio",
-        "project",
-        "projects",
-        "python",
-        "react",
-        "repo",
-        "rust",
-        "sandbox",
-        "script",
-        "scripts",
-        "sdk",
-        "server",
-        "service",
-        "shared",
-        "shop",
-        "site",
-        "src",
-        "store",
-        "template",
-        "templates",
-        "temp",
-        "test",
-        "tests",
-        "theme",
-        "tmp",
-        "todo",
-        "tool",
-        "tools",
-        "ui",
-        "utils",
-        "web",
-        "website",
-        "work",
-        "worker",
-        "workspace",
-    ];
-    name.chars().count() < 4 || WORDS.contains(&name)
+    const WORDS: &str = "\
+        admin agent agents android api apis app application applications apps assets auth back \
+        back-end backend backup billing blog bot build calendar case chat checkout cli client \
+        clients code common company component components config core course customer customers \
+        dashboard data database default demo deploy design desktop dev docs documentation \
+        e-mail editor email engine example examples export file files first form forms \
+        front-end frontend game games general git hello home image images import infra ios \
+        landing last learn lib library list login mail main media menu message messages mobile \
+        model models module modules music new next notes office old order orders outils \
+        package packages page pages payment payments phone photos place platform player \
+        playground plugin plugins portfolio product production products profile project \
+        projects projekt projekte projet projets prototype python react release repo report \
+        reports rust same sandbox script scripts sdk search seite server servers serveur \
+        service services settings setup shared shop site sites source src staging start store \
+        style styles support sync system table tasks team temp template templates test testing \
+        tests theme time tmp to-do todo tool tools top ui update user users utils video videos \
+        web website websites work worker workers workspace world";
+    name.chars().count() < 4 || WORDS.split(' ').any(|word| word == name)
+}
+
+/// Not written like a word.
+fn is_own(name: &str) -> bool {
+    name.contains(|c: char| matches!(c, '-' | '_' | '.') || c.is_ascii_digit())
+}
+
+/// Ends with a word after which people say where something is, in a few
+/// languages: "the typo in", "la faute dans".
+fn leads_to(before: &str) -> bool {
+    const WORDS: &str = "\
+        in on of for to the \
+        dans sur de du des pour à au aux le la les \
+        im auf von vom für zu zum zur der die das dem den \
+        en del para al el los las";
+    let word = before.split_whitespace().next_back().unwrap_or_default();
+    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+    before.ends_with(char::is_whitespace) && WORDS.split(' ').any(|known| known == word)
 }
 
 /// In quotes, after an `@`, or next to a word that says what it is.
 fn is_marked(before: &str, after: &str) -> bool {
     const QUOTES: &[char] = &['`', '"', '\'', '“', '”', '«', '»', '‘', '’'];
-    const KINDS: &[&str] = &["repo", "repository", "project", "codebase"];
+    const KINDS: &str =
+        "repo repository project codebase projet dépôt projekt proyecto repositorio";
     let is_kind = |word: Option<&str>| {
         let word = word.unwrap_or_default().trim_matches(|c: char| !c.is_alphanumeric());
-        KINDS.contains(&word)
+        KINDS.split(' ').any(|kind| kind == word)
     };
     (before.ends_with(QUOTES) && after.starts_with(QUOTES))
         || before.ends_with('@')
@@ -245,6 +219,8 @@ fn path(word: &str, home: &std::path::Path) -> Option<PathBuf> {
         let inside = rest.starts_with(separator) && rest.len() > 1;
         return inside.then(|| home.join(rest.trim_start_matches(separator)));
     }
+    // How Windows writes a long one.
+    let word = word.strip_prefix(r"\\?\").filter(|rest| !rest.starts_with("UNC")).unwrap_or(word);
     let path = PathBuf::from(word);
     // `/` alone, or a slash command.
     let deep = word.matches(separator).count() > 1;
@@ -465,7 +441,7 @@ mod tests {
         let root = if cfg!(windows) { "C:" } else { "" };
         let text = format!(
             "Look at ({root}/work/app/src), \"{root}/my work/x y\" and ~/code/z. Like \
-             https://github.com/a/b/pull/3, not https://example.com/elevenex or /help."
+             https://github.com/a/b/pull/3, not https://example.com/elevenex-site or /help."
         );
         let found = mentions(&text);
         let paths: Vec<_> = found.paths.iter().map(|path| path.to_str().unwrap()).collect();
@@ -474,33 +450,59 @@ mod tests {
         assert_eq!(paths.len(), 3, "{paths:?}");
         assert!(paths.contains(&one.as_str()) && paths.contains(&two.as_str()));
         assert!(paths.contains(&home.to_str().unwrap()));
+        if cfg!(windows) {
+            let long = mentions(r"Look at \\?\C:\work\app and \\?\UNC\nas\app");
+            assert_eq!(long.paths, [Path::new(r"C:\work\app")]);
+        }
         assert_eq!(found.addresses.len(), 1);
         assert_eq!(found.addresses[0].1.id, "github.com/a/b");
-        assert_eq!(found.named("elevenex"), None, "a part of an address is no name");
+        let named = found.first([("elevenex-site", "")].into_iter());
+        assert_eq!(named, None, "a part of an address is no name");
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Example {
+        text: String,
+        /// The last used first.
+        repositories: Vec<String>,
+        /// Otherwise the message names none of them.
+        expected: Option<String>,
     }
 
     #[test]
-    fn a_name_is_a_whole_word_and_an_ordinary_word_has_to_be_marked() {
+    fn a_message_names_the_repository_that_the_examples_say() {
+        let examples: Vec<Example> = serde_json::from_str(include_str!("mentions.json")).unwrap();
+        assert!(examples.len() > 25);
+        let wrong: Vec<_> = examples
+            .iter()
+            .filter_map(|Example { text, repositories, expected }| {
+                let named = mentions(text).first(repositories.iter().map(|name| (&**name, "")));
+                let named = named.map(|(_, index)| &repositories[index]);
+                (named != expected.as_ref()).then(|| format!("{text}: {named:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn names_are_whole_words_in_any_script() {
         for (text, name, is) in [
-            ("Fix the login in elevenex.", "elevenex", true),
-            ("Fix Elevenex, please", "elevenex", true),
-            ("In acme/elevenex the build fails", "elevenex", true),
-            ("The elevenex-site is down", "elevenex", false),
-            ("See elevenex.dev", "elevenex", false),
-            ("Fix the app", "app", false),
-            ("Fix the app repo", "app", true),
-            ("In the repository app, fix it", "app", true),
-            ("Fix `app` first", "app", true),
-            ("Fix “app” first", "app", true),
-            ("Don't test it", "test", false),
-            ("Work on @docs now", "docs", true),
             ("Œuvre über-tool İ my-tool", "my-tool", true),
-            ("x", "x", false),
+            ("Œuvre émy-tool", "my-tool", false),
+            ("In x", "x", false),
+            ("In   (the\nelevenex)", "elevenex", true),
+            ("Commit, then", "", false),
         ] {
-            assert_eq!(mentions(text).named(name).is_some(), is, "{text}");
+            assert_eq!(mentions(text).first([(name, "")].into_iter()).is_some(), is, "{text}");
         }
-        let text = mentions("Move it from beta-kit to alpha-kit");
-        assert!(text.named("beta-kit") < text.named("alpha-kit"));
+        let tools = [("other", ""), ("my-tool", "/a/my-tool"), ("my-tool", "/b c/my-tool")];
+        let first = |text: &str| mentions(text).first(tools.into_iter()).map(|(_, at)| at);
+        assert_eq!(first("Fix my-tool"), Some(1), "the last used");
+        assert_eq!(first("Fix /b c/my-tool/src/x.rs, please"), Some(2), "not only the name");
+        let atlas = [("other", "/b c/other"), ("atlas", "/b c/atlas")];
+        let first = |text: &str| mentions(text).first(atlas.into_iter()).map(|(_, at)| at);
+        assert_eq!(first("Fix /b c/atlas/src/x.rs, please"), Some(1), "a path with a space");
+        assert_eq!(first("Fix /b c/atlas-kit/x.rs"), None);
     }
 
     #[test]

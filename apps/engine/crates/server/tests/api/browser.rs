@@ -43,6 +43,9 @@ impl Agent {
     }
     /// What a tool answers: its data, or why not.
     pub async fn call(&self, world: &World, name: &str, arguments: Value) -> Result<Value, Value> {
+        let report = (name == "worker_report" && arguments["status"] != "progress")
+            .then(|| arguments["ticket"].as_str().map(str::to_owned))
+            .flatten();
         let params = json!({ "name": name, "arguments": arguments });
         let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
         let mut request = world.request(Method::POST, "/api/mcp", Some(call));
@@ -54,6 +57,9 @@ impl Agent {
         if reply["result"]["isError"] == true {
             Err(said["error"].take())
         } else {
+            if let Some(ticket) = report {
+                world.agent.reported(&self.token, &ticket);
+            }
             Ok(said["data"].take())
         }
     }

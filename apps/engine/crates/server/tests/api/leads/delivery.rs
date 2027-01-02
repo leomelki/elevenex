@@ -309,16 +309,21 @@ async fn a_scope_grows_while_nobody_else_has_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_worker_that_ends_without_a_report_is_told_before_its_lead() {
     let mut w = World::new().await;
-    let (_, lead) = start(&w).await;
+    let (task, lead) = start(&w).await;
     let child = add(&w, &lead, 2, "builder").await;
-    let (_, ticket) = dispatch(&w, &lead, 3, child).await;
+    let go = json!({"requestId":"go","child":child,"instruction":"Try it, then give up"});
+    lead.call(&w, "lead_dispatch", go).await.unwrap();
+    let goal = w.get(format!("{API}/{task}")).await.ok()["goal"].clone();
+    let ticket = &goal["workers"][0]["ticket"];
     let prompts =
         || w.agent.prompts().iter().map(|text| Envelope::decode(text)).collect::<Vec<_>>();
     let note = eventually(async || {
         prompts().into_iter().filter(|told| !told.updates.is_empty()).find_map(|told| told.note)
     })
     .await;
-    assert!(note.contains("Not handed in") && note.contains("\"assigned\""), "{note}");
+    for part in ["Stopped without handing in", "\"blocked\"", "give its work to another agent"] {
+        assert!(note.contains(part), "{part}: {note}");
+    }
     let about =
         |told: &&Envelope| told.text.contains(&format!("ticket {}", ticket.as_str().unwrap()));
     assert_eq!(prompts().iter().filter(about).count(), 1);

@@ -34,7 +34,7 @@ pub use envelope::{
     Attachment, Envelope, Guidance, Mention, Outcome, Purpose, Sender, UPDATES, Update,
 };
 pub use host::{Limits, Options, Place, TurnEnd, TurnObserver, TurnRef, Workplace};
-pub use ledger::Assignment;
+pub use ledger::{Assignment, Ended, ended};
 pub use prefs::Preferences;
 pub use prompt::{
     Draft, Mode, Origin, PROMPT_BYTES, PromptState, Queued, QueuedImage, Receipt, Undelivered,

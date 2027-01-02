@@ -183,12 +183,7 @@ impl Work {
         mentions: &mention::Mentions,
         known: &[FoundRepository],
     ) -> Result<Option<FoundRepository>> {
-        let by_name = known.iter().enumerate().filter_map(|(at, repository)| {
-            let place = mentions.named(&repository.name)?;
-            // At one place the longest name, and of one name the last used.
-            Some(((place, usize::MAX - repository.name.len(), at), repository))
-        });
-        let mut best = by_name.min_by_key(|(order, _)| *order);
+        let mut best = mentions.first(known.iter().map(|one| (&*one.name, &*one.path)));
         if !mentions.addresses.is_empty() {
             let folders: Vec<_> = known.iter().map(|one| one.common_dir.clone()).collect();
             let wanted = mentions.addresses.clone();
@@ -211,12 +206,12 @@ impl Work {
             });
             let here = here.await.context(Kind::Internal, "The repositories were not read.")?;
             if let Some((place, at)) = here
-                && best.as_ref().is_none_or(|((other, ..), _)| place < *other)
+                && best.is_none_or(|(other, _)| place < other)
             {
-                best = Some(((place, 0, at), &known[at]));
+                best = Some((place, at));
             }
         }
-        Ok(best.map(|(_, repository)| repository.clone()))
+        Ok(best.map(|(_, at)| known[at].clone()))
     }
 
     /// A repository that is here, in the project or else in the one that used

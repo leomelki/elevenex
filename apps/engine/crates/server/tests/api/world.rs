@@ -160,6 +160,20 @@ impl World {
     }
     pub async fn restart(&mut self) {
         self.close().await;
+        self.start_again().await;
+    }
+    /// A restart that finds this on disk, which is how an engine that crashed had left it.
+    pub async fn restart_after(
+        &mut self,
+        change: impl FnOnce(&store::Transaction<'_>) -> store::Outcome<()> + Send + 'static,
+    ) {
+        self.close().await;
+        let store = store::Store::open(&self.folder.path().join("data/engine.db")).await.unwrap();
+        store.write(change).await.unwrap();
+        drop(store);
+        self.start_again().await;
+    }
+    async fn start_again(&mut self) {
         let data = self.folder.path().join("data");
         let engine = Engine::start(config(&data, &self.agent)).await.unwrap();
         self.base = format!("http://{}", engine.address().unwrap());

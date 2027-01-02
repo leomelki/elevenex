@@ -21,6 +21,14 @@ async fn check(remote: bool) {
                 std::fs::rename(new, token).unwrap();
                 told += 1;
             }
+            for file in std::fs::read_dir(&folder).unwrap().flatten() {
+                let name = file.file_name();
+                if let Some(ticket) = name.to_str().and_then(|name| name.strip_prefix("reported-"))
+                    && std::fs::remove_file(file.path()).is_ok()
+                {
+                    agent.reported("", ticket);
+                }
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });

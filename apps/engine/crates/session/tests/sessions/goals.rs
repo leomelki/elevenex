@@ -259,9 +259,11 @@ async fn a_worker_that_does_not_hand_in_is_told_once_and_then_its_lead() {
     let told = Envelope::decode(&at.boss.takes().await.text);
     let [update] = &told.updates[..] else { panic!("{told:?}") };
     assert_eq!((update.outcome, update.reply.as_str()), (Outcome::Done, "I did say so."));
-    let returned = data(&told.note.unwrap())["returns"][0].clone();
-    assert_eq!(returned["state"], "assigned");
-    assert!(returned["note"].as_str().unwrap().starts_with("Not handed in"), "{returned}");
+    let note = told.note.unwrap();
+    assert!(note.contains("give its work to another agent: {"), "{note}");
+    let returned = data(&note)["returns"][0].clone();
+    assert_eq!(returned["state"], "blocked", "the plan is about to say so");
+    assert_eq!(returned["note"], "Stopped without handing in");
 
     // Whoever makes it go on does not bring the reminder back, and neither does a new run.
     let worker = at.goal.workers[0];
@@ -345,6 +347,83 @@ async fn a_reminder_waits_for_background_work_and_decisions() {
     at.worker.ends().await;
     pass(at.goal.world.limits.linger * 2).await;
     assert!(at.worker.calls.try_recv().is_err(), "a person has to answer first");
+}
+
+fn may_it(id: &str) -> Ask {
+    let kind = AskKind::Permission {
+        title: "Run a command".into(),
+        description: "rm -r build".into(),
+        input: harness::Json::default(),
+        can_always: false,
+    };
+    Ask { id: id.into(), at: Millis::now(), kind, call_id: None, agent_id: None }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lead_hears_once_that_a_worker_waits_for_the_person() {
+    let mut at = AtWork::new().await;
+    at.worker.emit(Event::Asked(may_it("one"))).await;
+    let told = Envelope::decode(&at.boss.turn("I go on with the docs.").await.text);
+    let [update] = &told.updates[..] else { panic!("{told:?}") };
+    assert_eq!((update.session, update.outcome), (at.goal.workers[0], Outcome::Decision));
+    assert!(update.reply.contains("You cannot decide it"), "{}", update.reply);
+    assert_eq!(data(&told.note.unwrap())["returns"][0]["state"], "assigned", "it is at work");
+    // An agent may ask for every command. The person has each of them on the Desk.
+    at.worker.emit(Event::Withdrawn { id: "one".into() }).await;
+    at.worker.emit(Event::Asked(may_it("two"))).await;
+    at.nothing_more().await;
+    at.worker.emit(Event::Withdrawn { id: "two".into() }).await;
+    at.goal.plan("UPDATE lead SET plan = json_set(plan, '$.workers[0].state', 'returned')").await;
+    at.worker.turn_ends("Handed in.").await;
+    let told = Envelope::decode(&at.boss.takes().await.text);
+    assert_eq!(told.updates[0].outcome, Outcome::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_became_of_an_assignment_is_the_same_after_a_crash() {
+    let over = async |world: &World, worker: SessionId| {
+        world.store.read(move |db| session::ended(db, worker, "t1")).await.unwrap()
+    };
+    let silent = Some(session::Ended { why: "Stopped without handing in".into(), failed: true });
+    let mut at = AtWork::new().await;
+    let worker = at.goal.workers[0];
+    at.worker.turn_ends("Done.").await;
+    let told = at.worker.takes().await;
+    at.worker.starts(&told).await;
+    at.goal.world.until(worker, |now| now.turn.item.is_some()).await;
+    assert_eq!(over(&at.goal.world, worker).await, None, "it is at work on the reminder");
+    at.worker.turn_ends("I did say so.").await;
+    at.boss.takes().await;
+    assert_eq!(over(&at.goal.world, worker).await, silent);
+    let world = at.goal.world.crash().await;
+    assert_eq!(over(&world, worker).await, silent);
+
+    // A failure holds up the next assignment, which waits behind it and will not begin.
+    let mut at = AtWork::new().await;
+    let (lead, worker, world) = (at.goal.lead, at.goal.workers[0], &at.goal.world);
+    let next = Message {
+        request: "t2".into(),
+        text: "Then the docs".into(),
+        mode: Mode::Queue,
+        ..Message::default()
+    };
+    world.sessions.assign_linked(lead, worker, next, "Context".into()).await.unwrap();
+    let later =
+        async || world.store.read(move |db| session::ended(db, worker, "t2")).await.unwrap();
+    assert_eq!(later().await, None);
+    at.worker
+        .emit(Event::TurnEnded { outcome: Ended::Failed { message: "No quota".into() } })
+        .await;
+    at.boss.takes().await;
+    assert_eq!(later().await, Some(session::Ended { why: "No quota".into(), failed: true }));
+
+    // Cut off at work, which is no fault of the agent.
+    let lost = "Elevenex stopped while this was in progress.";
+    let cut = Some(session::Ended { why: lost.into(), failed: false });
+    let at = AtWork::new().await;
+    let worker = at.goal.workers[0];
+    let world = at.goal.world.crash().await;
+    assert_eq!(over(&world, worker).await, cut);
 }
 
 #[tokio::test(start_paused = true)]

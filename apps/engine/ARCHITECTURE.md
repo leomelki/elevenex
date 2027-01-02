@@ -203,7 +203,10 @@ Worktrees count as their repository, by the shared Git directory.
 address or name in its text, the last used repository of the given project, the last used one of the
 machine, and a new one in `~/code`. An address of a repository that is not on the machine is cloned
 there. A repository that no open project has joins the given project, or gets one named after it.
-Nothing that exists is changed.
+Nothing that exists is changed. A name that could be a word counts only after one that leads to a
+place, such as "in", and a very common one has to be marked. The examples in `find/mentions.json` are
+the rule. The desktop app reads the same file in its tests, because it says where a message goes
+before it is sent.
 
 **Holding the message.** Table `start` (schema 5) has one row for each request. It is written in the
 transaction that creates the task, and the receipt with task, conversation, project and repository
@@ -249,7 +252,7 @@ command checks. A prompt alone cannot grant access.
   nothing is polled. Two things end in a reminder:
   - A worker whose ticket is still open. `reminder::hand_in` decides it in the transaction that
     ends the turn, so the lead hears of the next turn instead. If that brings no report either,
-    the lead is woken and its note says so.
+    the lead is woken and the plan says so, as below.
   - A lead that comes to rest although only it can go on (`leads/reminders.rs`): edits that are
     not committed, a result that is not combined, a task that never started, a candidate that
     nobody checked. Not while the goal is paused, closed or has an open question, and not while
@@ -260,6 +263,15 @@ command checks. A prompt alone cannot grant access.
   checkouts. Its row is the record, so a restart does not repeat it. One that never reached the
   agent leaves no row. It gives way to every other prompt. It names Elevenex as its sender, so no
   window shows it as a message of the person, and it approves nothing.
+- **Work that ended by itself.** A worker whose assignment is over without a report is `blocked`
+  in the plan, with "Stopped without handing in" or the reason of its agent, such as not being
+  signed in. `session::ended` decides it from the ledger alone, so a restart finds the same.
+  `Leads::settle_ended` writes it when a conversation settles its work, before every command and
+  when the engine starts. That is news and no decision: it raises the display revision only. The
+  ticket is over with it, so it counts as one failure. What the engine cut off by stopping counts
+  as none. The checkout is reserved and its scope is free, so the lead can dispatch the task
+  again or give the work to another agent. `session` wakes the lead once, as for any return. A
+  worker that a person stopped stays assigned, because they say what it does next.
 - What the person reads at a glance has a length (`lengths.rs`). It is checked before a request is
   claimed, for all lines at once. A request of an agent that was refused and changed nothing frees
   its `requestId`, so the corrected call may have the same one.
@@ -311,6 +323,9 @@ command checks. A prompt alone cannot grant access.
   goal has changed, at its candidate (`Worker::pins`). The copies are released with
   its checkout. Its proof names the candidate of every repository. A change in any
   of them, or a repository that joins later, makes it stale.
+- A lead edits only in checkouts that Elevenex made for it. In another repository it gets one with
+  the first `lead_task` there, whose answer names it as `yourCheckout`. A small change there is
+  for a builder, and a `lead_commit` without such a checkout says so.
 - `lead_commit` commits exactly the files the lead names in one of its checkouts.
   It refuses if anything else changed there, if a builder owns one of them or if
   the candidate moved. Without a plan the first line of its message becomes the only outcome.
@@ -379,7 +394,9 @@ command checks. A prompt alone cannot grant access.
 - `Sessions::assign_linked` opens the same delegation ledger as an assignment
   within one task. A lead gets one return of a worker, however often it was steered, with the
   whole note and up to 6,000 bytes of its reply. Turn completion, failure and provider decisions wake the
-  caller without a window. The lead schedules the next tool call. It can reuse
+  caller without a window. A lead hears only of the first decision of each assignment, so that
+  an agent which asks for every command does not keep it awake. It cannot answer one and goes on
+  with other work. The person is asked on the Desk. The lead schedules the next tool call. It can reuse
   owners for corrections. A report, a preference answer and a provider approval
   have separate authority. Provider approvals stay in the original conversation.
 - New goals have no parallel or assignment budget unless the person sets
@@ -402,7 +419,8 @@ command checks. A prompt alone cannot grant access.
   the candidate and the confirmed team. An optional push of each repository pins
   the accepted object ID and requires the named remote and same-named branch. Each
   push is recorded at once. If one fails the goal stays open, and the error names
-  what was pushed and what was not. The engine
+  what was pushed and what was not, with the words of the server or of the local hook
+  that refused it. The engine
   records the team, including automatically released tasks, before closing
   remaining workers and finally the goal. `closedTasks` in the receipt names the goal
   and the workers from the command. The branches in other repositories close as well and

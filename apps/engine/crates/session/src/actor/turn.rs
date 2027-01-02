@@ -474,6 +474,7 @@ impl Actor {
             _ => outcome,
         };
         let by = stop.as_ref().map(|stop| stop.by);
+        let cut_off = by.is_none() && self.is_gone();
         let kind = match &outcome {
             Outcome::Done => CompletionKind::Done,
             Outcome::Interrupted => CompletionKind::Interrupted,
@@ -543,7 +544,7 @@ impl Actor {
                     (End::Over, Outcome::Done) => {
                         ledger::settle(db, session, Told::Done, reply.as_ref(), None)
                     }
-                    (End::Over, outcome) => settle_unfinished(db, session, &outcome, by),
+                    (End::Over, outcome) => settle_unfinished(db, session, &outcome, by, cut_off),
                     _ => {
                         reply.iter().try_for_each(|reply| ledger::note(db, session, reply))?;
                         Ok(vec![])
@@ -643,6 +644,11 @@ impl Actor {
         self.asks.is_empty() && !self.facts.paused && self.writable().is_ok()
     }
 
+    /// Whether it ends because the engine does.
+    fn is_gone(&self) -> bool {
+        self.leaving.as_ref().is_some_and(|leaving| leaving.then == Then::Gone)
+    }
+
     /// Whether there is nothing that could still happen by itself.
     pub(super) fn is_at_rest(&self) -> bool {
         self.is_free()
@@ -656,8 +662,9 @@ impl Actor {
     /// Background work ended with the process.
     pub(super) async fn settle_lost(&mut self, outcome: &Outcome) {
         self.settle_at = None;
-        let (session, outcome) = (self.id, outcome.clone());
-        let callers = self.write(move |db| settle_unfinished(db, session, &outcome, None)).await;
+        let (session, outcome, cut_off) = (self.id, outcome.clone(), self.is_gone());
+        let callers =
+            self.write(move |db| settle_unfinished(db, session, &outcome, None, cut_off)).await;
         self.tell_callers(callers);
     }
 
@@ -886,7 +893,7 @@ impl Actor {
         }
         self.blocked_on.clone_from(&ask);
         self.hub.stir();
-        if !self.facts.delegated {
+        if !self.facts.delegated && !self.is_linked().await {
             return;
         }
         let session = self.id;
@@ -991,6 +998,7 @@ fn settle_unfinished(
     session: SessionId,
     outcome: &Outcome,
     by: Option<By>,
+    cut_off: bool,
 ) -> store::Outcome<Vec<SessionId>> {
     let knows = match by {
         Some(By::Agent(caller)) => Some(caller),
@@ -1000,6 +1008,11 @@ fn settle_unfinished(
         Outcome::Failed { message } => {
             let why = (String::new(), message.clone());
             ledger::settle(db, session, Told::Failed, Some(&why), knows)
+        }
+        // The same as after a crash: nobody decided this.
+        Outcome::Interrupted if cut_off => {
+            let why = (String::new(), ledger::LOST.to_owned());
+            ledger::settle(db, session, Told::Failed, Some(&why), None)
         }
         _ => ledger::settle(db, session, Told::Cancelled, None, knows),
     }

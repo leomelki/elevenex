@@ -215,7 +215,19 @@ pub(crate) fn explain(lead: &str, stderr: &str) -> Error {
 fn verdict(lines: &[String]) -> Option<String> {
     let marked = |line: &&String| line.starts_with("fatal: ") || line.starts_with("error: ");
     let line = lines.iter().rev().find(marked).or(lines.last())?;
-    let line = line.trim_start_matches("fatal: ").trim_start_matches("error: ");
+    Some(sentence(line.trim_start_matches("fatal: ").trim_start_matches("error: ")))
+}
+
+/// What the server said itself, in one line.
+pub(crate) fn from_server(stderr: &str) -> Option<String> {
+    let lines = stderr.split(['\r', '\n']).filter(|line| plain(line).starts_with("remote: "));
+    let said = meaningful_lines(&lines.collect::<Vec<_>>().join("\n")).join(" ");
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!said.is_empty()).then(|| sentence(&said))
+}
+
+/// Of a length that fits into a message.
+fn sentence(line: &str) -> String {
     let clipped = clip(line, 300);
     let end = if clipped.cut {
         "…"
@@ -224,7 +236,7 @@ fn verdict(lines: &[String]) -> Option<String> {
     } else {
         "."
     };
-    Some(format!("{}{end}", clipped.text))
+    format!("{}{end}", clipped.text.trim_end())
 }
 
 /// What a hook or a server printed, for showing as it is: at most `bytes` from
@@ -364,6 +376,19 @@ mod tests {
         );
         assert_eq!(error.message(), "Could not push. Git says: something odd.");
         assert_eq!(explain("Could not push.", "").message(), "Could not push.");
+    }
+
+    #[test]
+    fn says_what_a_server_said_in_a_line() {
+        let text = "Writing objects: 100% (3/3), done.\nremote: Resolving deltas: 100% (1/1)\rremote: \nremote: error: GH006: Protected branch update failed.        \nremote: \u{1b}[31merror: 1 review is  required\u{1b}[0m\nTo https://me:s3cret@host/a.git\nerror: failed to push some refs to 'https://host/a.git'";
+        let said = from_server(text).unwrap();
+        assert_eq!(
+            said,
+            "error: GH006: Protected branch update failed. error: 1 review is required."
+        );
+        assert_eq!(from_server("remote: \nerror: failed to push some refs to 'x'"), None);
+        let long = from_server(&format!("remote: {}", "x".repeat(900))).unwrap();
+        assert_eq!((long.chars().count(), long.ends_with('…')), (301, true));
     }
 
     #[test]

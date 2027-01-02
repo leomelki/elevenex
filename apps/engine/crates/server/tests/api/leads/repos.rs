@@ -296,6 +296,7 @@ async fn work_runs_in_two_repositories_side_by_side() {
     two.act("lead_dispatch", "now", early).await.unwrap();
 
     let checkout = Path::new(root["yourCheckout"].as_str().unwrap()).to_path_buf();
+    assert!(root["use"].as_str().unwrap().contains("Never make another"), "{root}");
     assert_eq!(std::fs::read_to_string(checkout.join("src/main.rs")).unwrap().trim(), "api");
     let home = two.w.checkout(two.task).await;
     assert_eq!(std::fs::read_to_string(home.join("src/main.rs")).unwrap().trim(), "web");
@@ -319,7 +320,8 @@ async fn one_proof_is_about_both_and_both_are_published() {
     two.restart().await;
 
     // The verifier has the other repository beside its own, at the exact candidate.
-    let made = two.add("Look", "verifier", json!({})).await.unwrap()["child"].as_i64().unwrap();
+    let silent = json!({"brief":"Look, then give up"});
+    let made = two.add("Look", "verifier", silent).await.unwrap()["child"].as_i64().unwrap();
     let (_, _, note) = two.dispatch(made).await;
     let context: Value = serde_json::from_str(&note[note.rfind("\n{").unwrap()..]).unwrap();
     let goal = two.goal().await;
@@ -386,6 +388,8 @@ async fn one_proof_is_about_both_and_both_are_published() {
     assert_eq!((failed.status.as_u16(), &failed.json()["code"]), (409, &json!("push-incomplete")));
     let message = failed.json()["message"].as_str().unwrap().to_owned();
     assert!(message.starts_with("Pushed: Web-files. Failed: Api-files."), "{message}");
+    let why = "The server refused it (pre-receive hook declined): closed for today. The goal is";
+    assert!(message.contains(why), "{message}");
     let branch = |at: usize| goal["repos"][at]["branch"].as_str().unwrap().to_owned();
     let tip = |at: usize| goal["repos"][at]["candidate"].as_str().unwrap().to_owned();
     assert_eq!(git(&remotes[0], &["rev-parse", &branch(0)]), tip(0));

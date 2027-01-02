@@ -116,7 +116,7 @@ async fn a_message_says_which_of_several_repositories() {
     assert_eq!(shown(&format!("Write {} in web", missing.display())).await.1, "alpha");
 
     // The same repository again is in the same project, and a taken name gets a number.
-    assert_eq!(shown("alpha again").await.0, "alpha");
+    assert_eq!(shown("Again something in alpha").await.0, "alpha");
     world.link("gamma", &world.folder("other")).await;
     world.folder("home/gamma/x");
     let gamma = world.path("home/gamma/x").to_str().unwrap().to_owned();

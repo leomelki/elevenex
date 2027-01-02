@@ -357,6 +357,12 @@ impl Sessions {
         self.0.resting()
     }
 
+    /// Conversations whose work may be over, however it ended. [`crate::ended`] says whether it
+    /// is. One listener at a time.
+    pub fn settling(&self) -> tokio::sync::mpsc::UnboundedReceiver<SessionId> {
+        self.0.settling()
+    }
+
     /// Say something in the engine's own name to a conversation at rest. `about` names the
     /// state it is about, for which it is said once, also across restarts. False if it was said
     /// before, or if there is something else to do by now.

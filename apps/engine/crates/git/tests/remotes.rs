@@ -191,9 +191,27 @@ async fn pushes_and_follows_what_it_pushed() {
     assert!(stopped.has_code("hook-rejected"), "{stopped:?}");
     assert!(stopped.message().contains("tests failed"));
     std::fs::remove_file(root.join(".git/hooks/pre-push")).unwrap();
-    hook(origin.join("hooks/pre-receive"), "#!/bin/sh\necho protected\nexit 1\n");
-    let refused = worktree.push().await.unwrap_err();
-    assert!(refused.has_code("push-rejected"), "{refused:?}");
+    // A goal pushes the commit it accepted, which Git reports in other words.
+    let pinned = async || {
+        let tip = sandbox.id(&root, "HEAD");
+        worktree.push_candidate("feature/x", tip, "origin").await
+    };
+    assert!(!pinned().await.unwrap().was_up_to_date);
+    assert!(pinned().await.unwrap().was_up_to_date);
+    sandbox.commit_all(&root, "more");
+    let long = format!("#!/bin/sh\necho closed for today\necho {}\nexit 1\n", "why ".repeat(200));
+    hook(origin.join("hooks/pre-receive"), &long);
+    for refused in [worktree.push().await.unwrap_err(), pinned().await.unwrap_err()] {
+        assert!(refused.has_code("push-rejected"), "{refused:?}");
+        let said = refused.message();
+        let begins = "“feature/x” was not pushed. The server refused it (pre-receive hook declined): closed for today why";
+        assert!(said.starts_with(begins) && said.ends_with('…'), "{said}");
+        assert!(said.len() < 450 && !said.contains('\n'), "{said}");
+    }
+    hook(root.join(".git/hooks/pre-push"), "#!/bin/sh\necho tests failed >&2\nexit 1\n");
+    let stopped = pinned().await.unwrap_err();
+    assert!(stopped.has_code("hook-rejected"), "{stopped:?}");
+    std::fs::remove_file(root.join(".git/hooks/pre-push")).unwrap();
 
     sandbox.run(&root, &["checkout", "--quiet", "--detach"]);
     assert!(worktree.push().await.unwrap_err().has_code("detached"));

@@ -555,7 +555,7 @@ impl Leads {
                     None => None,
                 };
                 root.ok_or_else(|| {
-                    Error::conflict("This goal has no checkout there. Give out a task in it first.")
+                    Error::conflict("You have no checkout of that repository, so nothing was committed. Give the change to a builder with lead_task and this repo.")
                 })?
             }
         };

@@ -1,6 +1,10 @@
 //! What an earlier run of the engine left behind.
 
-use crate::{hub::Hub, reminder};
+use crate::{
+    hub::Hub,
+    ledger::{DOUBT, LOST},
+    reminder,
+};
 use base::{Millis, Result};
 use std::path::PathBuf;
 use store::{Outcome, Transaction, params};
@@ -38,9 +42,7 @@ pub(crate) async fn run(hub: &Hub) -> Result<()> {
 
 fn settle(db: &Transaction<'_>) -> Outcome<()> {
     let now = Millis::now().0;
-    let doubt = "Elevenex stopped before the agent confirmed this message.";
-    let lost = "Elevenex stopped while this was in progress.";
-    db.execute("UPDATE lead_reply SET state='stopped', reply=?1 WHERE state='replying'", [lost])?;
+    db.execute("UPDATE lead_reply SET state='stopped', reply=?1 WHERE state='replying'", [LOST])?;
     // Nobody has to resume a queue for these.
     reminder::settle(db)?;
     // In this order: each step reads what the next one clears.
@@ -61,18 +63,18 @@ fn settle(db: &Transaction<'_>) -> Outcome<()> {
         "UPDATE delegation SET state = 'failed', result = ?2, settled_at = ?1
          WHERE state = 'starting' AND prompt_id IN (
            SELECT id FROM prompt WHERE body IS NOT NULL AND state = 'pending')",
-        params![now, doubt],
+        params![now, DOUBT],
     )?;
     db.execute(
         "UPDATE delegation SET state = CASE WHEN result IS NULL THEN 'failed' ELSE 'done' END,
                 result = coalesce(result, ?2), ask_id = NULL, settled_at = ?1
          WHERE state IN ('running', 'waiting')",
-        params![now, lost],
+        params![now, LOST],
     )?;
     db.execute(
         "UPDATE prompt SET state = 'unconfirmed', error = ?2, settled_at = ?1
          WHERE body IS NOT NULL AND state = 'pending'",
-        params![now, doubt],
+        params![now, DOUBT],
     )?;
     db.execute(
         "UPDATE session SET running_since = NULL, completed_kind = 'interrupted', completed_error = NULL,

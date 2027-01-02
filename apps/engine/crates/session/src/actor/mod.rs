@@ -243,6 +243,8 @@ pub(crate) struct Actor {
     reconciled: bool,
     /// Weight of the tail at which it is checked while the agent runs.
     relief: usize,
+    /// Work may be over, which is told once the state behind it is published.
+    settled: bool,
     /// Replies that go out once the state behind them is published.
     answers: Vec<Box<dyn FnOnce() + Send + Sync>>,
 }
@@ -319,6 +321,7 @@ impl Actor {
             renewals: vec![],
             idle_since: None,
             reconciled: true,
+            settled: false,
             answers: vec![],
         };
         Box::pin(actor.run()).await;
@@ -665,7 +668,8 @@ impl Actor {
     }
 
     /// Wake conversations that are owed news.
-    fn tell_callers(&self, callers: Option<Vec<SessionId>>) {
+    fn tell_callers(&mut self, callers: Option<Vec<SessionId>>) {
+        self.settled = true;
         self.hub.stir();
         for caller in callers.unwrap_or_default() {
             // One that is archived or closing learns nothing, which is right.

@@ -50,6 +50,8 @@ pub(crate) struct Hub {
     able: crate::able::Able,
     /// Who wants to hear of conversations that came to rest.
     resting: Mutex<Option<mpsc::UnboundedSender<crate::Rest>>>,
+    /// Who wants to hear of conversations that settled what they were given.
+    settling: Mutex<Option<mpsc::UnboundedSender<SessionId>>>,
 }
 
 #[derive(Default)]
@@ -104,6 +106,7 @@ impl Hub {
             stirred: watch::channel(0).0,
             able: Default::default(),
             resting: Mutex::default(),
+            settling: Mutex::default(),
         }
     }
 
@@ -338,6 +341,18 @@ impl Hub {
     pub fn resting(&self) -> mpsc::UnboundedReceiver<crate::Rest> {
         let (sender, receiver) = mpsc::unbounded_channel();
         *self.resting.lock() = Some(sender);
+        receiver
+    }
+
+    /// Something that a conversation was given may be over. What lists show is up to date.
+    pub fn settled(&self, id: SessionId) {
+        if let Some(settling) = &*self.settling.lock() {
+            let _ = settling.send(id);
+        }
+    }
+    pub fn settling(&self) -> mpsc::UnboundedReceiver<SessionId> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        *self.settling.lock() = Some(sender);
         receiver
     }
 

@@ -490,6 +490,8 @@ const work = async (child: number, report: (ticket: string, path: string) => Pro
   const ticket = (await tool(owner, 'lead_brief', { full: true })).goal.workers[0].ticket;
   const { path } = await tool(receipt.session, 'get_task', { taskId: child });
   await tool(owner, 'worker_report', { requestId: randomUUID(), ticket, note: 'Done', ...await report(ticket, path) });
+  // The agent of the test ends its turn with that.
+  writeFileSync(join(folder, 'reported-' + ticket), '');
 };
 for (const child of parts) {
   await work(child, async (_, path) => {

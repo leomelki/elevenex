@@ -1,7 +1,8 @@
 use super::{Leads, model::*};
 use base::{Error, Kind, Millis, Result, SessionId, TaskId, Topic, digest_hex};
 use serde_json::{Value, json};
-use store::{OptionalExtension, Transaction, params};
+use session::{Ended, GoalRole};
+use store::{Connection, OptionalExtension, Transaction, params};
 
 /// In place of a digest: the request was refused and changed nothing, so it is free again.
 const REFUSED: &str = "refused";
@@ -20,6 +21,14 @@ impl Leads {
             Ok(())
         }).await?;
         self.remind_leads();
+        self.settle_workers();
+        // Before anything is given to them: what ended as the engine stopped is over.
+        for task in self.store.read(|db| perhaps_over(db, None)).await? {
+            let _turn = self.coordination.enter(task).await;
+            if let Err(error) = self.settle_ended(task).await {
+                tracing::warn!(?error, %task, "a plan may show agents at work that are not");
+            }
+        }
         let mut cursor = 0;
         loop {
             let page=self.store.read(move |db| {
@@ -39,6 +48,86 @@ impl Leads {
                 let writer = (!held).then(|| SessionId::from_row(session));
                 self.sessions.reserve_checkout(TaskId::from_row(task), writer).await?;
             }
+        }
+        Ok(())
+    }
+
+    /// Workers whose turn is over although they did not report. They would look busy for ever.
+    fn settle_workers(&self) {
+        let (service, mut settling) = (self.clone(), self.sessions.settling());
+        self.life.spawn(async move {
+            while let Some(session) = settling.recv().await {
+                let leads = service.clone();
+                service.life.spawn(async move {
+                    let Some((task, GoalRole::Worker)) =
+                        leads.sessions.goal_membership(session).await?
+                    else {
+                        return Ok(());
+                    };
+                    let _turn = leads.coordination.enter(task).await;
+                    let settled = leads.settle_ended(task).await;
+                    if let Err(error) = &settled {
+                        tracing::warn!(?error, %session, "the plan may show an agent at work that is not");
+                    }
+                    settled
+                });
+            }
+        });
+    }
+
+    /// Say in the plan that assigned workers ended without handing in, and why. Their ticket is
+    /// over with that, so a failure counts once. Only in the turn of the goal: a change that is
+    /// underway has read the plan already.
+    ///
+    /// It takes nothing back that the lead decided, so its revisions stay good, and it does not
+    /// wake the lead: `session` does, when it settles the same work.
+    pub(super) async fn settle_ended(&self, task: TaskId) -> Result<()> {
+        let ended = self
+            .store
+            .read(move |db| {
+                if perhaps_over(db, Some(task))?.is_empty() {
+                    return Ok(None);
+                }
+                load(db, task)?.map(|goal| over(db, &goal)).transpose()
+            })
+            .await?
+            .unwrap_or_default();
+        // They may wait for a decision, or for something that runs in the background.
+        let idle: Vec<_> = ended
+            .into_iter()
+            .filter(|(_, session, _)| self.sessions.is_idle(*session))
+            .map(|(task, ..)| task)
+            .collect();
+        if idle.is_empty() {
+            return Ok(());
+        }
+        let blocked = self
+            .store
+            .write(move |db| {
+                let Some(mut goal) = load(db, task)? else { return Ok(vec![]) };
+                let mut ended = over(db, &goal)?;
+                ended.retain(|(task, ..)| idle.contains(task));
+                if ended.is_empty() {
+                    return Ok(vec![]);
+                }
+                if goal.basis == 0 {
+                    goal.basis = goal.revision;
+                }
+                goal.revision += 1;
+                for (task, session, how) in &ended {
+                    goal.stuck(*task, how);
+                    bind(db, goal.task.get(), *task, *session, true)?;
+                }
+                save(db, &goal)?;
+                Ok(ended.into_iter().map(|(task, ..)| task).collect::<Vec<_>>())
+            })
+            .await?;
+        for worker in &blocked {
+            self.sessions.hold_after_report(*worker);
+            tracing::info!(goal = %task, task = %worker, "a worker ended without handing in");
+        }
+        if !blocked.is_empty() {
+            self.bus.publish(Topic::Lead(task));
         }
         Ok(())
     }
@@ -132,16 +221,10 @@ impl Leads {
         let goal = goal.clone();
         let id = goal.task.get();
         self.store.write(move |db| {
-            let plan=serde_json::to_string(&goal)?;
+            let plan=save(db,&goal)?;
             if plan.len()>240_000 {
                 return Err(Error::invalid("This goal is full. Shorten the plan or continue in another goal.").into());
             }
-            let (card,priority,asked)=goal.card();
-            db.execute(
-                "INSERT INTO lead(task_id,revision,plan,card,priority,asked_at) VALUES(?1,?2,?3,?4,?5,?6)
-                 ON CONFLICT(task_id) DO UPDATE SET plan=excluded.plan, revision=excluded.revision,
-                 card=excluded.card, priority=excluded.priority, asked_at=excluded.asked_at",
-                params![id,goal.revision,plan,card.to_string(),priority,asked])?;
             bind(db,id,goal.task,goal.session,goal.paused)?;
             for repo in goal.others() {
                 reserve(db,id,repo.task)?;
@@ -276,6 +359,54 @@ impl Leads {
         detail["goal"] = json!(goal);
         Ok(detail)
     }
+}
+
+fn load(db: &Connection, task: TaskId) -> store::Outcome<Option<Goal>> {
+    let plan: Option<String> = db
+        .prepare_cached("SELECT plan FROM lead WHERE task_id=?1")?
+        .query_row([task.get()], |row| row.get(0))
+        .optional()?;
+    Ok(plan.map(|plan| serde_json::from_str(&plan)).transpose()?)
+}
+
+/// The plan as it was written.
+fn save(db: &Transaction<'_>, goal: &Goal) -> store::Outcome<String> {
+    let plan = serde_json::to_string(goal)?;
+    let (card, priority, asked) = goal.card();
+    db.execute(
+        "INSERT INTO lead(task_id,revision,plan,card,priority,asked_at) VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(task_id) DO UPDATE SET plan=excluded.plan, revision=excluded.revision,
+         card=excluded.card, priority=excluded.priority, asked_at=excluded.asked_at",
+        params![goal.task.get(), goal.revision, plan, card.to_string(), priority, asked],
+    )?;
+    Ok(plan)
+}
+
+/// Workers that the plan shows at work although their assignment is over.
+fn over(db: &Connection, goal: &Goal) -> store::Outcome<Vec<(TaskId, SessionId, Ended)>> {
+    let mut found = Vec::new();
+    if goal.paused || goal.closed.is_some() {
+        return Ok(found);
+    }
+    for w in goal.workers.iter().filter(|w| w.state == State::Assigned) {
+        if let Some(how) = session::ended(db, w.session, &w.ticket)? {
+            found.push((w.task, w.session, how));
+        }
+    }
+    Ok(found)
+}
+
+/// Goals that may have such workers, all or one. The reservation of a checkout says who is
+/// assigned, so no plan has to be read.
+fn perhaps_over(db: &Connection, goal: Option<TaskId>) -> store::Outcome<Vec<TaskId>> {
+    let mut query = db.prepare_cached(
+        "SELECT DISTINCT m.lead_id FROM lead_member m JOIN task t ON t.id=m.lead_id
+         JOIN delegation d ON d.child_id=m.session_id AND d.settled_at IS NOT NULL
+         WHERE m.held=0 AND m.task_id!=m.lead_id AND t.finished_at IS NULL
+           AND (?1 IS NULL OR m.lead_id=?1)",
+    )?;
+    let rows = query.query_map([goal.map(TaskId::get)], |row| row.get(0).map(TaskId::from_row))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// A checkout nobody writes to but the engine. It is fenced by the conversation that came

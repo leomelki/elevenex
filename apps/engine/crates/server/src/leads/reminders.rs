@@ -56,6 +56,7 @@ impl Leads {
         };
         let _turn = self.coordination.enter(task).await;
         let told = self.coordination.told(rest);
+        self.settle_ended(task).await?;
         let goal = self.read(task).await?;
         if goal.paused || goal.closed.is_some() || goal.question.is_some() {
             return Ok(());
@@ -107,16 +108,13 @@ impl Leads {
         if goal.limits.assignments.is_some_and(|most| goal.used >= most) {
             return Ok(None);
         }
-        for w in &goal.workers {
-            let waits = match w.state {
-                State::Assigned => !self.has_ended(w).await?,
-                // Its lead knows, and may have asked the person about it.
-                State::Blocked | State::Held => true,
-                _ => w.failures >= 2,
-            };
-            if waits {
-                return Ok(None);
-            }
+        // One that is blocked or ended by itself is known to its lead, who may have asked the
+        // person about it.
+        let waits = |w: &Worker| {
+            matches!(w.state, State::Assigned | State::Blocked | State::Held) || w.failures >= 2
+        };
+        if goal.workers.iter().any(waits) {
+            return Ok(None);
         }
         let of = |wanted: &dyn Fn(&&Worker) -> bool| {
             goal.workers.iter().filter(wanted).take(SHOWN).collect::<Vec<_>>()
@@ -137,14 +135,10 @@ impl Leads {
             return Ok(Some(Due { kind: "combine", state: ids(&returned), text }));
         }
         let ready = |id: &base::TaskId| goal.worker(*id).is_ok_and(Worker::finished);
-        let planned = of(&|w| match w.state {
-            State::Assigned => true,
-            State::Planned => w.after.iter().all(ready),
-            _ => false,
-        });
+        let planned = of(&|w| w.state == State::Planned && w.after.iter().all(ready));
         if !planned.is_empty() {
             let text = format!(
-                "Nothing runs, and these tasks were not started or ended without handing in: {}. Call lead_dispatch for each, or lead_hold for what is not needed.",
+                "Nothing runs, and these tasks were not started: {}. Call lead_dispatch for each, or lead_hold for what is not needed.",
                 names(&planned)
             );
             return Ok(Some(Due { kind: "start", state: ids(&planned), text }));
@@ -164,15 +158,6 @@ impl Leads {
             changed.join(" and ")
         );
         Ok(Some(Due { kind: "check", state: changed, text }))
-    }
-}
-
-impl Leads {
-    /// Whether an assigned worker came to its end without a report. Not one that a person
-    /// stopped: they know, and what it does next is theirs to say.
-    async fn has_ended(&self, worker: &Worker) -> Result<bool> {
-        Ok(self.sessions.is_idle(worker.session)
-            && !self.sessions.snapshot(worker.session).await?.paused)
     }
 }
 

@@ -109,6 +109,10 @@ impl Leads {
         self.life
             .spawn(async move {
                 let _turn = service.coordination.enter(task).await;
+                // The command is about the plan as it is, also if an agent ended a moment ago.
+                if let Err(error) = service.settle_ended(task).await {
+                    tracing::warn!(?error, %task, "a plan was not looked through before a change");
+                }
                 let previous = match service.claim(request.clone(), key.clone(), caller).await? {
                     journal::Claim::Replay(value) => return Ok(value),
                     journal::Claim::Latest(previous) => previous.map(|goal| *goal),
@@ -571,6 +575,9 @@ impl Leads {
             let folder = self.work.checkout(root.task).await.ok().map(|checkout| checkout.path);
             result["repo"] = json!({"repo":root.repo,"name":root.name,
                 "candidate":root.candidate,"yourCheckout":folder});
+            if root.task != goal.task {
+                result["repo"]["use"] = "yourCheckout is your own worktree of this repository, made for you. Edit there and call lead_commit with this repo. Never make another.".into();
+            }
             if caller.is_some() && self.coordination.is_outdated(task) {
                 result["repo"]["access"] = "Your agent can build and write in this checkout from your next turn. Until then it may be refused. Leave changes there to a builder, or end this turn first.".into();
             }

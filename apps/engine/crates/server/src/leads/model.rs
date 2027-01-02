@@ -762,6 +762,17 @@ impl Goal {
         self.dated.truncate(12);
     }
 
+    /// A worker ended without handing in. This is news and no decision, so nothing that the lead
+    /// does about it is out of date: `changed` and `basis` stay.
+    pub fn stuck(&mut self, task: TaskId, how: &session::Ended) {
+        let Some(w) = self.workers.iter_mut().find(|w| w.task == task) else { return };
+        w.state = State::Blocked;
+        w.note.clone_from(&how.why);
+        w.failures += u32::from(how.failed);
+        let label = format!("Blocked · {}", w.name);
+        self.moment(MomentKind::Blocked, label, Some(task));
+    }
+
     /// A choice can be taken back while its question is the last one and every
     /// task it changed can still be given its earlier brief.
     pub fn settle_undo(&mut self) {
