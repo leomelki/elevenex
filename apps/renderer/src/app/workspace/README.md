@@ -64,7 +64,12 @@ with their original destination. The Desk retains two older pages when the
 first page refreshes. **Latest** returns to the newest window.
 
 A goal opens on its conversation. Once there is a plan, one line above it says how far it is and
-opens the full result. A question or a finished result waits right over the composer.
+opens the full result. A question or a finished result waits right over the composer: the workspace
+projects `LeadDockComponent` into the `[aboveComposer]` slot of the session chat.
+
+An answer names its question, accepting names the candidate. If an agent reported in the same moment,
+so that the plan has another revision, `LeadStore` reads it and sends the command again as long as it
+still is about the same thing. Everything else says that the plan changed.
 
 Result counts verified outcomes on the current candidate. Expand a row to
 read how it was checked, compare measurements or open the exact image in
@@ -145,6 +150,9 @@ provided. The region supplies the metrics
 When the project changes, tasks that belong to both views stay mounted while the other list is
 read. Rows fold in and out; the empty state is for lists that have been read.
 
+A task whose first message waits for its workspace is a lead for whoever looks at it
+(`LeadStore.beginning`), so its row and its page do not change when the lead is there.
+
 The number of conversations shown per task is a preference of the device
 (`SidebarPreferencesService`). What somebody revealed beyond it is kept per task, for at most 200
 tasks, until **Show fewer** or another scope.
@@ -221,7 +229,7 @@ scope.
 
 ## A machine that is away
 
-What is loaded stays and can be browsed. `offline()` and `asOf` mark the snapshot.
+What is loaded stays and can be browsed, leads and their plans included. `offline()` and `asOf` mark the snapshot.
 Use `canRead()` for refresh and paging controls because the retained scope may be offline.
 After reconnect, the current project and task pages establish the new stream position before
 waiting work resumes. Picking a different project during recovery finishes that process on

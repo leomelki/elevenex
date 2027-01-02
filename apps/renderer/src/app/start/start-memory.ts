@@ -43,6 +43,7 @@ function place(value: unknown): StartPlace | null {
   const row = value as Record<string, unknown>;
   if (!text(row['name'], 1000)) return null;
   if (row['kind'] === 'project') return Number.isSafeInteger(row['id']) ? { kind: 'project', id: Number(row['id']), name: row['name'] } : null;
+  if (row['kind'] === 'text') return { kind: 'text', name: row['name'] };
   if (!text(row['path'], 4096)) return null;
   return row['kind'] === 'repository' ? { kind: 'repository', path: row['path'], name: row['name'] }
     : { kind: 'setup', path: row['path'], name: row['name'], ...(text(row['clone'], 4096) ? { clone: row['clone'] } : {}) };

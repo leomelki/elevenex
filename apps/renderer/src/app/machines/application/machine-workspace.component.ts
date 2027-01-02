@@ -33,6 +33,7 @@ import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 
+import { LeadDockComponent } from '../../leads/lead-dock.component';
 import { LeadProgressComponent } from '../../leads/lead-progress.component';
 import { LeadStore } from '../../leads/lead.store';
 import { LeadTravel } from '../../leads/lead-travel';
@@ -44,7 +45,7 @@ import { StartChatComponent, StartHandover, StartStore } from '../../start';
 @Component({
   selector: 'ex-machine-workspace',
   providers: [WorkspaceStore, LeadTravel, LeadStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles, StartStore],
-  imports: [LeadPlaceComponent, LeadProgressComponent, StartChatComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
+  imports: [LeadPlaceComponent, LeadDockComponent, LeadProgressComponent, StartChatComponent, DeskComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -69,7 +70,7 @@ export class MachineWorkspaceComponent {
   protected readonly chatPresets = computed(() => this.chat()?.store.state()?.presets ?? []);
   protected readonly destination = computed(() => {
     const worker = this.leads.worker();
-    return this.leads.lead() ? 'the lead' : worker ? 'the agent on ' + worker.name : '';
+    return this.leads.lead() || this.leads.begins() ? 'the lead' : worker ? 'the agent on ' + worker.name : '';
   });
   /** Mounted on first use, and kept while its fold closes. */
   protected readonly branchBar = linkedSignal<{ task: number | undefined; open: boolean }, boolean>({
@@ -496,9 +497,7 @@ export class MachineWorkspaceComponent {
       if (this.offered() || this.store.opening() || !this.leads.known() || !this.leads.desk() || !this.goalless()) return;
       untracked(() => {
         this.offered.set(true);
-        // A Desk that offers it as well must not do so a second time.
-        const leads = this.leads as LeadStore & { offerStart?: () => void };
-        if (leads.offerStart) leads.offerStart(); else leads.creating.set(true);
+        this.leads.offerStart();
       });
     });
     // A lead that has only begun has its conversation to show, and no result yet.
@@ -509,8 +508,7 @@ export class MachineWorkspaceComponent {
       seen.add(card.task);
       if (card.task === mine || !goal?.criteria.length && !goal?.workers.length && !goal?.question) untracked(() => this.leads.showTab('Conversation'));
     });
-    // A lead brings a heading of its own. Waiting for it keeps the text from moving twice. It can come
-    // as late as the workspace, and until then there is nothing else to see.
+    // An older engine does not say that a lead comes. Its heading would move the text once more, so this waits for it.
     const waited = signal(false), prepared = computed(() => this.handing() && this.store.selectedTask()?.state !== 'preparing');
     effect(onCleanup => {
       waited.set(false);
@@ -521,7 +519,8 @@ export class MachineWorkspaceComponent {
     afterRenderEffect(() => {
       const chat = this.chat();
       if (!this.handing() || !chat?.store.state() || !chat.exchanges().length) return;
-      if (!waited() && !(this.leads.lead() && this.leads.goal() && this.leads.tab() === 'Conversation')) return;
+      // What went wrong is not kept waiting for a lead that does not come.
+      if (!waited() && !this.firstMessage()?.error && !this.leads.begins() && !(this.leads.lead() && this.leads.goal() && this.leads.tab() === 'Conversation')) return;
       untracked(() => this.finishStart(chat));
     });
   }

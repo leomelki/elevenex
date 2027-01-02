@@ -4,6 +4,18 @@ import type { Machine, MachineDestination, MachineDestinationRequest, MachineOpe
 import { MachineConnectionService } from './machine-connection.service';
 import { machineId, machineSelection, presentMachines } from './machine-presentation';
 
+const OPEN = 'elevenex.machine.open';
+/** The machine this window showed before it was reloaded. Another start of the app begins at Home. */
+function shownBefore(): string | null {
+  try {
+    const [page] = performance.getEntriesByType('navigation');
+    return (page as PerformanceNavigationTiming | undefined)?.type === 'reload' ? sessionStorage.getItem(OPEN) : null;
+  } catch { return null; }
+}
+function remember(id: string | null): void {
+  try { if (id) sessionStorage.setItem(OPEN, id); else sessionStorage.removeItem(OPEN); } catch { /* Then a reload leads Home. */ }
+}
+
 /** Owns this window's launch intent. Home never connects unselected servers. */
 @Injectable()
 export class MachineLauncherService {
@@ -30,6 +42,7 @@ export class MachineLauncherService {
   /** A machine whose first connection was announced. A later reconnect is not another opening. */
   private reached: string | null = null;
   private initialRequestConsumed = false;
+  private readonly before = shownBefore();
   readonly firstRun = computed(() => !this.openedHere() && !this.connection.state()?.hasOpenedMachine);
   readonly machines = linkedSignal<readonly Machine[], readonly Machine[]>({
     source: () => {
@@ -126,11 +139,13 @@ export class MachineLauncherService {
       const state = this.connection.state();
       if (!state || this.initialRequestConsumed) return;
       this.initialRequestConsumed = true;
-      const selection = state.launchSelection;
+      const selection = state.launchSelection, before = this.before && this.before === this.selectedId() ? this.before : null;
       // Nobody has to pick a machine before they know what one is. The others are behind the island.
-      if (!selection && !state.hasOpenedMachine) this.direct.set(true);
-      if (selection || !state.hasOpenedMachine) untracked(() => { void this.choose(selection ? machineId(selection) : 'local'); });
+      const own = before ?? (state.hasOpenedMachine ? null : 'local');
+      if (!selection && own) this.direct.set(true);
+      if (selection || own) untracked(() => { void this.choose(selection ? machineId(selection) : own!); });
     });
+    effect(() => remember(this.open() ? this.currentId() : null));
     effect(() => {
       const id = this.pendingId();
       if (!id) return;

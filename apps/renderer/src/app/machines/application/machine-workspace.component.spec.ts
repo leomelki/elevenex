@@ -555,13 +555,17 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
       platform.ready(); await settle(fixture);
       expect(platform.starts.requests).toEqual([{ requestId: expect.any(String), text: 'Add dark mode', paths: ['/preview/website'] }]);
       expect(component.store.selected()?.sessionId).toBe([...platform.starts.receipts.values()][0]?.session);
-      // Still the start view: the conversation waits for the workspace behind it.
-      expect(field(root)?.value).toBe('And a switch for it');
-      for (let step = 0; step < 3; step++) { platform.starts.next(); await settle(fixture); }
-      // The plan of the lead is read a moment after the engine told about it.
+      // The conversation takes over at once, and it is the page of a lead before there is one.
       await vi.waitFor(async () => { await settle(fixture); expect(root.querySelector('ex-start-chat') === null).toBe(true); }, { timeout: 3000 });
+      const title = root.querySelector('ex-lead-place .path h1');
+      expect(title?.textContent).toContain('Add dark mode');
       expect(bubble(root, 'ex-session-chat')).toContain('Add dark mode');
       expect(root.querySelector<HTMLTextAreaElement>('ex-session-chat textarea')?.value).toBe('And a switch for it');
+      expect(root.querySelectorAll('ex-lead-outline .goal')).toHaveLength(1);
+      for (let step = 0; step < 3; step++) { platform.starts.next(); await settle(fixture); }
+      await vi.waitFor(async () => { await settle(fixture); expect(component.leads.lead()).toBe(true); }, { timeout: 3000 });
+      expect(root.querySelector('ex-lead-place .path h1')).toBe(title);
+      expect(root.querySelectorAll('ex-lead-outline .goal')).toHaveLength(1);
       expect(component.leads.tab()).toBe('Conversation');
       expect(platform.starts.requests).toHaveLength(1);
     });

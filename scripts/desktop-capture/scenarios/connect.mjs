@@ -176,6 +176,9 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('[data-machine="linked-server"]'));
   assert.equal(await capture.evaluate(() => document.querySelectorAll('[data-machine]').length), 4);
   await capture.reducedMotion(true);
+  // A machine opens as soon as it is picked. Another one is picked from Home.
+  await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open'));
+  await capture.component('ex-machine-app', app => app.home()); await settle();
   await capture.click('[data-machine="laptop"]');
   assert.match(await capture.evaluate(() => document.querySelector('[data-machine="laptop"]').textContent), /Connecting securely/);
   await owner(c => c.platform.ready());

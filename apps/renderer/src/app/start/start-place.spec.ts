@@ -1,6 +1,6 @@
 import type { FoundRepository, StartOptions } from '@elevenex/shared';
 import { describe, expect, it } from 'vitest';
-import { findRepositories, folderPlace, isLocation, placeLine, repositoryPlace, samePlace } from './start-place';
+import { findRepositories, folderPlace, isLocation, placeLine, repositoryPlace, samePlace, writtenPlace } from './start-place';
 
 const found = (name: string, path = '/code/' + name): FoundRepository => ({ name, path, repoId: null, projectId: null, usedAt: null });
 const options = (repositories: readonly FoundRepository[], searching = false): StartOptions => ({ repositories, searching, providers: [], presets: [], defaultPreset: null, catalog: null });
@@ -26,6 +26,18 @@ describe('where work starts', () => {
     for (const text of ['~/code', '/srv/app', 'C:\\code\\app', 'https://example.com/a.git', 'git@example.com:a/b.git', 'ssh://host/a']) expect(isLocation(text)).toBe(true);
     for (const text of ['website', 'client web', 'c']) expect(isLocation(text)).toBe(false);
     expect(folderPlace({ path: 'C:\\code\\my app\\', git: 'main' })).toEqual({ kind: 'repository', path: 'C:\\code\\my app\\', name: 'my app' });
+  });
+  it('reads where the work is from the message, and leaves ordinary words alone', () => {
+    const known = [found('shop-api'), found('shop'), found('landing'), { ...found('client', 'C:\\work\\client') }], where = (text: string) => writtenPlace(text, known)?.name;
+    expect(where('Fix the login in shop-api, then deploy')).toBe('shop-api');
+    expect(where('Show the price on the landing page of the shop')).toBeUndefined();
+    expect(where('Look at the landing repository')).toBe('landing');
+    expect(where('Compare `shop` with shop-api')).toBe('shop');
+    expect(where('Start in C:/work/client/src/main.ts')).toBe('client');
+    expect(writtenPlace('Read /srv/other/app.py first', known)).toEqual({ kind: 'text', name: 'the folder you named' });
+    for (const [text, name] of [['Read https://git.example.com/team/reports.git please', 'reports'], ['Clone git@example.com:a/tool.git.', 'tool'], ['What does github.com/team/site.js do?', 'site.js'], ['see https://www.github.com/team/app/issues/4', 'app']])
+      expect(writtenPlace(text!, known)).toEqual({ kind: 'text', name });
+    for (const text of ['/plan the work', 'and/or both', 'see https://example.com/docs/a/b']) expect(where(text)).toBeUndefined();
   });
   it('compares places by what they are', () => {
     expect(samePlace({ kind: 'project', id: 1, name: 'A' }, { kind: 'project', id: 1, name: 'B' })).toBe(true);

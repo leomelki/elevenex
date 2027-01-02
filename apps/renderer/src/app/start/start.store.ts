@@ -12,7 +12,7 @@ import { WorkspaceStore } from '../workspace/workspace.store';
 import { StartAgents } from './start-agents';
 import { StartMemory, type StartGlimpse } from './start-memory';
 import { OlderStart, StartFailure, uncertain } from './start-older';
-import { placeLine, repositoryPlace, type StartPlace } from './start-place';
+import { placeLine, repositoryPlace, samePlace, writtenPlace, type StartPlace } from './start-place';
 
 /** How often a lost reply is looked up before a person decides, and after how long. */
 const CHECKS = [400, 2000, 6000] as const;
@@ -51,6 +51,8 @@ interface Begun {
   readonly agent: FirstMessage['agent'];
   readonly receipt: StartReceipt;
   readonly older: boolean;
+  /** Files are on their way, or an older engine is given the message. */
+  readonly handing: boolean;
   readonly left: number;
   readonly percent: number;
   readonly error?: string;
@@ -92,17 +94,22 @@ export class StartStore {
 
   // Where it starts.
   private readonly chosen = linkedSignal<string, StartPlace | null>({ source: () => this.workspace.activeProject(), computation: () => null });
-  readonly place = computed<StartPlace | null>(() => {
-    const chosen = this.chosen(), selected = this.workspace.selectedProject(), found = this.options()?.repositories[0];
-    if (chosen) return chosen;
-    if (selected) return { kind: 'project', id: selected.id, name: selected.name };
-    if (found) return repositoryPlace(found);
-    const first = this.older() ? this.workspace.projects()[0] : undefined;
-    return first ? { kind: 'project', id: Number(first.id), name: first.name } : null;
-  });
+  readonly place = computed(() => this.placeOf(this.draft()), { equal: samePlace });
   readonly line = computed(() => placeLine(this.place(), this.options(), this.older()));
   /** An older engine makes no repository by itself. */
   readonly placeNeeded = computed(() => this.older() && !this.place());
+
+  /** What somebody picked, what the message says, and then what was used last. What is shown here is where it starts. */
+  private placeOf(text: string): StartPlace | null {
+    const chosen = this.chosen(), selected = this.workspace.selectedProject(), known = this.options()?.repositories ?? [];
+    if (chosen) return chosen;
+    if (selected) return { kind: 'project', id: selected.id, name: selected.name };
+    const written = this.older() ? null : writtenPlace(text, known);
+    if (written) return written;
+    if (known[0]) return repositoryPlace(known[0]);
+    const first = this.older() ? this.workspace.projects()[0] : undefined;
+    return first ? { kind: 'project', id: Number(first.id), name: first.name } : null;
+  }
 
   // What became of it.
   private readonly attempted = signal<Attempt | null>(null);
@@ -113,6 +120,11 @@ export class StartStore {
   readonly watched = signal(0);
   readonly receipt = computed(() => this.attempted()?.receipt ?? null);
   private readonly machine = computed(() => this.workspace.machine()?.name ?? 'the machine');
+  /** Why the machine could not be reached. It stays while the next try is under way. */
+  readonly trouble = linkedSignal<{ readonly id?: string; readonly live: boolean; readonly why?: string }, string>({
+    source: () => { const machine = this.workspace.machine(); return { id: machine?.id, live: !!this.workspace.scopeId(), why: machine?.busy?.retrying ? machine.busy.meta : undefined }; },
+    computation: ({ id, live, why }, before) => live ? '' : why ?? (before?.source.id === id ? before?.value ?? '' : ''),
+  });
   /** The scope requests can go to, once the workspace is open in it. */
   private readonly live = computed(() => this.workspace.canRead() && !this.workspace.restoring() ? this.workspace.scopeId() : null);
   private memory: StartMemory | null = null;
@@ -122,7 +134,7 @@ export class StartStore {
   readonly message = computed<FirstMessage | null>(() => {
     const attempt = this.attempted();
     if (!attempt) return null;
-    const { requestId, text, files, agent, sendOrigin, isNew, error, action, state } = attempt;
+    const { requestId, text, files, sendOrigin, isNew, error, action, state } = attempt, agent = this.agentOf(attempt);
     return {
       key: startKey(requestId), text, attachments: files, agent, isNew, ...(sendOrigin ? { sendOrigin } : {}),
       activity: this.activity(attempt), editable: state === 'waiting' || state === 'failed' && action === 'retry',
@@ -193,14 +205,21 @@ export class StartStore {
   /** Shows the message at once. It goes now, or when the machine can take it. */
   submit(text: string, sendOrigin?: MessageSendOrigin): boolean {
     if (this.attempted() || this.tooLong() || this.placeNeeded() || !text.trim() && !this.files().length) return false;
-    const agent = this.agents.agent();
     this.attempted.set({
-      requestId: crypto.randomUUID(), text: text.trim(), files: this.files(), place: this.place(), choice: this.agents.request(), state: 'waiting', activity: '',
-      agent: agent && { label: agent.harnessLabel ?? agent.harness, harness: agent.harness, mark: agent.mark },
+      requestId: crypto.randomUUID(), text: text.trim(), files: this.files(), place: this.placeOf(text), choice: this.agents.request(), state: 'waiting', activity: '',
+      agent: this.answering(),
       checks: 0, request: null, older: false, isNew: true, ...(sendOrigin && !this.files().length ? { sendOrigin } : {}),
     });
     this.draft.set(''); this.files.set([]); this.fileError.set('');
     return true;
+  }
+  private answering(): FirstMessage['agent'] {
+    const agent = this.agents.agent();
+    return agent && { label: agent.harnessLabel ?? agent.harness, harness: agent.harness, mark: agent.mark };
+  }
+  /** Somebody who wrote before the machine was there gets its usual agent, once that is known. */
+  private agentOf({ agent, choice }: Attempt): FirstMessage['agent'] {
+    return agent ?? (choice.preset || choice.agent ? undefined : this.answering());
   }
   /** Gives the message back to the field it came from. */
   edit(): void {
@@ -237,7 +256,7 @@ export class StartStore {
     if (mine?.error) return { ...shown, error: mine.error, action: 'Try again' };
     if (task.state === 'failed') return { ...shown, error: task.setupIssue?.message ?? 'The workspace could not be prepared.', action: this.plainRetry(task) ? 'Try again' : 'Review setup' };
     if (start?.state === 'failed') return { ...shown, error: start.message ?? 'The message could not be handed over.', action: 'Edit and send' };
-    return { ...shown, activity: mine?.left ? `Uploading ${mine.left === 1 ? 'a file' : mine.left + ' files'} · ${mine.percent}%` : setupActivity(task) };
+    return { ...shown, held: !!start || !!mine?.handing, activity: mine?.left ? `Uploading ${mine.left === 1 ? 'a file' : mine.left + ' files'} · ${mine.percent}%` : setupActivity(task) };
   }
   /** What `messageOf` offers. Answers with text that belongs in the field. */
   async actOn(task: WorkspaceTask): Promise<string | null> {
@@ -247,8 +266,10 @@ export class StartStore {
       if (this.plainRetry(task)) await this.workspace.retryPreparation(undefined, task); else this.workspace.openEmptyTask(String(task.id));
       return null;
     }
-    if (task.start?.state !== 'failed') return null;
-    const { requestId, text } = task.start;
+    // Nobody has it any more, except this window.
+    const back = task.start?.state === 'failed' ? task.start : !task.start && own?.receipt.task === task.id ? own : null;
+    if (!back) return null;
+    const { requestId, text } = back;
     this.taken.update(ids => new Set([...ids, requestId].slice(-20)));
     return text;
   }
@@ -322,12 +343,13 @@ export class StartStore {
   private async learn(scope: string, provider: string): Promise<void> {
     if (this.agents.loading() || typeof this.api.workspaceStartOptions !== 'function') return;
     this.agents.loading.set(true);
-    const reply = await this.api.workspaceStartOptions(scope, { provider }).catch(() => null);
+    // An agent needs a moment to say what it offers. Without waiting the answer would only be that it has not yet.
+    const reply = await this.api.workspaceStartOptions(scope, { provider, wait: true }).catch(() => null);
     if (this.disposed || this.workspace.scopeId() !== scope) return;
     this.agents.loading.set(false);
     // An empty answer is remembered too. Asking in a loop would not change it.
     this.agents.learn(reply?.ok && reply.value.catalog?.provider === provider ? reply.value.catalog
-      : { provider, label: provider, models: [], model: null, reasoning: null, fast: false, reasoningAvailable: false, fastAvailable: false, error: 'unavailable' });
+      : { provider, label: provider, models: [], model: null, reasoning: null, fast: false, reasoningAvailable: false, fastAvailable: false, error: null });
   }
 
   private patch(change: Partial<Attempt>): void { this.attempted.update(attempt => attempt && { ...attempt, ...change }); }
@@ -344,7 +366,7 @@ export class StartStore {
       await this.read(scope);
       const attempt = this.current(requestId);
       if (!attempt) return;
-      const place = attempt.place ?? this.place();
+      const place = attempt.place ?? this.placeOf(attempt.text);
       if (attempt.older || this.older() && !attempt.request) { await this.sendOlder(scope, attempt, place, checking); return; }
       let request = attempt.request;
       if (!request) {
@@ -374,7 +396,7 @@ export class StartStore {
   }
 
   /** An address is cloned, and a folder without Git is set up, as a project of their own. */
-  private async makeProject(scope: string, attempt: Attempt, place: Exclude<StartPlace, { kind: 'project' }>): Promise<number> {
+  private async makeProject(scope: string, attempt: Attempt, place: Extract<StartPlace, { kind: 'repository' | 'setup' }>): Promise<number> {
     const found = async () => {
       if (typeof this.api.workspaceStartOptions !== 'function' || this.older()) return null;
       const reply = await this.api.workspaceStartOptions(scope, {}).catch(() => null);
@@ -400,7 +422,7 @@ export class StartStore {
   }
 
   private async sendOlder(scope: string, attempt: Attempt, place: StartPlace | null, repeated: boolean): Promise<void> {
-    if (!place) throw new StartFailure('Choose a folder to start in.');
+    if (!place || place.kind === 'text') throw new StartFailure('Choose a folder to start in.');
     const known = place.kind === 'project' ? place : { kind: 'project' as const, name: place.name, id: await this.makeProject(scope, attempt, place) };
     if (!this.current(attempt.requestId)) return;
     this.patch({ older: true, place: known });
@@ -411,11 +433,14 @@ export class StartStore {
   }
 
   private arrived(scope: string, attempt: Attempt, receipt: StartReceipt): void {
-    const { requestId, text, files, agent, older } = attempt;
-    const begun: Begun = { requestId, text, files, agent, receipt, older, left: files.length, percent: 0 };
+    const { requestId, text, files, older } = attempt, agent = this.agentOf(attempt);
+    const begun: Begun = { requestId, text, files, agent, receipt, older, handing: !!files.length || older, left: files.length, percent: 0 };
     this.begun.set(begun);
     this.patch({ state: 'started', receipt });
     this.keep();
+    // The choice was for this message. What it was used in is now the last used, also if it had to be made or cloned.
+    this.chosen.set(null);
+    void this.read(scope, true);
     if (files.length || older) void this.hand(scope, begun);
     if (this.watched()) void this.show(requestId); else this.attempted.set(null);
   }
@@ -423,7 +448,7 @@ export class StartStore {
   private async hand(scope: string, { requestId, receipt, files, older, text }: Begun): Promise<void> {
     const update = (change: Partial<Begun>) => this.begun.update(row => row?.requestId === requestId ? { ...row, ...change } : row);
     const mine = () => !this.disposed && this.begun()?.requestId === requestId;
-    update({ error: undefined });
+    update({ error: undefined, handing: true });
     const paths = new Map<string, string>();
     try {
       for (const [index, file] of files.entries()) {
@@ -439,6 +464,7 @@ export class StartStore {
       update({ left: 0 });
       if (!mine()) return;
       if (older) await this.olderStart.deliver(scope, receipt, [text, ...files.map(file => `[${file.name.replace(/[[\]\r\n]/gu, '_')}](<${paths.get(file.id) ?? ''}>)`)].filter(Boolean).join('\n\n'), this.leads?.limitRules().defaults ?? UNLIMITED);
+      update({ handing: false });
       this.keep();
     } catch (error) {
       if (mine()) update({ error: this.begun()?.left ? 'The files could not be uploaded.' : error instanceof Error && error.message ? error.message : 'The message could not be handed over.' });
@@ -459,7 +485,7 @@ export class StartStore {
 
   private activity({ state, place, receipt, setup }: Attempt): string {
     if (state === 'started') return receipt ? this.messageOf(this.workspace.taskRecord(receipt.task))?.activity || 'Starting' : 'Starting';
-    if (!this.live()) return state === 'waiting' ? `Goes out when ${this.machine()} is ready` : `Waiting for ${this.machine()} to answer`;
+    if (!this.live()) return state === 'waiting' ? `Goes out when ${this.machine()} is ready${this.trouble() && ' · ' + this.trouble()}` : `Waiting for ${this.machine()} to answer`;
     if (place?.kind === 'setup' && !this.attempted()?.request) return setup ? `Looking for ${place.name}` : place.clone ? `Cloning ${place.name}` : `Setting up ${place.name}`;
     return state === 'checking' ? 'Checking whether it arrived' : 'Starting';
   }

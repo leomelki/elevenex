@@ -1,6 +1,6 @@
 import type { BackendApi } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
-import { signal } from "@angular/core";
+import { Component, signal } from "@angular/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BackendResult,
@@ -187,6 +187,37 @@ describe('a first message that the task still holds', () => {
     expect(turn?.querySelector('.work-label')?.textContent).toContain('Working');
   });
 
+  it('says once why an agent refused it, and sends it again', async () => {
+    const reason = 'Claude Code is not signed in.', failed = { ...state, error: reason, undelivered: [{ id: 'd', text: 'Add dark mode', state: 'failed' as const, reason }] };
+    const { fixture, root, bridge, publish } = setup([], failed);
+    fixture.componentRef.setInput('firstMessage', waiting); fixture.componentRef.setInput('destination', 'the lead'); await settle(fixture);
+    const said = () => [...root.querySelectorAll('ex-turn .error, .undelivered, .feedback.error')].map(element => element.textContent?.trim().replace(/\s+/gu, ' '));
+    expect(said()).toEqual([`${reason} Send again`]);
+    // After a reload only the conversation knows of it.
+    fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 3 }); fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')?.textContent).toContain('Add dark mode'); expect(said()).toEqual([`${reason} Send again`]);
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click(); await settle(fixture);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledWith('scope', expect.objectContaining({ action: { type: 'send-again', id: 'd' } }));
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }); await settle(fixture);
+    expect(said()).toEqual([]);
+  });
+
+  it('gives back a message that its conversation lost', async () => {
+    vi.useFakeTimers();
+    const { fixture, root } = setup(), act = vi.fn();
+    fixture.componentInstance.firstMessageAction.subscribe(act);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: true }); await settle(fixture);
+    await vi.advanceTimersByTimeAsync(9000); await settle(fixture);
+    expect(root.querySelector('ex-turn .error')).toBeNull();
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: false }); await settle(fixture);
+    await vi.advanceTimersByTimeAsync(6000); await settle(fixture);
+    expect(root.querySelector('ex-turn .error')?.textContent).toContain('stopped before it answered');
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click();
+    expect(act).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBeNull();
+  });
+
   it('says what stopped it with one action, and lets go of it when that was taken', async () => {
     const { fixture, root } = setup(), act = vi.fn();
     fixture.componentInstance.firstMessageAction.subscribe(act);
@@ -196,6 +227,29 @@ describe('a first message that the task still holds', () => {
     actions[0]!.click(); expect(act).toHaveBeenCalledOnce();
     fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
     expect(root.querySelector('ex-message')).toBeNull(); expect(root.querySelector('ex-session-welcome')).not.toBeNull();
+  });
+});
+
+@Component({
+  imports: [SessionChatComponent],
+  template: `<ex-session-chat [selection]="selection()">@if (asked()) { <p aboveComposer><button>Answer</button></p> }</ex-session-chat>`,
+})
+class OwnerComponent {
+  readonly selection = signal({ scopeId: 'scope', taskId: 1, sessionId: 2 });
+  readonly asked = signal(true);
+}
+describe('what its owner puts over the composer', () => {
+  it('stands first there, and moves on with the conversation', async () => {
+    const { bridge } = setup();
+    bridge.sessionChatRead.mockImplementation(async (_scope, { sessionId }) => ({ ok: true, value: chatPage({ sessionId, cursor: 'c' + sessionId, state }) }));
+    const fixture = TestBed.createComponent(OwnerComponent), root: HTMLElement = fixture.nativeElement; await settle(fixture);
+    const area = () => root.querySelector('.session-composer'), button = root.querySelector('p button')!;
+    document.body.append(root);
+    expect(area()?.firstElementChild?.localName).toBe('p');
+    fixture.componentInstance.selection.set({ scopeId: 'scope', taskId: 1, sessionId: 3 }); await settle(fixture);
+    await vi.waitFor(async () => { await settle(fixture); expect(area()?.firstElementChild?.contains(button)).toBe(true); });
+    fixture.componentInstance.asked.set(false); await settle(fixture);
+    expect(area()?.querySelector('p[aboveComposer]')).toBeNull(); root.remove();
   });
 });
 

@@ -23,6 +23,7 @@ import { PresetCardComponent } from "./preset-card.component";
   host: { "(keydown)": "onKey($event)" },
 })
 export class PresetPickerComponent {
+  protected readonly alt = /Mac/i.test(navigator.userAgent) ? "⌥" : "Alt ";
   protected readonly ready = signal(false);
   private readonly slimGrid = viewChild<ElementRef<HTMLElement>>("slimGrid");
   protected readonly columns = signal(1);

@@ -27,9 +27,9 @@
       } @else if (leads.desk() && store.scopeId() && store.projects().length) {
         <ex-desk />
       } @else if (store.chatOpen()) {
-        <ex-lead-place [attr.inert]="handing() ? '' : null" [presets]="chatPresets()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (progressRequested)="showProgress()" (ask)="askCheck($event)" (trial)="openLeadTrial($event)" (changes)="reviewGoal()">
+        <ex-lead-place #place [attr.inert]="handing() ? '' : null" [presets]="chatPresets()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (progressRequested)="showProgress()" (ask)="askCheck($event)" (trial)="openLeadTrial($event)" (changes)="reviewGoal()">
         <!-- A lead has a title of its own. Its branch and task actions open under it. -->
-        @if (!leads.lead()) {
+        @if (!leads.lead() && !leads.begins()) {
           <ex-workspace-task-header taskBar [branchLocked]="!!leads.current()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
         } @else {
           <ex-fold taskBar class="task-bar" [open]="leads.showBranch()">
@@ -53,7 +53,9 @@
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
-          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)" />
+          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)">
+          @if (leads.lead() && leads.goal()) { <ex-lead-dock aboveComposer [resultOpen]="leads.composerOnly()" (stepped)="place.act($event)" (reviewed)="place.show('Result')" /> }
+        </ex-session-chat>
         </ex-lead-place>
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {

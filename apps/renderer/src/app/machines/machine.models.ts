@@ -31,7 +31,8 @@ export interface Machine {
   readonly windows?: number;
   readonly update?: string;
   readonly error?: { readonly step: string; readonly tone?: 'warn' | 'danger'; readonly progress?: number; readonly action?: string; readonly smartAppControl?: true };
-  readonly busy?: { readonly step: string; readonly progress?: number; readonly meta?: string };
+  /** While it is `retrying`, `meta` says why the last try failed. */
+  readonly busy?: { readonly step: string; readonly progress?: number; readonly meta?: string; readonly retrying?: boolean };
   /** A Windows engine running without the desktop session; apps stay off until it moves there. */
   readonly backgroundSession?: true;
 }

@@ -39,6 +39,9 @@ selected or active SSH route. The card menu still offers the other route. The
 Existing RemoteManager callers retain their default
 restoration semantics; main explicitly requests passive Home for ordinary windows.
 
+A reload of the window comes back to the machine it was on (`sessionStorage`). Another start of the
+app begins at Home.
+
 The first run of the app opens this computer by itself. Home stays out of sight until then
 and is one step away in the title island. Later windows open on Home.
 

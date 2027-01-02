@@ -4,6 +4,7 @@ const { app, nativeTheme } = require('electron');
 const { readFileSync } = require('node:fs');
 const { writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { Capture } = require('../../../scripts/desktop-capture/driver.mjs');
 const { runScenario } = require('../../../scripts/desktop-capture/scenario.mjs');
 const { writeReport } = require('../../../scripts/desktop-capture/report.mjs');
@@ -74,5 +75,7 @@ try {
   // The switches of the development launcher; packaged apps know neither.
   if (config.engine) process.env['ELEVENEX_DESKTOP_DEV_ENGINE'] = config.engine;
   process.env['ELEVENEX_TASK_APP_RUNTIME_DIR'] = config.temporary;
+  // What the app and its engine find when they start, such as another home folder.
+  if (config.scenario.url) require(fileURLToPath(config.scenario.url)).prepare?.(config);
   require('../dist/main.js');
 } catch (error) { console.error(error); app.exit(1); }

@@ -174,7 +174,7 @@ export class SessionChatComponent {
   });
   private readonly firstTurns = new FirstMessageTurns();
   /** Nobody has answered yet: the message waits for its workspace, or could not be sent. */
-  protected readonly waitingToStart = computed(() => !!this.begun() && !this.agentExchanges().length);
+  protected readonly waitingToStart = computed(() => !!this.opener() && !this.agentExchanges().length);
   readonly archived = input(false);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
@@ -251,7 +251,19 @@ export class SessionChatComponent {
   private readonly agentTurns = new SessionAgentTurnProjection();
   private readonly agentExchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
-  readonly exchanges = computed(() => this.firstTurns.project(this.agentExchanges(), this.begun(), this.firstTurn()),
+  /** The agent did not take the first message. It still is what this conversation began with, so its turn says why. */
+  private readonly refused = computed(() => this.agentExchanges().length ? null :
+    this.begun() || this.destination() && this.store.state() && !this.store.before() ? this.store.undelivered()[0] ?? null : null);
+  protected readonly undelivered = computed(() => this.refused() ? this.store.undelivered().slice(1) : this.store.undelivered());
+  /** An agent had it and ended without a trace, as when the engine stops before the agent saved anything. */
+  private readonly lost = signal(false);
+  protected readonly opener = computed<FirstMessage | null>(() => {
+    const refused = this.refused(), message = this.begun() ?? (refused && { key: 'undelivered:' + refused.id, text: refused.text, activity: '' });
+    if (!message) return null;
+    if (refused) return { ...message, action: 'Send again', error: refused.state === 'failed' ? refused.reason || 'It was not sent.' : 'The agent may already have this. Check its work first.' };
+    return this.lost() ? { ...message, error: 'The agent stopped before it answered.', action: 'Edit and send' } : message;
+  });
+  readonly exchanges = computed(() => this.firstTurns.project(this.agentExchanges(), this.opener(), this.firstTurn()),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
   protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
@@ -736,6 +748,15 @@ export class SessionChatComponent {
     else if (this.store.state()) this.composer()?.drop(event);
   }
   constructor() {
+    // Handing over takes a moment. Only a conversation that stays quiet has lost it.
+    const quiet = computed(() => !!this.begun() && !this.firstMessage()?.held && !this.firstMessage()?.error && !this.agentExchanges().length && !this.refused() &&
+      !!this.store.state() && !this.store.loading() && !this.store.offline() && !this.store.running());
+    effect(onCleanup => {
+      this.lost.set(false);
+      if (!quiet()) return;
+      const timer = setTimeout(() => this.lost.set(true), 5000);
+      onCleanup(() => clearTimeout(timer));
+    });
     effect(onCleanup => {
       const scope = this.slashScope();
       const composer = this.composer();
@@ -1036,7 +1057,13 @@ export class SessionChatComponent {
     void this.store.perform({ type: 'resume-queue' });
   }
   continue(): void {
-    if (this.waitingToStart()) { this.firstMessageAction.emit(); return; }
+    const refused = this.refused();
+    if (refused) { this.deliveryAction('send-again', refused.id); return; }
+    if (this.waitingToStart()) {
+      this.firstMessageAction.emit();
+      if (this.lost()) this.begun.set(null);
+      return;
+    }
     this.store.setDraft("Please continue.");
     this.focusComposer();
   }

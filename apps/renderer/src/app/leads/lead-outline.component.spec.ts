@@ -12,7 +12,7 @@ describe('Goals in the sidebar', () => {
     const card: LeadCard = { task: 1, session: 3, project: 4, title: 'Ship', next: '', revision: 3, paused: false, children: [], done: 0, question: null,
       support: [9, 12, 15], troubles: [{ task: 9, repo: 'api', kind: 'setup' }, { task: 12, repo: 'kit', kind: 'left' }] };
     const workspace = { selected: signal(null), taskRecord: vi.fn(() => ({ state: 'failed' })), openEmptyTask: vi.fn() }, visit = vi.fn();
-    const store = { workspace, creating: signal(false), assigned: () => undefined, visible: () => [card], cards: () => [card], view: () => ({ replaced: [] }), more: () => false,
+    const store = { workspace, creating: signal(false), assigned: () => undefined, beginning: () => [], begins: () => null, visible: () => [card], cards: () => [card], view: () => ({ replaced: [] }), more: () => false,
       older: () => [], project: () => 'all', projectFor: () => undefined, summary: () => cardView(card, false, 0), atWork: () => false, current: () => null, rows: () => [] };
     TestBed.configureTestingModule({ imports: [LeadOutlineComponent], providers: [{ provide: LeadStore, useValue: store }, { provide: WorkspaceToolAccess, useValue: { visit } }] });
     const fixture = TestBed.createComponent(LeadOutlineComponent);

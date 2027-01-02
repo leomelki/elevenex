@@ -54,9 +54,8 @@ export default async function* (capture) {
     await open('many'); await placed(); await rest(200);
     await capture.fill(field, message);
     await watch(capture); await enter(capture);
-    await wait(() => window.startWatch.shown); await rest(480);
-    yield shot(theme + '-sent', undefined, ['ex-start-chat ex-message', 'ex-start-chat ex-turn']);
-    await capture.fill(field, 'And put the switch in the footer');
+    // What is typed right after Enter goes on in the field of the conversation.
+    await capture.cdp('Input.insertText', { text: 'And put the switch in the footer' });
     await wait(() => window.startWatch.over); await rest(700);
     const seen = await capture.evaluate(() => { window.startWatch.done = true; return window.startWatch; });
     assert.equal(seen.gaps, 0, 'The message is on screen in every frame');
@@ -122,8 +121,8 @@ export default async function* (capture) {
   await wait(() => document.querySelector('ex-start-chat ex-composer .thumbnail')); await capture.settle();
   yield shot('picture', undefined, ['ex-start-chat ex-composer']);
   await capture.evaluate(field => document.querySelector(field).focus(), field); await enter(capture);
-  await wait(() => document.querySelector('ex-start-chat ex-message img')); await rest(450);
-  yield shot('picture-sent', undefined, ['ex-start-chat ex-message']);
+  await wait(() => document.querySelector('ex-message img')); await rest(450);
+  yield shot('picture-sent', undefined, ['ex-message']);
   await wait(() => !document.querySelector('ex-start-chat'));
   assert.deepEqual(await engine(({ fixture: { starts } }) => starts.requests.map(request => request.files.map(file => file.name))), [['sketch.png']]);
 
@@ -161,7 +160,7 @@ export default async function* (capture) {
     await capture.press('Tab'); await capture.press('Tab');
     yield shot(theme + '-narrow-keyboard', { focus: await capture.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent.trim()) });
     await capture.fill(field, message); await enter(capture);
-    await wait(() => document.querySelector('ex-start-chat ex-message'));
+    await wait(() => document.querySelector('ex-message'));
     yield shot(theme + '-narrow-sent');
     await wait(() => !document.querySelector('ex-start-chat')); await capture.settle();
     yield shot(theme + '-narrow-conversation');

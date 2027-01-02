@@ -900,6 +900,23 @@ capture's temporary folder (`capture.config.temporary`), which is deleted when
 the run ends. A scenario can create repositories there and use the product; agents
 installed on this machine are found, so never send a prompt you do not mean to pay for.
 
+A scenario that is a file can export `prepare(config)`. It runs before the app starts, and is the
+place to give the app and its engine another home folder or other variables.
+
+`scenarios/first-run-real.mjs` goes through the first run with a real engine: the very first open,
+writing before the engine is ready, a repository of no project, none at all, a pasted picture, a window
+that closes right after Enter, addresses to clone, an agent that is signed out, a checkout that fails,
+an engine that dies, a reload, a server that refuses, and a goal over two repositories from its
+question to its end. The app gets a home folder of its own. The real Pi has to be installed. It asks the
+scripted model of `scripted-agent.mjs`, which plays the lead and its agents and costs nothing.
+Every part begins with a new computer, so each is a run of its own. The report has the times.
+
+```sh
+for part in first early nothing clone trouble goal remote; do
+  FIRST_RUN_PART=$part pnpm desktop:capture scripts/desktop-capture/scenarios/first-run-real.mjs --engine <elevenex-engine>
+done
+```
+
 Yield `{ name: 'native-browser', native: true }` to capture actual app and
 WebContentsView page surfaces and compose them at their registered native bounds.
 Electron's root/window screenshot omits child views. Each native source PNG and

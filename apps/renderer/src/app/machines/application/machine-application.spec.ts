@@ -159,6 +159,22 @@ describe('Production machine application', () => {
     expect(launcher.open()).toBe(false); expect(launcher.direct()).toBe(false); expect(launcher.pendingId()).toBeNull();
   });
 
+  it('comes back to the machine it was on when the window is reloaded, and only then', async () => {
+    sessionStorage.setItem('elevenex.machine.open', 'local');
+    const { launcher } = setup(); await flush();
+    expect(launcher.pendingId()).toBeNull();
+    TestBed.resetTestingModule();
+    const page = vi.spyOn(performance, 'getEntriesByType').mockReturnValue([{ type: 'reload' } as unknown as PerformanceEntry]);
+    sessionStorage.setItem('elevenex.machine.open', 'local');
+    const again = setup().launcher; await flush();
+    expect([again.pendingId(), again.direct()]).toEqual(['local', true]);
+    again.workspacePrepared('local', again.workspaceGeneration()); await flush();
+    expect(sessionStorage.getItem('elevenex.machine.open')).toBe('local');
+    again.home(); await flush();
+    expect(sessionStorage.getItem('elevenex.machine.open')).toBeNull();
+    page.mockRestore();
+  });
+
   it('opens again when it is picked between leaving and the next render, ready or not', async () => {
     const { platform, launcher } = setup(); await flush();
     await launcher.choose('local'); launcher.workspacePrepared('local', launcher.workspaceGeneration()); await flush();
@@ -374,7 +390,7 @@ describe('Production machine application', () => {
     const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' }); await connection.select({ kind: 'remote', hostId: host.id });
     const status = (await platform.machineState()).environment.connection!;
     const failure = { stage: 'authentication', code: 'unavailable', message: 'This computer can’t reach the server. Check that it is on.', action: 'retry', transient: true } as const;
-    expect(remotePresentation({ ...status, phase: 'recovering', stage: 'authentication', failure }).busy).toEqual({ step: 'Reconnecting', meta: 'This computer can’t reach the server', progress: undefined });
+    expect(remotePresentation({ ...status, phase: 'recovering', stage: 'authentication', failure }).busy).toEqual({ step: 'Reconnecting', meta: 'This computer can’t reach the server', retrying: true, progress: undefined });
   });
 
   it('turns a macOS Local Network block into one "Allow access" action that opens the setting and retries', async () => {

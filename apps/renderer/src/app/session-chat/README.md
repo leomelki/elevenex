@@ -11,6 +11,16 @@ workspace recovery. The owner supplies it separately from `archived`; it blocks
 commands and the composer without suggesting the conversation was archived.
 Changing it preserves the draft and reopens live updates once setup completes.
 
+## Over the composer, and the first message
+
+`<… aboveComposer>` inside `ex-session-chat` stands first over the composer. It belongs to the owner
+and is kept when the chat itself is replaced.
+
+`firstMessage` is shown until the transcript has the same turn, which then goes on in the same bubble.
+What stops it is said once, in that turn: a workspace that could not be prepared, an agent that did
+not take it (the first of `undelivered`, also after a reload), and a conversation that stays quiet
+for five seconds after the message was handed over. The last one gives the text back.
+
 ## Skills and slash commands
 
 Type `/` at the start of the composer to list available skills and commands

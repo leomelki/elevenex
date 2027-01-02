@@ -23,7 +23,7 @@ const options: StartOptions = {
 function setup({ live = true, start = [ok(receipt)] as BackendResult<StartReceipt>[], read = ok(options) as BackendResult<StartOptions> } = {}) {
   const scope: WritableSignal<string | null> = signal(live ? 'scope' : null), selectedProject = signal<{ id: number; name: string } | null>(null);
   const workspace = {
-    scopeId: scope, canRead: () => !!scope(), restoring: signal(false), machine: signal({ id: 'local', name: 'This PC' }), activeProject: signal('all'), selectedProject, projects: signal([{ id: '3', name: 'Shop' }]),
+    scopeId: scope, canRead: () => !!scope(), restoring: signal(false), machine: signal<{ id: string; name: string; busy?: { step: string; meta?: string; retrying?: boolean } }>({ id: 'local', name: 'This PC' }), activeProject: signal('all'), selectedProject, projects: signal([{ id: '3', name: 'Shop' }]),
     taskChanges: new Subject<WorkspaceTask>(), taskRecord: () => null, openSession: vi.fn(async () => ({ scopeId: 'scope', taskId: 7, sessionId: 70 })), retryPreparation: vi.fn(async () => undefined), openEmptyTask: vi.fn(),
   };
   const api = {
@@ -55,12 +55,17 @@ describe('the first message', () => {
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
   it('shows at once, waits for the machine, and goes with what was on screen', async () => {
-    const { store, api, scope } = setup({ live: false });
+    const { store, api, scope, workspace } = setup({ live: false });
     await pass();
     expect(store.submit('  Add dark mode ')).toBe(true);
     expect(store.message()).toMatchObject({ text: 'Add dark mode', activity: 'Goes out when This PC is ready', editable: true });
     await pass(5000);
     expect(api.workspaceStart).not.toHaveBeenCalled();
+    // The reason stays readable while the next try is under way.
+    workspace.machine.set({ id: 'local', name: 'This PC', busy: { step: 'Reconnecting', meta: 'The server refused the connection', retrying: true } }); await pass();
+    expect(store.trouble()).toBe('The server refused the connection');
+    workspace.machine.set({ id: 'local', name: 'This PC', busy: { step: 'Reconnecting' } }); await pass();
+    expect(store.message()?.activity).toBe('Goes out when This PC is ready · The server refused the connection');
     scope.set('scope'); await pass();
     expect(api.workspaceStart).toHaveBeenCalledExactlyOnceWith('scope', { requestId: expect.any(String), text: 'Add dark mode', paths: ['/code/website'] });
     expect(store.receipt()).toEqual(receipt);
@@ -141,6 +146,42 @@ describe('the first message', () => {
     expect(api.workspaceCreateProject).toHaveBeenCalledOnce();
     expect(api.workspaceCreateProject.mock.calls[0]).toEqual(['scope', expect.objectContaining({ name: 'tool 2', path: '/code/tool', repositorySetup: [{ path: '/code/tool', clone: 'https://example.com/tool.git' }] })]);
     expect(api.workspaceStart.mock.calls[0]?.[1]).toMatchObject({ projectId: 12, text: 'Look around' });
+  });
+
+  it('starts the next message in what it cloned, and does not clone it again', async () => {
+    const { store, api } = setup();
+    await pass();
+    store.choose({ kind: 'setup', path: '/code/new', name: 'new', clone: 'https://example.com/new.git' });
+    api.workspaceStart.mockImplementationOnce(async () => {
+      api.workspaceStartOptions.mockResolvedValue(ok({ ...options, repositories: [{ path: '/code/new', name: 'new', repoId: 8, projectId: 9, usedAt: 2 }, ...options.repositories] }));
+      return ok(receipt);
+    });
+    store.submit('Look around'); await pass(); store.release();
+    expect(store.line().name).toBe('new');
+    store.submit('And now this'); await pass();
+    expect(api.workspaceCreateProject).toHaveBeenCalledOnce();
+    expect(api.workspaceStart.mock.calls.map(call => call[1].projectId ?? call[1].paths)).toEqual([9, ['/code/new']]);
+  });
+
+  it('leaves an address in the message to the engine, and sends the repository that the message names', async () => {
+    const { store, api } = setup();
+    await pass(); store.write('Read https://example.com/team/reports.git');
+    expect(store.line()).toMatchObject({ before: 'Starts in', name: 'reports' });
+    store.submit(store.draft()); await pass(); store.release();
+    store.submit('Fix the api project'); await pass();
+    const [address, name] = api.workspaceStart.mock.calls.map(call => call[1]);
+    expect([address?.paths, address?.projectId]).toEqual([undefined, undefined]);
+    expect(name?.paths).toEqual(['/code/api']);
+  });
+
+  it('takes the next agent when the usual one cannot answer', async () => {
+    const signedOut: StartOptions = { ...options, presets: [], defaultPreset: null, catalog: { ...options.catalog!, error: 'Claude Code is not signed in.' } };
+    const { store, api } = setup({ read: ok(signedOut) });
+    api.workspaceStartOptions.mockResolvedValueOnce(ok(signedOut)).mockResolvedValue(ok({ ...signedOut, catalog: { ...options.catalog!, provider: 'codex', label: 'Codex' } }));
+    await pass();
+    expect(store.agents.card()).toBe('harness:codex');
+    expect(store.agents.cards().map(card => card.modelLabel)).toEqual(['Not ready', '\u00a0']);
+    expect(store.agents.request()).toEqual({ agent: { provider: 'codex', model: null, reasoning: null, fast: false } });
   });
 
   it('sends what the cards and the menu show', async () => {

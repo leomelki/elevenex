@@ -26,6 +26,9 @@ export default async function* (capture) {
   await capture.press('Escape');
   await capture.waitFor(selector => !document.querySelector(selector), dialog);
   await capture.motion.finish();
+  assert.match(await capture.evaluate(() => document.querySelector('ex-start-chat .notice').textContent), /Blocked by Smart App Control/);
+  yield { name: 'windows-block-in-the-chat', inspect: ['ex-start-chat .notice', 'ex-title-island'] };
+  await capture.component('ex-machine-app', app => app.home()); await capture.motion.finish();
   yield { name: 'windows-block', inspect: [card] };
   await capture.click(card);
   await capture.waitFor(selector => document.querySelector(selector), dialog);
@@ -59,8 +62,8 @@ export default async function* (capture) {
   }, dialog));
   yield { name: 'clipboard-narrow-light', inspect: [dialog, 'pre', 'footer'] };
   await capture.click(dialog + ' footer button:last-child');
-  await capture.waitFor(selector => document.querySelector(selector)?.getAttribute('aria-busy') === 'true', card);
-  yield { name: 'retrying', inspect: [card] };
+  await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open') && document.querySelector('ex-start-chat .notice')?.textContent.includes('Connecting'));
+  yield { name: 'retrying', inspect: ['ex-start-chat .notice', 'ex-title-island'] };
   await capture.viewport(1060, 720);
   await capture.component('ex-machine-startup-demo', demo => demo.platform.ready());
   await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open'));

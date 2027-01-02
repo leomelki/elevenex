@@ -184,6 +184,18 @@ describe("ChatScroll return to bottom", () => {
     expect(viewport.scrollTop).toBe(910);
     expect(fixture.componentInstance.atEnd()).toBe(true);
 
+    // A message arrives below while a row above it grows, and the browser keeps
+    // what was read in place.
+    dimensions.height += 160;
+    moveTo(1058);
+    for (const callback of resizeCallbacks) callback();
+    await new Promise(requestAnimationFrame);
+    expect(viewport.scrollTop).toBe(1070);
+    expect(fixture.componentInstance.atEnd()).toBe(true);
+    dimensions.height -= 160;
+    for (const callback of resizeCallbacks) callback();
+    await new Promise(requestAnimationFrame);
+
     dimensions.height += 120;
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
     moveTo(870);

@@ -72,7 +72,7 @@
     <section class="story">
       <h3 data-flip="h-story">So far</h3>
       <ol>
-        @for (moment of moments(); track moment.revision) {
+        @for (moment of moments(); track moment.revision + moment.kind + moment.text) {
           <li [attr.data-kind]="moment.kind" animate.enter="moment">
             <button type="button" [disabled]="!moment.task && !moment.detail" [attr.aria-expanded]="moment.detail ? detail() === moment.revision : null" (click)="moment.detail ? detail.set(detail() === moment.revision ? null : moment.revision) : open(moment.task)">
               <i><ex-icon [name]="icons[moment.kind]" [size]="11" /></i><span [title]="moment.text">{{ moment.text }}</span>

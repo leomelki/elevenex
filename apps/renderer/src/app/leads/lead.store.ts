@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, filter, firstValueFrom, timeout } from 'rxjs';
-import type { BackendResult, DeskRequest, LeadAnswer, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadLimits, LeadLive, LeadOption, LeadReceipt, LeadTarget, LeadTalk, ClosedGoal, WorkspaceChange, WorkspaceRepository, WorkspaceTask } from '@elevenex/shared';
+import { Subject } from 'rxjs';
+import type { BackendResult, DeskRequest, LeadAnswer, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadLimits, LeadLive, LeadOption, LeadReceipt, LeadTarget, LeadTalk, ClosedGoal, WorkspaceChange } from '@elevenex/shared';
 import { BACKEND_API } from '../backend/backend-client.service';
 import { projectFace } from '../projects';
 import type { ProjectMark } from '../tasks';
@@ -33,8 +33,16 @@ export type LeadExtra = 'limits' | 'promote';
 
 /** An answer given on the Desk. The next question is already in front of the person. */
 export interface Answered extends LeadTarget { readonly question: string; readonly title: string; readonly chosen: string; readonly undo: boolean }
-/** Where a new piece of work is on its way to an agent. */
-export type StartPhase = 'branch' | 'workspace' | 'brief';
+
+/** Whether a command still means the same after an agent moved the plan on. These name what they are about. */
+function holds(command: LeadCommand, goal: LeadGoal): boolean {
+  switch (command.action) {
+    case 'decide': case 'defer': return goal.question?.id === command.question;
+    case 'accept': return goal.candidate === command.candidate;
+    case 'pause': return goal.paused !== command.paused;
+    default: return false;
+  }
+}
 
 const KEPT_PLANS = 8;
 const KEPT_OLDER = 64;
@@ -79,7 +87,6 @@ export class LeadStore {
   readonly summaries = computed(() => new Map(this.cards().map(card => [card.task, cardView(card, this.working(card) > 0, this.since(card))])));
   readonly readyCount = computed(() => this.cards().filter(c => this.summary(c).phase === 'ready').length);
   summary(card: LeadCard): GoalSummary { return this.summaries().get(card.task) ?? cardView(card, false, 0); }
-  readonly phase = signal<StartPhase | null>(null);
   /** Plain keys that no field, menu or dialog took. Whoever uses one prevents its default. */
   readonly keys = new Subject<KeyboardEvent>();
   private readonly travel = inject(LeadTravel, { optional: true });
@@ -227,8 +234,30 @@ export class LeadStore {
   readonly answered = signal<Answered | null>(null);
   readonly lastChild = signal<number | null>(null);
   readonly extra = signal<LeadExtra | null>(null);
+  /** Tasks whose first message is on its way to a lead. They are leads for whoever looks at them, so that
+   * nothing changes its place once the lead is there. */
+  readonly beginning = linkedSignal<{ readonly machine?: string; readonly known: ReadonlySet<number>; readonly tasks: readonly { readonly id: string; readonly title: string; readonly sessions: readonly { readonly id: string }[] }[] }, readonly LeadCard[]>({
+    source: () => ({ machine: this.workspace.machine()?.id, known: new Set(this.cards().map(card => card.task)), tasks: this.workspace.tasks() }),
+    computation: ({ machine, known, tasks }, previous) => {
+      const before = previous?.source.machine === machine ? previous?.value ?? [] : [];
+      return tasks.flatMap((row): LeadCard[] => {
+        const task = Number(row.id), record = this.workspace.taskRecord(task), session = Number(row.sessions[0]?.id) || 0;
+        if (known.has(task) || !record || !record.start && !before.some(card => card.task === task)) return [];
+        return [{ task, session, project: record.projectId, projectName: record.projectName, title: row.title, next: '', revision: 0, paused: false, children: [], done: 0, question: null,
+          stopped: record.state === 'failed' || record.start?.state === 'failed' }];
+      });
+    },
+  });
+  /** The open conversation, if it is such a one. Its page is that of a lead from the first moment. */
+  readonly begins = computed(() => this.beginning().find(card => card.task === this.workspace.selected()?.taskId) ?? null);
   readonly personal = computed(() => {
-    const team = new Map<number, number>(), nobodys = new Set<number>();
+    const team = new Map<number, number>(), nobodys = new Set<number>(this.beginning().map(card => card.task));
+    // A lead at work makes tasks faster than its plan can be read. Until it has been, theirs are not the person's.
+    const busy = new Set(this.cards().filter(card => this.atWork(card.session)).map(card => card.project));
+    for (const { id } of busy.size ? this.workspace.tasks() : []) {
+      const record = this.workspace.taskRecord(Number(id));
+      if (record?.temporary && record.state === 'preparing' && busy.has(record.projectId)) nobodys.add(record.id);
+    }
     for (const card of this.cards()) {
       team.set(card.task, card.session);
       for (const task of card.support ?? []) nobodys.add(task);
@@ -263,21 +292,29 @@ export class LeadStore {
   private refreshPlan = false;
 
   constructor() {
+    // A reconnect has another scope. What its requests were about is over, and what is known of the
+    // machine stays on screen until it has been read again.
+    const machine = computed(() => this.workspace.machine()?.id);
+    let shown: string | undefined;
     effect(() => {
-      const scope = this.workspace.scopeId();
+      const id = machine();
+      this.workspace.scopeId();
       untracked(() => {
         this.listRequest++; this.planRequest++; this.listing = undefined; this.reading.clear();
         this.optionalLeadLimits.set(undefined);
         clearTimeout(this.refreshTimer); this.refreshTimer = undefined;
-        this.refreshCards = this.refreshPlan = this.refreshAfterPage = false; this.tabs.clear(); this.loading.set(false);
-        this.cards.set([]); this.detail.set(null); this.drafts.clear(); this.plans.clear(); this.before = undefined; this.first.clear(); this.older.set([]); this.paging.set(false); this.more.set(false);
-        this.known.set(typeof this.api.workspaceLeads !== 'function');
-        this.running.set(null); this.starts.set({}); this.doing.set(null); this.sending.set(new Map()); this.answered.set(null); this.closed.set([]);
-        this.startOffered = false;
-        this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
-        this.requests.set([]); this.moreRequests.set(false);
-        this.error.set(''); this.notice.set(''); this.changing.set(new Set()); this.phase.set(null); this.creating.set(false);
-        if (scope && typeof this.api.workspaceLeads === 'function') void this.refresh();
+        this.refreshCards = this.refreshPlan = this.refreshAfterPage = false; this.loading.set(false); this.paging.set(false);
+        this.doing.set(null); this.sending.set(new Map()); this.changing.set(new Set());
+        this.error.set(''); this.notice.set(''); this.creating.set(false);
+        if (id !== shown) { shown = id; this.forget(); }
+      });
+    });
+    effect(() => {
+      if (!this.workspace.scopeId() || this.workspace.offline()) return;
+      untracked(() => {
+        void this.refresh();
+        const task = this.current()?.task;
+        if (task) void this.load(task);
       });
     });
     effect(() => {
@@ -331,6 +368,15 @@ export class LeadStore {
       }
     });
     this.destroy.onDestroy(() => clearTimeout(this.refreshTimer));
+  }
+
+  /** Nothing of one machine is shown for another. */
+  private forget(): void {
+    this.cards.set([]); this.known.set(typeof this.api.workspaceLeads !== 'function'); this.running.set(null); this.starts.set({});
+    this.before = undefined; this.first.clear(); this.older.set([]); this.more.set(false); this.closed.set([]);
+    this.requests.set([]); this.moreRequests.set(false); this.answered.set(null); this.startOffered = false;
+    this.detail.set(null); this.plans.clear(); this.drafts.clear(); this.tabs.clear();
+    this.lastChild.set(null); this.extra.set(null); this.preview.set(null); this.about.set(null); this.showBranch.set(false);
   }
 
   /** What does not need the plan to be read again. */
@@ -561,7 +607,7 @@ export class LeadStore {
       (assignments === null ? rules.optional : Number.isInteger(assignments) && assignments >= 1 && assignments <= rules.assignments);
   }
 
-  // The form can open before the first Desk page arrives. Check before creating a branch.
+  // The form can open before the first Desk page arrives.
   private async acceptsLimits(scope: string, limits: LeadLimits): Promise<boolean> {
     if (this.optionalLeadLimits() === undefined) await (this.listing ?? this.refresh());
     if (!this.valid(scope) || this.optionalLeadLimits() === undefined) return false;
@@ -581,7 +627,14 @@ export class LeadStore {
     try {
       if ((command.action === 'start' || command.action === 'limits') && !await this.acceptsLimits(scope, command.limits)) return null;
       if (!this.valid(scope)) return null;
-      const reply = await this.api.workspaceChangeLead(scope, { task, revision, requestId: crypto.randomUUID(), command });
+      const send = (revision: number) => this.api.workspaceChangeLead(scope, { task, revision, requestId: crypto.randomUUID(), command });
+      let reply = await send(revision);
+      // Agents report all the time. Nobody has to answer twice because one did in the same moment.
+      for (let tries = 0; tries < 3 && !reply.ok && reply.error.reason === 'stale-plan' && this.valid(scope); tries++) {
+        const plan = await this.readPlan(task, true);
+        if (!this.valid(scope) || !plan.ok || !holds(command, plan.value.goal)) break;
+        reply = await send(plan.value.goal.revision);
+      }
       if (!this.valid(scope)) return null;
       if (!reply.ok) {
         this.error.set(reply.error.message);
@@ -678,63 +731,4 @@ export class LeadStore {
     if (selection) await this.change(selection.taskId, 0, { action: 'start', session: selection.sessionId, brief, limits });
   }
 
-  async repositories(project: number): Promise<readonly WorkspaceRepository[]> {
-    const scope = this.workspace.scopeId();
-    if (!scope) return [];
-    const result = await this.api.workspaceProject(scope, project);
-    if (!this.valid(scope)) return [];
-    if (!result.ok) { this.error.set(result.error.message); return []; }
-    return result.value.repositories.items;
-  }
-
-  /** Task setup can finish before the create response. Subscribe before checking the row. */
-  private async ready(scope: string, task: WorkspaceTask): Promise<WorkspaceTask> {
-    if (task.state !== 'preparing') return task;
-    const settled = signal<WorkspaceTask | null>(null);
-    const sub = this.workspace.taskChanges.subscribe(row => { if (row.id === task.id && row.state !== 'preparing') settled.set(row); });
-    try {
-      const result = await this.api.workspaceTask(scope, task.id);
-      if (!result.ok) throw new Error(result.error.message);
-      if (result.value.state !== 'preparing') return result.value;
-      return settled() ?? await firstValueFrom(this.workspace.taskChanges.pipe(filter(row => row.id === task.id && row.state !== 'preparing'),
-        timeout(90000), takeUntilDestroyed(this.destroy)));
-    } finally { sub.unsubscribe(); }
-  }
-
-  async start(repo: number, brief: string, goal: boolean, limits: LeadLimits): Promise<boolean> {
-    const scope = this.workspace.scopeId();
-    if (!scope || this.phase() || this.disabled() || !brief.trim()) return false;
-    this.phase.set('branch'); this.error.set('');
-    const original = this.workspace.selected();
-    try {
-      if (goal && !await this.acceptsLimits(scope, limits)) return false;
-      if (!this.valid(scope)) return false;
-      const name = Array.from(brief.trim().split(/\r?\n/)[0] ?? '').slice(0, 76).join('');
-      const created = await this.api.workspaceCreateTask(scope, { repoId: repo, name, requestId: crypto.randomUUID(), mode: 'new' });
-      if (!this.valid(scope)) return false;
-      if (!created.ok) throw new Error(created.error.message);
-      this.phase.set('workspace');
-      const task = await this.ready(scope, created.value);
-      if (!this.valid(scope)) return false;
-      if (task.state !== 'ready') throw new Error('Review setup on ' + task.name + '. No message was sent.');
-      const list = await this.api.workspaceSessions(scope, { taskId: task.id, view: 'roots', limit: 1 });
-      if (!this.valid(scope)) return false;
-      const session = list.ok ? list.value.items[0]?.id : undefined;
-      if (!session) throw new Error('Open the new task to check its session. No message was sent.');
-      this.phase.set('brief');
-      if (goal) {
-        const receipt = await this.change(task.id, 0, { action: 'start', session, brief, limits });
-        if (!receipt) return false;
-      } else {
-        const sent: BackendResult<unknown> = await this.api.sessionChatCommand(scope, { taskId: task.id, sessionId: session,
-          action: { type: 'send', text: brief, queue: false }, deliveryId: crypto.randomUUID() });
-        if (!sent.ok) throw new Error(sent.error.message);
-      }
-      if (this.valid(scope) && this.creating() && this.workspace.selected() === original) await this.open({ task: task.id, session });
-      return true;
-    } catch (error) {
-      if (this.valid(scope)) this.error.set(error instanceof Error ? error.message : 'Check the task before trying again.');
-      return false;
-    } finally { if (this.workspace.scopeId() === scope) { this.phase.set(null); } }
-  }
 }

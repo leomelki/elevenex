@@ -5,7 +5,7 @@
   </div>
   <div chatComposer class="session-composer">
     @if (!message()) {
-      <ex-session-welcome (animate.leave)="leaveWelcome($event)" [manageable]="false" [pending]="loading()" [expected]="start.expectedCards()"
+      <ex-session-welcome (animate.leave)="leaveWelcome($event)" [class.plain]="start.agents.plain()" [manageable]="false" [pending]="loading()" [expected]="start.expectedCards()"
         [presets]="start.agents.cards()" [value]="start.agents.card()" [note]="note()" (selected)="pick($event)" />
     }
     @if (start.limit(); as limit) { <p class="limit" role="alert">{{ limit }}</p> }

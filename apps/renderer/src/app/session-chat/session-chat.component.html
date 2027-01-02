@@ -68,7 +68,7 @@
   </div>
   <div chatContent>
     <!-- The line under the message is part of its turn, which readers do not announce. -->
-    @if (waitingToStart() && firstMessage(); as message) { <p class="visually-hidden" role="status">{{ message.error || message.activity }}</p> }
+    @if (waitingToStart() && opener(); as message) { <p class="visually-hidden" role="status">{{ message.error || message.activity }}</p> }
     @if (store.turnHistoryError(); as error) {
       <div class="feedback error">
         <span role="alert">{{ error }}</span>
@@ -166,6 +166,8 @@
     }
   </div>
   <div chatComposer class="session-composer">
+    <!-- What a goal waits for from the person. Its owner keeps it, also while the chat is replaced. -->
+    <ng-content select="[aboveComposer]" />
     <ex-fold [open]="decisionAgents().length > 0">
       @if (retainedDecisions()[0]; as first) {
         <section class="agent-requests" animate.enter="agent-attention-in" aria-label="Agent requests">
@@ -294,9 +296,9 @@
         }
       </details>
     }
-    @if (store.undelivered().length) {
+    @if (undelivered().length) {
       <section class="undelivered" role="group" aria-label="Messages that were not delivered">
-        @for (item of store.undelivered(); track item.id) {
+        @for (item of undelivered(); track item.id) {
           <div class="undelivered-item">
             <div>
               <p class="retained-text">{{ item.text }}</p>
@@ -377,7 +379,7 @@
       [steeringEnabled]="store.steeringEnabled()"
       [disabled]="!!reserved() || archived() || workspaceUnavailable() && !waitingToStart()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
-      [submissionDisabled]="store.submissionBlocked() || waitingToStart() && (workspaceUnavailable() || !firstMessage()?.error)"
+      [submissionDisabled]="store.submissionBlocked() || waitingToStart() && (workspaceUnavailable() || !opener()?.error)"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
       [waiting]="store.waitingMessages()"

@@ -47,7 +47,7 @@
       }
       </div>
     }
-    @if (counted() && (!leads || !leads.cards().length)) { <ex-status-summary [counts]="store.counts()" [active]="store.filter()" (selectStatus)="store.filter.set($event)" /> }
+    @if (counted() && (!leads || !leads.cards().length && !leads.beginning().length)) { <ex-status-summary [counts]="store.counts()" [active]="store.filter()" (selectStatus)="store.filter.set($event)" /> }
   }
   @if (store.offline() && !empty) { <p class="last-seen">As of {{ store.asOfLabel() }}</p> }
   @if (visibleError(); as error) {
@@ -86,7 +86,7 @@
       </div>
     } @else {
       @if (leads) { <ex-lead-outline /> }
-      @if (!leads || !leads.cards().length || leads.personal().length) {
+      @if (!leads || !leads.cards().length && !leads.beginning().length || leads.personal().length) {
       <!-- What needs a person is on the Desk. Its row here keeps its mark. -->
       @if (bare()) { <p class="first">What you start shows up here.</p> } @else { <ex-task-list [attentionShortcuts]="!leads" [peek]="tools.peek()" (toolRequested)="tools.openTask($event)" [allowNesting]="true" (moveSessionRequested)="moveSession($event)" (sessionChildrenRequested)="store.loadSessionChildren($event)" [loading]="store.loading()" (archivedSessionsRequested)="store.loadArchivedSessions($event)" (restoreRequested)="restoreSession($event)" [(sessionDisclosures)]="store.sessionDisclosures" [collapsedTasks]="store.collapsedTasks()" (taskCollapseChange)="store.setTaskCollapsed($event.taskId, $event.collapsed)" [sessionCap]="preferences.sessionCap()" [allowArchive]="true" (archiveRequested)="removeSession($event)" (deleteRequested)="removeSession($event, true)" [tasks]="leads?.personal() ?? store.tasks()" [selected]="store.selectedSessionId()" [filter]="store.filter()" [showProjects]="store.activeProject() === 'all'" [disabled]="store.busy()" (selectSession)="store.selectSession($event)" (addSession)="store.createSession($event)" (emptyTaskRequested)="store.openEmptyTask($event)" (moreSessionsRequested)="store.loadOlderSessions($event)" (closedRequested)="store.showClosed()" /> }
       }

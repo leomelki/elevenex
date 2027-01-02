@@ -212,7 +212,7 @@ export default async function* (capture) {
   await gone('ex-lead-strip');
   await settled();
   await closePanel();
-  assert.equal(await count('ex-lead-result, ex-lead-dock > *, ex-lead-place ex-skeleton'), 0);
+  await gone('ex-lead-result, ex-lead-dock > *, ex-lead-place ex-skeleton');
   await capture.press('r');
   assert.equal(await count('ex-lead-result'), 0);
   await size();
@@ -289,18 +289,18 @@ export default async function* (capture) {
 
   // Nothing at all: the first thing to do is to write. Escape leads to the Desk.
   await scene('empty');
-  await has('ex-lead-form.new-work textarea, ex-start textarea');
+  await has('ex-start-chat textarea');
   await capture.press('Escape');
   await has('ex-desk .blank .new');
   await theme(false);
   await settled();
   yield { name: 'empty-desk', inspect: ['ex-desk .blank'] };
   await capture.press('n');
-  await has('ex-lead-form.new-work textarea');
-  await capture.fill('ex-lead-form.new-work textarea', 'Redesign the status bar across the workspace');
-  await reads('ex-lead-form .types [aria-checked="true"]', 'lead');
-  await has('ex-lead-form .actions [data-variant="primary"]:enabled');
-  await capture.press('Enter', 2);
+  await has('ex-start-chat textarea');
+  await capture.fill('ex-start-chat textarea', 'Redesign the status bar across the workspace');
+  await capture.press('Enter');
+  // The conversation is mounted behind the start view until both show the same.
+  await gone('ex-start-chat');
   await reads('ex-lead-place h1', 'Redesign the status bar');
   await has('ex-session-chat ex-composer');
   await settled();
@@ -309,6 +309,7 @@ export default async function* (capture) {
   yield { name: 'new-lead', inspect: ['ex-lead-place', 'ex-composer'] };
 
   // Restarted work has no live timer until a person resumes delivery.
+  await has('ex-lead-place .path .dots'); await reads('ex-session-chat ex-turn', 'Working');
   await capture.component('ex-lead-next-demo', demo => {
     const task = demo.fixture.rows.tasks.find(row => row.name.startsWith('Redesign the status bar')).id;
     const session = demo.fixture.rows.sessions.find(row => row.taskId === task).id;

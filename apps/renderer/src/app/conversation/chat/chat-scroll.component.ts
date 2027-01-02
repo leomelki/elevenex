@@ -396,8 +396,11 @@ export class ChatScrollComponent {
       this.beginHistoryScroll(top < this.nativeScrollOrigin ? "before" : "following");
     // Layout can move the end after the last bottom write or restore its
     // starting offset. Keep following at either position while reconciling.
+    // Anchoring moves past the former end when something above grew. Nobody
+    // who reads back gets there.
+    const pastEnd = this.lastScrollHeight > 0 && !this.historyLoading() && top > this.lastScrollHeight - this.lastViewportHeight;
     const layoutPending = this.followingEnd && !this.historyAfter() && !this.disclosure &&
-      (top === this.previousFollowTop || (top === this.lastFollowingTop &&
+      (top === this.previousFollowTop || ((top === this.lastFollowingTop || pastEnd) &&
         (viewport.scrollHeight !== this.lastScrollHeight ||
           viewport.clientHeight !== this.lastViewportHeight)));
     if (!this.sendScroll && !layoutPending) this.updatePosition();

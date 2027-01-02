@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DOCUMENT, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DOCUMENT, ElementRef, Injector, afterNextRender, computed, contentChild, inject, input, linkedSignal, output, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { SessionChatPreset, TaskArtefactAddress } from '@elevenex/shared';
 import { CdkMenuTrigger } from '@angular/cdk/menu';
@@ -6,7 +6,6 @@ import { AgentMarkComponent } from '../conversation';
 import { ProjectMarkComponent } from '../tasks';
 import { ButtonComponent, DropdownItemComponent, DropdownMenuComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
 import { WorkspaceToolAccess } from '../workspace/workspace-tool-access';
-import { AboveComposerDirective } from './above-composer.directive';
 import { working, type Step } from './goal-view';
 import { LeadCloseComponent } from './lead-close.component';
 import { LeadDockComponent } from './lead-dock.component';
@@ -26,8 +25,8 @@ import { LeadStore, type LeadExtra, type LeadTab } from './lead.store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-place.component.html',
   styleUrls: ['./lead-scroll.css', './lead-place.component.css'],
-  imports: [AboveComposerDirective, AgentMarkComponent, ArriveDirective, ButtonComponent, CdkMenuTrigger, DropdownItemComponent, DropdownMenuComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent,
-    LeadCloseComponent, LeadDockComponent, LeadFormComponent, LeadResultComponent, LeadStripComponent, ProjectMarkComponent, TooltipDirective, TravelToDirective],
+  imports: [AgentMarkComponent, ArriveDirective, ButtonComponent, CdkMenuTrigger, DropdownItemComponent, DropdownMenuComponent, FoldComponent, IconButtonComponent, IconComponent, KbdComponent,
+    LeadCloseComponent, LeadFormComponent, LeadResultComponent, LeadStripComponent, ProjectMarkComponent, TooltipDirective, TravelToDirective],
   host: { '[class.opening]': 'opening()', '[style.--hue]': 'hue()' },
 })
 export class LeadPlaceComponent {
@@ -46,11 +45,12 @@ export class LeadPlaceComponent {
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly strip = viewChild(LeadStripComponent);
-  private readonly dock = viewChild(LeadDockComponent);
+  /** Inside the conversation, over its composer. The owner puts both in here. */
+  private readonly dock = contentChild(LeadDockComponent, { descendants: true });
   protected readonly closing = viewChild.required(LeadCloseComponent);
 
   /** What the person decided about the goal as a whole, from the conversation or from the full result. */
-  protected async act(step: Step): Promise<void> {
+  async act(step: Step): Promise<void> {
     const goal = this.leads.goal();
     if (!goal) return;
     switch (step) {
@@ -83,8 +83,8 @@ export class LeadPlaceComponent {
   });
   private readonly workerId = computed(() => this.leads.worker()?.task);
   protected readonly briefOpen = linkedSignal({ source: this.workerId, computation: () => false });
-  protected readonly project = computed(() => { const card = this.leads.current(); return card ? this.leads.projectFor(card) : undefined; });
-  protected readonly hue = computed(() => this.leads.goal() ? `var(--project-${this.project()?.hue ?? 'steel'})` : null);
+  protected readonly project = computed(() => { const card = this.leads.current() ?? this.leads.begins(); return card ? this.leads.projectFor(card) : undefined; });
+  protected readonly hue = computed(() => this.leads.goal() || this.leads.begins() ? `var(--project-${this.project()?.hue ?? 'steel'})` : null);
   /** Where the work of this task goes. */
   protected readonly joins = computed(() => { const goal = this.leads.goal(), worker = this.leads.worker(); return goal && worker ? repoOf(worker, goal)?.branch ?? goal.branch : ''; });
   protected readonly many = computed(() => repositories(this.leads.goal()).length > 0);
@@ -113,7 +113,7 @@ export class LeadPlaceComponent {
   }
   /** Until something is chosen here, what stands under the title waits for the name that travels there. */
   protected readonly opening = signal(true);
-  protected show(tab: LeadTab): void {
+  show(tab: LeadTab): void {
     this.opening.set(false);
     this.leads.showTab(tab);
     this.keepFocus();

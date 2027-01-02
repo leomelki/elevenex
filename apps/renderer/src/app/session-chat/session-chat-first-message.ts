@@ -13,6 +13,8 @@ export interface FirstMessage {
   readonly sendOrigin?: MessageSendOrigin;
   readonly isNew?: boolean;
   readonly editable?: boolean;
+  /** The engine still has it, or its files are on their way. Without it the conversation should show it in a moment. */
+  readonly held?: boolean;
   readonly agent?: { readonly label: string; readonly harness: string; readonly mark: string };
 }
 

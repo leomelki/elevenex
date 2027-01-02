@@ -23,7 +23,10 @@ export class LeadOutlineComponent {
   protected readonly workspace = this.leads.workspace;
   private readonly access = inject(WorkspaceToolAccess, { optional: true });
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef);
-  protected readonly selected = computed(() => !this.leads.creating() && this.workspace.selected()?.sessionId === this.leads.assigned() ? this.workspace.selected()?.taskId : null);
+  protected readonly selected = computed(() => {
+    const selected = this.workspace.selected();
+    return selected && !this.leads.creating() && (selected.sessionId === this.leads.assigned() || !!this.leads.begins()) ? selected.taskId : null;
+  });
   /** What somebody opened or closed. A page inside a goal opens it again. */
   private readonly chosen = linkedSignal<number | null | undefined, { readonly task: number; readonly open: boolean } | null>({
     source: this.selected,
@@ -35,9 +38,10 @@ export class LeadOutlineComponent {
     ...this.leads.view().replaced,
     ...this.leads.cards().flatMap(c => c.children.flatMap(child => child.replaces ? [child.replaces] : [])),
   ]));
+  protected readonly rows = computed(() => [...this.leads.beginning().filter(card => this.leads.project() === 'all' || String(card.project) === this.leads.project()), ...this.leads.visible()]);
   protected readonly groups = computed(() => {
     const byProject = new Map<number, LeadCard[]>();
-    for (const card of this.leads.visible()) {
+    for (const card of this.rows()) {
       const group = byProject.get(card.project);
       if (group) group.push(card); else byProject.set(card.project, [card]);
     }

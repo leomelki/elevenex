@@ -1,7 +1,7 @@
 @let g = leads.goal();
 @let worker = leads.worker();
 <div class="page">
-  @if (leads.lead()) {
+  @if (leads.lead() || leads.begins()) {
     @if (workspace.selectedTask(); as task) {
       <header class="path">
         <nav aria-label="Where you are">
@@ -68,7 +68,6 @@
     </div>
   }
   <ng-content />
-  @if (g && leads.lead()) { <ex-lead-dock exAboveComposer [resultOpen]="leads.composerOnly()" (stepped)="act($event)" (reviewed)="show('Result')" /> }
   @if (g && worker && worker.state === 'held') {
     <form class="yours" animate.enter="arrive" (submit)="$event.preventDefault()">
       <div class="line"><textarea #field rows="1" maxlength="4000" [attr.aria-label]="'Note for ' + worker.agent" placeholder="What did you change, and what should the agent do next?" [value]="note()" (input)="write(field.value)" (keydown)="handing($event, worker.task)"></textarea>@if (!note()) { <ex-kbd aria-hidden="true">H</ex-kbd> }</div>

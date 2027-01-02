@@ -94,6 +94,9 @@ button:disabled .grip { cursor: default; }
 .grow {
   flex: 1;
 }
+ex-kbd {
+  white-space: nowrap;
+}
 .check {
   width: 16px;
   height: 16px;

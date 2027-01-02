@@ -37,7 +37,7 @@ export function remotePresentation(connection: RemoteConnectionStatus, connect?:
   const step = connection.slowSignIn ? 'Still signing in' : connection.phase === 'recovering' ? 'Reconnecting' : labels[connection.stage];
   // While retrying, say why the last attempt failed instead of only "Reconnecting".
   const reason = connection.phase === 'recovering' && connection.failure ? failureStep(connection.failure.message) : undefined;
-  return { conn: 'idle', busy: { step, ...(connection.slowSignIn ? { meta: 'a key prompt may be waiting' } : reason ? { meta: reason } : {}),
+  return { conn: 'idle', busy: { step, ...(connection.slowSignIn ? { meta: 'a key prompt may be waiting' } : reason ? { meta: reason, retrying: true } : {}),
     progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined } };
 }
 

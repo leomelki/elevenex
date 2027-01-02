@@ -130,10 +130,9 @@ export default async function* (capture) {
   await capture.press('Escape');
   await has('ex-desk .whole');
   await capture.press('n');
-  await has('ex-lead-form.new-work textarea');
-  await capture.fill('ex-lead-form.new-work textarea', 'Let four people sail together, invite friends with a link, and recover when somebody loses the connection.');
-  await capture.waitFor(() => document.querySelector('ex-lead-form .types [aria-checked="true"]')?.textContent.includes('lead'));
-  yield { name: 'new-goal', inspect: ['ex-lead-form textarea', 'ex-lead-form .types'] };
+  await has('ex-start-chat textarea');
+  await capture.fill('ex-start-chat textarea', 'Let four people sail together, invite friends with a link, and recover when somebody loses the connection.');
+  yield { name: 'new-goal', inspect: ['ex-start-chat', 'ex-start-chat textarea'] };
   await capture.press('Escape');
   await reads('ex-desk h1', 'retry stay safe');
 

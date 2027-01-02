@@ -2,7 +2,7 @@
 
 Standalone Angular components, Signals, OnPush change detection and plain token CSS.
 The production renderer contains no example projects, agent output, repository
-services or synthetic activity. It starts on machine Home, then opens the
+services or synthetic activity. It opens This computer on a first run, then the
 connected workspace through the [scoped HTTP client](../../docs/backend-client-architecture.md#renderer-http-and-native-operations).
 
 ## Try the components
@@ -13,7 +13,7 @@ pnpm desktop:preview
 
 Open `http://127.0.0.1:4310`. The workspace preview composes real components;
 Foundations, Tasks, Projects, Settings, Sub-tasks, Git helpers, Conversation, Agent picker, Machines and views, and Machine flow exercise their public
-APIs. `/lead-next` walks through planning, checking, fixing and accepting a goal with the production Desk, lead pages, composer and side panel. `/task-browser` exercises the production browser's default/new-tab flow
+APIs. `/start` holds the chat that work begins in: `?state=connecting`, `many`, `none`, `sending`, `cloning`, `failed`, `offline` and `older`. `/lead-next` walks through planning, checking, fixing and accepting a goal with the production Desk, lead pages, composer and side panel. `/task-browser` exercises the production browser's default/new-tab flow
 with a preview-only transport. Example data lives only in `preview/`, under a separate Angular build
 configuration. It is absent from the production entry graph and packaged app.
 
@@ -41,12 +41,13 @@ differences from the supplied component and motion specifications.
 | `src/app/tasks` | Projects, task lifecycle, branch/workspace choice, sidebar, git and panel tabs | [Task APIs](src/app/tasks/README.md) |
 | `src/app/projects` | Project creation, appearance, project menu, settings and confirmations | [Project APIs](src/app/projects/README.md) |
 | `src/app/conversation` | Messages, turns, work evidence, decisions, composer, presets, Markdown, scroll | [Conversation APIs](src/app/conversation/README.md) |
+| `src/app/start` | The chat that work begins in: what to do, where it starts, and its first message | [Start](src/app/start/README.md) |
 | `src/app/machines` | Machine home, connection steps, title island, launch transition | [Machine and view APIs](src/app/machines/README.md) |
 | `src/app/machines/application` | Production startup, machine selection and platform integration | [Production flow](src/app/machines/application/README.md) |
 | `src/app/views` | Changes review, change list, Browser and Terminal frames | `views/index.ts` |
 | `src/app/shell` | Four-region layout and native/system theme subscription ownership | `AppShellComponent` |
 | `src/app/workbench` | Supplied-data composition and connected side-view shells | `WorkbenchComponent` |
-| `src/app/leads` | [Desk and goals](src/app/workspace/README.md#desk-leads-and-linked-tasks), worker briefs, decisions, checks, replies and Progress | Workspace-scoped `LeadStore` |
+| `src/app/leads` | The [Desk and the page of a lead](src/app/workspace/README.md#desk-leads-and-linked-tasks): `LeadPlace` around the conversation, `LeadDock` over its composer for a question or a result, worker briefs, checks, replies and Progress | Workspace-scoped `LeadStore` |
 | `src/app/workspace` | Connected project/task navigation, creation, settings and task git state | [Workspace ownership](src/app/workspace/README.md) |
 | `preview` | Interactive examples and composition fixtures | Separate development entry |
 
@@ -102,7 +103,8 @@ continues to control interaction. Closing immediately makes the region inert,
 keeps its contents opaque at their outgoing width, then releases visual retention
 when the actual width transition settles. Reopening cancels that release; reduced
 motion and absent/cancelled transitions do not leave retained contents behind. Rail and sidebar keep their place.
-The available workspace is a named CSS `workspace` size container. Projected
+`SessionChatComponent` has one slot, `[aboveComposer]`, for what its owner puts right over the
+field. The owner keeps it, also while the conversation is replaced. The available workspace is a named CSS `workspace` size container. Projected
 features can use its width for responsive affordances without measuring or
 overriding the shell's private navigation geometry.
 
@@ -236,8 +238,8 @@ by the desktop commands. The two licensed fonts are bundled locally; the
 reference's runtime Google Fonts import is not shipped.
 
 The current component families include project creation/settings, repository
-tags, sub-task navigation, git-helper jobs and machine onboarding. Machine Home
-owns first run and card preparation; AddMachine owns SSH/pair dialogs. RunChoice
+tags, sub-task navigation, git-helper jobs and machine onboarding. A first
+run opens This computer by itself. Machine Home owns card preparation; AddMachine owns SSH/pair dialogs. RunChoice
 and its old flow have been removed. Full-window GettingReady is reserved for
 updates to a machine already open in a window. The connected workspace's
 tool rail, task scope picker and command palette are documented in the

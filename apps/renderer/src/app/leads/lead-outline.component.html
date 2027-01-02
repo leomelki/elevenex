@@ -1,5 +1,5 @@
 @if (groups().length) {
-  <h2>Leads<span>{{ leads.visible().length }}{{ leads.more() ? '+' : '' }}</span></h2>
+  <h2>Leads<span>{{ rows().length }}{{ leads.more() ? '+' : '' }}</span></h2>
   @for (group of groups(); track group.id) {
     @if (group.project; as project) {
       @if (leads.project() === 'all') {

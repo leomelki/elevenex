@@ -15,6 +15,10 @@ const { app, BrowserWindow, clipboard, ClipboardItem, Menu, nativeImage, nativeT
 process.env.ELEVENEX_DESKTOP_DEV_ENGINE ??= join(dirname(require.resolve('../package.json')), '../engine/target/debug', process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine');
 const root = require('./disposable-folder.cjs')('electron-smoke');
 process.env.ELEVENEX_TASK_APP_RUNTIME_DIR = root;
+// The first window looks for repositories and agents at once, and not in the home folder of whoever runs this.
+for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'XDG_DATA_HOME']) delete process.env[name];
+process.env.HOME = process.env.USERPROFILE = join(root, 'home');
+mkdirSync(process.env.HOME);
 app.setPath('appData', root);
 
 const repository = join(root, 'repository');
@@ -68,6 +72,12 @@ function nextWindow() {
     });
   });
 }
+async function until(holds) {
+  for (const end = Date.now() + 30000; !await holds();) {
+    assert.ok(Date.now() < end, 'This never happened: ' + holds);
+    await new Promise(done => setTimeout(done, 50));
+  }
+}
 const firstWindow = nextWindow();
 require('../dist/main.js');
 
@@ -116,7 +126,6 @@ void (async () => {
     invalidSetting: await window.elevenex.setAutomaticUpdateChecks(1).then(() => false, () => true),
     status: await window.elevenex.gitStatus('/mock/workspace'),
     invalidRejected: await window.elevenex.gitStatus('').then(() => false, () => true),
-    idleBackend: await window.elevenex.backendStatus(),
   }))()`);
   assert.equal(bridge.node, 'undefined');
   assert.equal(bridge.updates, 'disabled');
@@ -125,7 +134,8 @@ void (async () => {
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
-  assert.deepEqual(bridge.idleBackend, { phase: 'idle', version: null });
+  // The first run opens this computer by itself. Nobody had to choose it.
+  await until(async () => (await window.webContents.executeJavaScript('window.elevenex.machineState()')).hasOpenedMachine);
   window.show();
   assert.equal(await window.webContents.executeJavaScript('window.elevenex.windowHidden()'), false);
   const hidden = window.webContents.executeJavaScript(`new Promise(resolve => {
@@ -150,13 +160,12 @@ void (async () => {
   assert.equal((await net.fetch(`${backend.url}/api/desktop-workspace/projects`)).status, 403);
   assert.ok(!('key' in backend));
   const machine = await window.webContents.executeJavaScript('window.elevenex.machineState()');
-  assert.equal(machine.hasOpenedMachine, false);
+  assert.equal(machine.hasOpenedMachine, true);
   assert.equal(machine.connect.phase, 'signed-out');
   assert.equal(await window.webContents.executeJavaScript('window.elevenex.connectAction({kind:"set-sharing",id:"wrong",enabled:"yes"}).then(()=>false,()=>true)'), true);
   assert.equal(machine.localBackend.phase, 'ready');
   const opened = await window.webContents.executeJavaScript('window.elevenex.markMachineOpened({kind:"local"})');
   assert.equal(opened.hasOpenedMachine, true);
-  assert.ok(opened.revision > machine.revision);
   const edited = await window.webContents.executeJavaScript('window.elevenex.editMachine({kind:"local"},{name:"My Mac",hue:"rose"})');
   assert.deepEqual(edited.localAppearance, { name: 'My Mac', hue: 'rose' });
   assert.equal(await window.webContents.executeJavaScript('window.elevenex.editMachine({kind:"local"},{name:"bad",hue:"rose",host:"evil"}).then(()=>false,()=>true)'), true);

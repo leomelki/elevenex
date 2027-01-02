@@ -25,8 +25,15 @@ Change the question, the cards or the composer there, never here.
 - A lost reply is asked for again with exactly the same request, three times, and after that when
   somebody asks. `requestId` makes that safe. Never build a new request for an attempt whose outcome
   is not known.
-- An address is cloned, and a folder without Git is set up, as a project before the start. After a
-  lost reply the repository is looked for. It is not made again unless somebody says so.
+- It starts where the line under the field says. That is what somebody picked, or the project in the
+  rail, or what the message itself names (`writtenPlace`), or else what was used last. A pick is for
+  one message.
+- An address or a folder in the message is left to the engine, which finds or clones it. An address
+  from the list of places is cloned, and a folder without Git is set up, as a project before the
+  start. After a lost reply the repository is looked for. It is not made again unless somebody says
+  so.
+- Without a pick the usual agent answers, or the next one if that cannot, because nobody is signed in
+  for example.
 - Files are checked against the limits when they are added and uploaded to the conversation in the
   receipt, under the IDs that were announced.
 - `WorkspaceTask.start` has the text until the agent has it. `messageOf(task)` turns that into the
@@ -37,10 +44,11 @@ and end with it. Presets and whether there were goals are in `localStorage`, for
 
 ## The handover
 
-`openSession` selects the conversation, which renders behind the start view. That stays until the
-conversation has the same message and the lead its heading. Then it goes in one frame, the
+`openSession` selects the conversation, which renders behind the start view. As soon as it has the
+same message, mostly while the workspace still gets ready, the start view goes in one frame, the
 conversation starts where the message was seen and glides to its place, and the field keeps its text,
-focus and caret. Reduced motion puts it there at once. The tool rail waits for the first conversation,
+focus and caret. The page is that of a lead from then on. An older engine does not say that a lead
+comes, so there the start view waits for the heading. Reduced motion puts it there at once. The tool rail waits for the first conversation,
 because it would push the chat aside.
 
 ## Where somebody lands
@@ -67,3 +75,5 @@ pnpm desktop:capture scripts/desktop-capture/scenarios/start-chat.mjs --url http
 
 It follows the message frame by frame from Enter to the conversation, and measures the time to a
 focused field and to the visible message.
+
+`scripts/desktop-capture/scenarios/first-run-real.mjs` goes the same ways with a real engine.

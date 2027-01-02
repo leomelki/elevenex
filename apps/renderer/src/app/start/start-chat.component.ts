@@ -45,6 +45,7 @@ export class StartChatComponent {
       return error ? { text: error, action: 'Try again', run: () => { void this.workspace.refresh(); this.start.reload(); } } : null;
     }
     if (machine.conn === 'fail') return { text: machine.error?.smartAppControl ? machine.error.step : `${machine.name} could not be reached. ${this.sentence(machine.error?.step ?? machine.last)}`, ...ask };
+    if (this.start.trouble()) return { text: `${machine.name} could not be reached yet. ${this.sentence(this.start.trouble())} Trying again…` };
     return this.workspace.scopeId() && !machine.busy ? { text: `${machine.name} is offline. Your message goes out when it is back.`, ...ask } : { text: `Connecting to ${machine.name}…` };
   });
   readonly composer = viewChild(ComposerComponent);
