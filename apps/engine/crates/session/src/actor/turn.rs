@@ -7,8 +7,14 @@ use super::{
 };
 use crate::{
     By, Completion, CompletionKind, Origin, PromptState, Queued, Settings, TurnEnd, TurnRef,
-    Undelivered, choice::UsedSettings, envelope::Outcome as Told, images::Images, ledger, prefs,
-    prompt, title, view::blocks,
+    Undelivered,
+    choice::UsedSettings,
+    envelope::Outcome as Told,
+    images::Images,
+    ledger, prefs, prompt,
+    reminder::{self, End},
+    title,
+    view::blocks,
 };
 use base::{Error, Millis, Result, SessionId};
 use harness::{
@@ -116,8 +122,8 @@ impl Actor {
             Some(Event::Work(work)) => {
                 let finished = !self.work.is_empty() && work.is_empty() && self.turn.is_none();
                 // The agent usually wakes up to report on it.
-                self.settle_at = (finished && self.facts.delegated)
-                    .then(|| Instant::now() + self.hub.limits.linger);
+                let awaited = finished && (self.facts.delegated || self.is_linked().await);
+                self.settle_at = awaited.then(|| Instant::now() + self.hub.limits.linger);
                 self.work = work;
                 return self.touch();
             }
@@ -275,7 +281,9 @@ impl Actor {
         })
         .await;
         self.undelivered.retain(|undelivered| undelivered.prompt.id != prompt.id);
-        Images::discard(&prompt.images);
+        if !prompt.images.is_empty() && !self.taken.iter().any(|known| known.id == prompt.id) {
+            self.taken.push(prompt.clone());
+        }
         if !std::mem::replace(&mut self.facts.started, true) {
             self.publisher.listed();
         }
@@ -314,6 +322,7 @@ impl Actor {
             self.undelivered.push(Undelivered { prompt, state: PromptState::Failed, reason });
         }
         self.tell_callers(callers);
+        self.settle_over().await;
     }
 
     /// Nobody can tell whether the agent has it, so it is never sent again.
@@ -323,18 +332,25 @@ impl Actor {
         self.facts.started = true;
         self.facts.paused |= !self.queue.is_empty();
         let (session, paused, idle) = (self.id, self.facts.paused, self.turn.is_none());
-        let (id, why) = (prompt.id.clone(), reason.clone());
+        let (id, why, reminds) = (prompt.id.clone(), reason.clone(), reminder::is(&prompt));
         let callers = self
             .write(move |db| {
                 prompt::fail(db, &id, PromptState::Unconfirmed, &why)?;
                 rest(db, session, paused, idle)?;
                 started(db, session)?;
+                if reminds {
+                    prompt::forget(db, &id)?;
+                }
                 ledger::refuse(db, session, &id, Told::Failed, &why, None)
             })
             .await;
-        self.undelivered.push(Undelivered { prompt, state: PromptState::Unconfirmed, reason });
+        // Nobody wrote a reminder, so nobody has to send it again.
+        if !reminds {
+            self.undelivered.push(Undelivered { prompt, state: PromptState::Unconfirmed, reason });
+        }
         self.publisher.listed();
         self.tell_callers(callers);
+        self.settle_over().await;
     }
 
     /// Find a prompt the agent names, wherever it is on its way. True if it
@@ -399,6 +415,7 @@ impl Actor {
         } else {
             // The agent was quicker with a turn of its own. Ours joins or waits.
             self.recall().await;
+            self.unsay().await;
         }
         let prompt = ours.map(|(prompt, _)| prompt.id.clone());
         if let Some(turn) = &mut self.turn {
@@ -411,6 +428,7 @@ impl Actor {
         self.publisher.new_turn();
         self.error = None;
         self.settle_at = None;
+        self.rested = None;
         let (session, now) = (self.id, Millis::now());
         let limit = self
             .write(move |db| {
@@ -477,11 +495,23 @@ impl Actor {
         self.publisher.listed();
         let reply = self.tail.reply().map(|(item, text)| (item.to_string(), text));
         let (session, paused, busy) = (self.id, self.facts.paused, !self.work.is_empty());
+        let reminded = self.reminded.take().is_some_and(|id| turn.prompt.as_ref() == Some(&id));
+        self.rested = (outcome == Outcome::Done && stop.is_none()).then_some(reminded);
+        let (free, goes_on) =
+            (stop.is_none() && self.is_free(), !self.queue.is_empty() || self.steering.is_some());
         let ended = outcome.clone();
+        // One that died may not have saved what it was told. Whoever loads this looks.
+        let kept = !self.agent.is_off();
+        if kept {
+            std::mem::take(&mut self.taken).iter().for_each(|one| Images::discard(&one.images));
+        }
         let settled = self
             .write(move |db| {
                 rest(db, session, paused, true)?;
                 complete(db, session, completion, &ended)?;
+                if kept {
+                    prompt::kept(db, session)?;
+                }
                 let answer = match &ended {
                     Outcome::Done => {
                         reply.as_ref().map(|(_, text)| text.as_str()).unwrap_or_default()
@@ -503,22 +533,34 @@ impl Actor {
                         completion.at.0,
                         preview.cut
                     ])?;
-                let callers = match ended {
+                let end = match &ended {
                     // Background work will wake the agent; that is not the end.
-                    Outcome::Done if busy => {
+                    Outcome::Done if busy => End::Later,
+                    Outcome::Done if free => reminder::hand_in(db, session, goes_on)?,
+                    _ => End::Over,
+                };
+                let callers = match (&end, ended) {
+                    (End::Over, Outcome::Done) => {
+                        ledger::settle(db, session, Told::Done, reply.as_ref(), None)
+                    }
+                    (End::Over, outcome) => settle_unfinished(db, session, &outcome, by),
+                    _ => {
                         reply.iter().try_for_each(|reply| ledger::note(db, session, reply))?;
                         Ok(vec![])
                     }
-                    Outcome::Done => ledger::settle(db, session, Told::Done, reply.as_ref(), None),
-                    outcome => settle_unfinished(db, session, &outcome, by),
                 }?;
-                Ok((callers, replies))
+                Ok((callers, replies, end))
             })
             .await;
-        if settled.as_ref().is_some_and(|(_, count)| *count > 0) {
+        if settled.as_ref().is_some_and(|(_, count, _)| *count > 0) {
             self.hub.bus.publish(base::Topic::Lead(self.facts.task));
         }
-        let callers = settled.map(|(callers, _)| callers);
+        let callers = settled.map(|(callers, _, end)| {
+            if let End::Told(reminder) = end {
+                self.queue.push_back(Waiting::new(reminder));
+            }
+            callers
+        });
         // What was accepted needs no more proof. What joined it might still be
         // read, for example as the start of another turn.
         self.given.retain(|(_, accepted)| !accepted);
@@ -551,10 +593,64 @@ impl Actor {
     /// Background work ended and the agent did not wake up for it.
     pub(super) async fn settle_delegated(&mut self) {
         self.settle_at = None;
+        let (session, free) = (self.id, self.is_free());
+        let goes_on = !self.queue.is_empty();
+        let settled = self.write(move |db| {
+            let end = if free { reminder::hand_in(db, session, goes_on)? } else { End::Over };
+            let callers = match end {
+                End::Over => ledger::settle(db, session, Told::Done, None, None)?,
+                _ => vec![],
+            };
+            Ok((callers, end))
+        });
+        let Some((callers, end)) = settled.await else { return };
+        if let End::Told(reminder) = end {
+            self.queue.push_back(Waiting::new(reminder));
+        }
+        self.tell_callers(Some(callers));
+    }
+
+    /// Whether it leads a goal or works for one. That can begin at any time.
+    async fn is_linked(&self) -> bool {
+        let session = self.id;
+        let read = self.hub.store.read(move |db| {
+            let sql = "SELECT EXISTS(SELECT 1 FROM lead_member WHERE session_id = ?1)";
+            Ok(db.prepare_cached(sql)?.query_row([session.get()], |row| row.get(0))?)
+        });
+        read.await.unwrap_or_default()
+    }
+
+    /// Something that waited will not happen. If that was all a worker with an open ticket had
+    /// left to do, its lead hears what there is.
+    pub(super) async fn settle_over(&mut self) {
+        let goes_on = self.turn.is_some()
+            || self.sending.is_some()
+            || !self.work.is_empty()
+            || !self.asks.is_empty()
+            || (!self.queue.is_empty() && !self.facts.paused);
+        if goes_on {
+            return;
+        }
         let session = self.id;
         let callers =
             self.write(move |db| ledger::settle(db, session, Told::Done, None, None)).await;
         self.tell_callers(callers);
+    }
+
+    /// Whether the engine may give this conversation something to do by itself: nothing waits
+    /// for a decision, and nobody stopped it or took its checkout.
+    pub(super) fn is_free(&self) -> bool {
+        self.asks.is_empty() && !self.facts.paused && self.writable().is_ok()
+    }
+
+    /// Whether there is nothing that could still happen by itself.
+    pub(super) fn is_at_rest(&self) -> bool {
+        self.is_free()
+            && !self.occupied()
+            && self.sending.is_none()
+            && self.queue.is_empty()
+            && self.settle_at.is_none()
+            && self.leaving.is_none()
     }
 
     /// Background work ended with the process.
@@ -570,6 +666,7 @@ impl Actor {
     pub(super) async fn interrupt(&mut self, by: By, clear: bool, reply: Reply<()>) {
         let active = self.turn.is_some() || self.sending.is_some();
         self.recall().await;
+        self.unsay().await;
         if clear && let Err(error) = self.clear(by).await {
             self.pause(true).await;
             return self.answer(reply, Err(error));
@@ -579,6 +676,7 @@ impl Actor {
             self.pause(by == By::Person || !self.queue.is_empty()).await;
         }
         if self.turn.is_none() && self.sending.is_none() {
+            self.settle_over().await;
             return self.answer(reply, Ok(()));
         }
         let now = Instant::now();

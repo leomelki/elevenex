@@ -199,14 +199,20 @@ impl Sessions {
             ))
             .code("unknown-agent"));
         }
-        let start = hub.start_with(harness.as_deref()).await?;
+        let (harness, usual) = match harness {
+            Some(id) => {
+                let usual = hub.start_with(Some(&id)).await?.selection;
+                (id, usual)
+            }
+            None => self.usual_agent(lead).await?,
+        };
         let mut selection = match model {
             // Another model's effort says nothing about this one.
             Some(model) => Selection { model: Some(model), ..Selection::default() },
-            None => start.selection,
+            None => usual,
         };
         selection.effort = effort.or(selection.effort);
-        let agent = hub.harness(&start.harness)?;
+        let agent = hub.harness(&harness)?;
         offered(agent, &selection).await?;
         if agent.info().never_asks(None) && !self.is_free(lead).await? {
             return Err(Error::forbidden(format!(
@@ -215,7 +221,27 @@ impl Sessions {
             ))
             .code("more-access"));
         }
-        Ok((start.harness, selection))
+        Ok((harness, selection))
+    }
+
+    /// The agent of a worker whose lead chose none: the one the person set as their default, and
+    /// without such a setting the lead's own, which they chose for this goal. What they used last
+    /// somewhere else says nothing about it.
+    pub async fn usual_agent(&self, lead: SessionId) -> Result<(String, Selection)> {
+        let hub = &self.0;
+        let own = hub.store.read(move |db| Facts::load(db, lead)).await?;
+        let free = self.is_free(lead).await?;
+        let presets = self.presets().await?.value;
+        let allowed = |id: &&String| {
+            hub.harness(id).is_ok_and(|agent| free || !agent.info().never_asks(None))
+        };
+        if let Some(id) = presets.harness.as_ref().filter(allowed).filter(|id| **id != own.harness)
+        {
+            return Ok((id.clone(), hub.start_with(Some(id)).await?.selection));
+        }
+        let preset = presets.defaults.get(&own.harness).and_then(|id| presets.get(id));
+        let selection = preset.map_or(own.settings.selection, |preset| preset.selection.clone());
+        Ok((own.harness, selection))
     }
 
     /// Give a worker that has not started the agent its lead chose. It gets the permissions the
@@ -653,7 +679,7 @@ impl Sessions {
         // A linked assignment comes with role instructions. The ordinary
         // delegation guide would suggest messaging tools unavailable to it.
         let text = if purpose == Purpose::Assignment && envelope.note.is_some() {
-            envelope.encode(&crate::Guidance::default())
+            envelope.encode(&crate::Guidance::linked())
         } else {
             envelope.encode(&self.0.guidance)
         };

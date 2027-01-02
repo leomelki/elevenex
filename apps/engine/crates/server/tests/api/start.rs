@@ -456,14 +456,19 @@ impl World {
     }
 }
 
-/// Installed, and never says what it offers.
-struct Silent(Info);
+/// Installed, and never says what it offers, or only that nobody is signed in.
+struct Silent(Info, Option<&'static str>);
 impl Harness for Silent {
     fn info(&self) -> &Info {
         &self.0
     }
     fn catalog(&self, _: bool) -> Later<'_, Result<Arc<Catalog>>> {
-        Box::pin(std::future::pending())
+        match self.1 {
+            Some(why) => Box::pin(async move {
+                Ok(Arc::new(Catalog { unavailable: Some(why.into()), ..Catalog::default() }))
+            }),
+            None => Box::pin(std::future::pending()),
+        }
     }
     fn commands(&self, _: PathBuf) -> Later<'_, Result<Vec<Command>>> {
         Box::pin(std::future::pending())
@@ -498,7 +503,7 @@ async fn a_silent_agent_delays_nothing() {
     world.repository("home/web-shop");
     let can = world.agent.info().can;
     let info = Info { id: "silent", label: "Silent", can, permission_modes: vec!["default"] };
-    let agents: Vec<Arc<dyn Harness>> = vec![Arc::new(Silent(info)), world.agent.clone()];
+    let agents: Vec<Arc<dyn Harness>> = vec![Arc::new(Silent(info, None)), world.agent.clone()];
     begin_with(&mut world, agents).await;
     let began = Instant::now();
     let offer = world.get(format!("{START}?provider=silent")).await.ok();
@@ -532,4 +537,32 @@ async fn a_silent_agent_delays_nothing() {
     assert_eq!(world.heard(1).await, [text.trim()]);
     assert_eq!(world.agent.launches()[0].selection.model.as_deref(), Some("small"));
     assert_ne!(first["task"], third["task"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_agent_that_can_answer_is_the_usual_one() {
+    let mut world = World::new().await;
+    world.close().await;
+    world.repository("home/web-shop");
+    let can = world.agent.info().can;
+    let installed = |id, why| {
+        let info = Info { id, label: "Other", can, permission_modes: vec!["default"] };
+        Arc::new(Silent(info, why)) as Arc<dyn Harness>
+    };
+    let agents = vec![
+        installed("out", Some("Sign in first.")),
+        installed("slow", None),
+        world.agent.clone(),
+    ];
+    begin_with(&mut world, agents).await;
+    let began = Instant::now();
+    let offer = world.get(START).await.ok();
+    assert!(began.elapsed() < Duration::from_secs(1), "nobody waits: {:?}", began.elapsed());
+    assert_eq!(offer["catalog"]["provider"], "claude", "{offer}");
+    assert_eq!(offer["providers"][0]["id"], "out", "the menu stays as it is");
+    // The message goes where the offer said.
+    let receipt = world.say("r-1", "Go", json!({})).await.ok();
+    world.sent(&receipt["task"]).await;
+    assert_eq!(world.heard(1).await, ["Go"]);
+    world.close().await;
 }

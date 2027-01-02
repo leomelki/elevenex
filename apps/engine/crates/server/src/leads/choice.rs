@@ -6,15 +6,8 @@ impl Goal {
         if self.question.is_some() {
             return Err(Error::conflict("A decision is already open. Continue independent work."));
         }
-        short("Question", &choice.title, 80)?;
-        short("Reason", &choice.reason, 180)?;
         check(&choice.evidence, 900)?;
-        short("Waiting work", &choice.waiting, 100)?;
-        short("Continuing work", &choice.continues, 100)?;
         lines(&choice.measures, 6)?;
-        for measure in &choice.measures {
-            short("Measure", measure, 32)?;
-        }
         if !(2..=4).contains(&choice.options.len()) || choice.recommend >= choice.options.len() {
             return Err(Error::invalid("Offer 2–4 options and a valid recommendation."));
         }
@@ -27,12 +20,7 @@ impl Goal {
             ));
         }
         for option in &choice.options {
-            short("Option title", &option.title, 40)?;
-            short("Option risk", &option.risk, 100)?;
             lines(&option.values, 6)?;
-            for value in &option.values {
-                short("Option value", value, 40)?;
-            }
             if option.values.len() != choice.measures.len() || option.impacts.len() > 12 {
                 return Err(Error::invalid(
                     "Compare the same measures and identify up to 12 affected tasks.",

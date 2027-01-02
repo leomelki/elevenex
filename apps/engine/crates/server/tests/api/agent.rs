@@ -1,6 +1,7 @@
 //! An agent that answers by itself. What it does follows from the prompt:
 //! `wait` anywhere in it pauses the answer until the test lets it go on, and
-//! `edit` changes a file. Its history outlives the engine.
+//! `edit` changes a file. It does neither for what the engine itself tells it. Its
+//! history outlives the engine.
 
 use base::{Error, Millis, Result};
 use harness::{
@@ -190,7 +191,9 @@ impl Conversation for Talk {
         let (inner, events, native) =
             (self.inner.clone(), self.events.clone(), self.native_id.clone());
         let text = prompt.text.clone();
-        let body = session::Envelope::decode(&text).text;
+        let told = session::Envelope::decode(&text);
+        let reminder = told.from.is_some_and(|from| from.title.as_deref() == Some("Elevenex"));
+        let body = if reminder { String::new() } else { told.text };
         inner.prompts.lock().push(text.to_string());
         let asked = self.item(Body::User(UserMessage {
             text: text.clone(),

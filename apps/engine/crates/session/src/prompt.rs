@@ -7,14 +7,14 @@
 //! | --- | --- |
 //! | `queued` | Ours. The agent has not seen it. |
 //! | `pending` | Handed over; no proof yet that the agent has it. |
-//! | `accepted` | The agent has it. |
+//! | `accepted` | The agent has it. The text stays until its turn is over: see [`lost`]. |
 //! | `failed` | The agent definitely does not. It may be retried under the same id. |
 //! | `unconfirmed` | Nobody can tell. Never sent again by us. |
 //! | `cancelled` | Withdrawn before the agent saw it. |
 
 use crate::{Envelope, images::Images, ledger};
 use base::{Error, Millis, Result, SessionId, digest_hex};
-use harness::PromptImage;
+use harness::{Item, PromptImage};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
 use store::{Connection, OptionalExtension, Outcome, Row, Transaction, params};
@@ -393,31 +393,67 @@ pub(crate) fn receipt(db: &Connection, id: &str) -> Outcome<Option<Receipt>> {
         .optional()?)
 }
 
-/// Everything still waiting or undelivered, in queue order.
-pub(crate) fn load(
-    db: &Connection,
-    images: &Images,
-    session: SessionId,
-) -> Outcome<(Vec<Arc<Queued>>, Vec<Undelivered>)> {
-    let mut queue = Vec::new();
-    let mut undelivered = Vec::new();
+/// What a conversation still has to do with.
+#[derive(Default)]
+pub(crate) struct Open {
+    pub queue: Vec<Arc<Queued>>,
+    pub undelivered: Vec<Undelivered>,
+    /// The agent took these, and was gone before their turn was over. Each with its item.
+    pub taken: Vec<(Arc<Queued>, Option<String>)>,
+}
+
+/// Everything still waiting, undelivered or in doubt, in queue order.
+pub(crate) fn load(db: &Connection, images: &Images, session: SessionId) -> Outcome<Open> {
+    let mut open = Open::default();
     let mut statement = db.prepare_cached(
-        "SELECT id, state, body, origin, from_session, created_at, error FROM prompt
+        "SELECT id, state, body, origin, from_session, created_at, error, item_id FROM prompt
          WHERE session_id = ?1 AND body IS NOT NULL ORDER BY position",
     )?;
     let mut rows = statement.query([session.get()])?;
     while let Some(row) = rows.next()? {
         let prompt = Arc::new(read(row, images)?);
         match PromptState::read(&row.get::<_, String>(1)?) {
-            PromptState::Queued => queue.push(prompt),
-            state => undelivered.push(Undelivered {
+            PromptState::Queued => open.queue.push(prompt),
+            PromptState::Accepted => open.taken.push((prompt, row.get(7)?)),
+            state => open.undelivered.push(Undelivered {
                 prompt,
                 state,
                 reason: row.get::<_, Option<String>>(6)?.unwrap_or_default().into(),
             }),
         }
     }
-    Ok((queue, undelivered))
+    Ok(open)
+}
+
+const UNSAVED: &str =
+    "The agent stopped before it saved this message. It may have begun to work on it.";
+/// Clocks of the agent and the engine, and how long a message may have waited.
+const SKEW: i64 = 60_000;
+
+/// Of messages that an agent took, those that its own history does not have: it was cut off
+/// before it wrote them down. They would be gone without a word.
+pub(crate) fn lost(
+    taken: Vec<(Arc<Queued>, Option<String>)>,
+    history: &[Arc<Item>],
+) -> (Vec<Undelivered>, Vec<Arc<Queued>>) {
+    let text = |raw: &str| Envelope::decode(raw).text.trim().to_owned();
+    let (lost, saved): (Vec<_>, Vec<_>) = taken.into_iter().partition(|(prompt, item)| {
+        let wanted = text(&prompt.text);
+        !history.iter().rev().any(|known| match &known.body {
+            harness::Body::User(message) => {
+                item.as_deref() == Some(&*known.id)
+                    || (known.at.0 == 0 || known.at.0 + SKEW >= prompt.at.0)
+                        && text(&message.text) == wanted
+            }
+            _ => false,
+        })
+    });
+    let lost = lost.into_iter().map(|(prompt, _)| Undelivered {
+        prompt,
+        state: PromptState::Unconfirmed,
+        reason: UNSAVED.into(),
+    });
+    (lost.collect(), saved.into_iter().map(|(prompt, _)| prompt).collect())
 }
 
 fn read(row: &Row<'_>, images: &Images) -> Outcome<Queued> {
@@ -454,7 +490,7 @@ pub(crate) fn unclaim(db: &Transaction<'_>, id: &str) -> Outcome<()> {
 /// Proof that the agent has it. Overrules doubt, never a withdrawal.
 pub(crate) fn accept(db: &Transaction<'_>, id: &str, item: Option<&str>) -> Outcome<()> {
     db.prepare_cached(
-        "UPDATE prompt SET state = 'accepted', body = NULL, error = NULL,
+        "UPDATE prompt SET state = 'accepted', error = NULL,
                 item_id = coalesce(?2, item_id), settled_at = coalesce(settled_at, ?3)
          WHERE id = ?1 AND state IN ('pending', 'accepted', 'unconfirmed')",
     )?
@@ -481,6 +517,32 @@ pub(crate) fn discard(db: &Transaction<'_>, id: &str) -> Outcome<()> {
          WHERE id = ?1 AND state IN ('queued', 'failed', 'unconfirmed')",
     )?
     .execute(params![id, Millis::now().0])?;
+    Ok(())
+}
+
+/// The turns of these are over, so the agent has saved them.
+pub(crate) fn kept(db: &Transaction<'_>, session: SessionId) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE prompt SET body = NULL
+         WHERE session_id = ?1 AND state = 'accepted' AND body IS NOT NULL",
+    )?
+    .execute([session.get()])?;
+    Ok(())
+}
+
+/// The agent took it and has no record of it. Never sent again by us.
+pub(crate) fn doubt(db: &Transaction<'_>, id: &str) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE prompt SET state = 'unconfirmed', error = ?2, settled_at = ?3
+         WHERE id = ?1 AND state = 'accepted'",
+    )?
+    .execute(params![id, UNSAVED, Millis::now().0])?;
+    Ok(())
+}
+
+/// Keep only the receipt. Without a body it is neither queued nor shown as undelivered.
+pub(crate) fn forget(db: &Transaction<'_>, id: &str) -> Outcome<()> {
+    db.prepare_cached("UPDATE prompt SET body = NULL WHERE id = ?1")?.execute([id])?;
     Ok(())
 }
 

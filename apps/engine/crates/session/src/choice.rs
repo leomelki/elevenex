@@ -68,7 +68,12 @@ impl Presets {
         self.presets.iter().find(|preset| preset.id == id)
     }
 
-    /// Explicit defaults win over what was used last.
+    /// Whether the person set or used an agent that is installed.
+    pub(crate) fn is_chosen(&self, used: &Used, known: &[&str]) -> bool {
+        [&self.harness, &used.harness].into_iter().flatten().any(|id| known.contains(&&**id))
+    }
+
+    /// Explicit defaults win over what was used last, and that over the first of `known`.
     pub(crate) fn start(&self, used: &Used, harness: Option<&str>, known: &[&str]) -> Start {
         let usable = |name: &&str| known.contains(name);
         let harness = harness

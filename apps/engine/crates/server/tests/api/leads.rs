@@ -1,6 +1,7 @@
 use crate::{browser::Agent, world::World};
 use serde_json::{Value, json};
 mod agents;
+mod delivery;
 mod desk;
 mod repos;
 const API: &str = "/api/desktop-workspace/leads";
@@ -87,7 +88,7 @@ async fn verification_completes_with_32_occupied_workspaces() {
     checker.call(&w, "worker_report", json!({
         "requestId":"checked","status":"checked","ticket":ticket,"note":"Verified",
         "evidence":{"candidate":candidate,"checks":[
-            {"criterion":"Build passes","observation":"Compiled the example","verdict":"passed"}
+            {"criterion":"Build passes","ran":"cargo test","observation":"Compiled the example","verdict":"passed"}
         ]}
     })).await.unwrap();
     let result = w.get(&detail).await.ok();
@@ -172,7 +173,7 @@ async fn integrated_builder_resumes_in_a_new_checkout_for_a_failed_check() {
             "worker_report",
             json!({"requestId":"failure","ticket":check,
             "status":"checked","note":"Needs changes","evidence":{"candidate":tip,"checks":[
-                {"criterion":"Build passes","observation":"Syntax error","verdict":"failed"}
+                {"criterion":"Build passes","ran":"cargo test","observation":"Syntax error","verdict":"failed"}
             ]}}),
         )
         .await
@@ -332,7 +333,7 @@ async fn real_checkout_return_integration_and_independent_check() {
             .unwrap_or_else(|| panic!("missing instructions for {tool}"));
         assert!(note.contains("own shell tool") && note.contains("read-only Git"), "{note}");
         assert!(note.contains("run_terminal only") && note.contains("take over"), "{note}");
-        assert!(note.contains("Leave Git writes to the Elevenex engine"), "{note}");
+        assert!(note.contains("Never stage, commit or merge with Git"), "{note}");
     }
     let update = received
         .into_iter()
@@ -355,7 +356,7 @@ async fn real_checkout_return_integration_and_independent_check() {
     let verifier = add(&w, &lead, 6, "verifier").await;
     let (checker, ticket) = dispatch(&w, &lead, 7, verifier).await;
     let proof = json!({"revision":8,"requestId":"check","ticket":ticket,"status":"checked","note":"Evidence returned","evidence":{
-        "candidate":tip,"checks":[{"criterion":"Build passes","observation":"Compiled the example","verdict":"passed"}],"gaps":"Windows only","risk":"Portability","undo":"Revert the change"}});
+        "candidate":tip,"checks":[{"criterion":"Build passes","ran":"cargo test","observation":"Compiled the example","verdict":"passed"}],"gaps":"Windows only","risk":"Portability","undo":"Revert the change"}});
     let mut wrong = proof.clone();
     wrong["requestId"] = json!("wrong-tip");
     wrong["evidence"]["candidate"] = plan["candidate"].clone();

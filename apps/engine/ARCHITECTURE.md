@@ -135,6 +135,10 @@ New conversations remember the last mode used with that agent. Older and
 imported conversations with no mode also use Auto. An explicit **Ask first**
 is a saved choice. Auto leaves tool review to the provider.
 
+A new conversation uses the person's default agent, or else the one used last. On a machine
+without either it is the first in the menu that is known to be able to answer (`session/src/able.rs`).
+What agents say is kept, and nobody waits more than 50 ms for one that has not said anything.
+
 In **Full auto**, once the provider accepts the switch, the session approves
 pending and incoming tool permission requests once each. It never saves an
 allow rule. Plan mode suspends automatic approvals. Questions, plan reviews,
@@ -167,6 +171,9 @@ its own tool permissions against the new choice immediately.
 A prompt is `pending` before it is written to the agent, `accepted` once the
 agent owns it, `failed` on a definite refusal and `unconfirmed` if the engine
 or the agent died in between. Unconfirmed prompts are never resent by us.
+The text of an accepted prompt is kept until its turn is over. If the turn was cut off, the next
+load of the conversation looks for it in the agent's own history. A message that is not there
+would be gone without a word, so it is shown as unconfirmed.
 
 `chat` merges saved history with the actor's live tail, by id, in one order,
 and serves windows of it. A stream cursor names a feed, a history revision and
@@ -236,6 +243,29 @@ command checks. A prompt alone cannot grant access.
   reads return `unchanged` unless `full` is requested. Workers see only their
   assignment. The initial prompt, receipts and automatic return messages
   carry the revision, candidate and relevant task tips.
+- **Handing in.** Work that nobody hands in is lost, so the engine keeps these rules itself.
+  It reminds an agent in its own name, once for each state, when a turn ends well and nothing
+  follows: no prompt, news, background work, decision or stop by a person. There is no timer and
+  nothing is polled. Two things end in a reminder:
+  - A worker whose ticket is still open. `reminder::hand_in` decides it in the transaction that
+    ends the turn, so the lead hears of the next turn instead. If that brings no report either,
+    the lead is woken and its note says so.
+  - A lead that comes to rest although only it can go on (`leads/reminders.rs`): edits that are
+    not committed, a result that is not combined, a task that never started, a candidate that
+    nobody checked. Not while the goal is paused, closed or has an open question, and not while
+    somebody works, is blocked or has taken a checkout over. What a reminder leads to can be the
+    reason for one of another kind, never of the same.
+
+  A reminder is a prompt whose id follows from what it is about, a ticket or the state of the
+  checkouts. Its row is the record, so a restart does not repeat it. One that never reached the
+  agent leaves no row. It gives way to every other prompt. It names Elevenex as its sender, so no
+  window shows it as a message of the person, and it approves nothing.
+- What the person reads at a glance has a length (`lengths.rs`). It is checked before a request is
+  claimed, for all lines at once. A request of an agent that was refused and changed nothing frees
+  its `requestId`, so the corrected call may have the same one.
+- A goal is called what its first message begins with. `lead_plan` may name it better, and so does
+  a `lead_commit` without a plan, as long as the name is still that one (`naming.rs`). A name that
+  a person gave stays. A worker's conversation is called what its task is called.
 - Leads and workers use their own shell tools for read-only Git commands,
   builds, tests and background jobs. The engine handles commits through
   `worker_report` and integration through `lead_integrate`. Reserve
@@ -262,7 +292,8 @@ command checks. A prompt alone cannot grant access.
 - **Folders.** An agent may build and write in its own checkout, and in others only if
   it is given them when it starts. `leads::folders` says which, whatever the harness: a
   lead gets the checkouts of its other repositories, a verifier at work the copies made
-  for it, everybody else none. They end with the assignment and with the goal.
+  for it, everybody else none. They end with the assignment and with the goal. A builder is told
+  where the combined work of the other repositories is, to read it.
 - **A repository that joins later.** The agent of the lead is then outdated.
   `Sessions::renew` lets it finish its turn and background work, ends it before the next
   prompt and goes on with a new process in the same conversation. The actor does this
@@ -282,16 +313,23 @@ command checks. A prompt alone cannot grant access.
   of them, or a repository that joins later, makes it stale.
 - `lead_commit` commits exactly the files the lead names in one of its checkouts.
   It refuses if anything else changed there, if a builder owns one of them or if
-  the candidate moved. The result needs the same independent check.
+  the candidate moved. Without a plan the first line of its message becomes the only outcome.
+  `lead_plan` accepts such edits while branch and commit are where the plan says. Giving out and
+  combining work need a clean checkout. The result needs the same independent check.
+- `lead_dispatch` can add paths to the scope of a task, with the same check for overlaps.
 - A lead may choose harness, model and effort for a worker, and raise model and
   effort when it dispatches again. `Sessions::choose_agent` checks the catalog before
   anything is made. A preset the person set for the role wins. A chosen agent gets
-  the permissions the person uses with it, and never more than the lead has. The
-  start prompt lists the installed agents. It waits at most 300 ms for their models.
+  the permissions the person uses with it, and never more than the lead has. Without a choice
+  it is the person's default agent, or else that of the lead (`Sessions::usual_agent`), not the
+  one used last somewhere. The start prompt lists the installed agents. It waits at most
+  300 ms for their models.
 - The first message is delivered whole. The plan keeps its first 8,000 characters.
 - The display revision advances with each update. Progress notes leave the
   decision revision and ticket intact. Plans, integration, questions and
-  results require a current decision revision. Dispatch and hold check the
+  results require a current decision revision. Combining a named tip and attaching a named
+  document need one since the last message of the person. Answering, deferring, accepting and pausing name
+  what they are about and are refused only if that has changed. Dispatch and hold check the
   worker. A report needs its live assignment ticket and session. Direct chat
   sends advance the decision revision in the prompt transaction.
 - `desk.rs` builds the compact card with the plan. Decisions, unread answers
@@ -323,7 +361,8 @@ command checks. A prompt alone cannot grant access.
   one-task recovery.
 - `workspaces.rs` returns lead-created temporary checkouts after integration
   for builders, or after a final investigation or verification report. It waits
-  for the agent to finish its turn and checks ownership, revision and activity.
+  for the agent to finish its turn and checks ownership, revision and activity. The copies of a
+  verifier go before its own checkout, so no card names them as left open meanwhile.
   Changes, unsent work, a takeover or **Keep open** prevent automatic release.
   The task moves to finished history. Its branch or pinned commit, conversation
   and evidence survive. Dispatching a correction restores the original task
@@ -338,7 +377,8 @@ command checks. A prompt alone cannot grant access.
   once per plan change, and sends what reads differently. Nothing is written and
   no other window is told.
 - `Sessions::assign_linked` opens the same delegation ledger as an assignment
-  within one task. Turn completion, failure and provider decisions wake the
+  within one task. A lead gets one return of a worker, however often it was steered, with the
+  whole note and up to 6,000 bytes of its reply. Turn completion, failure and provider decisions wake the
   caller without a window. The lead schedules the next tool call. It can reuse
   owners for corrections. A report, a preference answer and a provider approval
   have separate authority. Provider approvals stay in the original conversation.
@@ -348,7 +388,8 @@ command checks. A prompt alone cannot grant access.
   240,000 bytes with at most 64 linked tasks and 16 prerequisites per task.
 - `evidence.rs` checks the verifier's snapshot, ordered criteria, measurements,
   counts and pinned image artefacts. A short observation accompanies each
-  check. Only results on the current candidate count. A new verifier may name
+  check, and `ran` names what was run for it, which is added to the note. A pass from reading
+  alone is sent back once: some changes have nothing that could run. Only results on the current candidate count. A new verifier may name
   a failed task it replaces. The timeline keeps the failure and the fix.
 - Only the clean, named checkout that holds a repository's candidate may receive
   a matching returned commit.

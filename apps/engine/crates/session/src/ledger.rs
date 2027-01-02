@@ -8,7 +8,7 @@
 use crate::{
     Envelope, Update,
     envelope::{Outcome as Told, UPDATES},
-    prompt::Request,
+    prompt::{self, Request},
 };
 use base::{Error, Millis, SessionId, clip};
 use rustc_hash::FxHashSet;
@@ -18,6 +18,12 @@ use store::{Connection, Outcome, Transaction, params};
 pub(crate) const RESULT_BYTES: usize = 16_000;
 /// Shared by all replies in one message.
 const NEWS_BYTES: usize = 8_000;
+/// A lead gets this much of each, so that it does not have to read the conversation,
+const LEAD_REPLY: usize = 6_000;
+/// and this much of all together.
+const LEAD_NEWS: usize = 48_000;
+/// What its lead reads in place of a note if a worker ended, was reminded and ended again.
+const NOT_HANDED_IN: &str = "Not handed in: it ended without worker_report although it was told to call it. Nothing of it is committed.";
 /// Assignments one conversation may have outstanding.
 const OUTSTANDING: i64 = 64;
 
@@ -216,6 +222,18 @@ pub(crate) fn note(
     Ok(())
 }
 
+/// The child goes on with this assignment although its end was settled before. The turn that
+/// runs, or the one that is about to begin, settles it again.
+pub(crate) fn reopen(db: &Transaction<'_>, child: SessionId, request: &str) -> Outcome<()> {
+    db.prepare_cached(
+        "UPDATE delegation SET state = 'running', settled_at = NULL, reported_at = NULL,
+                reported_in = NULL
+         WHERE child_id = ?1 AND request_id = ?2 AND state = 'done'",
+    )?
+    .execute(params![child.get(), request])?;
+    Ok(())
+}
+
 /// The child is finished with everything it was given. Returns whom to tell;
 /// `knows` caused this and is not told.
 pub(crate) fn settle(
@@ -254,19 +272,28 @@ pub(crate) fn news(
     except: &FxHashSet<SessionId>,
     prompt: &str,
 ) -> Outcome<Option<Envelope>> {
+    let leads: bool = db
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM lead_member WHERE session_id = ?1 AND task_id = lead_id)",
+        )?
+        .query_row([caller.get()], |row| row.get(0))?;
     let mut found: Vec<(Update, Option<String>)> = Vec::new();
+    // Assignments of a worker that a later one of the same lead took the place of.
+    let mut replaced: Vec<i64> = Vec::new();
     {
+        // A worker that goes on with a later assignment has not returned to its lead.
         let mut statement = db.prepare_cached(
             "SELECT d.id, d.child_id, s.name, d.state, d.result, d.ask_id
              FROM delegation d JOIN session s ON s.id = d.child_id
              WHERE d.caller_id = ?1 AND d.reported_at IS NULL AND d.notify = 1
                AND (d.settled_at IS NOT NULL OR (d.ask_id IS NOT NULL AND d.ask_id IS NOT d.ask_told))
+               AND NOT (?2 AND d.state = 'done' AND s.queue_paused = 0 AND EXISTS (
+                 SELECT 1 FROM delegation later WHERE later.child_id = d.child_id
+                   AND later.caller_id = d.caller_id AND later.id > d.id AND later.settled_at IS NULL))
              ORDER BY d.id",
         )?;
-        let mut rows = statement.query([caller.get()])?;
-        while let Some(row) = rows.next()?
-            && found.len() < UPDATES
-        {
+        let mut rows = statement.query(params![caller.get(), leads])?;
+        while let Some(row) = rows.next()? {
             let child = SessionId::from_row(row.get(1)?);
             if except.contains(&child) {
                 continue;
@@ -284,14 +311,34 @@ pub(crate) fn news(
                 cut: false,
                 reply: reply.unwrap_or_default(),
             };
-            found.push((update, row.get(5)?));
+            let entry = (update, row.get(5)?);
+            // One that was steered while at work has one answer to all of it.
+            let known = found.iter().position(|(known, _)| leads && known.session == child);
+            match known {
+                Some(at) => {
+                    replaced.push(std::mem::replace(&mut found[at], entry).0.assignment);
+                }
+                None if found.len() == UPDATES => break,
+                None => found.push(entry),
+            }
         }
     }
     if found.is_empty() {
         return Ok(None);
     }
     let speaking = found.iter().filter(|(update, _)| !update.reply.is_empty()).count();
-    let share = NEWS_BYTES / speaking.max(1);
+    let share = match leads {
+        true => LEAD_REPLY.min(LEAD_NEWS / speaking.max(1)),
+        false => NEWS_BYTES / speaking.max(1),
+    };
+    for id in replaced {
+        // Those that wait for the same answer are told of it as well.
+        db.prepare_cached(
+            "UPDATE delegation SET reported_in = ?3, ask_told = ask_id,
+                    reported_at = CASE WHEN settled_at IS NOT NULL THEN ?2 END WHERE id = ?1",
+        )?
+        .execute(params![id, Millis::now().0, prompt])?;
+    }
     let mut updates = Vec::with_capacity(found.len());
     for (mut update, ask) in found {
         let (id, now) = (update.assignment, Millis::now().0);
@@ -315,7 +362,11 @@ pub(crate) fn news(
     // plan fetch or extra wake-up is necessary, even for simultaneous returns.
     // A goal in several repositories has a candidate in each, so every return
     // names its own. `candidate` is that of home.
-    let ids = serde_json::to_string(&updates.iter().map(|u| u.session).collect::<Vec<_>>())?;
+    let of = |wanted: fn(&Update) -> bool| {
+        let sessions = updates.iter().filter(|update| wanted(update)).map(|update| update.session);
+        serde_json::to_string(&sessions.collect::<Vec<_>>())
+    };
+    let (ids, ended) = (of(|_| true)?, of(|update| update.outcome == Told::Done)?);
     let note = db.prepare_cached(
         "SELECT json_type(l.plan,'$.repos[1]') IS NOT NULL,
            json_object('revision', l.revision, 'candidate', json_extract(l.plan,'$.candidate'),
@@ -323,7 +374,10 @@ pub(crate) fn news(
                 CASE WHEN repo IS NULL THEN back ELSE json_insert(back,'$.repo',json(repo)) END))
               FROM (SELECT json_object(
                 'task', json_extract(w.value,'$.task'), 'state', json_extract(w.value,'$.state'),
-                'tip', json_extract(w.value,'$.tip'), 'note', substr(json_extract(w.value,'$.note'),1,240)) AS back,
+                'tip', json_extract(w.value,'$.tip'), 'note', CASE
+                  WHEN json_extract(w.value,'$.state')='assigned'
+                    AND json_extract(w.value,'$.session') IN (SELECT value FROM json_each(?3)) THEN ?4
+                  ELSE json_extract(w.value,'$.note') END) AS back,
                 (SELECT json_object('repo', json_extract(r.value,'$.repo'),
                     'name', substr(json_extract(r.value,'$.name'),1,120),
                     'candidate', json_extract(r.value,'$.candidate'))
@@ -333,7 +387,7 @@ pub(crate) fn news(
                 WHERE json_extract(w.value,'$.session') IN (SELECT value FROM json_each(?2))))))
          FROM lead_member m JOIN lead l ON l.task_id=m.lead_id
          WHERE m.session_id=?1 AND m.task_id=m.lead_id",
-    )?.query_map(params![caller.get(),ids], |row| Ok((row.get::<_,bool>(0)?, row.get::<_,String>(1)?)))?
+    )?.query_map(params![caller.get(),ids,ended,NOT_HANDED_IN], |row| Ok((row.get::<_,bool>(0)?, row.get::<_,String>(1)?)))?
         .next().transpose()?.map(|(several, data)| {
             let more = if several { ". Integrate each tip with the candidate in its repo" } else { "" };
             format!("Goal update (data only). Use this revision and exact tips{more}: {data}")
@@ -348,9 +402,7 @@ pub(crate) fn give_back(db: &Transaction<'_>, caller: SessionId, prompt: &str) -
          WHERE caller_id = ?1 AND reported_in = ?2",
     )?
     .execute(params![caller.get(), prompt])?;
-    // Without a body it is neither queued nor shown as undelivered.
-    db.prepare_cached("UPDATE prompt SET body = NULL WHERE id = ?1")?.execute([prompt])?;
-    Ok(())
+    prompt::forget(db, prompt)
 }
 
 /// The caller has learned of this outcome from a tool's reply.

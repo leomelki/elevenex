@@ -1,5 +1,5 @@
 use super::{Leads, Request, repos::Search};
-use base::{Error, Result, SessionId};
+use base::{Error, Result, SessionId, digest_hex};
 use harness::Later;
 use mcp::{Answer, Effect, Info, ToolSet};
 use serde_json::{Map, Value, json};
@@ -8,17 +8,17 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_plan",
         "plan",
-        "Set 1–8 distinct, testable outcomes (40 characters each). Summary and next are short, different lines (60 each). Use the latest receipt revision. Reconcile a moved clean lead tip.",
+        "Set 1–8 distinct, testable outcomes of 3–4 words (40 characters). Summary and next differ, up to 8 words (60). title names the goal (40). Use the latest revision, first 1. Reconcile a moved clean lead tip.",
     ),
     (
         "lead_task",
         "add",
-        "Create a task in an isolated checkout, then dispatch separately. Name the outcome (40 characters), group by area (32). Give relative path boundaries and prerequisite IDs. repo is an id or absolute folder of another repository, which joins the goal. A verifier gets a pinned snapshot of its repository and the others the goal changed. Use replaces for a failed verifier task. harness, model and effort choose the agent, why says it in a few words (60).",
+        "Create a task in an isolated checkout, then dispatch separately. Name the outcome (40 characters), group by area (32). scope has paths you have seen, or . for all. after has child ids only. repo is an id or absolute folder, which joins the goal. A verifier gets a pinned snapshot of all repositories the goal changed. Use replaces for a failed verifier. harness, model and effort choose the agent, why says it (60).",
     ),
     (
         "lead_dispatch",
         "dispatch",
-        "Dispatch a ready child or steer its owner. After a failed check, dispatch the original builder for corrections, with a stronger model or effort if needed. Its workspace is restored automatically. The final reply wakes this lead.",
+        "Dispatch a ready child or steer its owner. The brief goes along: add only news. scope adds paths. After a failed check, dispatch the original builder for corrections, with a stronger model or effort if needed. The final reply wakes this lead.",
     ),
     (
         "lead_hold",
@@ -33,7 +33,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     (
         "lead_commit",
         "commit",
-        "Commit a small change you made yourself in your own checkout: your folder, or with repo the one lead_task answered as checkout. Name every file you changed and the candidate you started from. The engine commits exactly those and moves the candidate. Follow with independent verification.",
+        "Commit a small change you made yourself in your own checkout: your folder, or with repo the one lead_task answered as yourCheckout. Name every file you changed and the candidate you started from. Without a plan the first line of message becomes it. Follow with independent verification.",
     ),
     (
         "lead_result",
@@ -82,20 +82,24 @@ fn schema(action: &str) -> Value {
         json!({"kind":{"type":"string","enum":["risk","untested"]},"text":short(50)}),
         &["kind", "text"],
     );
+    let ran = json!({"type":"string","maxLength":120,
+        "description":"The test, command or page you ran for it. Empty if you only read, which is untested."});
     let finding = object(
-        json!({"criterion":s,"verdict":{"type":"string","enum":["passed","failed","untested"]},"observation":short(120),"proof":proof}),
-        &["criterion", "verdict", "observation"],
+        json!({"criterion":s,"verdict":{"type":"string","enum":["passed","failed","untested"]},"ran":ran,"observation":short(120),"proof":proof}),
+        &["criterion", "verdict", "ran", "observation"],
     );
     let repo = json!({"anyOf":[n,s]});
     let mut fields = match action {
         "plan" => {
-            json!({"summary":short(60),"next":short(60),"criteria":{"type":"array","minItems":1,"maxItems":8,"items":short(40)}})
+            json!({"summary":short(60),"next":short(60),"criteria":{"type":"array","minItems":1,"maxItems":8,"items":short(40)},"title":short(40)})
         }
         "add" => {
             json!({"name":short(40),"group":short(32),"brief":s,"scope":array(&s),"after":array(&n),"replaces":n,"role":{"type":"string","enum":["builder","investigator","verifier"]},
             "repo":repo,"harness":s,"model":s,"effort":s,"why":short(60)})
         }
-        "dispatch" => json!({"child":n,"instruction":s,"model":s,"effort":s}),
+        "dispatch" => {
+            json!({"child":n,"instruction":s,"scope":array(&s),"model":s,"effort":s})
+        }
         "commit" => json!({"files":array(&s),"message":s,"repo":repo,"candidate":s}),
         "hold" => json!({"child":n,"reason":s}),
         "integrate" => json!({"child":n,"tip":s,"candidate":s}),
@@ -119,11 +123,24 @@ fn schema(action: &str) -> Value {
         .map(String::as_str)
         .filter(|k| {
             !matches!(*k, "evidence" | "replaces" | "repo" | "harness" | "model" | "effort" | "why")
+                && (!matches!(*k, "title" | "scope") || action == "add")
                 && (*k != "files" || action == "commit")
                 && (*k != "revision" || !is_ordered(action))
         })
         .collect::<Vec<_>>();
     object(fields.clone(), &required)
+}
+
+/// Some verifiers put what belongs into `evidence` beside it. What they mean is clear.
+fn gather_evidence(args: &mut Map<String, Value>) {
+    for key in ["candidate", "checks", "headline", "open"] {
+        if let Some(value) = args.remove(key)
+            && let Some(evidence) =
+                args.entry("evidence").or_insert_with(|| json!({})).as_object_mut()
+        {
+            evidence.entry(key).or_insert(value);
+        }
+    }
 }
 
 impl ToolSet for Leads {
@@ -179,8 +196,15 @@ impl ToolSet for Leads {
                 .find(|t| t.0 == name)
                 .ok_or_else(|| Error::invalid("Unknown goal tool."))?;
             let revision = args.remove("revision").or_else(|| is_ordered(action).then(|| json!(0)));
-            let id = args.remove("requestId");
+            if *action == "report" {
+                gather_evidence(&mut args);
+            }
+            let id = args.remove("requestId").filter(|id| !id.is_null());
             args.insert("action".into(), json!(action));
+            // Without an id the call is its own: the same one again is a repeat, not a second one.
+            let id = id.unwrap_or_else(|| {
+                json!(digest_hex([json!([revision, args]).to_string().as_bytes()]))
+            });
             let request: Request = serde_json::from_value(
                 json!({"task":task,"requestId":id,"revision":revision,"command":args}),
             )
@@ -190,6 +214,12 @@ impl ToolSet for Leads {
                     "The plan changed. Use lead_brief once to recover, then use receipt revisions.",
                 )
                 .code("stale-plan")),
+                // The engine says it to a person as well, who has no such tool.
+                Err(error) if error.has_code("dirty-candidate") && name != "lead_commit" => {
+                    let said =
+                        format!("{} Deliver your own edits with lead_commit.", error.message());
+                    Err(Error::conflict(said).code("dirty-candidate"))
+                }
                 result => result.map(Answer::from),
             }
         })

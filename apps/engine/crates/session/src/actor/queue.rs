@@ -5,12 +5,13 @@ use super::{
     turn::{Sending, hand_over, outgoing},
 };
 use crate::{
-    By, Mode, Origin, PromptState, Queued, Receipt,
+    By, Mode, Origin, PromptState, Queued, Receipt, Rest,
     envelope::Outcome as Told,
     hub::closing,
     images::Images,
     ledger,
     prompt::{self, NewPrompt},
+    reminder,
     view::blocks,
 };
 use base::{Error, Result, SessionId, TaskId, Topic};
@@ -75,6 +76,7 @@ impl Actor {
                 return Err(error);
             }
         }
+        self.unsay().await;
         self.facts.paused &= !resumes;
         self.news |= resumes && self.facts.delegates;
         let now = person && prompt.mode != Mode::Queue && self.facts.paused;
@@ -130,14 +132,26 @@ impl Actor {
         if self.steering.is_some() || self.given_until.is_some() || self.comparing.is_some() {
             return false;
         }
+        let reminds = self.queue.iter().any(|waiting| reminder::is(&waiting.prompt));
+        if reminds && self.news && self.collect_news().await {
+            self.unsay().await;
+        }
         let next = self.queue.iter().position(|waiting| waiting.now || !self.facts.paused);
         if let Some(waiting) = next.and_then(|at| self.queue.remove(at)) {
             self.error = None;
+            self.reminded = reminder::is(&waiting.prompt).then(|| waiting.prompt.id.clone());
             self.sending = Some(Sending::new(waiting.prompt));
             self.publish();
             return true;
         }
-        self.news && !self.facts.paused && self.collect_news().await
+        if self.news && !self.facts.paused && self.collect_news().await {
+            return true;
+        }
+        if let Some(reminded) = self.rested.filter(|_| self.is_at_rest()) {
+            self.rested = None;
+            self.hub.rested(Rest { session: self.id, reminded });
+        }
+        false
     }
 
     pub(super) async fn step_steer(&mut self) -> bool {
@@ -189,6 +203,8 @@ impl Actor {
         match result {
             // Taken, and read once it shows up in the transcript.
             Ok(()) => {
+                // The turn is about more than the reminder it began with.
+                self.reminded = None;
                 self.given.push((prompt, false));
                 if self.turn.is_none() {
                     self.given_until = Some(Instant::now() + self.hub.limits.linger);
@@ -229,6 +245,47 @@ impl Actor {
         true
     }
 
+    // What the engine says by itself.
+
+    /// Say this if the conversation still rests and it was not said before.
+    pub(super) async fn remind(&mut self, new: NewPrompt) -> Result<bool> {
+        if !self.is_at_rest() {
+            return Ok(false);
+        }
+        let (session, prompt) = (self.id, Arc::new(new.queued.clone()));
+        let fresh = self.hub.store.write(move |db| {
+            let fresh = !reminder::said(db, &new)?;
+            if fresh {
+                new.insert(db, session)?;
+            }
+            Ok(fresh)
+        });
+        if !fresh.await? {
+            return Ok(false);
+        }
+        self.queue.push_back(Waiting::new(prompt));
+        self.publisher.listed();
+        Ok(true)
+    }
+
+    /// Take back a reminder that the agent does not have yet: there is something else to do
+    /// now, or nothing may be done. It can still be said later. False if there was none.
+    pub(super) async fn unsay(&mut self) -> bool {
+        if self.sending.as_ref().is_some_and(|sending| reminder::is(&sending.prompt)) {
+            self.recall().await;
+        }
+        let waiting = self.queue.iter().map(|waiting| &waiting.prompt);
+        let ids: Vec<_> =
+            waiting.filter(|prompt| reminder::is(prompt)).map(|prompt| prompt.id.clone()).collect();
+        if ids.is_empty() {
+            return false;
+        }
+        self.queue.retain(|waiting| !reminder::is(&waiting.prompt));
+        self.publisher.listed();
+        self.write(move |db| ids.iter().try_for_each(|id| reminder::unsay(db, id))).await;
+        true
+    }
+
     // What a person can do with the queue.
 
     /// Put a prompt back that has not been handed over. It goes first again.
@@ -252,6 +309,7 @@ impl Actor {
         self.withdraw(vec![prompt.clone()], None).await?;
         self.queue.retain(|waiting| *waiting.prompt.id != *id);
         self.undelivered.retain(|entry| *entry.prompt.id != *id);
+        self.settle_over().await;
         self.stopped();
         Ok(())
     }

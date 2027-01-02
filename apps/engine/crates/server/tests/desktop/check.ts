@@ -505,7 +505,7 @@ const checker = (await lead('lead_task', { ...part, role: 'verifier', name: 'Buy
 assert.equal((await shopCard()).support?.length, 2, 'it gets a copy of the other repository');
 const both = (await shopPlan()).goal;
 await work(checker, async () => ({ status: 'checked', evidence: { candidate: both.candidate, headline: 'Both shops sell',
-  checks: [{ criterion: 'Both shops sell', verdict: 'passed', observation: 'Bought one thing in each' }] } }));
+  checks: [{ criterion: 'Both shops sell', verdict: 'passed', ran: 'Both shops', observation: 'Bought one thing in each' }] } }));
 await eventually('the copy is put away', async () => (await shopCard()).support?.length === 1);
 const proven = await shopPlan();
 assert.deepEqual([proven.goal.proof?.stale, proven.goal.proof?.candidates], [false, [{ repo: other.repo, candidate: both.repos![1]!.candidate }]]);

@@ -125,12 +125,8 @@ impl Leads {
     async fn release_worker(&self, goal: &Goal, worker: &Worker) {
         // A cleanup failure must never turn a recorded result into a failed
         // assignment. Work rechecks temporary ownership, idle and clean state.
-        match self.try_release(goal, worker).await {
-            Ok(true) => self.release_pins(goal, &worker.pins).await,
-            Ok(false) => {}
-            Err(error) => {
-                tracing::debug!(?error, task = %worker.task, "leaving worker checkout in place");
-            }
+        if let Err(error) = self.try_release(goal, worker).await {
+            tracing::debug!(?error, task = %worker.task, "leaving worker checkout in place");
         }
     }
 
@@ -153,6 +149,12 @@ impl Leads {
             || head.commit.is_none_or(|tip| tip.to_string() != *expected)
         {
             return Ok(false);
+        }
+        if !worker.pins.is_empty() {
+            // Its copies go first, and only with it. A card that is read in between would name
+            // them as left open, since their verifier is done.
+            self.clean(worker.task, &worker.branch).await?;
+            self.release_pins(goal, &worker.pins).await;
         }
         self.work.finish_temporary(worker.task, goal.session).await?;
         self.work.settled(worker.task, SETTLE).await?;

@@ -149,3 +149,63 @@ async fn delegated_work_that_was_lost_is_reported_once_the_caller_goes_on() {
     let page = world.sessions.list(query).await.unwrap();
     assert_eq!(page.rows.len(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_message_the_agent_did_not_save_is_shown_and_never_sent_again() {
+    let world = World::new().await;
+    let id = world.session().await;
+    let picture = harness::PromptImage { mime: "image/png".into(), data: "aGVsbG8=".into() };
+    let draft = Draft { images: vec![picture], ..Draft::text("Build a shop") };
+    let receipt = world.sessions.send(id, draft).await.unwrap();
+    let mut agent = world.fake.next().await;
+    let prompt = agent.takes().await;
+    agent.starts(&prompt).await;
+    world.until(id, |now| now.turn.item.is_some()).await;
+    assert_eq!(world.state(&receipt).await, "accepted");
+
+    // Its first turn was cut off before the agent wrote anything down.
+    let world = world.crash().await;
+    settle().await;
+    let now = world.sessions.snapshot(id).await.unwrap();
+    let [lost] = &now.undelivered[..] else { panic!("{:?}", now.undelivered) };
+    assert_eq!((&*lost.prompt.text, lost.state), ("Build a shop", PromptState::Unconfirmed));
+    assert!(lost.reason.contains("before it saved this message"), "{}", lost.reason);
+    assert!(now.queue.is_empty() && world.fake.starts.lock().is_empty(), "nobody sent it again");
+    assert_eq!(world.state(&receipt).await, "unconfirmed");
+    // That is for a person to say, and it is still whole.
+    world.sessions.retry(id, &receipt.id, true).await.unwrap();
+    let mut agent = world.fake.next().await;
+    let prompt = agent.takes().await;
+    assert_eq!((&*prompt.id, prompt.images.len()), (&*receipt.id, 1));
+    agent.starts(&prompt).await;
+    agent.says("Here it is.").await;
+    agent.ends().await;
+    world.idle(id).await;
+    let open = "SELECT count(*) || '' FROM prompt WHERE body IS NOT NULL";
+    assert_eq!(world.sql(open).await, "0", "a turn that is over needs no copy");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_in_the_agents_history_is_shown_once() {
+    for (at, text, is_there) in [(0, "Go on", true), (1, "Go on", false), (0, "Else", false)] {
+        let world = World::new().await;
+        let id = world.session().await;
+        world.send(id, "Go on").await;
+        let mut agent = world.fake.next().await;
+        let prompt = agent.takes().await;
+        agent.starts(&prompt).await;
+        world.until(id, |now| now.turn.item.is_some()).await;
+        // The same words from long ago are another message.
+        let text = UserMessage { text: text.into(), ..UserMessage::default() };
+        let body = harness::Body::User(text);
+        world.fake.save(
+            &agent.native_id,
+            &[Arc::new(Item { id: "x".into(), at: base::Millis(at), body })],
+        );
+        let world = world.crash().await;
+        let now = world.sessions.snapshot(id).await.unwrap();
+        assert_eq!(now.undelivered.is_empty(), is_there, "{at}");
+        let open = "SELECT count(*) || '' FROM prompt WHERE body IS NOT NULL";
+        assert_eq!(world.sql(open).await, if is_there { "0" } else { "1" });
+    }
+}

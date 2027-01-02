@@ -2,6 +2,11 @@ use base::{Error, ProjectId, RepoId, Result, SessionId, TaskId};
 use serde::{Deserialize, Serialize};
 use session::Mode;
 
+/// How long an outcome and the name of a task may be.
+pub const OUTCOME: usize = 40;
+/// What a lead may call its goal.
+pub const TITLE: usize = 40;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Goal {
@@ -371,6 +376,9 @@ pub struct Finding {
     pub verdict: Verdict,
     pub observation: String,
     pub proof: Option<Visual>,
+    /// What the verifier ran for it. Checked and added to its note, and no part of the plan.
+    #[serde(default, skip_serializing)]
+    pub ran: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -450,6 +458,9 @@ pub enum Command {
         summary: String,
         next: String,
         criteria: Vec<String>,
+        /// A better name for the goal than the start of its message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     Add {
         name: String,
@@ -476,6 +487,9 @@ pub enum Command {
     Dispatch {
         child: TaskId,
         instruction: String,
+        /// Paths it may change in addition.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -612,15 +626,6 @@ pub fn check(text: &str, max: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn short(field: &str, text: &str, max: usize) -> Result<()> {
-    if text.trim().is_empty() || text.chars().count() > max || text.chars().any(char::is_control) {
-        return Err(Error::invalid(format!(
-            "{field} needs one line of 1–{max} characters. Shorten it and submit with a new requestId."
-        )));
-    }
-    Ok(())
-}
-
 pub fn lines(values: &[String], max: usize) -> Result<()> {
     if values.is_empty() || values.len() > max {
         return Err(Error::invalid(format!("Provide 1 to {max} entries.")));
@@ -630,20 +635,26 @@ pub fn lines(values: &[String], max: usize) -> Result<()> {
 
 impl Goal {
     pub fn worker(&self, id: TaskId) -> Result<&Worker> {
-        self.workers
-            .iter()
-            .find(|w| w.task == id)
-            .ok_or_else(|| Error::forbidden("This task is outside the goal."))
+        self.workers.iter().find(|w| w.task == id).ok_or_else(|| {
+            Error::forbidden(format!("Task {id} is not a task of this goal. {}", self.children()))
+        })
     }
 
     pub fn change(&mut self, id: TaskId) -> Result<&mut Worker> {
-        let w = self
-            .workers
-            .iter_mut()
-            .find(|w| w.task == id)
-            .ok_or_else(|| Error::forbidden("This task is outside the goal."))?;
-        w.changed = self.revision;
+        self.worker(id)?;
+        let revision = self.revision;
+        let w = self.workers.iter_mut().find(|w| w.task == id).ok_or_else(stale)?;
+        w.changed = revision;
         Ok(w)
+    }
+
+    /// What an agent may have meant that named another task.
+    pub fn children(&self) -> String {
+        if self.workers.is_empty() {
+            return "It has none yet.".into();
+        }
+        let ids = self.workers.iter().map(|w| w.task.to_string()).collect::<Vec<_>>();
+        format!("Use the child ids lead_task answered: {}.", ids.join(", "))
     }
 
     /// Work joined the candidate of a repository.

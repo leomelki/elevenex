@@ -458,6 +458,12 @@ async fn news_that_cannot_be_delivered_stays_owed_without_a_loop() {
     world.fake.refuse.lock().push_back(Some(base::Error::unavailable("Signed out.")));
     p.worker.says("Finished.").await;
     p.worker.ends().await;
+    for _ in 0..50 {
+        settle().await;
+        if world.fake.starts.lock().len() == 3 {
+            break;
+        }
+    }
     pass(Duration::from_secs(600)).await;
     let starts = world.fake.starts.lock().len();
     assert_eq!(starts, 3, "one attempt");

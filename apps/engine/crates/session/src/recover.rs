@@ -1,6 +1,6 @@
 //! What an earlier run of the engine left behind.
 
-use crate::hub::Hub;
+use crate::{hub::Hub, reminder};
 use base::{Millis, Result};
 use std::path::PathBuf;
 use store::{Outcome, Transaction, params};
@@ -41,6 +41,8 @@ fn settle(db: &Transaction<'_>) -> Outcome<()> {
     let doubt = "Elevenex stopped before the agent confirmed this message.";
     let lost = "Elevenex stopped while this was in progress.";
     db.execute("UPDATE lead_reply SET state='stopped', reply=?1 WHERE state='replying'", [lost])?;
+    // Nobody has to resume a queue for these.
+    reminder::settle(db)?;
     // In this order: each step reads what the next one clears.
     db.execute(
         "UPDATE session SET queue_paused = 1 WHERE queue_paused = 0 AND (
