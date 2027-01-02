@@ -52,9 +52,11 @@ export default async function* (capture) {
   await reads('ex-desk h1', 'retry stay safe');
   await capture.motion.finish();
 
-  // The whole goal: the plan beside the question shows what an option would change.
+  // The whole goal: its conversation with the same question over the composer. The plan beside it shows what an option would change.
   await capture.click('ex-desk .whole');
+  await has('ex-session-chat [chatComposer] > ex-lead-dock .question:not(.folded)');
   await has('#workspace-panel-progress [data-worker]');
+  await has('ex-session-chat ex-turn');
   await capture.motion.finish();
   await capture.motion.freeze();
   await capture.press('2');
@@ -63,9 +65,20 @@ export default async function* (capture) {
   await capture.motion.finish();
   await capture.motion.play();
   assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-lead-progress .preview').length), 1);
-  yield { name: 'preview', inspect: ['ex-lead-place .path', 'ex-lead-progress .preview', 'ex-session-chat'] };
+  yield { name: 'preview', inspect: ['ex-lead-place .path', 'ex-lead-progress .preview', 'ex-lead-dock .question', 'ex-session-chat'] };
+  // Folded, it leaves the keys alone.
+  await capture.press('c');
+  await has('ex-lead-dock .question.folded');
+  await capture.press('Enter');
+  await capture.press('1');
+  assert.ok(await capture.evaluate(() => document.querySelector('ex-lead-dock .question h2')?.textContent.includes('retry stay safe')));
+  await capture.press('q');
+  await has('ex-lead-dock .question:not(.folded)');
   await capture.press('r');
   await has('ex-lead-result .checks');
+  await has('ex-lead-dock .question.folded');
+  await capture.motion.finish();
+  await capture.settle();
   assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-lead-progress .preview').length), 0);
   await capture.fill('ex-session-chat ex-composer textarea', 'Measure this on one older device.');
   await reads('ex-session-chat .destination', 'About this result');
@@ -77,7 +90,7 @@ export default async function* (capture) {
   await capture.click('ex-lead-progress [data-worker="101"]');
   await has('ex-lead-place .assignment');
   await capture.press('ArrowLeft', 1);
-  await has('ex-lead-place .tabs');
+  await has('ex-lead-strip');
   await capture.press('ArrowRight', 1);
   await has('ex-lead-place .take');
   await capture.motion.finish();
@@ -87,7 +100,7 @@ export default async function* (capture) {
   await capture.motion.finish();
   yield { name: 'takeover', inspect: ['ex-lead-place .assignment', 'ex-lead-place .yours'] };
   await capture.click('ex-workspace-task-header .path button');
-  await has('ex-lead-place .tabs');
+  await has('ex-lead-strip');
   await capture.click('ex-lead-progress [data-worker="101"]');
   await capture.waitFor(() => document.querySelector('ex-lead-place .yours textarea')?.value === 'Keep the next attempt local.');
   await capture.click('ex-lead-place .yours button[data-variant="primary"]');
@@ -95,7 +108,7 @@ export default async function* (capture) {
 
   // One panel for every tool, including compact takeover and keyboard return.
   await capture.click('ex-workspace-task-header .path button');
-  await has('ex-lead-place .tabs');
+  await has('ex-lead-strip');
   await capture.motion.finish();
   await capture.click('[data-panel-tool="changes"]');
   await has('#workspace-panel-changes:not([hidden])');
@@ -111,14 +124,15 @@ export default async function* (capture) {
   await capture.press('Escape');
   await capture.waitFor(() => !document.querySelector('.workspace > main')?.hasAttribute('inert'));
 
-  // N starts something new from anywhere, and Escape leaves everything as it was.
+  // Escape first leaves the result, then the goal. N starts something new from anywhere, and Escape leaves everything as it was.
+  await capture.press('Escape');
+  await capture.waitFor(() => !document.querySelector('ex-lead-result'));
   await capture.press('Escape');
   await has('ex-desk .whole');
   await capture.press('n');
-  await has('ex-lead-form.new-work textarea');
-  await capture.fill('ex-lead-form.new-work textarea', 'Let four people sail together, invite friends with a link, and recover when somebody loses the connection.');
-  await capture.waitFor(() => document.querySelector('ex-lead-form .types [aria-checked="true"]')?.textContent.includes('lead'));
-  yield { name: 'new-goal', inspect: ['ex-lead-form textarea', 'ex-lead-form .types'] };
+  await has('ex-start-chat textarea');
+  await capture.fill('ex-start-chat textarea', 'Let four people sail together, invite friends with a link, and recover when somebody loses the connection.');
+  yield { name: 'new-goal', inspect: ['ex-start-chat', 'ex-start-chat textarea'] };
   await capture.press('Escape');
   await reads('ex-desk h1', 'retry stay safe');
 
@@ -132,4 +146,27 @@ export default async function* (capture) {
   await has('ex-desk .overview.clear');
   assert.match(await focused(), /Nothing needs you|goal is ready|new reply/);
   yield { name: 'clear', inspect: ['ex-desk .overview'] };
+
+  // Without goals the Desk offers a start and the conversations there are. A failed read says so and can be repeated.
+  await leads('clear');
+  await has('ex-desk .blank .goal');
+  await capture.viewport(640, 780);
+  await capture.motion.finish();
+  assert.ok(await capture.evaluate(() => [...document.querySelectorAll('ex-desk .scroll')].every(el => el.scrollWidth <= el.clientWidth + 2)));
+  yield { name: 'no-goals', inspect: ['ex-desk .blank'] };
+  await capture.press('ArrowDown');
+  await capture.press('ArrowDown');
+  await capture.press('Enter');
+  await has('ex-session-chat ex-composer');
+  await capture.viewport(1280, 800);
+  await capture.click('.desk-link');
+  await has('ex-desk .blank');
+  await leads('failReads', true);
+  await capture.component('ex-machine-workspace', workspace => workspace.leads.retry());
+  await reads('ex-desk h1', 'could not be read');
+  await capture.motion.finish();
+  yield { name: 'desk-error', inspect: ['ex-desk .overview'] };
+  await leads('failReads', false);
+  await capture.click('ex-desk [data-row]');
+  await has('ex-desk .blank');
 }

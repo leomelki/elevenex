@@ -109,7 +109,14 @@ footer {
   /* Ticking digits keep their width so the chevron and Stop never shift. */
   font-variant-numeric: tabular-nums;
 }
-.work:hover .work-label {
+.work-label.quiet {
+  overflow: hidden;
+  font-weight: 400;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+}
+.work:disabled { cursor: default; }
+.work:not(:disabled):hover .work-label {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -159,7 +166,8 @@ footer {
     transition-delay: calc(var(--fact-index) * 35ms);
   }
 }
-.work-item.failure {
+.work-item.failure,
+.work-item.notice {
   opacity: 1;
   transform: none;
 }
@@ -229,6 +237,9 @@ footer {
 .failure,
 .failed {
   color: var(--danger);
+}
+.notice {
+  color: var(--attention);
 }
 .answer {
   min-width: 0;

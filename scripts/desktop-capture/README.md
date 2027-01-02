@@ -900,6 +900,32 @@ capture's temporary folder (`capture.config.temporary`), which is deleted when
 the run ends. A scenario can create repositories there and use the product; agents
 installed on this machine are found, so never send a prompt you do not mean to pay for.
 
+A scenario that is a file can export `prepare(config)`. It runs before the app starts, and is the
+place to give the app and its engine another home folder or other variables.
+
+A scenario that returns `'restart'` closes the window as a person does. Once the app has ended, it is
+started again with the same data folder and the scenario runs from its beginning, with
+`capture.options.run` counting the starts from 0. `prepare` runs before each of them. Checkpoints of all
+starts are in one report, which is verified when the last start is.
+
+`scenarios/first-run-real.mjs` goes through the first run with a real engine: the very first open,
+writing before the engine is ready, a repository of no project, none at all, a pasted picture, a window
+that closes right after Enter, addresses to clone, an agent that is signed out, a checkout that fails,
+an engine that dies, a reload, a server that refuses, and a goal over two repositories from its
+question to its end. `typing` writes on while the start hands over, `closing` closes the only window while
+messages wait and opens the app again, `crash` ends the engine in the moment the agent starts, `keyboard`
+answers and accepts with Enter, and `stopped` has an agent that cannot go on. The app gets a home folder
+of its own, and Codex and Claude Code an empty folder in there, because they would otherwise find the
+sign-in of the person. So no message ever reaches a model that somebody pays for. The real Pi has to be installed. It
+asks the scripted model of `scripted-agent.mjs`, which plays the lead and its agents and costs nothing.
+Every part begins with a new computer, so each is a run of its own. The report has the times.
+
+```sh
+for part in first early nothing clone trouble goal remote typing closing crash keyboard stopped; do
+  FIRST_RUN_PART=$part pnpm desktop:capture scripts/desktop-capture/scenarios/first-run-real.mjs --engine <elevenex-engine>
+done
+```
+
 Yield `{ name: 'native-browser', native: true }` to capture actual app and
 WebContentsView page surfaces and compose them at their registered native bounds.
 Electron's root/window screenshot omits child views. Each native source PNG and

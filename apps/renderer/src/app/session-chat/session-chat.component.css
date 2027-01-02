@@ -44,13 +44,6 @@ ex-chat-loading.hydrated { --chat-loading-exit-duration: var(--dur-fast); }
   text-align: center;
 }
 .opening-error { max-width: var(--chat-max); overflow-wrap: anywhere; }
-.session-composer:has(.start) {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: auto;
-}
-.session-composer:has(.start) > :not(.start) { flex-shrink: 0; }
 .session-composer > ex-composer {
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -59,48 +52,6 @@ ex-chat-loading.hydrated { --chat-loading-exit-duration: var(--dur-fast); }
 }
 @media (prefers-reduced-motion: reduce) {
   .session-composer > ex-composer { transition: none; }
-}
-.start {
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: var(--space-1) var(--space-1) var(--space-6);
-}
-/* Leave room for the badges that sit on the upper-start edges of the cards. */
-.start.preset-editing { padding-inline: var(--space-2); }
-.start-content {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.start h1 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-display-size);
-  line-height: var(--text-display-line);
-  font-weight: var(--text-display-weight);
-  letter-spacing: var(--text-display-tracking);
-}
-.start p {
-  margin: 0;
-  color: var(--ink-muted);
-  font-size: var(--text-caption-size);
-}
-.preset-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  color: var(--ink-muted);
-  font-size: var(--text-caption-size);
-}
-.preset-heading > :first-child { margin-inline-end: auto; }
-.preset-heading button[data-variant="ghost"] { color: var(--ink-muted); }
-@container session-chat (max-height: 475px) {
-  .start { padding-block-end: var(--space-3); }
-  .start-content { gap: var(--space-2); }
-  .start h1 { margin: 0; font-size: var(--text-title-size); line-height: var(--text-title-line); }
 }
 .feedback {
   display: flex;
@@ -202,7 +153,6 @@ ex-chat-loading.hydrated { --chat-loading-exit-duration: var(--dur-fast); }
   }
 }
 
-.default-preset { min-width: 0; }
 .preset-toast { position: absolute; right: var(--space-4); bottom: var(--space-4); z-index: 5; max-width: min(360px, calc(100% - var(--space-8))); }
 
 .preset-toast ex-toast { max-width: 100%; }

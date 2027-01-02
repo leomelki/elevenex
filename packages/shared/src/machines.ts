@@ -26,6 +26,8 @@ export interface MachineState {
   readonly environment: EnvironmentSnapshot;
   /** An explicit card → new-window request; ordinary windows start on Home. */
   readonly launchSelection: EnvironmentSelection | null;
+  /** The machine that was open last, for the first window after the app starts. Not for one that joins others. */
+  readonly lastMachine?: EnvironmentSelection | null;
 }
 
 export interface ConnectDevice {

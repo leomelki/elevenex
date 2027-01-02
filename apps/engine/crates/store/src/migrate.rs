@@ -12,6 +12,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[include_str!("../schema/2-failure.sql")],
     &[include_str!("../schema/3-leads.sql")],
     &[include_str!("../schema/4-lead-replies.sql")],
+    &[include_str!("../schema/5-start.sql")],
 ];
 
 const FAILED: &str = "The Elevenex database could not be updated.";

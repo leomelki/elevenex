@@ -1,6 +1,6 @@
 import type { BackendApi } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
-import { signal } from "@angular/core";
+import { Component, signal } from "@angular/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BackendResult,
@@ -161,6 +161,152 @@ function setup(items: readonly SessionChatItem[] = [], opened = state, initialRe
     ) => resolve(result),
   };
 }
+
+describe('a first message that the task still holds', () => {
+  const waiting = { key: 'start:1', text: 'Add dark mode', activity: 'Preparing the workspace' };
+
+  it('is the first turn, and the real one goes on with the same bubble', async () => {
+    const { fixture, root, publish } = setup();
+    fixture.componentRef.setInput('firstMessage', waiting); fixture.componentRef.setInput('workspaceUnavailable', true);
+    await settle(fixture);
+    const bubble = root.querySelector('ex-message'), turn = root.querySelector('ex-turn');
+    expect(bubble?.textContent).toContain('Add dark mode');
+    expect(turn?.querySelector('.work-label')?.textContent?.trim()).toBe('Preparing the workspace');
+    expect(root.querySelector('ex-session-welcome')).toBeNull();
+    // Writing goes on, sending waits.
+    const field = root.querySelector('textarea')!;
+    expect(field.disabled).toBe(false);
+    field.value = 'And a switch'; field.dispatchEvent(new Event('input')); await settle(fixture);
+    expect(root.querySelector<HTMLButtonElement>('ex-composer .send')?.disabled).toBe(true);
+    // The task lets go of it a moment before the transcript has it.
+    fixture.componentRef.setInput('firstMessage', null); fixture.componentRef.setInput('workspaceUnavailable', false); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBe(bubble);
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, providerLocked: true, phase: 'running' } }); await settle(fixture);
+    expect(root.querySelectorAll('ex-message')).toHaveLength(1);
+    expect(root.querySelector('ex-message')).toBe(bubble); expect(root.querySelector('ex-turn')).toBe(turn);
+    expect(turn?.querySelector('.work-label')?.textContent).toContain('Working');
+  });
+
+  it('says once why an agent refused it, and sends it again', async () => {
+    const reason = 'Claude Code is not signed in.', failed = { ...state, error: reason, undelivered: [{ id: 'd', text: 'Add dark mode', state: 'failed' as const, reason }] };
+    const { fixture, root, bridge, publish } = setup([], failed);
+    fixture.componentRef.setInput('firstMessage', waiting); fixture.componentRef.setInput('destination', 'the lead'); await settle(fixture);
+    const said = () => [...root.querySelectorAll('ex-turn .error, .undelivered, .feedback.error')].map(element => element.textContent?.trim().replace(/\s+/gu, ' '));
+    expect(said()).toEqual([`${reason} Send again`]);
+    // After a reload only the conversation knows of it.
+    fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 3 }); fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')?.textContent).toContain('Add dark mode'); expect(said()).toEqual([`${reason} Send again`]);
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click(); await settle(fixture);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledWith('scope', expect.objectContaining({ action: { type: 'send-again', id: 'd' } }));
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }); await settle(fixture);
+    expect(said()).toEqual([]);
+  });
+
+  it('never closes the field for what passes by itself', async () => {
+    const { fixture, root, publish } = setup(), field = () => root.querySelector('textarea')!, send = () => root.querySelector<HTMLButtonElement>('ex-composer .send')!;
+    document.body.append(root);
+    const inputs = (values: Record<string, unknown>) => { for (const [name, value] of Object.entries(values)) fixture.componentRef.setInput(name, value); };
+    inputs({ firstMessage: waiting, workspaceUnavailable: true, destination: 'the lead' }); await settle(fixture);
+    field().focus(); field().value = 'round every n'; field().dispatchEvent(new Event('input'));
+    const closed: unknown[] = [], watch = new MutationObserver(rows => closed.push(...rows)); watch.observe(field(), { attributes: true, attributeFilter: ['disabled'] });
+    // What the engine says of a start arrives one by one, in any order.
+    for (const step of [() => inputs({ settling: true }), () => inputs({ firstMessage: null }), () => publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }),
+      () => inputs({ workspaceUnavailable: false }), () => inputs({ settling: false })]) {
+      step(); await settle(fixture);
+      expect(document.activeElement).toBe(field());
+    }
+    watch.disconnect(); expect(closed).toEqual([]);
+    expect(field().value).toBe('round every n'); expect(send().disabled).toBe(false);
+    // Until somebody knows whose it is, nothing goes out.
+    inputs({ settling: true }); await settle(fixture);
+    expect([field().disabled, send().disabled]).toEqual([false, true]);
+    inputs({ settling: false, reserved: 'Yours. Hand it back to continue here' }); await settle(fixture);
+    expect(field().disabled).toBe(true);
+    root.remove();
+  });
+
+  it('shows a message that the engine held back once, with one action that sends it', async () => {
+    const held = { ...state, queueHeld: 'waiting' as const, queue: [{ id: 'q', text: 'Add dark mode' }, { id: 'next', text: 'And a switch' }] };
+    const { fixture, root, bridge, publish } = setup([], held);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: false }); fixture.componentRef.setInput('destination', 'the lead'); await settle(fixture);
+    const said = (text: string) => [...root.querySelectorAll('ex-message, ex-composer-queue .item, .undelivered-item')].filter(element => element.textContent?.includes(text)).length;
+    const actions = () => [...root.querySelectorAll('button')].map(button => button.textContent?.trim()).filter(text => /send|resume|again/iu.test(text ?? ''));
+    expect(said('Add dark mode')).toBe(1); expect(said('And a switch')).toBeGreaterThan(0);
+    expect(root.querySelector('ex-turn .error')?.textContent).toContain('stopped before it answered');
+    expect(actions()).toEqual(['Send again']);
+    // The app was opened again, so only the conversation knows of it.
+    fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 3 }); fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(said('Add dark mode')).toBe(1); expect(actions()).toEqual(['Send again']);
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click(); await settle(fixture);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledExactlyOnceWith('scope', expect.objectContaining({ action: { type: 'resume-queue' } }));
+    publish({ items: [item('p', 'user', 'Add dark mode')], state: { ...state, phase: 'running' } }); await settle(fixture);
+    expect(said('Add dark mode')).toBe(1); expect(actions()).toEqual([]);
+  });
+
+  it('names the agents that come back to a lead after their tasks', async () => {
+    const back = { ...item('back', 'user', 'Begin. finished.'), sender: { session: { sessionId: 9, title: 'Begin.' }, purpose: 'message' as const, startsTurn: true as const,
+      updates: [{ session: { sessionId: 9, title: 'Begin.' }, outcome: 'completed' as const, reply: 'Done.' }] } };
+    const { fixture, root } = setup([item('p', 'user', 'Add dark mode'), item('a', 'assistant', 'On its way.'), back, item('b', 'assistant', 'It is in.')]);
+    await settle(fixture);
+    const line = () => root.querySelector('ex-agent-returns button')?.getAttribute('aria-label');
+    expect(line()).toBe('Begin.: returned');
+    fixture.componentRef.setInput('destination', 'the lead');
+    fixture.componentRef.setInput('leadRows', [{ worker: { task: 4, session: 9, name: 'Dark colors' }, harness: 'codex', repo: 'app', ends: { reports: [], latest: undefined } }]);
+    await settle(fixture);
+    expect(line()).toBe('Dark colors, app, Codex: returned');
+    expect(root.querySelectorAll('ex-message')).toHaveLength(1);
+  });
+
+  it('gives back a message that its conversation lost', async () => {
+    vi.useFakeTimers();
+    const { fixture, root } = setup(), act = vi.fn();
+    fixture.componentInstance.firstMessageAction.subscribe(act);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: true }); await settle(fixture);
+    await vi.advanceTimersByTimeAsync(9000); await settle(fixture);
+    expect(root.querySelector('ex-turn .error')).toBeNull();
+    fixture.componentRef.setInput('firstMessage', { ...waiting, held: false }); await settle(fixture);
+    await vi.advanceTimersByTimeAsync(6000); await settle(fixture);
+    expect(root.querySelector('ex-turn .error')?.textContent).toContain('stopped before it answered');
+    root.querySelector<HTMLButtonElement>('ex-turn .error button')!.click();
+    expect(act).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBeNull();
+  });
+
+  it('says what stopped it with one action, and lets go of it when that was taken', async () => {
+    const { fixture, root } = setup(), act = vi.fn();
+    fixture.componentInstance.firstMessageAction.subscribe(act);
+    fixture.componentRef.setInput('firstMessage', { ...waiting, error: 'Claude Code is signed out.', action: 'Edit and send' }); await settle(fixture);
+    const actions = [...root.querySelectorAll<HTMLButtonElement>('ex-turn .error button')];
+    expect(actions.map(button => button.textContent?.trim())).toEqual(['Edit and send']);
+    actions[0]!.click(); expect(act).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('firstMessage', null); await settle(fixture);
+    expect(root.querySelector('ex-message')).toBeNull(); expect(root.querySelector('ex-session-welcome')).not.toBeNull();
+  });
+});
+
+@Component({
+  imports: [SessionChatComponent],
+  template: `<ex-session-chat [selection]="selection()">@if (asked()) { <p aboveComposer><button>Answer</button></p> }</ex-session-chat>`,
+})
+class OwnerComponent {
+  readonly selection = signal({ scopeId: 'scope', taskId: 1, sessionId: 2 });
+  readonly asked = signal(true);
+}
+describe('what its owner puts over the composer', () => {
+  it('stands first there, and moves on with the conversation', async () => {
+    const { bridge } = setup();
+    bridge.sessionChatRead.mockImplementation(async (_scope, { sessionId }) => ({ ok: true, value: chatPage({ sessionId, cursor: 'c' + sessionId, state }) }));
+    const fixture = TestBed.createComponent(OwnerComponent), root: HTMLElement = fixture.nativeElement; await settle(fixture);
+    const area = () => root.querySelector('.session-composer'), button = root.querySelector('p button')!;
+    document.body.append(root);
+    expect(area()?.firstElementChild?.localName).toBe('p');
+    fixture.componentInstance.selection.set({ scopeId: 'scope', taskId: 1, sessionId: 3 }); await settle(fixture);
+    await vi.waitFor(async () => { await settle(fixture); expect(area()?.firstElementChild?.contains(button)).toBe(true); });
+    fixture.componentInstance.asked.set(false); await settle(fixture);
+    expect(area()?.querySelector('p[aboveComposer]')).toBeNull(); root.remove();
+  });
+});
 
 describe('delegated result inspection', () => {
   it('shows a provider failure once at the live tail and retains an accessible announcement', async () => {

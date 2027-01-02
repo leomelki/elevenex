@@ -1,0 +1,19 @@
+@let row = line();
+<button #control type="button" [attr.aria-label]="row.label" [attr.aria-expanded]="open()" [attr.aria-controls]="controls()"
+  [attr.data-agent-session]="session()" (click)="toggled.emit(control)">
+  <span class="marks">
+    @for (mark of row.marks; track mark) {
+      @if (mark) { <ex-agent-mark [harness]="mark" mark="A" /> } @else { <ex-icon name="agent" [size]="14" /> }
+    }
+  </span>
+  <span class="what">
+    <span class="who" [class.count]="row.count"><span class="name">{{ row.title }}</span>@if (row.repo) { <span class="repo">&nbsp;· {{ row.repo }}</span> }</span>
+    <span class="words" [attr.data-tone]="row.tone">@if (row.status; as status) { <ex-status-glyph [status]="status" [size]="12" /> }{{ row.words }}</span>
+    @for (problem of row.problems; track problem.tone) {
+      <span class="words problem" [attr.data-tone]="problem.tone"><ex-status-glyph [status]="problem.tone === 'danger' ? 'failed' : 'attention'" [size]="12" /><span class="whom">{{ problem.name ?? problem.count }}</span><span>{{ problem.words }}</span></span>
+    }
+    @if (row.preview) { <span class="preview">{{ row.preview }}</span> }
+    <ex-icon class="chevron" name="chevron-right" [size]="12" />
+    @if (row.time) { <time>{{ row.time }}</time> }
+  </span>
+</button>

@@ -42,7 +42,10 @@ impl Drop for Closing<'_> {
 impl Sessions {
     /// Block a new turn without killing the reporting agent mid-tool-call.
     pub fn hold_after_report(&self, task: TaskId) {
-        self.0.reserve(task, None);
+        for session in self.0.reserve(task, None) {
+            // A reminder to report may be on its way.
+            self.0.nudge(session, Command::Wake);
+        }
     }
 
     /// Fence dispatch first, then wait for every other agent and its detached

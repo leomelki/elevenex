@@ -5,7 +5,7 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-task-browser .start-page'));
   const state = () => capture.component('ex-task-browser', component => component.store.state());
   const address = 'ex-task-browser [aria-label="Page address"]';
-  const add = 'ex-task-browser [aria-label="New browser tab (⌘T)"]';
+  const add = 'ex-task-browser [aria-label^="New browser tab ("]';
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme);
     await capture.viewport(1000, 720);

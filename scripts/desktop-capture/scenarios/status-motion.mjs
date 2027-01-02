@@ -90,13 +90,15 @@ export default async function* (capture) {
 
     for (const phase of ['first', 'warm']) {
       const before = await startSample(capture);
-      await capture.click('ex-workspace-navigation [aria-label="New task"]');
+      await capture.click('ex-workspace-navigation [aria-label="More ways to start"]');
+      await capture.waitFor(() => document.activeElement?.closest('[role="menu"]'));
+      await capture.press('Enter');
       await capture.waitFor(() => document.querySelector('input[aria-label="Task name"]'));
       const sample = await finishSample(capture, before);
       yield { name: `${theme}-${phase}-dialog`, metadata: sample, inspect: ['.ex-modal-layer', 'ex-new-task'] };
       await capture.press('Escape');
       await capture.waitFor(() => !document.querySelector('.ex-modal-layer'));
-      assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'New task');
+      assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'More ways to start');
     }
 
     await capture.reducedMotion(true); await capture.viewport(480, 760); await capture.settle();
@@ -104,7 +106,7 @@ export default async function* (capture) {
       animation.effect?.target?.closest('ex-status-glyph'))), false);
     yield { name: `${theme}-reduced-narrow`, inspect: ['ex-workspace-navigation'] };
     await capture.component('ex-connected-workspace-demo', component => component.fixture.empty());
-    await capture.waitFor(() => document.querySelector('ex-workspace-onboarding'));
+    await capture.waitFor(() => document.querySelector('ex-start-chat'));
     assert.equal(await capture.evaluate(() => document.getAnimations().some(animation =>
       animation.effect?.target?.closest('ex-status-glyph'))), false, 'Removed status indicators release their animations');
   }

@@ -1,11 +1,11 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { LeadAnswer, LeadQuestion } from '@elevenex/shared';
-import { ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent } from '../ui';
+import { ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent, KeysPipe } from '../ui';
 import { LeadStore } from './lead.store';
 
 /**
- * The answer to the open question, always at the foot of the page. On the Desk
+ * The answer to the open question, always under it. On the Desk
  * it also holds the field: what is written there asks, adds a condition to the
  * picked option, or is the answer. Enter in a field never takes an option.
  */
@@ -14,19 +14,21 @@ import { LeadStore } from './lead.store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-answer.component.html',
   styleUrl: './lead-answer.component.css',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent],
+  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, KbdComponent, KeysPipe],
 })
 export class LeadAnswerComponent {
   protected readonly leads = inject(LeadStore);
   readonly question = input.required<LeadQuestion>();
   /** Beside a conversation its composer is the field. */
   readonly field = input(false);
+  /** Folded, it stays mounted and leaves the keys alone. */
+  readonly active = input(true);
   protected readonly choice = computed(() => this.question().choice);
   protected readonly option = computed(() => this.choice().options[this.leads.pick()]);
   private readonly key = computed(() => (this.field() ? 'desk-' : 'answer-') + this.question().id);
   protected readonly text = linkedSignal({ source: this.key, computation: key => this.leads.draft(key) });
   protected readonly writing = computed(() => !!this.text().trim());
-  /** On a lead's page another answer needs a field of its own. */
+  /** Over a composer another answer needs a field of its own. */
   protected readonly own = linkedSignal({ source: this.key, computation: () => false });
   protected readonly disabled = computed(() => this.leads.disabled() || !!this.leads.goal()?.paused);
   protected readonly label = computed(() => {
@@ -34,14 +36,14 @@ export class LeadAnswerComponent {
     if (this.own()) return 'Use my answer';
     return this.option()?.title ?? 'Choose';
   });
+  private readonly injector = inject(Injector);
   private readonly editor = viewChild<ElementRef<HTMLTextAreaElement>>('editor');
-  protected readonly alt = /Mac/i.test(navigator.userAgent) ? '⌥' : 'Alt ';
 
   constructor() {
     this.leads.keys.pipe(takeUntilDestroyed()).subscribe(event => {
       const key = event.key.toLowerCase();
       if (key === '/' && this.field()) { event.preventDefault(); this.editor()?.nativeElement.focus(); return; }
-      if (this.disabled() || event.repeat) return;
+      if (!this.active() || this.disabled() || event.repeat) return;
       if (key === 'l') { event.preventDefault(); this.later(); }
       else if (key === 'y' && this.choice().delegable) { event.preventDefault(); void this.answer({ kind: 'delegate' }); }
       else if (key === 'enter' && !this.own() && !this.writing()) { event.preventDefault(); this.take(); }
@@ -58,7 +60,8 @@ export class LeadAnswerComponent {
   protected later(): void { void this.leads.command({ action: 'defer', question: this.question().id }); }
   protected toggleOwn(): void {
     this.own.update(own => !own);
-    if (this.own()) queueMicrotask(() => this.editor()?.nativeElement.focus({ preventScroll: true }));
+    // Its fold lets nothing in before it is open.
+    if (this.own()) afterNextRender(() => this.editor()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
   }
   protected async answer(answer: LeadAnswer): Promise<void> {
     const key = this.key();

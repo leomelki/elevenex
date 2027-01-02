@@ -78,6 +78,11 @@ describe("work timeline grouping", () => {
       { kind: "commands", label: "2 commands", icon: "terminal" },
     ]);
   });
+  it("lets a failure on the way to a good answer be one fact among others", () => {
+    const steps = [{ id: "refused", kind: "tool", status: "failed" }, { id: "again", kind: "tool" }] as const;
+    expect(summarizeWork(steps, [], 0, undefined, false, undefined, 0, true)).toEqual([
+      { kind: "tools", label: "2 tool calls", icon: "plug" }, { kind: "failure", label: "1 failed", icon: "x" }]);
+  });
   it("marks a failed test result as persistent danger evidence", () => {
     const facts = summarizeWork(
       [{ id: "tests", kind: "test", status: "failed", result: "1/64 failed" }],

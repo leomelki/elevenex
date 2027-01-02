@@ -23,6 +23,7 @@ import {
   ContextMeterComponent,
   IconComponent,
   KbdComponent,
+  KeysPipe,
 } from "../../ui";
 import type { AgentConfig, AgentHarness } from "../conversation.models";
 import { thinkingLabel } from "./agent-config";
@@ -44,6 +45,7 @@ import { AgentMarkComponent } from "./agent-mark.component";
     IconComponent,
     ContextMeterComponent,
     KbdComponent,
+    KeysPipe,
     AgentMenuComponent,
     AgentPlanMeterComponent,
     AgentUsageComponent,

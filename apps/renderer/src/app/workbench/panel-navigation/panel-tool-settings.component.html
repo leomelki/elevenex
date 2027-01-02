@@ -15,7 +15,7 @@
             @if (!row.available) { <small>Unavailable here</small> }
           </span>
           <span class="shortcut">
-            @if (row.number) { <ex-kbd>{{ (mac() ? '⌥' : 'Alt+') + row.number }}</ex-kbd> }
+            @if (row.number) { <ex-kbd>{{ 'Alt+' + row.number | keys: mac() }}</ex-kbd> }
           </span>
           <div class="moves">
             <button type="button" class="arrow" data-move="up" [attr.aria-label]="'Move ' + row.tool.label + ' up'" exTooltip="Move up"

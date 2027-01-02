@@ -25,6 +25,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::sync::Semaphore;
 
 pub struct Pi {
     info: Info,
@@ -32,6 +33,8 @@ pub struct Pi {
     life: Life,
     catalog: RwLock<Option<Arc<Catalog>>>,
     catalogs: Flight<(), Arc<Catalog>>,
+    /// Held by the one Pi that may bring the model lists on disk up to date.
+    refresh: Arc<Semaphore>,
     commands: Flight<PathBuf, Arc<Vec<Command>>>,
 }
 
@@ -54,6 +57,7 @@ impl Pi {
             life: life.child(),
             catalog: RwLock::new(None),
             catalogs: Flight::new(),
+            refresh: Arc::new(Semaphore::new(1)),
             commands: Flight::new(),
         }
     }
@@ -78,9 +82,10 @@ impl Pi {
             return Ok(known);
         }
         let (environments, life) = (self.environments.clone(), self.life.clone());
+        let refresh = self.refresh.clone();
         let found = self.catalogs.run((), || async move {
             let catalog = match Self::probe(environments, life, None).await {
-                Some(probe) => probe.catalog().await?,
+                Some(probe) => probe.catalog(refresh.try_acquire_owned().ok()).await?,
                 None => {
                     Catalog { unavailable: Some(catalog::INSTALL.into()), ..Catalog::default() }
                 }

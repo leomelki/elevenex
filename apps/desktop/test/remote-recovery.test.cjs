@@ -9,6 +9,7 @@ const { RemoteSettingsStore, emptyWindow, emptyContext } = require('../dist/remo
 const { failure } = require('../dist/remote/failure');
 const { RemoteManager } = require('../dist/remote/manager');
 const { WaitingWritingStore } = require('../dist/remote/waiting-writing-store');
+const { startWriting } = require('../dist/remote/start-writing');
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 async function until(check) {
   for (let attempt = 0; attempt < 500; attempt++) { if (check()) return; await delay(10); }
@@ -618,4 +619,82 @@ test('a saved host starts with the shell it accepted last time and records a cha
   connection.acquire(1, false);
   await until(() => connection.snapshot().phase === 'ready');
   assert.deepEqual(first, ['windows']); assert.deepEqual(detected, ['posix']);
+});
+
+/** First messages that wait, before there is a conversation. */
+const local = { kind: 'local' };
+const nothing = { draft: '', files: [], attempt: null };
+const waiting = (text, more = {}) => ({ ...nothing, attempt: { request: { requestId: 'r-' + text.length, text }, sent: false, place: { kind: 'repository', path: '/code/shop', name: 'shop' } }, ...more });
+const writingOf = ({ identity, ...writing }) => { assert.match(identity, /^[a-f0-9]{64}$/); return writing; };
+
+async function computer(t) {
+  const root = await mkdtemp(join(tmpdir(), 'elevenex-start-writing-')), path = join(root, 'settings.json'), managers = [];
+  t.after(async () => { for (const manager of managers) await manager.dispose(); await rm(root, { recursive: true, force: true }); });
+  /** The app starts, with these windows. */
+  const start = async (...windows) => {
+    const manager = new RemoteManager({ helper: '', settingsPath: path }); managers.push(manager);
+    await manager.load(); for (const window of windows) manager.attach(window, null);
+    return manager;
+  };
+  const save = (manager, window, writing, machine = local) => manager.startWritingSave(window, machine, manager.startWritingRead(window, machine).identity, writing);
+  return { path, file: `${path}.start-writing.json`, start, save };
+}
+
+test('a first message outlives the only window and a restart, in a private file of its own', async t => {
+  const { path, file, start, save } = await computer(t), before = await start(1);
+  const written = waiting('What runs here?', { draft: 'and then', files: ['plan.png'] });
+  // Nobody waits for the answer: the window closes with the next key, and the app ends after it.
+  void save(before, 1, written); await before.detach(1); await before.dispose();
+  if (process.platform !== 'win32') assert.equal((await require('node:fs/promises').stat(file)).mode & 0o777, 0o600);
+  assert.equal((await readFile(path, 'utf8')).includes('What runs here?'), false);
+  const after = await start(7);
+  assert.deepEqual(writingOf(after.startWritingRead(7, local)), written);
+  await save(after, 7, nothing);
+  await after.dispose(); assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).starts, []);
+});
+
+test('no two windows ever have the same message, and a closed one leaves it to the next', async t => {
+  const { start, save } = await computer(t), app = await start(1, 2);
+  await save(app, 1, waiting('From one'));
+  assert.deepEqual(writingOf(app.startWritingRead(2, local)), nothing);
+  await save(app, 2, waiting('From the other'));
+  // A reload is the same window.
+  assert.equal(app.startWritingRead(1, local).attempt.request.text, 'From one');
+  await app.detach(1); app.attach(3, null); app.attach(4, null);
+  assert.equal(app.startWritingRead(3, local).attempt.request.text, 'From one');
+  assert.deepEqual(writingOf(app.startWritingRead(4, local)), nothing);
+  await app.dispose();
+  // Both are there after a restart, each for one window.
+  const again = await start(5, 6, 7), texts = [5, 6, 7].map(window => again.startWritingRead(window, local).attempt?.request.text);
+  assert.deepEqual(texts.sort(), ['From one', 'From the other', undefined]);
+});
+
+test('a message goes only where it was written for', async t => {
+  const { file, start, save } = await computer(t), app = await start(1);
+  const host = await app.saveHost({ name: 'Dev', host: 'dev.test' }, null), machine = { kind: 'remote', hostId: host.id };
+  await save(app, 1, waiting('For the server', { draft: 'more', attempt: { ...waiting('For the server').attempt, request: { requestId: 'r', text: 'For the server', files: [{ id: 'f', name: 'a.txt', size: 1 }] } } }), machine);
+  assert.deepEqual(writingOf(app.startWritingRead(1, local)), nothing);
+  const { identity } = app.startWritingRead(1, machine);
+  // The same card leads somewhere else now, so the words come back instead of going there.
+  await app.saveHost({ name: 'Dev', host: 'other.test' }, host.id);
+  assert.deepEqual(writingOf(app.startWritingRead(1, machine)), { draft: 'For the server\n\nmore', files: ['a.txt'], attempt: null });
+  await assert.rejects(app.startWritingSave(1, machine, identity, waiting('Late')), /machine changed/);
+  await app.removeHost(host.id);
+  await assert.rejects(async () => app.startWritingRead(1, machine), /Unknown machine/);
+  await app.dispose();
+  assert.equal((await readFile(file, 'utf8')).includes('For the server'), false);
+});
+
+test('only what a first message has is kept, and a damaged file stays as it is', async t => {
+  const { file, start, save } = await computer(t), app = await start(1), { attempt } = waiting('Hello');
+  const full = { ...attempt, sent: true, making: true, older: true, request: { requestId: 'r', text: 'a\nb', projectId: 3, paths: ['/code/a'], preset: 'deep', agent: { provider: 'codex', model: null, reasoning: 'high', fast: true }, files: [{ id: 'f', name: 'a.txt', size: 0 }] } };
+  assert.deepEqual(startWriting({ ...nothing, attempt: full }), { ...nothing, attempt: full });
+  for (const wrong of [{ ...nothing, password: 'x' }, { ...nothing, draft: 'a'.repeat(256_001) }, { ...nothing, files: Array(17).fill('a') }, { ...nothing, attempt: { ...attempt, sent: 'yes' } },
+    { ...nothing, attempt: { ...attempt, place: { kind: 'elsewhere', name: 'a' } } }, { ...nothing, attempt: { ...attempt, request: { ...attempt.request, token: 'secret' } } }, { ...nothing, attempt: { ...attempt, request: { ...attempt.request, requestId: '../a' } } }])
+    await assert.rejects(save(app, 1, wrong));
+  await app.dispose();
+  await writeFile(file, '{broken');
+  const damaged = await start(2);
+  assert.throws(() => damaged.startWritingRead(2, local), /repair/);
+  await damaged.dispose(); assert.equal(await readFile(file, 'utf8'), '{broken');
 });

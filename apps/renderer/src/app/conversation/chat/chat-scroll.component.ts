@@ -26,7 +26,6 @@ import type { ChatHistoryRequest } from "../conversation.models";
 interface Reminder {
   readonly id: string;
   readonly text: string;
-  readonly sender?: string;
 }
 interface ReadingAnchor {
   readonly element: Element;
@@ -147,7 +146,7 @@ export class ChatScrollComponent {
   /** Inline evidence grows below its control, even when the reply was pinned
    * to the end. Its layout is also independent of new-message indicators. */
   keepDisclosurePosition(anchor: HTMLElement): void {
-    const turn = anchor.closest('ex-turn');
+    const turn = anchor.closest('ex-turn, ex-agent-returns');
     if (!this.contentReady || !turn || !this.host.contains(anchor)) return;
     const view = this.viewport().nativeElement.getBoundingClientRect();
     const bounds = anchor.getBoundingClientRect();
@@ -396,8 +395,11 @@ export class ChatScrollComponent {
       this.beginHistoryScroll(top < this.nativeScrollOrigin ? "before" : "following");
     // Layout can move the end after the last bottom write or restore its
     // starting offset. Keep following at either position while reconciling.
+    // Anchoring moves past the former end when something above grew. Nobody
+    // who reads back gets there.
+    const pastEnd = this.lastScrollHeight > 0 && !this.historyLoading() && top > this.lastScrollHeight - this.lastViewportHeight;
     const layoutPending = this.followingEnd && !this.historyAfter() && !this.disclosure &&
-      (top === this.previousFollowTop || (top === this.lastFollowingTop &&
+      (top === this.previousFollowTop || ((top === this.lastFollowingTop || pastEnd) &&
         (viewport.scrollHeight !== this.lastScrollHeight ||
           viewport.clientHeight !== this.lastViewportHeight)));
     if (!this.sendScroll && !layoutPending) this.updatePosition();
@@ -703,11 +705,10 @@ export class ChatScrollComponent {
     const useful = candidate && viewport.height >= 240 &&
       (!next || next.getBoundingClientRect().top > probe) &&
       viewport.top - candidate.getBoundingClientRect().bottom >= distance - (retained ? 24 : 0);
-    const sender = candidate?.dataset['agentPrompt'];
-    const text = useful && sender ? 'Message from ' + sender : useful
+    const text = useful
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
-    this.setReminder(text ? { id, text, sender } : null);
+    this.setReminder(text ? { id, text } : null);
   }
   private deferScrollUpdates(): void {
     clearTimeout(this.scrollSettleTimer);

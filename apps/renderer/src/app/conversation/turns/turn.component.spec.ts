@@ -37,6 +37,26 @@ describe("turn work disclosure", () => {
       expect(vi.getTimerCount()).toBe(0);
     } finally { fixture.destroy(); vi.useRealTimers(); }
   });
+  it('keeps a corrected call of a lead quiet, and what went wrong with its agents in sight', () => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    const facts = () => [...(fixture.nativeElement as HTMLElement).querySelectorAll('.fact')].map(fact => [fact.textContent.trim(), fact.classList.contains('failure')]);
+    fixture.componentRef.setInput('deferredWork', { counts: { tool: 2 }, failures: 1, busy: false, ready: false });
+    fixture.componentRef.setInput('answer', 'It goes on.');
+    fixture.detectChanges();
+    expect(facts()).toEqual([['1 failed', true], ['2 tool calls', false]]);
+    fixture.componentRef.setInput('calm', true);
+    fixture.componentRef.setInput('problems', [{ tone: 'danger', count: 1, words: 'checks failed', name: 'Check the result' }]);
+    fixture.detectChanges();
+    expect(facts()).toEqual([['Check the result checks failed', true], ['2 tool calls', false], ['1 failed', false]]);
+    fixture.componentRef.setInput('problems', [{ tone: 'danger', count: 2, words: 'failed' }, { tone: 'attention', count: 1, words: 'blocked' }]);
+    fixture.detectChanges();
+    expect(facts().slice(0, 2)).toEqual([['2 agents failed', true], ['1 agent blocked', false]]);
+    fixture.componentRef.setInput('problems', []);
+    // Without an answer nothing says that it went well.
+    fixture.componentRef.setInput('answer', ' ');
+    fixture.detectChanges();
+    expect(facts()[0]).toEqual(['1 failed', true]);
+  });
   it('labels a waiting session chip with the action it performs', () => {
     const fixture = TestBed.createComponent(TurnComponent);
     fixture.componentRef.setInput('agentCards', [{

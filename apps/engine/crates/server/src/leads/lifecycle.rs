@@ -1,38 +1,156 @@
-use super::{Leads, model::*};
+use super::{Leads, model::*, repos::SETTLE};
 use base::{Error, Millis, Result};
+use futures_util::future::join_all;
 use serde_json::{Value, json};
-use std::time::Duration;
 use work::State as TaskState;
 
-const SETTLE: Duration = Duration::from_secs(90);
+/// A finished repository and where a person wants it published.
+type Publish = (Root, String);
 
 impl Leads {
+    /// Where each repository would be pushed, home first. None for one that was already, or that
+    /// the goal left as it was: an empty branch helps nobody.
+    pub(super) async fn destinations(
+        &self,
+        goal: &Goal,
+        publishing: bool,
+    ) -> Vec<(Root, Option<String>)> {
+        join_all(goal.roots().into_iter().map(async |root| {
+            let is_home = root.task == goal.task;
+            let published = if is_home {
+                goal.published.as_ref()
+            } else {
+                goal.others()
+                    .iter()
+                    .find(|r| r.task == root.task)
+                    .and_then(|r| r.published.as_ref())
+            };
+            let done = published.is_some_and(|known| known.candidate == root.candidate);
+            let wanted =
+                publishing && !done && (is_home || self.changed(&root).await.unwrap_or_default());
+            if !wanted {
+                return (root, None);
+            }
+            let remote = match self.tree(root.task).await {
+                Ok(tree) => tree.candidate_remote(&root.branch).await.ok(),
+                Err(_) => None,
+            };
+            (root, remote)
+        }))
+        .await
+    }
+
+    fn publishes(
+        goal: &Goal,
+        remote: Option<&String>,
+        remotes: &[Destination],
+    ) -> Result<Vec<Publish>> {
+        let mut wanted: Vec<Publish> = Vec::new();
+        if let Some(remote) = remote {
+            wanted.push((goal.root(None)?, remote.clone()));
+        }
+        for Destination { repo, remote } in remotes {
+            let root = goal.root(Some(*repo))?;
+            if wanted.iter().any(|(known, _)| known.task == root.task) {
+                return Err(Error::invalid("Name one remote for each repository."));
+            }
+            wanted.push((root, remote.clone()));
+        }
+        Ok(wanted)
+    }
+
+    /// Push one after the other. What was pushed is recorded at once: it cannot be taken back,
+    /// whatever happens to the next.
+    async fn push_all(&self, goal: &mut Goal, wanted: &[Publish], key: &str) -> Result<()> {
+        if wanted.len() > 1 {
+            // Find what can be known before anything is published.
+            for (root, remote) in wanted {
+                let found = self.tree(root.task).await?.candidate_remote(&root.branch).await;
+                if !found.as_ref().is_ok_and(|found| found == remote) {
+                    let reason = found.err().map_or_else(
+                        || "Its destination changed.".to_owned(),
+                        |error| error.message().to_owned(),
+                    );
+                    return Err(Error::conflict(format!(
+                        "Nothing was pushed. {}: {reason}",
+                        root.name.as_deref().unwrap_or_default()
+                    ))
+                    .code("push-incomplete"));
+                }
+            }
+        }
+        for (at, (root, remote)) in wanted.iter().enumerate() {
+            let pushed = async {
+                let _open = self.work.hold(root.task)?;
+                let _working = self.work.working(root.task, work::Phase::Pushing);
+                let tip = git::Oid::from_hex(root.candidate.as_bytes()).ok_or_else(stale)?;
+                self.tree(root.task).await?.push_candidate(&root.branch, tip, remote).await
+            };
+            if let Err(error) = pushed.await {
+                if wanted.len() == 1 {
+                    return Err(error);
+                }
+                let names = |some: &[Publish]| {
+                    let names = some.iter().filter_map(|(root, _)| root.name.as_deref());
+                    names.collect::<Vec<_>>().join(", ")
+                };
+                let before = match at {
+                    0 => "Nothing was pushed.".to_owned(),
+                    _ => format!("Pushed: {}.", names(&wanted[..at])),
+                };
+                let after = match &wanted[at + 1..] {
+                    [] => String::new(),
+                    rest => format!(" Not tried: {}.", names(rest)),
+                };
+                return Err(Error::conflict(format!(
+                    "{before} Failed: {}. {}{after} The goal is still open.",
+                    names(&wanted[at..=at]),
+                    error.message()
+                ))
+                .code("push-incomplete")
+                .source_error(error));
+            }
+            let (candidate, remote) = (root.candidate.clone(), remote.clone());
+            goal.publish(root.task, Publication { candidate, remote });
+            if wanted.len() > 1 {
+                self.record(goal, key.into(), None).await?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn close_goal(
         &self,
         goal: &mut Goal,
         candidate: String,
         remote: Option<String>,
+        remotes: Vec<Destination>,
         key: &str,
     ) -> Result<()> {
         if goal.candidate != candidate
             || goal.question.is_some()
-            || !goal
-                .proof
-                .as_ref()
-                .is_some_and(|p| p.accepted && !p.stale && p.candidate == candidate)
+            || !goal.proof.as_ref().is_some_and(|p| p.accepted && goal.is_proven_by(p))
         {
             return Err(Error::conflict(
                 "Resolve any question and accept the current result first.",
             ));
         }
-        let id = goal.task;
+        let others = goal.others().iter().map(|other| other.task);
+        let team: Vec<_> =
+            goal.workers.iter().map(|w| w.task).chain(others).chain([goal.task]).collect();
+        // Copies for a check are of no use later. They close with the goal and stay closed.
+        let pinned: Vec<_> =
+            goal.workers.iter().flat_map(|w| &w.pins).filter_map(|pin| pin.task).collect();
         let mut tasks = Vec::new();
-        for task in goal.workers.iter().map(|w| w.task).chain([id]) {
+        for task in pinned.iter().chain(&team).copied() {
             if self.workspace_busy(task) {
                 return Err(Error::conflict(
                     "Let the team finish and stop running apps and terminals before closing.",
                 )
                 .code("running-work"));
+            }
+            if pinned.contains(&task) {
+                continue;
             }
             let facts = self.work.task_facts(task).await?;
             if facts.task.state != TaskState::Finished || facts.released_by == Some(goal.session) {
@@ -40,25 +158,19 @@ impl Leads {
             }
         }
         if goal.closed.is_none() {
-            let _open = self.work.hold(id)?;
-            if self.clean(id, &goal.branch).await? != candidate {
+            let wanted = Self::publishes(goal, remote.as_ref(), &remotes)?;
+            if !self.standing(goal).await? {
                 return Err(stale());
             }
-            if let Some(remote) = &remote {
-                let _working = self.work.working(id, work::Phase::Pushing);
-                let tip = git::Oid::from_hex(candidate.as_bytes()).ok_or_else(stale)?;
-                self.tree(id).await?.push_candidate(&goal.branch, tip, remote).await?;
-                goal.published =
-                    Some(Publication { candidate: candidate.clone(), remote: remote.clone() });
-            }
-            goal.closed = Some(Closure { tasks, remote, at: Millis::now().0 });
+            self.push_all(goal, &wanted, key).await?;
+            goal.closed = Some(Closure { tasks, remote, remotes, at: Millis::now().0 });
             // Keep the exact set for Undo before closing anything. In a partial
             // close the user can resume locally, without another push.
             self.record(goal, key.into(), None).await?;
         }
         let closure = goal.closed.as_ref().ok_or_else(stale)?;
         // Close the parent last so a failure stays visible on Desk.
-        for task in &closure.tasks {
+        for task in pinned.iter().chain(&closure.tasks) {
             self.work.finish_task(*task, work::Consent::default()).await?;
             if self.work.settled(*task, SETTLE).await?.state != TaskState::Finished {
                 return Err(Error::conflict(format!(
@@ -68,7 +180,7 @@ impl Leads {
         }
         goal.moment(
             MomentKind::Closed,
-            if closure.remote.is_some() { "Pushed and closed" } else { "Closed locally" }.into(),
+            if closure.published() { "Pushed and closed" } else { "Closed locally" }.into(),
             None,
         );
         Ok(())

@@ -41,6 +41,35 @@ request was under way once more after its answer; use it for every request that 
 rows. A quiet read keeps the objects that did not change, and lists that somebody opened further
 stay until they have been read again, so nothing blinks.
 
+## A first message
+
+Someone can write before there is a project, a task or a conversation. Two requests are enough.
+
+`GET …/start` (`workspaceStartOptions`) says what the message can be sent with: the repositories of
+the machine, the installed agents, the presets, and the catalog of one agent, `provider` or else the
+usual one. It answers at once with what is known. `searching` means that more repositories may
+follow, and `catalog` is `null` until that agent has answered. With `wait=1` it answers when the
+search has ended, after ten seconds at most. A window asks both ways: once to show something, and
+once with `wait` to complete it.
+
+`POST …/start` (`workspaceStart`) takes the text and, all optional, a project, 1 to 20 `paths` of
+which the first is home, a preset or an exact agent, and up to 8 files by name and size. Without a
+path the engine chooses the repository, and it makes one if there is none. The receipt names the
+task, conversation, project and repository. It usually comes at once. A clone is waited for, up to
+125 seconds.
+
+- **The request id** belongs to the message. The same request again, also after a lost answer or a
+  restart, returns the same receipt and starts nothing. With other content it is refused with
+  `request-reused`.
+- **The engine holds the message** until the workspace is ready and its files are there. Upload them
+  after the receipt with `sessionChatUpload`, by the name and size that were announced. The window may
+  close.
+- **`WorkspaceTask.start`** is there for as long as the message is held, in every list, read and
+  change of the task, with the text as it was typed. `failed` comes with the reason. Retrying the task
+  tries again, closing it drops the message. When `start` is gone the conversation has the message, and
+  what becomes of it is shown there.
+- The conversation can be opened and set up meanwhile. Do not send the same text there.
+
 ## Desk and lead requests
 
 The ordinary workspace scope can read `GET …/leads` and `GET …/leads/{task}`.
@@ -50,7 +79,13 @@ review and 16 interrupted leads or paused queues. It can include 16 goals
 for the selected `project`, a selected task's
 owner, and two earlier pages named by `keep` (up to 64 comma-separated task
 IDs). Pins are deduplicated against the page. Each card includes the project
-name so the Desk still identifies a project outside the rail's page. Provider requests
+name so the Desk still identifies a project outside the rail's page. A goal over
+several repositories names them in `repos`. `support` lists its open tasks that nobody
+converses in, at most 64. The sidebar never shows those as the person's own. The few
+that only a person can help are in `troubles` and stand under their goal in the sidebar,
+also while its tasks are folded: a failed setup opens the page of that task, a copy that
+was left open opens its changes. All three are absent when there is nothing to
+name. Provider requests
 include only the destination and labels. The original conversation still
 renders and answers them. Workspace changes name the affected lead IDs in
 `leads`. The workspace-scoped `LeadStore` coalesces these with changed session
@@ -100,7 +135,9 @@ task, document ID and saved revision. No URL from a plan is loaded.
 A close command carries the accepted candidate and exact list of linked tasks.
 An explicit remote requests a push before closing. A null remote keeps it
 local. Desktop retires browsers only for a matching, bounded `closedTasks`
-receipt. Recent closures on Desk can be reopened without affecting the remote.
+receipt. It names the goal and tasks from the command and nothing else. The branches of
+the goal in other repositories close too. A closed task whose files were kept says where
+they are in **Closed tasks**. Recent closures on Desk can be reopened without affecting the remote.
 
 ## The selected conversation
 

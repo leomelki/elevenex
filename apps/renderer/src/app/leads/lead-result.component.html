@@ -1,50 +1,27 @@
 @let v = view();
 @let g = leads.goal()!;
-<header class="hero" [attr.data-phase]="v.phase">
-  <ex-goal-ring [checks]="v.checks" [phase]="v.phase" [size]="72">
-    @if (v.phase === 'asking') { <ex-status-glyph status="attention" [size]="22" /> }
-    @else if (v.phase === 'paused') { <ex-icon name="stop" [size]="18" /> }
-    @else if (v.checks.length) { <b class="count"><ex-ticker [value]="passed()" /><span>/{{ v.checks.length }}</span></b> }
-  </ex-goal-ring>
-  <div class="says">
-    <h1><ex-ease-swap [value]="labels[v.phase]" />@if (live()) { <ex-live-clock [since]="v.since" animate.enter="soft" animate.leave="gone" /> }</h1>
-    @if (live()) { <div class="doing">@if (doing(); as now) { @if (now.harness) { <ex-agent-mark [harness]="now.harness" mark="A" /> }<ex-doing-line [text]="now.text" /> }</div> }
-    @else if (v.phase === 'asking') { <p animate.enter="soft">{{ g.question?.choice?.title }}</p> }
-    @else if (v.phase === 'paused') { <p animate.enter="soft">Nothing runs until you resume.</p> }
-    @else { <p animate.enter="soft" [title]="v.headline">{{ v.headline }}</p> }
-  </div>
-  <div class="ways">
-    @if (v.diff; as diff) { <button exButton variant="ghost" class="diff" exTooltip="Review the changes" (click)="changes.emit()"><ex-icon name="changes" [size]="14" /><span class="plus">+{{ diff.added }}</span><span class="minus">−{{ diff.removed }}</span></button> }
-    @else { <button exButton variant="ghost" class="diff" (click)="changes.emit()"><ex-icon name="changes" [size]="14" />Changes</button> }
-    @if (v.phase === 'asking') { <button exButton variant="primary" (click)="leads.showTab('Question')">Answer</button> }
-    @if (g.proof?.result; as result) {
-      @if (!g.proof.stale) { <button exButton animate.enter="soft" [exTooltip]="result.title" (click)="trial.emit({ taskId: g.task, id: result.id, revision: result.version })"><ex-icon name="play" [size]="13" />Try it</button> }
-    }
-    @if (v.phase === 'ready' && !g.question) {
-      <button exButton variant="primary" animate.enter="soft" [disabled]="disabled()" exTooltip="Accept on this branch. Publishing is separate." (click)="leads.command({ action: 'accept', candidate: g.candidate })"><ex-icon name="check" [size]="14" />Accept</button>
-    } @else if (v.phase === 'ready' && g.question) {
-      <button exButton variant="primary" (click)="leads.showTab('Question')">Resolve question</button>
-    } @else if (v.phase === 'stopped') {
-      <button exButton variant="primary" (click)="leads.showTab('Conversation')">Open conversation</button>
-    } @else if (v.phase === 'done' || v.phase === 'closing') {
+@if (speaks()) {
+  <header class="hero" [attr.data-phase]="v.phase">
+    <div class="says">
+      <h2><ex-ease-swap [value]="labels[v.phase]" /></h2>
+      <p [title]="v.headline">{{ blocked() ? 'Answer the open question to accept it.' : v.headline }}</p>
+    </div>
+    <div class="ways">
+      @if (g.proof?.result; as result) {
+        @if (!g.proof.stale) { <button exButton animate.enter="soft" [exTooltip]="result.title" (click)="trial.emit({ taskId: g.task, id: result.id, revision: result.version })"><ex-icon name="play" [size]="13" />Try it</button> }
+      }
       @if (v.phase === 'closing') { <button exButton [disabled]="disabled()" (click)="leads.command({ action: 'reopen' })">Undo close</button> }
-      <button exButton variant="primary" animate.enter="soft" [disabled]="disabled()" (click)="closeGoal.emit()">{{ v.phase === 'closing' ? 'Finish closing' : leads.remote() ? 'Push and close' : 'Close goal' }}</button>
-    } @else if (v.phase === 'stale' || v.phase === 'failed') {
-      <button exButton variant="primary" [disabled]="disabled()" (click)="leads.tell(g, v.phase === 'stale' ? 'Verify the current candidate again.' : 'Address the failed or untested checks, then verify the result.')">{{ v.phase === 'stale' ? 'Recheck' : 'Ask for a fix' }}</button>
-    }
-  </div>
-</header>
-
-@if (v.checks.length) {
-  <section class="checks" aria-label="What it should do">
-    @for (check of v.checks; track check.id; let i = $index) {
-      <ex-lead-check animate.enter="arrive" [style.--i]="i" [check]="check" [open]="opened() === check.id" (toggled)="toggle(check.id)" [pictures]="pictures()" (asked)="ask.emit(check.text)" (source)="picture($event)" />
-    }
-  </section>
-} @else {
-  <blockquote>{{ g.brief }}</blockquote>
-  @if (live()) { <div class="blank" aria-hidden="true"><i></i><i></i><i></i><i></i></div> }
+      @if (v.phase === 'stopped') { <button exButton variant="primary" (click)="leads.showTab('Conversation')">Open conversation</button> }
+      @if (step(); as next) { <button exButton class="main" variant="primary" [disabled]="leads.disabled()" [attr.aria-busy]="leads.busy()" [exTooltip]="next === 'accept' ? 'Keep it on its branch. Publishing is separate.' : ''" (click)="stepped.emit(next)"><ex-ease-swap [value]="steps[next]" /></button> }
+    </div>
+  </header>
 }
+
+<section class="checks" aria-label="What it should do">
+  @for (check of v.checks; track check.id; let i = $index) {
+    <ex-lead-check animate.enter="arrive" [style.--i]="i" [check]="check" [open]="opened() === check.id" (toggled)="toggle(check.id)" [pictures]="pictures()" (asked)="ask.emit(check.text)" (source)="picture($event)" />
+  }
+</section>
 
 @if (checker(); as by) {
   @if (!live() && !g.closed) {
@@ -54,9 +31,23 @@
   }
 }
 
-@if (v.ends.length && !(v.phase === 'planning')) {
+@if (repos().length) {
+  <section class="repos" aria-label="What changed">
+    <h3>What changed</h3>
+    @for (row of repos(); track row.repo) {
+      <div class="repo">
+        <ex-icon name="repo" [size]="15" />
+        <div><strong>{{ row.name }}</strong><small [title]="row.says">{{ row.says }}</small></div>
+        @if (row.pushed) { <small class="pushed"><ex-icon name="check" [size]="13" />Pushed</small> }
+        <button exButton size="sm" variant="ghost" [attr.aria-label]="'Changes in ' + row.name" (click)="changes.emit(row.task)">@if (row.diff; as diff) { <span class="plus">+{{ diff.added }}</span><span class="minus">−{{ diff.removed }}</span> } @else { Changes }<ex-icon name="chevron-right" [size]="12" /></button>
+      </div>
+    }
+  </section>
+}
+
+@if (v.ends.length) {
   <section class="ends" animate.enter="soft">
-    <h2>Left open</h2>
+    <h3>Left open</h3>
     <div [exFlip]="order()">
       @for (end of v.ends; track end.id) {
         <div class="end" [attr.data-flip]="end.id" [attr.data-kind]="end.kind" animate.leave="gone">
@@ -71,3 +62,6 @@
     </div>
   </section>
 }
+
+<button type="button" class="disclose" [attr.aria-expanded]="brief()" (click)="brief.set(!brief())"><ex-icon name="chevron-right" [size]="13" />Original brief</button>
+<ex-fold [open]="brief()"><p class="brief">{{ g.brief }}</p></ex-fold>

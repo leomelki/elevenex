@@ -124,7 +124,7 @@ export default async function* (capture) {
     await settled();
     assert.equal(await capture.evaluate(() => document.activeElement?.matches('ex-browser-demo .driver')), true, 'Completing needs-user retains focus in browser controls');
     // Point and ask: point (hint + hover ring), pick, ask beside the element, dismiss.
-    await capture.click('ex-browser-demo [aria-label="Point and ask (⇧⌘C)"]');
+    await capture.click('ex-browser-demo [aria-label^="Point and ask ("]');
     await capture.waitFor(() => document.querySelector('ex-browser-demo .pointing-hint'));
     await capture.hover('ex-browser-demo .pay');
     await capture.waitFor(() => document.querySelector('ex-browser-demo .target.hover'));
@@ -159,7 +159,7 @@ export default async function* (capture) {
     yield { name: `${theme}-point-and-ask-phone`, selector: 'ex-browser-demo', inspect: ['.question'] };
     await capture.press('Escape');
     await capture.waitFor(() => !document.querySelector('ex-browser-demo textarea'));
-    assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Point and ask (⇧⌘C)');
+    assert.match(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), /^Point and ask \(/u);
     await owner(component => component.width.set('full'));
     await capture.reducedMotion(true);
     await owner(component => component.selectDriver('agent'));

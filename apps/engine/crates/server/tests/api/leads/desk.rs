@@ -363,7 +363,7 @@ async fn concise_proof_retry_then_publish_and_reopen_exact_team() {
     let first = add(&w, &lead, 2, "verifier").await;
     let (checker, ticket) = dispatch(&w, &lead, 3, first).await;
     let mut report = json!({"requestId":"failed","ticket":ticket,"status":"checked","note":"Check complete","evidence":{
-        "candidate":candidate,"checks":[{"criterion":criterion,"verdict":"failed","observation":"Missing feature"}]}});
+        "candidate":candidate,"checks":[{"criterion":criterion,"ran":"The page","verdict":"failed","observation":"Missing feature"}]}});
     checker.call(&w, "worker_report", report.clone()).await.unwrap();
     let failed = &w.get(API).await.ok()["items"][0];
     assert_eq!(failed["checks"], json!(["failed"]));

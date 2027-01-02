@@ -5,8 +5,10 @@ import { IslandNameComponent, TitleBarComponent, TitleIslandComponent, type Mach
 import { MachineWorkspaceComponent } from '../../src/app/machines/application/machine-workspace.component';
 import { ButtonComponent, IconComponent, SegmentedComponent } from '../../src/app/ui';
 import { COLOR, LeadNextFixture, SAVES, type Scene } from './lead-next-fixture';
+import { PRICES } from './lead-talk';
 
-const SCENES = [{ id: 'desk', label: 'Desk' }, { id: 'planning', label: 'Planning' }, { id: 'building', label: 'Building' }, { id: 'checking', label: 'Checking' }, { id: 'failed', label: 'A check failed' }, { id: 'ready', label: 'Ready' }, { id: 'done', label: 'Accepted' }, { id: 'question', label: 'Question' }];
+const SCENES = [{ id: 'desk', label: 'Desk' }, { id: 'planning', label: 'New goal' }, { id: 'building', label: 'Building' }, { id: 'question', label: 'Question' }, { id: 'checking', label: 'Checking' }, { id: 'failed', label: 'A check failed' }, { id: 'ready', label: 'Ready' }, { id: 'done', label: 'Accepted' },
+  { id: 'returns', label: 'Ten returns' }, { id: 'long', label: '64 tasks' }, { id: 'empty', label: 'No goals' }];
 
 /** Drive the production workspace with the isolated goal fixture. */
 @Component({
@@ -28,6 +30,7 @@ const SCENES = [{ id: 'desk', label: 'Desk' }, { id: 'planning', label: 'Plannin
     :host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
     .controls { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-sunken); }
     .gap { flex: 1; }
+    .controls ex-segmented { max-width: 100%; overflow: auto; scrollbar-width: none; }
     .window, .window-content { display: flex; flex: 1; flex-direction: column; min-height: 0; }
     ex-machine-workspace { flex: 1; min-height: 0; }
     /* The shell sizes its sidebar by the window, which is not what is scaled here. */
@@ -56,11 +59,11 @@ export class LeadNextDemoComponent {
     effect(() => { this.document.documentElement.dataset['theme'] = this.dark() ? 'dark' : 'light'; });
     afterRenderEffect(() => {
       const wish = this.wish(), leads = this.shown()?.leads;
-      if (!wish || !leads?.known() || leads.workspace.loading() || !leads.workspace.projects().length || !leads.cards().length) return;
+      if (!wish || !leads?.known() || leads.workspace.loading() || !leads.workspace.projects().length || wish !== 'empty' && !leads.cards().length) return;
       untracked(() => {
         this.wish.set(null);
-        if (wish === 'desk') { leads.showDesk(null); return; }
-        const task = wish === 'question' ? SAVES : COLOR;
+        if (wish === 'desk' || wish === 'empty') { leads.showDesk(null); return; }
+        const task = wish === 'question' ? SAVES : wish === 'returns' ? PRICES : COLOR;
         void leads.open({ task, session: task * 10 });
       });
     });

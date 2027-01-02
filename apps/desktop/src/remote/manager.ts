@@ -4,8 +4,9 @@ import { terminalForwardTarget } from './terminal-forward-store';
 import { WaitingWritingStore, type SavedWaitingWriting } from './waiting-writing-store';
 import { RemoteShellStore } from './remote-shell-store';
 import { waitingWriting } from './waiting-writing';
+import { StartWritingStore, startWriting } from './start-writing';
 import { ChatDraftStore, draftEdit, draftTarget } from './chat-draft-store';
-import type { SessionChatDraftSnapshot, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
+import type { SessionChatDraftSnapshot, StartWriting, StartWritingSnapshot, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import type { BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, RemoteForward, RemoteForwardInput, RemoteHost, RemoteHostInput, RemoteMachineSummary } from '@elevenex/shared';
 import { RemoteConnection, disconnected, type ConnectionOptions } from './connection';
 import { RemoteSettingsStore, emptyContext, emptyWindow, environmentKey, type RemoteSettings, type SavedWindow } from './store';
@@ -34,6 +35,8 @@ export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | '
   readonly settingsPath: string;
   readonly connectDevice?: ConnectionOptions['connect'];
   readonly startLocal?: () => void;
+  /** Somebody opened this machine in a window, whether or not it can be reached. */
+  readonly selected?: (machine: EnvironmentSelection) => void;
   readonly monitorNetwork?: (changed: () => void) => () => void;
 }
 
@@ -48,6 +51,7 @@ export class RemoteManager {
   private readonly directoryListeners = new Set<() => void>();
   private readonly store: RemoteSettingsStore;
   private readonly waitingStore: WaitingWritingStore;
+  private readonly starts: StartWritingStore;
   private readonly chatDrafts: ChatDraftStore;
   private readonly terminalForwards: TerminalForwards;
   private readonly remoteShells: RemoteShellStore;
@@ -61,6 +65,7 @@ export class RemoteManager {
   constructor(private readonly options: RemoteManagerOptions) {
     this.store = new RemoteSettingsStore(options.settingsPath);
     this.waitingStore = new WaitingWritingStore(`${options.settingsPath}.waiting-writing.json`);
+    this.starts = new StartWritingStore(`${options.settingsPath}.start-writing.json`);
     this.chatDrafts = new ChatDraftStore(`${options.settingsPath}.chat-drafts.json`);
     this.terminalForwards = new TerminalForwards(`${options.settingsPath}.terminal-forwards.json`);
     this.remoteShells = new RemoteShellStore(`${options.settingsPath}.remote-shells.json`);
@@ -74,6 +79,7 @@ export class RemoteManager {
           .map(forward => ({ id: forward.id, hostId, remotePort: forward.remotePort })))));
       this.settings = settings;
       try { const saved = await this.waitingStore.load([...settings.hosts.map(host => host.id), ...(settings.deviceIds ?? [])]); this.settings.windows.forEach((window, index) => { window.waiting = saved[index]; }); } catch { this.waitingError = true; }
+      await this.starts.load(settings.hosts.map(host => host.id));
       for (const host of this.settings.hosts) {
         if (host.identityFile) this.fileGrants.identity.add(host.identityFile);
         if (host.configFile) this.fileGrants.config.add(host.configFile);
@@ -152,6 +158,7 @@ export class RemoteManager {
   async detach(windowId: number): Promise<void> {
     const window = this.windows.get(windowId); if (!window) return;
     this.windows.delete(windowId);
+    this.starts.release(windowId);
     this.changed();
     const release = window.saved.selection.kind === 'remote' ? this.connections.get(window.saved.selection.hostId)?.release(windowId) : undefined;
     await Promise.all([this.closeForwards(window), release]);
@@ -219,7 +226,7 @@ export class RemoteManager {
       if (window.selection.kind === 'remote' && window.selection.hostId === hostId) { window.selection = { kind: 'local' }; window.connect = false; }
     }
     await retirement;
-    await this.save(); this.changed();
+    await Promise.all([this.save(), this.starts.forget(hostId)]); this.changed();
   }
   /** Machine Home operations are additive. Legacy save/remove still require idle hosts. */
   async editMachineHost(windowId: number, input: RemoteHostInput, hostId: string): Promise<void> {
@@ -293,6 +300,7 @@ export class RemoteManager {
         }
         this.changed(); throw error;
       }
+      await this.starts.forget(hostId).catch(() => undefined);
       this.changed(); return { host, index };
     } finally { this.changingMachines.delete(hostId); }
   }
@@ -330,6 +338,7 @@ export class RemoteManager {
       this.assertWritable();
       if (this.windows.get(windowId) !== window || window.revision !== revision) return this.snapshot(windowId);
       window.intent = 'connected'; window.saved.connect = next.kind === 'remote';
+      this.options.selected?.(next);
       await this.save();
       this.assertWritable();
       if (this.windows.get(windowId) !== window || window.revision !== revision) return this.snapshot(windowId);
@@ -378,6 +387,18 @@ export class RemoteManager {
     try { await this.save(); }
     catch { if (window.saved.waiting[key] === saved) { if (previous) window.saved.waiting[key] = previous; else delete window.saved.waiting[key]; } throw new Error('Waiting writing could not be saved.'); }
     if (this.windows.get(windowId) !== window || key !== environmentKey(window.saved.selection) || identity !== this.configurationIdentity(selection)) throw new Error('The selected machine changed.');
+  }
+  /** Somebody writes before a machine is selected or reachable, so this asks only whether the machine is known. */
+  startWritingRead(windowId: number, machine: EnvironmentSelection): StartWritingSnapshot {
+    this.assertWritable(); this.window(windowId);
+    const selection = validate.selection(machine), identity = this.configurationIdentity(selection);
+    return { ...this.starts.read(windowId, environmentKey(selection), identity), identity };
+  }
+  async startWritingSave(windowId: number, machine: EnvironmentSelection, identity: string, input: StartWriting): Promise<void> {
+    this.assertWritable(); this.window(windowId);
+    const selection = validate.selection(machine);
+    if (identity !== this.configurationIdentity(selection)) throw new Error('The selected machine changed.');
+    await this.starts.save(windowId, environmentKey(selection), identity, startWriting(input));
   }
   async chatDraftRead(windowId: number, expected: EnvironmentSelection, target: unknown): Promise<SessionChatDraftSnapshot> {
     const scope = this.chatDraftScope(windowId, expected);
@@ -563,6 +584,7 @@ export class RemoteManager {
         this.terminalForwards.dispose(),
         // An accepted draft edit belongs to main even after its window closes.
         this.chatDrafts.flush().catch(() => undefined),
+        this.starts.flush().catch(() => undefined),
       ]);
       if (!this.error) await this.save();
       this.listeners.clear(); this.directoryListeners.clear(); this.windows.clear(); this.connections.clear();

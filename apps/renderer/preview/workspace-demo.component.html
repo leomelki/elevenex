@@ -36,7 +36,7 @@
       [showProjects]="activeProject() === 'all'"
       (selectSession)="selected.set($event.sessionId)"
     />
-    <div class="sidebar-foot"><span>5 projects</span><ex-kbd>⌘K</ex-kbd></div>
+    <div class="sidebar-foot"><span>5 projects</span><ex-kbd>{{ 'Mod+K' | keys }}</ex-kbd></div>
   </div>
   <div shellMain class="chat">
     <ex-task-header

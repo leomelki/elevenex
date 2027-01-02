@@ -1,5 +1,5 @@
 @if (groups().length) {
-  <h2>Leads<span>{{ leads.visible().length }}{{ leads.more() ? '+' : '' }}</span></h2>
+  <h2>Leads<span>{{ rows().length }}{{ leads.more() ? '+' : '' }}</span></h2>
   @for (group of groups(); track group.id) {
     @if (group.project; as project) {
       @if (leads.project() === 'all') {
@@ -22,12 +22,17 @@
           @else if (view.phase === 'done') { <small>Accepted</small> }
         </button>
       </div>
+      @for (trouble of card.troubles; track trouble.task) {
+        <button type="button" class="child trouble" [exTooltip]="trouble.repo + '\n' + (trouble.kind === 'setup' ? 'The checkout could not be made. Open it to try again' : 'There are files in it, or somebody uses it. It closes with the goal, and its files are kept')" (click)="help(trouble)">
+          <ex-status-glyph status="attention" [size]="12" /><span class="name">{{ trouble.kind === 'setup' ? 'Setup failed in ' + trouble.repo : 'Copy of ' + trouble.repo + ' left open' }}</span>
+        </button>
+      }
       <ex-fold [open]="shown(card)">
         @if (kept(card)) {
           <div class="children">
             @for (child of card.children; track child.task) {
               @if (!replaced().has(child.task) || selected() === child.task) {
-                <button type="button" class="child" [class.chosen]="selected() === child.task" [attr.aria-current]="selected() === child.task ? 'page' : null" [exTooltip]="child.name" (click)="leads.open(child)">
+                <button type="button" class="child" [class.chosen]="selected() === child.task" [attr.aria-current]="selected() === child.task ? 'page' : null" [exTooltip]="child.name + why(card, child)" (click)="leads.open(child)">
                   <ex-worker-glyph [mark]="mark(card, child)" [size]="12" /><span class="name">{{ child.name }}</span>
                 </button>
               }

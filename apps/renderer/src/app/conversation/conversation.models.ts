@@ -1,4 +1,5 @@
 import type { BrowserElementReference, SessionAgentReturn, SessionAgentSender, SessionAgentTurnEntry, SessionChatToolCategory, SessionChatToolSource } from '@elevenex/shared';
+import type { AgentReturn } from './agents/agent-returns.models';
 import type { AgentWorkAction, AgentWorkBoard, AgentWorkCard, AgentWorkReply } from './agents/agent-work.models';
 import type { ToolContentSource, ToolImage, ToolPresentation } from './tool-presentation';
 import type { MarkdownEmbed } from './markdown/markdown-parser';
@@ -187,6 +188,8 @@ export interface WorkStep {
   readonly agentEntry?: SessionAgentTurnEntry;
   readonly agentBoard?: AgentWorkBoard;
   readonly agentReply?: AgentWorkReply;
+  /** Agents that came back to a lead while it worked. `Chat` makes them of replies. */
+  readonly agentReturns?: readonly AgentReturn[];
   readonly agentAction?: AgentWorkAction;
   /** Provider activity (skills, hooks, compaction, stops) shown as a row. Never counted as a tool call. */
   readonly marker?: "event";
@@ -300,4 +303,8 @@ export interface ChatExchange {
   readonly filesDiff?: { readonly add: number; readonly del: number };
   readonly sharedChanges?: boolean;
   readonly error?: string;
+  /** What happens before the agent works, such as preparing its workspace. Takes the place of “Working”. */
+  readonly activity?: string;
+  /** What a failed turn offers. “Retry” without it. */
+  readonly errorAction?: string;
 }

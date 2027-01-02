@@ -60,6 +60,10 @@ impl Work {
 
     async fn prepare(&self, id: TaskId) -> Result<(), Halt> {
         let mut row = self.preparing(id).await?;
+        if row.start.as_ref().is_some_and(|start| !start.attached) {
+            // The conversation that the message is for comes first.
+            return Err(Halt::Over);
+        }
         let repository = self.open_repository(&row.repo_path, &row.common_dir).await?;
         if let Some(path) = row.checkout() {
             // It was in place before: a crash while conversations were opened,
@@ -78,7 +82,9 @@ impl Work {
             }
             row = self.preparing(id).await?;
         }
-        let plan = Box::pin(self.plan(&row, &repository)).await?;
+        let beside = self.fetch_beside(&row, &repository).await?;
+        let known = beside.as_ref().map(|beside| beside.known);
+        let plan = Box::pin(self.plan(&row, &repository, known)).await?;
         self.save_plan(&row, &plan).await?;
         self.0.reach("planned").await;
         let turn = self.turn(&row, &repository).await?;
@@ -86,7 +92,12 @@ impl Work {
         let row = self.preparing(id).await?;
         self.enter(&row, Step::Checkout).await?;
         Box::pin(Attempt::new(self, row, plan, &repository, turn).await?.run()).await?;
-        let row = self.preparing(id).await?;
+        let mut row = self.preparing(id).await?;
+        if let Some(beside) = beside
+            && self.keep_up(&row, beside, &repository).await
+        {
+            row = self.preparing(id).await?;
+        }
         Box::pin(self.settle(&row, &repository)).await
     }
 

@@ -5,10 +5,14 @@ mod coordination;
 mod desk;
 mod evidence;
 mod journal;
+mod lengths;
 mod lifecycle;
 mod model;
+mod naming;
 mod prompts;
+mod reminders;
 mod replies;
+mod repos;
 mod team;
 mod tools;
 mod workspaces;
@@ -18,6 +22,8 @@ pub use model::Request;
 use model::*;
 use serde_json::{Value, json};
 use session::{Draft, Message, Mode};
+use team::Raise;
+pub use workspaces::folders;
 
 #[derive(Clone)]
 pub struct Leads {
@@ -49,7 +55,35 @@ enum Delivery {
         text: String,
         mode: Mode,
         resume: bool,
+        beside: Vec<repos::Beside>,
     },
+}
+
+/// What a person may write at once, as their client counts it.
+const MESSAGE: usize = 64_000;
+/// A message can have as many, each as a link at its end.
+const FILES: usize = 8;
+/// What the plan keeps of it. The conversation has all.
+const BRIEF: usize = 8_000;
+
+fn check_message(text: &str) -> Result<()> {
+    check(text, session::PROMPT_BYTES)?;
+    // Nobody typed the links to the files.
+    let mut typed = text;
+    for _ in 0..FILES {
+        match typed.rsplit_once("\n\n") {
+            Some((rest, link))
+                if link.starts_with('[') && link.contains("](<") && link.ends_with(">)") =>
+            {
+                typed = rest;
+            }
+            _ => break,
+        }
+    }
+    if base::utf16_len(typed) > MESSAGE {
+        return Err(Error::too_large("Write at most 64,000 characters.").code("text-too-long"));
+    }
+    Ok(())
 }
 
 impl Leads {
@@ -65,6 +99,7 @@ impl Leads {
         {
             return Err(Error::forbidden("This goal belongs to another session."));
         }
+        request.command.check_lines()?;
         let service = self.clone();
         let task = request.task;
         let key = digest_hex([
@@ -74,6 +109,10 @@ impl Leads {
         self.life
             .spawn(async move {
                 let _turn = service.coordination.enter(task).await;
+                // The command is about the plan as it is, also if an agent ended a moment ago.
+                if let Err(error) = service.settle_ended(task).await {
+                    tracing::warn!(?error, %task, "a plan was not looked through before a change");
+                }
                 let previous = match service.claim(request.clone(), key.clone(), caller).await? {
                     journal::Claim::Replay(value) => return Ok(value),
                     journal::Claim::Latest(previous) => previous.map(|goal| *goal),
@@ -93,10 +132,10 @@ impl Leads {
         &self,
         task: TaskId,
         session: SessionId,
-        brief: String,
+        brief: &str,
         limits: Limits,
     ) -> Result<Goal> {
-        check(&brief, 8000)?;
+        check_message(brief)?;
         limits.validate()?;
         let facts = self.work.task_facts(task).await?;
         let row = self.sessions.row(session).await?;
@@ -125,7 +164,7 @@ impl Leads {
             project: facts.task.project_id,
             title: facts.task.name,
             branch,
-            brief,
+            brief: base::clip_utf16(brief, BRIEF).text.to_owned(),
             revision: 1,
             basis: 1,
             direction: 0,
@@ -133,6 +172,7 @@ impl Leads {
             moments: vec![],
             closed: None,
             published: None,
+            repos: vec![],
             summary: "Brief received".into(),
             next: "Inspect the project and propose checks".into(),
             criteria: vec![],
@@ -160,13 +200,23 @@ impl Leads {
         let mut goal;
         let mut child = None;
         let mut send = Delivery::None;
+        let mut intro = None;
         let resuming = matches!(command, Command::Pause { paused: false });
+        // What the candidate has now and nobody has looked at.
+        let combines = matches!(command, Command::Commit { .. } | Command::Integrate { .. });
+        let titled = matches!(command, Command::Plan { title: Some(_), .. });
+        let plans = matches!(command, Command::Add { .. });
+        let starts = matches!(command, Command::Dispatch { .. });
         let deciding = matches!(command, Command::Decide { .. });
         if let Some(previous) = previous {
             goal = previous;
-            if goal.closed.is_some()
-                && !matches!(command, Command::Close { remote: None, .. } | Command::Reopen)
-            {
+            let goes_on = match &command {
+                // A close that was interrupted. What was pushed stays as it is.
+                Command::Close { remote, remotes, .. } => remote.is_none() && remotes.is_empty(),
+                Command::Reopen => true,
+                _ => false,
+            };
+            if goal.closed.is_some() && !goes_on {
                 return Err(Error::conflict("Reopen the goal before changing it."));
             }
             if goal.paused
@@ -190,6 +240,7 @@ impl Leads {
                             | Command::Add { mine: false, .. }
                             | Command::Result { .. }
                             | Command::Integrate { .. }
+                            | Command::Commit { .. }
                     )
                 } else {
                     matches!(command, Command::Report { .. })
@@ -212,21 +263,18 @@ impl Leads {
             }
             match command {
                 Command::Start { .. } | Command::Read { .. } => return Err(stale()),
-                Command::Close { candidate, remote, children } => {
+                Command::Close { candidate, remote, remotes, children } => {
                     if !children.into_iter().eq(goal.workers.iter().map(|w| w.task)) {
                         return Err(Error::conflict(
                             "The team changed. Review the tasks before closing.",
                         ));
                     }
-                    self.close_goal(&mut goal, candidate, remote, key).await?;
+                    self.close_goal(&mut goal, candidate, remote, remotes, key).await?;
                 }
                 Command::Reopen => self.reopen_goal(&mut goal).await?,
-                Command::Plan { summary, next, criteria } => {
-                    short("Summary", &summary, 60)?;
-                    short("Next step", &next, 60)?;
+                Command::Plan { summary, next, criteria, title } => {
                     lines(&criteria, 8)?;
                     for (index, criterion) in criteria.iter().enumerate() {
-                        short(&format!("Outcome {}", index + 1), criterion, 40)?;
                         if criteria[..index]
                             .iter()
                             .any(|c| c.trim().eq_ignore_ascii_case(criterion.trim()))
@@ -234,11 +282,13 @@ impl Leads {
                             return Err(Error::invalid("Give each outcome a distinct name."));
                         }
                     }
-                    let tip = self.clean(goal.task, &goal.branch).await?;
-                    if goal.candidate != tip || goal.criteria != criteria {
-                        goal.invalidate();
+                    for (root, tip) in self.reconciled(&goal).await? {
+                        if root.candidate != tip {
+                            goal.advance(root.task, tip);
+                        }
                     }
                     if goal.criteria != criteria {
+                        goal.invalidate();
                         let label = if goal.criteria.is_empty() { "Planned" } else { "Revised" };
                         let count = criteria.len();
                         goal.moment(
@@ -250,7 +300,9 @@ impl Leads {
                     goal.summary = summary;
                     goal.next = next;
                     goal.criteria = criteria;
-                    goal.candidate = tip;
+                    if let Some(title) = title {
+                        self.call_it(&mut goal, title).await;
+                    }
                 }
                 Command::Limits { limits } => {
                     limits.validate()?;
@@ -289,8 +341,12 @@ impl Leads {
                         );
                     }
                 }
-                Command::Dispatch { child, instruction } => {
-                    send = self.dispatch(&mut goal, child, instruction, false).await?
+                Command::Dispatch { child, instruction, scope, model, effort } => {
+                    let raise = Raise { scope: scope.unwrap_or_default(), model, effort };
+                    send = self.dispatch(&mut goal, child, instruction, raise, false).await?
+                }
+                Command::Commit { files, message, repo, candidate } => {
+                    self.commit(&mut goal, files, message, repo.as_ref(), candidate).await?
                 }
                 Command::Hold { child, reason } => {
                     check(&reason, 400)?;
@@ -310,7 +366,7 @@ impl Leads {
                             "Only active builder checkouts can be handed over.",
                         ));
                     }
-                    self.restore_worker(owner, child).await?;
+                    self.restore_worker(owner, w).await?;
                     self.stop(child).await?;
                     self.work.keep_open(child).await?;
                     w.state = State::Held;
@@ -328,6 +384,7 @@ impl Leads {
                             } else {
                                 note
                             },
+                            Raise::default(),
                             true,
                         )
                         .await?;
@@ -358,12 +415,10 @@ impl Leads {
                 }
                 Command::Undo => send = Delivery::User(self.undo(&mut goal).await?, Mode::Auto),
                 Command::Result { candidate, id, version } => {
-                    let proof = goal.proof.as_mut().ok_or_else(stale)?;
-                    if proof.stale
-                        || proof.accepted
-                        || proof.candidate != candidate
+                    if !goal.proof.as_ref().is_some_and(|p| !p.accepted && goal.is_proven_by(p))
+                        || goal.candidate != candidate
                         || version == 0
-                        || self.clean(goal.task, &goal.branch).await? != candidate
+                        || !self.standing(&goal).await?
                     {
                         return Err(stale());
                     }
@@ -371,29 +426,29 @@ impl Leads {
                     if file.session_id != Some(goal.session) {
                         return Err(Error::forbidden("Save the result from this lead session."));
                     }
+                    let proof = goal.proof.as_mut().ok_or_else(stale)?;
                     proof.result = Some(Trial { id, version, title: file.title });
                 }
                 Command::Accept { candidate } => {
-                    let proof = goal.proof.as_mut().ok_or_else(stale)?;
-                    if proof.stale
+                    let proof = goal.proof.as_ref().ok_or_else(stale)?;
+                    if !goal.is_proven_by(proof)
                         || proof.accepted
                         || goal.question.is_some()
                         || goal.criteria.is_empty()
                         || !proof.checks.iter().map(|c| &c.criterion).eq(goal.criteria.iter())
-                        || proof.candidate != candidate
                         || goal.candidate != candidate
                         || proof.checks.iter().any(|c| c.verdict != Verdict::Passed)
-                        || self.clean(goal.task, &goal.branch).await? != candidate
+                        || !self.standing(&goal).await?
                     {
                         return Err(Error::conflict(
                             "Check the exact current candidate before accepting it.",
                         ));
                     }
-                    proof.accepted = true;
+                    goal.proof.as_mut().ok_or_else(stale)?.accepted = true;
                     goal.moment(MomentKind::Done, "Accepted locally".into(), None);
                 }
                 Command::Tell { text, mode, question, candidate, reply_to } => {
-                    check(&text, 16000)?;
+                    check_message(&text)?;
                     let mut context = String::new();
                     if let Some(prompt) = &reply_to {
                         if question.is_some() || candidate.is_some() {
@@ -413,7 +468,7 @@ impl Leads {
                         }
                         context.push_str(&format!("This is feedback on candidate {tip}."));
                     }
-                    context.push_str(&format!("\nPlan revision {}. Reply directly and briefly to the person. For requested work, create and dispatch the tasks and say what started.", goal.revision));
+                    context.push_str(&format!("\nPlan revision {}. Answer the person in a sentence or two. If this asks for work, start it at its size and say what runs.", goal.revision));
                     send = Delivery::About { note: context, text, mode, reply_to };
                 }
             }
@@ -422,8 +477,14 @@ impl Leads {
             if caller.is_some() {
                 return Err(Error::forbidden("Only a person can start a goal."));
             }
-            goal = self.start(task, session, brief, limits).await?;
-            send = Delivery::User(goal.brief.clone(), Mode::Auto);
+            let started = self.start(task, session, &brief, limits);
+            let (started, roster) = tokio::join!(started, self.sessions.roster(session));
+            goal = started?;
+            self.tidy_name(&mut goal).await;
+            // Before the goal exists: once it does, its lead has to be told.
+            let repos = self.likely(&goal).await?;
+            intro = Some(prompts::start(&goal, &roster, &repos));
+            send = Delivery::User(brief, Mode::Auto);
         }
         goal.settle_undo();
         self.record(&goal, key.into(), child).await?;
@@ -435,6 +496,10 @@ impl Leads {
         if let Some(worker) =
             goal.workers.iter().find(|w| Some(w.session) == caller && w.state != State::Assigned)
         {
+            // Its lead is told at the end of this turn, also if it was told of an earlier one.
+            if let Err(error) = self.sessions.take_up_again(worker.session, &worker.ticket).await {
+                tracing::warn!(?error, task = %worker.task, "a late report may not wake its lead");
+            }
             self.sessions.hold_after_report(worker.task);
         }
         for worker in goal.workers.iter().filter(|w| w.changed == goal.revision) {
@@ -456,8 +521,8 @@ impl Leads {
             Delivery::User(text, mode) => {
                 let mut draft = Draft::text(text);
                 draft.mode = mode;
-                if goal.revision == 1 {
-                    draft.envelope.note = Some(prompts::start(&goal));
+                if intro.is_some() {
+                    draft.envelope.note = intro;
                 } else if deciding {
                     draft.envelope.note = Some(format!(
                         "Plan revision {}. This answer grants no permission to publish, spend, approve access or take irreversible action. Dispatch only affected tasks.",
@@ -470,7 +535,7 @@ impl Leads {
                 }
                 Some(sent)
             }
-            Delivery::Assignment { session, ticket, text, mode, resume } => {
+            Delivery::Assignment { session, ticket, text, mode, resume, beside } => {
                 let task = self.sessions.row(session).await?.task;
                 self.sessions.reserve_checkout(task, Some(session)).await?;
                 let assignment = goal.worker(task)?;
@@ -480,7 +545,7 @@ impl Leads {
                     mode,
                     mentions: vec![],
                 };
-                let context = prompts::assignment(&goal, assignment);
+                let context = prompts::assignment(&goal, assignment, &beside);
                 let sent =
                     self.sessions.assign_linked(goal.session, session, message, context).await?;
                 let snapshot = self.sessions.snapshot(session).await?;
@@ -501,12 +566,43 @@ impl Leads {
             }
         };
         let mut result = json!({"task":task,"session":goal.session,"revision":goal.revision,"child":child,"prompt":receipt.as_ref().map(|r|&r.id),"delivery":receipt.as_ref().map(|r|r.state.as_str())});
+        if let Some(added) = child
+            && !goal.repos.is_empty()
+            && let Ok(root) = goal.root(goal.worker(added)?.repo)
+        {
+            // Where the lead reads, and where it makes a small change itself. Not the task of
+            // that checkout: it is none of the goal's own, and was taken for one.
+            let folder = self.work.checkout(root.task).await.ok().map(|checkout| checkout.path);
+            result["repo"] = json!({"repo":root.repo,"name":root.name,
+                "candidate":root.candidate,"yourCheckout":folder});
+            if root.task != goal.task {
+                result["repo"]["use"] = "yourCheckout is your own worktree of this repository, made for you. Edit there and call lead_commit with this repo. Never make another.".into();
+            }
+            if caller.is_some() && self.coordination.is_outdated(task) {
+                result["repo"]["access"] = "Your agent can build and write in this checkout from your next turn. Until then it may be refused. Leave changes there to a builder, or end this turn first.".into();
+            }
+        }
         if let Some(id) = caller {
             let since = self.coordination.receipt(id, revision, goal.revision);
             result["updates"] = goal.updates(id, since);
+            if plans {
+                result["next"] =
+                    "It is planned and does not run yet. Start it with lead_dispatch.".into();
+            } else if starts {
+                result["next"] = "It runs. Its result wakes you, so do not look after it. Go on with independent work, or end your turn.".into();
+            } else if combines && goal.workers.iter().all(|w| w.state != State::Assigned) {
+                result["next"] = "Nobody has checked this candidate. If nothing else is to be built, add one verifier with lead_task and dispatch it.".into();
+            }
+            if titled {
+                result["title"] = goal.title.as_str().into();
+            }
         }
-        if let Some(closed) = goal.closed {
-            result["closedTasks"] = json!(closed.tasks);
+        if let Some(closed) = &goal.closed {
+            // Desktops refuse a receipt with a task that they did not name themselves. Those of
+            // the other repositories close too, and the window hears of each like of any task.
+            let named = |task: &&TaskId| goal.others().iter().all(|other| other.task != **task);
+            result["closedTasks"] =
+                closed.tasks.iter().filter(named).map(|task| json!(task)).collect();
         }
         Ok(result)
     }

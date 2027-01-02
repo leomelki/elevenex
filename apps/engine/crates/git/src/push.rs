@@ -144,11 +144,15 @@ impl Worktree {
     }
 }
 
-/// `<flag>\t<from>:<to>\t<summary>`, one line per ref. Returns whether there
-/// was nothing to push.
+/// `<flag>\t<from>:<to>\t<summary>`, one line per ref, where the source can also
+/// be a commit. Returns whether there was nothing to push.
+///
+/// A hook of this machine runs before there is such a line, so one that says no
+/// comes from the other side.
 fn verdict(ended: &Ended, report: &[u8], lead: &str) -> Result<bool> {
     let report = String::from_utf8_lossy(report);
-    let mut refs = report.lines().filter(|line| line.contains("\trefs/"));
+    let about = |line: &&str| line.split('\t').nth(1).is_some_and(|refs| refs.contains(":refs/"));
+    let mut refs = report.lines().filter(about);
     if let Some(refused) = refs.clone().find(|line| line.starts_with('!')) {
         let summary = refused.rsplit('\t').next().unwrap_or_default();
         let behind = ["non-fast-forward", "fetch first", "needs force", "stale info"];
@@ -158,10 +162,13 @@ fn verdict(ended: &Ended, report: &[u8], lead: &str) -> Result<bool> {
             ))
             .code("push-behind"));
         }
-        let said = failure::tail(&ended.stderr, 600);
-        return Err(Error::conflict(format!("{lead} The server refused it: {}", reason(summary)))
+        let why = match (reason(summary), failure::from_server(&ended.stderr)) {
+            (reason, Some(said)) => format!("({reason}): {said}"),
+            (reason, None) => format!("({reason})."),
+        };
+        return Err(Error::conflict(format!("{lead} The server refused it {why}"))
             .code("push-rejected")
-            .source_error(said));
+            .source_error(failure::tail(&ended.stderr, 600)));
     }
     if ended.stopped.is_none() && !ended.exit.success() && is_hook_failure(&ended.stderr) {
         return Err(hook_error(lead, "pre-push", &ended.stderr));
@@ -171,9 +178,9 @@ fn verdict(ended: &Ended, report: &[u8], lead: &str) -> Result<bool> {
 }
 
 /// `[remote rejected] main -> main (protected branch hook declined)`
-fn reason(summary: &str) -> String {
+fn reason(summary: &str) -> &str {
     let inner = summary.rsplit_once('(').map_or(summary, |(_, rest)| rest.trim_end_matches(')'));
-    format!("{}.", inner.trim().trim_end_matches('.'))
+    inner.trim().trim_end_matches('.')
 }
 
 /// Git says only that the push failed; everything else came from the hook.

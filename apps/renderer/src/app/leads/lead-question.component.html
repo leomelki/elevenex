@@ -1,5 +1,5 @@
 @let q = choice();
-@if (compact()) { <h1>{{ q.title }}</h1> } @else { <h1 exArrive class="ex-text-display">{{ q.title }}</h1> }
+@if (!compact()) { <h1 exArrive class="ex-text-display">{{ q.title }}</h1> }
 <p class="why">{{ q.reason }}</p>
 <div class="options" role="radiogroup" aria-label="Options" [style.--count]="q.options.length" [style.--rows]="q.measures.length + 1">
   <div class="labels" aria-hidden="true">
@@ -20,13 +20,16 @@
     </button>
   }
 </div>
-<dl class="waiting">
-  <div><dt><ex-icon name="clock" [size]="13" />Waiting on you</dt><dd>{{ q.waiting }}</dd></div>
-  <div><dt><ex-icon name="play" [size]="13" />Carries on</dt><dd>{{ q.continues }}</dd></div>
-</dl>
+@if (compact() && q.options.length > 2 && picked(); as option) {
+  <dl class="picked">
+    @for (value of option.values; track $index) { <div><dt>{{ q.measures[$index] }}</dt><dd>{{ value }}</dd></div> }
+    <div><dt>Risk</dt><dd>{{ option.risk }}</dd></div>
+  </dl>
+}
+@if (!compact()) { <ng-container [ngTemplateOutlet]="meanwhile" /> }
 <div class="more">
   <button type="button" class="disclose" [attr.aria-expanded]="evidence()" (click)="evidence.set(!evidence())">
-    <ex-icon name="chevron-right" [size]="13" />How we know<ex-kbd>E</ex-kbd>
+    <ex-icon name="chevron-right" [size]="13" />{{ compact() ? 'Details' : 'How we know' }}<ex-kbd>E</ex-kbd>
   </button>
   @if (!compact() && picked()?.impacts?.length) {
     <button type="button" class="disclose" [attr.aria-expanded]="changes()" (click)="changes.set(!changes())">
@@ -34,7 +37,13 @@
     </button>
   }
 </div>
-<ex-fold [open]="evidence()"><p class="evidence">{{ q.evidence }}</p></ex-fold>
+<ex-fold [open]="evidence()"><p class="evidence">{{ q.evidence }}</p>@if (compact()) { <ng-container [ngTemplateOutlet]="meanwhile" /> }</ex-fold>
+<ng-template #meanwhile>
+  <dl class="waiting">
+    <div><dt><ex-icon name="clock" [size]="13" />Waiting on you</dt><dd>{{ q.waiting }}</dd></div>
+    <div><dt><ex-icon name="play" [size]="13" />Carries on</dt><dd>{{ q.continues }}</dd></div>
+  </dl>
+</ng-template>
 <ex-fold [open]="changes() && !compact()">
   <ul class="changes">
     @for (change of picked()?.impacts; track change.task) { <li><strong>{{ nameOf(change.task) }}</strong><span>{{ change.brief }}</span></li> }

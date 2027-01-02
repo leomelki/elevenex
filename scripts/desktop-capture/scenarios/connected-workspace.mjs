@@ -86,29 +86,30 @@ export default async function* (capture) {
     await capture.fill('input[aria-label="Project name"]', `Analytics ${theme}`);
     await capture.waitFor(() => document.querySelector('ex-new-project footer button')?.disabled === false);
     await capture.press('Enter'); await finish(); await capture.press('Enter');
-    await capture.waitFor(() => document.activeElement?.matches('[data-new-task]'));
+    await capture.waitFor(() => document.activeElement?.matches('ex-start-chat textarea'));
     await finish();
     assert.equal(await capture.evaluate(() => !!document.querySelector('[role="dialog"]')), false);
-    yield { name: `${theme}-project-created`, inspect: ['[data-new-task]', 'ex-app-shell'] };
+    yield { name: `${theme}-project-created`, inspect: ['ex-start-chat textarea', 'ex-app-shell'] };
   }
 
   await capture.viewport(1200, 900);
   await capture.component('ex-connected-workspace-demo', component => component.fixture.failure());
-  await capture.waitFor(() => document.querySelector('ex-machine-workspace')?.textContent.includes('Workspace unavailable'));
-  yield { name: 'workspace-error', inspect: ['ex-workspace-navigation [role="alert"]', '.empty-state'] };
+  await capture.waitFor(() => document.querySelector('ex-machine-workspace')?.querySelector('ex-workspace-navigation [role="alert"]'));
+  yield { name: 'workspace-error', inspect: ['ex-workspace-navigation [role="alert"]'] };
   await capture.component('ex-connected-workspace-demo', component => component.fixture.empty());
-  await capture.waitFor(() => document.querySelector('ex-workspace-onboarding'));
+  await capture.waitFor(() => document.activeElement?.matches('ex-start-chat textarea'));
   await finish();
-  yield { name: 'first-project', inspect: ['ex-workspace-onboarding', '.workspace-frame'] };
-  await capture.click('ex-workspace-onboarding input[role="combobox"]');
+  yield { name: 'first-message', inspect: ['ex-start-chat', '.workspace-frame'] };
+  // A project of one's own is still there for who wants it.
+  await capture.click('ex-project-rail [aria-label="Add project"]');
+  await capture.waitFor(() => document.querySelector('.dialog ex-new-project input[role="combobox"]')); await finish();
   await capture.waitFor(() => document.querySelector('[role="option"]'));
   await capture.press('Enter'); await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('ex-workspace-onboarding ex-new-project footer button')?.disabled === false);
+  await capture.waitFor(() => document.querySelector('.dialog ex-new-project footer button')?.disabled === false);
   await capture.press('Enter'); await finish(); await capture.press('Enter');
-  await capture.waitFor(() => document.activeElement?.matches('[data-new-task]'));
+  await capture.waitFor(() => document.activeElement?.matches('ex-start-chat textarea'));
   await finish();
-  assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-workspace-onboarding').length), 0);
   assert.equal(await capture.evaluate(() => !!document.querySelector('[role="dialog"]')), false);
   assert.equal(await capture.evaluate(() => !!document.querySelector('ex-new-task')), false);
-  yield { name: 'first-project-created', inspect: ['ex-project-rail', '[data-new-task]', 'ex-app-shell'] };
+  yield { name: 'first-project-created', inspect: ['ex-project-rail', 'ex-start-chat textarea', 'ex-app-shell'] };
 }

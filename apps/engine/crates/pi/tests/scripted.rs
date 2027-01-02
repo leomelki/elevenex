@@ -4,10 +4,11 @@
 mod support;
 
 use harness::{
-    Answer, AskKind, Body, Decision, Event, Harness, NoticeKind, Outcome, Phase, SendError,
-    testing::Recorder,
+    Answer, AskKind, Body, Decision, Event, Harness, NoticeKind, OneShot, Outcome, Phase,
+    SendError, testing::Recorder,
 };
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use support::*;
 
 const AT: i64 = 1_798_359_553_000;
@@ -428,6 +429,8 @@ async fn missing_and_signed_out_are_states_of_the_catalog() {
     assert_eq!(first.default_model.as_deref(), Some("p/m"));
     assert!(std::sync::Arc::ptr_eq(&first, &second), "one process served both");
     assert_eq!(pi.catalog(false).await.unwrap(), first, "and it is remembered");
+    let offline = |run| fake.args(run).contains("--offline");
+    assert!(!offline(1) && offline(2), "one at a time stays to fetch newer lists");
 
     std::fs::remove_file(fake.path().join(format!("pi{}", std::env::consts::EXE_SUFFIX))).unwrap();
     let pi = fake.pi();
@@ -443,12 +446,89 @@ async fn dropping_the_handle_ends_the_process() {
     let fake = Fake::new(&[script]);
     let (pi, _events) = fake.open(launch(fake.path())).await;
     drop(pi);
-    // It ignores the end of its input, so only killing it lets go of the file.
-    let program = fake.path().join(format!("pi{}", std::env::consts::EXE_SUFFIX));
-    let gone = async {
-        while std::fs::remove_file(&program).is_err() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // It ignores the end of its input, so it has to be killed.
+    assert!(fake.ended(1, SOON).await);
+}
+
+const LOCK: &str = "models-store.json.lock";
+
+/// Lists one model, and holds a lock from a moment after that on.
+fn lists_models(hold: u64) -> Value {
+    let model = json!({ "provider": "fake", "id": "small" });
+    json!({
+        "replies": [{ "when": { "type": "get_available_models" },
+                      "send": [ok(json!({ "models": [model] }))] }],
+        "steps": [wait(json!({ "type": "get_state" })), send(ok(json!({ "model": model }))),
+                  { "lock": LOCK }, { "pause": hold }, { "unlock": LOCK }],
+    })
+}
+
+#[tokio::test]
+async fn a_conversation_never_finds_the_lock_of_an_ended_probe() {
+    let mut conversation = script(json!([]));
+    conversation["starting"] = json!([{ "pause": 100 }, { "lock": LOCK }, { "unlock": LOCK }]);
+    let fake = Fake::new(&[lists_models(1500), conversation]);
+    let pi = fake.pi();
+    let began = Instant::now();
+    assert_eq!(pi.catalog(false).await.unwrap().models.len(), 1);
+    assert!(began.elapsed() < Duration::from_millis(1500), "the answer waits for nothing");
+    let (events, _recorder) = Recorder::new();
+    let _conversation = pi.start(launch(fake.path()), events).await.unwrap();
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+    assert!(!fake.path().join(LOCK).exists());
+}
+
+#[tokio::test]
+async fn a_probe_nobody_waits_for_leaves_in_order() {
+    let starting = json!([{ "lock": LOCK }, { "pause": 1000 }, { "unlock": LOCK }]);
+    let fake = Fake::new(&[json!({ "starting": starting })]);
+    let pi = fake.pi();
+    let asked = pi.commands(fake.path().to_owned());
+    let lock = fake.path().join(LOCK);
+    let locked = async {
+        while !lock.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     };
-    tokio::time::timeout(SOON, gone).await.unwrap();
+    tokio::select! {
+        _ = asked => panic!("it never answers"),
+        () = locked => {}
+    }
+    assert!(fake.ended(1, SOON).await);
+    assert!(!lock.exists());
+}
+
+#[tokio::test]
+async fn closing_ends_a_probe_that_stays_for_newer_lists() {
+    let mut deaf = lists_models(0);
+    deaf["stubborn"] = true.into();
+    let closed = async |script: Value| {
+        let fake = Fake::new(&[script]);
+        let pi = fake.pi();
+        pi.catalog(false).await.unwrap();
+        assert!(!fake.ended(1, Duration::from_millis(300)).await, "it stays");
+        let began = Instant::now();
+        pi.shutdown().await;
+        assert!(fake.ended(1, Duration::from_millis(500)).await);
+        began.elapsed()
+    };
+    let (willing, deaf) = tokio::join!(closed(lists_models(0)), closed(deaf));
+    assert!(willing < Duration::from_secs(3), "{willing:?}");
+    assert!(deaf < Duration::from_secs(9), "{deaf:?}");
+}
+
+#[tokio::test]
+async fn one_answer_comes_from_a_pi_that_does_nothing_else() {
+    let reply = assistant("message_end", 1, "stop", json!([{ "type": "text", "text": " Yes " }]));
+    let steps = steps(vec![accept("Well?").into(), vec![reply, event("agent_settled")]]);
+    let fake = Fake::new(&[json!({ "steps": steps })]);
+    let request = OneShot {
+        prompt: "Well?".into(),
+        cwd: fake.path().to_owned(),
+        model: Some("fake/small".into()),
+        limit: SOON,
+    };
+    assert_eq!(fake.pi().complete(request).await.unwrap(), "Yes");
+    assert!(fake.args(1).contains("--offline"));
+    assert!(fake.ended(1, SOON).await);
 }

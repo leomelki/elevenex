@@ -21,6 +21,7 @@ pub mod log;
 mod routes;
 #[cfg(target_os = "linux")]
 pub mod service;
+mod start;
 mod web;
 
 pub use config::{Config, built_at, built_from, try_browser};

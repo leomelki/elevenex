@@ -44,6 +44,10 @@ export class MachineAppComponent {
   readonly backMachine = computed(() => !this.launcher.open() && this.launcher.current()?.conn === 'live' && this.launcher.selectedId() === this.launcher.currentId() ? this.launcher.current() : null);
   // Revocation and disconnects in other windows can also send this one Home.
   readonly panelOpen = linkedSignal({ source: this.launcher.open, computation: (): boolean => false });
+  /** The open machine is connected for the first time. Its questions are dialogs, and nothing was lost yet. */
+  readonly connecting = computed(() => this.launcher.open() && this.launcher.pendingId() !== null);
+  /** Before the app's own first choice is on screen, there is nothing to choose from. */
+  readonly choosing = computed(() => !this.launcher.direct() || this.launcher.open() || this.launcher.pendingId() === null);
   readonly challengeBusy = signal(false);
   readonly reviewTrust = signal(false);
   readonly backOnline = signal(false);
@@ -69,6 +73,7 @@ export class MachineAppComponent {
   readonly desktopSwitchBusy = signal(false);
   readonly desktopSwitchError = signal('');
   readonly challenge = computed(() => this.connection.state()?.environment.challenge ?? null);
+  readonly challengeOpen = computed(() => !!this.challenge() && (!this.launcher.open() || this.connecting() || this.reviewTrust()));
   // Keep the last dialog and its data mounted throughout ModalLayer's exit.
   readonly retainedChallenge = linkedSignal<RemoteChallenge | null, RemoteChallenge | null>({
     source: this.challenge,
@@ -85,7 +90,7 @@ export class MachineAppComponent {
       const state = this.connection.state(), machineId = this.launcher.currentId();
       // The local engine comes with the app. Only a remote one is installed.
       const remote = machineId === 'local' ? undefined : state?.environment.connection;
-      return { machineId, open: this.launcher.open(),
+      return { machineId, open: this.launcher.open() && !this.connecting(),
         installing: remote?.phase === 'setting-up' && ['download', 'upload', 'installation'].includes(remote.stage),
         starting: remote?.phase === 'setting-up' };
     },
@@ -97,7 +102,7 @@ export class MachineAppComponent {
     const connection = this.connection.state()?.environment.connection;
     return connection && this.update() ? remoteEngineSteps(connection) : [];
   });
-  readonly unreachable = computed(() => this.launcher.open() && !!this.launcher.current() && this.launcher.current()?.conn !== 'live' && !this.update());
+  readonly unreachable = computed(() => this.launcher.open() && !this.connecting() && !!this.launcher.current() && this.launcher.current()?.conn !== 'live' && !this.update());
   readonly outageSince = linkedSignal<{ readonly id: string | null; readonly offline: boolean }, number | null>({
     source: () => ({ id: this.launcher.currentId(), offline: this.unreachable() }),
     computation: (value, previous) => value.offline ? previous?.source.id === value.id && previous.source.offline ? previous.value : Date.now() : null,
@@ -119,7 +124,7 @@ export class MachineAppComponent {
     return since === null ? null : machineReach(this.launcher.current()?.name ?? 'The machine', since, this.now(), this.connection.state()?.environment.connection ?? null, this.challenge(), this.askSince() ?? since);
   });
   readonly connectionNotice = computed(() => {
-    if (!this.launcher.open() || this.update()) return null;
+    if (!this.launcher.open() || this.connecting() || this.update()) return null;
     const machine = this.launcher.current();
     if (!machine || machine.conn === 'live') return null;
     const remote = this.connection.state()?.environment.connection;
@@ -133,6 +138,7 @@ export class MachineAppComponent {
     if (this.unreachable()) return null;
     if (this.backOnline()) return { key: 'back', text: 'Back online · checking your work', icon: 'check', tone: 'ok' as const, progress: undefined };
     if (!this.launcher.open()) return machineHomeStatus(this.actions.machines(), this.launcher.pendingId());
+    if (this.connecting()) return machineHomeStatus(this.launcher.current() ? [this.launcher.current()!] : [], this.launcher.pendingId());
     const machine = this.islandMachine();
     if (!machine?.busy) {
       if (machine && !lacksWindowsSignIn(machine) && this.accountDialog()?.requests()) return { key: 'connect-request', text: machine.name + ' · Review access', icon: 'shield', tone: 'warn' as const, progress: undefined };
@@ -144,7 +150,7 @@ export class MachineAppComponent {
   /** The trigger's accessible name also carries the persistent Windows sign-in warning. */
   readonly islandLabel = computed(() => {
     const news = this.island();
-    if (news) return news.text;
+    if (news) return this.connecting() ? news.text + '. Machine details' : news.text;
     const machine = this.launcher.open() ? this.launcher.current() : this.backMachine();
     const base = this.launcher.open() ? 'Machine details' : machine ? `Back to ${machine.name}` : 'Machines';
     return machine && lacksWindowsSignIn(machine) ? `${base} · ${NO_WINDOWS_SIGN_IN}` : base;
@@ -213,6 +219,7 @@ export class MachineAppComponent {
     afterNextRender(() => this.accountDialog()?.show(null, machine), { injector: this.injector });
   }
   home(): void { this.panelOpen.set(false); this.launcher.home(); }
+  dismissChallenge(): void { if (this.launcher.open() && !this.connecting()) this.reviewTrust.set(false); else this.cancelChallenge(); }
   cancelChallenge(): void { const challenge = this.challenge(); if (challenge) void this.answer({ id: challenge.id, answer: null }); }
   async answer(event: { readonly id: string; readonly answer: string | null }): Promise<void> {
     if (this.challengeBusy() || this.challenge()?.id !== event.id) return;

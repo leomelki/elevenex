@@ -1,0 +1,30 @@
+<ex-modal-layer [open]="!!choice()" (closeRequested)="cancel()">
+  @if (shown(); as now) {
+    @let goal = now.goal;
+    <section class="confirm" role="dialog" aria-modal="true" aria-labelledby="close-lead-title" [attr.inert]="choice() ? null : ''">
+      <h2 id="close-lead-title" class="ex-text-title">{{ pushes() ? 'Push and close this goal?' : 'Close this goal?' }}</h2>
+      @if (now.places.length > 1) {
+        <ul aria-label="Repositories">
+          @for (place of now.places; track place.repo) {
+            @let remote = target(place);
+            <li>
+              <ex-icon [name]="place.pushed ? 'check' : 'repo'" [size]="15" [class.pushed]="place.pushed" />
+              <div><strong>{{ place.name }}</strong>
+                <span>@if (place.pushed) { Pushed to <code>{{ place.pushed }}/{{ place.branch }}</code> } @else if (remote) { Push <code>{{ place.candidate.slice(0, 10) }}</code> to <code>{{ remote }}/{{ place.branch }}</code> } @else { Local only, on <code>{{ place.branch }}</code> }</span></div>
+              @if (place.remote) { <ex-switch [label]="'Push ' + place.name" [on]="!!remote" [disabled]="leads.busy()" (changed)="set(place, $event)" /> }
+            </li>
+          }
+        </ul>
+      } @else if (target(now.places[0]!); as remote) {
+        <p>Push <code>{{ goal.candidate.slice(0, 10) }}</code> to <code>{{ remote }}/{{ goal.branch }}</code>.</p>
+      }
+      <p>Close <strong>{{ goal.title }}</strong>{{ goal.workers.length ? ' and its ' + (goal.workers.length === 1 ? 'task' : goal.workers.length + ' tasks') : '' }}. You can reopen {{ goal.workers.length ? 'them' : 'it' }} from the Desk. @if (pushes() || published() || goal.closed?.remote) { Undo cannot take back a push. } @else if (now.places.length === 1) { Your changes stay local. }</p>
+      @if (changed()) { <p role="alert">The goal changed. Review it again before closing.</p> }
+      @else if (leads.error()) { <p role="alert">{{ leads.error() }}</p> }
+      <div class="actions">
+        <button exButton variant="ghost" (click)="cancel()">{{ leads.busy() ? 'Hide' : 'Cancel' }}</button>
+        <button exButton variant="primary" [disabled]="leads.disabled() || changed()" [attr.aria-busy]="leads.busy()" (click)="close()">{{ leads.busy() ? 'Closing…' : pushes() ? 'Push and close' : 'Close goal' }}</button>
+      </div>
+    </section>
+  }
+</ex-modal-layer>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 export default async function* (capture) {
-  await capture.viewport(1120, 780);
+  await capture.viewport(1440, 900);
   await capture.evaluate(() => document.querySelector('a[href="/machine-startup"]').scrollIntoView());
   await capture.click('a[href="/machine-startup"]');
   const trigger = 'ex-desktop-update button';

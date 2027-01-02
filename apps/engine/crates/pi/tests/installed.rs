@@ -318,6 +318,72 @@ async fn offline_catalog_commands_and_one_answer() {
     assert!(!real.home.path().join("sessions").exists(), "nothing was saved");
 }
 
+/// The time to the first word in a home folder Pi has never seen, right after it
+/// listed its models. Pi writes a newer list a moment after it has answered. When
+/// it ends in the middle it leaves the lock, and the next Pi waits 30 s for that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs pi"]
+async fn offline_cold_starts_do_not_wait_for_a_lock() {
+    const STARTS: usize = 20;
+    const AT_ONCE: usize = 10;
+    async fn first_word() -> Duration {
+        let home = testkit::folder().unwrap();
+        let url = model::serve(home.path()).await;
+        model::add_own_server(home.path(), &url);
+        let own = ["PI_CODING_AGENT_DIR", "HOME", "USERPROFILE"]
+            .map(|name| (name.into(), home.path().into()));
+        let environment = Environment::from_vars(std::env::vars_os().chain(own));
+        let pi = Pi::new(Environments::fixed(environment), &base::Life::new());
+        let catalog = pi.catalog(false).await.unwrap();
+        assert_eq!(catalog.default_model.as_deref(), Some("fake/small"));
+        let began = std::time::Instant::now();
+        let (events, mut recorder) = Recorder::new();
+        let conversation = pi.start(launch(home.path()), events).await.unwrap();
+        conversation.send(prompt("p1", "Say OK")).await.unwrap();
+        let word = |event: &Event| matches!(event, Event::Item(item) if matches!(item.body, Body::Assistant { .. }));
+        recorder.until(Duration::from_secs(60), word).await;
+        let took = began.elapsed();
+        conversation.close().await;
+        pi.shutdown().await;
+        took
+    }
+    let lane = |_| {
+        tokio::spawn(async {
+            let mut times = vec![];
+            for _ in 0..STARTS / AT_ONCE {
+                times.push(first_word().await);
+            }
+            times
+        })
+    };
+    let mut times = vec![];
+    for lane in (0..AT_ONCE).map(lane).collect::<Vec<_>>() {
+        times.extend(lane.await.unwrap());
+    }
+    times.sort();
+    let stalls = times.iter().filter(|took| **took > Duration::from_secs(10)).count();
+    println!("{stalls} of {STARTS} cold starts stalled: {times:.1?}");
+    assert_eq!(stalls, 0);
+}
+
+#[tokio::test]
+#[ignore = "needs pi"]
+async fn offline_models_of_an_own_server_are_found() {
+    let real = Real::new().await;
+    let url = model::serve(real.home.path()).await;
+    model::add_own_server(real.home.path(), &url);
+    let own =
+        |catalog: &harness::Catalog| catalog.models.iter().any(|model| model.id == "llama.cpp/own");
+    // Pi answers with what it knew before. It asks the server right after that.
+    assert!(!own(&real.pi.catalog(false).await.unwrap()));
+    let found = async {
+        while !own(&real.pi.catalog(true).await.unwrap()) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(SOON, found).await.unwrap();
+}
+
 /// Two short prompts in a throwaway folder. `PI_LIVE_MODEL` picks the model when
 /// the default one is not usable.
 #[tokio::test]

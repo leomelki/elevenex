@@ -6,6 +6,7 @@ mod source;
 
 pub use appearance::{Appearance, Hue, Image, Look};
 pub use source::Source;
+pub(crate) use source::absolute_in;
 
 use crate::{Work, text};
 use base::{Error, Millis, ProjectId, RepoId, Result, TaskId, Topic};
@@ -332,7 +333,7 @@ fn missing_repository() -> Error {
     Error::not_found("That repository is no longer in a project.").code("missing-repository")
 }
 
-fn check_active(db: &Connection, id: ProjectId) -> Outcome<()> {
+pub(crate) fn check_active(db: &Connection, id: ProjectId) -> Outcome<()> {
     let archived: Option<bool> = db
         .prepare_cached("SELECT archived_at IS NOT NULL FROM project WHERE id = ?1")?
         .query_row([id.get()], |row| row.get(0))

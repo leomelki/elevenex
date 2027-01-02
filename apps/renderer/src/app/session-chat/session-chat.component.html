@@ -9,6 +9,7 @@
   [inspectTool]="store.tools.provider()"
   [toolImages]="media.toolImages()"
   [exchanges]="exchanges()"
+  [goal]="goal()"
   [agentNavigationDisabled]="agentNavigationDisabled()"
   (agentRequested)="agentIntent($event)"
   [promptEditing]="!archived() && !workspaceUnavailable()"
@@ -28,7 +29,7 @@
   (historyCancelled)="store.cancelHistory()"
   (latestRequested)="latest()"
   [stoppable]="!archived() && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
-  [retryable]="!blocked()"
+  [retryable]="!blocked() || waitingToStart()"
   [copiedCode]="copiedCode()"
   (stop)="store.perform({ type: 'stop' })"
   (retry)="continue()"
@@ -67,6 +68,8 @@
     @if (agentNavigationError()) { <p class="feedback error" role="alert">{{ agentNavigationError() }}</p> }
   </div>
   <div chatContent>
+    <!-- The line under the message is part of its turn, which readers do not announce. -->
+    @if (waitingToStart() && opener(); as message) { <p class="visually-hidden" role="status">{{ message.error || message.activity }}</p> }
     @if (store.turnHistoryError(); as error) {
       <div class="feedback error">
         <span role="alert">{{ error }}</span>
@@ -164,6 +167,8 @@
     }
   </div>
   <div chatComposer class="session-composer">
+    <!-- What a goal waits for from the person. Its owner keeps it, also while the chat is replaced. -->
+    <ng-content select="[aboveComposer]" />
     <ex-fold [open]="decisionAgents().length > 0">
       @if (retainedDecisions()[0]; as first) {
         <section class="agent-requests" animate.enter="agent-attention-in" aria-label="Agent requests">
@@ -209,67 +214,24 @@
       </div>
     }
     @if (showWelcome()) {
-      <section class="start" [class.preset-editing]="presetEditing()">
-        <div class="start-content">
-        <h1>What should we work on?</h1>
-        @if (store.starting()) {
-          <p role="status">{{ creation()?.status === 'creating' ? 'Creating session… You can start writing.' : creation() ? 'Your draft stays here while you finish creating the session.' : 'Getting your agent ready… You can keep writing.' }}</p>
-        } @else {
-          <div class="preset-heading">
-            @if (presetEditing()) {
-              <span>Edit presets</span>
-            } @else if (presetFlow.defaultPreset() && presetFlow.presets().length) {
-              <ex-dropdown
-                class="default-preset"
-                label="Default preset for new chats"
-                prefix="Default:"
-                appearance="quiet"
-                [options]="presetFlow.defaultOptions()"
-                [value]="presetFlow.defaultPreset()?.id || ''"
-                placeholder="Choose preset"
-                [disabled]="blocked() || store.loading()"
-                (changed)="presetFlow.setDefault($event)"
-              />
-            } @else {
-              <span>{{ presetFlow.presets().length ? 'Start with a preset' : 'Agent setup' }}</span>
-            }
-            @for (action of presetHeadingActions(); track action) {
-              @if (action === 'edit') {
-                <button exButton [variant]="presetEditing() ? 'primary' : 'ghost'" size="sm"
-                  data-preset-edit [disabled]="!presetEditing() && (blocked() || store.loading())"
-                  [attr.aria-pressed]="presetEditing()"
-                  [attr.aria-keyshortcuts]="presetEditing() ? 'Escape' : null"
-                  (click)="setPresetEditing(!presetEditing())">
-                  <ex-icon [name]="presetEditing() ? 'check' : 'pencil'" [size]="13" />
-                  {{ presetEditing() ? 'Done' : 'Edit' }}
-                </button>
-              } @else {
-                <button exButton variant="ghost" size="sm" data-preset-new
-                  [disabled]="blocked() || store.loading() || presetFlow.presets().length >= 24"
-                  [title]="presetFlow.presets().length >= 24 ? 'You can save up to 24 presets' : 'Save a starting configuration'"
-                  (click)="presetFlow.openPresetCreator()">
-                  <ex-icon name="plus" [size]="13" />New preset
-                </button>
-              }
-            }
-          </div>
-          <ex-preset-picker
-            [adaptive]="true"
-            [presets]="presetFlow.presets()"
-            [value]="presetPickerValue()"
-            [editedPreset]="showPresetChanges ? editedPreset() : undefined"
-            [editing]="presetEditing()"
-            [disabled]="blocked() || store.loading()"
-            (selected)="presetFlow.selectPreset($event)"
-            (editRequested)="presetFlow.openPresetEditor($event)"
-            (removed)="presetFlow.removePreset($event)"
-            (moved)="presetFlow.movePreset($event.id, $event.target, $event.restoreFocus)"
-          />
-          @if (!presetFlow.presets().length && !presetEditing()) {
-            <p>Choose your agent below, or save your own starting point.</p>
-          }
-        }
-      </div></section>
+      <ex-session-welcome class="start"
+        [status]="welcomeStatus()"
+        [presets]="presetFlow.presets()"
+        [value]="presetPickerValue()"
+        [editedPreset]="showPresetChanges ? editedPreset() : undefined"
+        [editing]="presetEditing()"
+        [disabled]="blocked() || store.loading()"
+        [defaultOptions]="presetFlow.defaultPreset() ? presetFlow.defaultOptions() : []"
+        [defaultPreset]="presetFlow.defaultPreset()?.id || ''"
+        [note]="presetFlow.presets().length || presetEditing() ? '' : 'Choose your agent below, or save your own starting point.'"
+        (selected)="presetFlow.selectPreset($event)"
+        (defaultChanged)="presetFlow.setDefault($event)"
+        (editingChanged)="setPresetEditing($event)"
+        (presetRequested)="presetFlow.openPresetCreator()"
+        (editRequested)="presetFlow.openPresetEditor($event)"
+        (removed)="presetFlow.removePreset($event)"
+        (moved)="presetFlow.movePreset($event.id, $event.target, $event.restoreFocus)"
+      />
     }
 
     @if (creation(); as starting) {
@@ -335,9 +297,9 @@
         }
       </details>
     }
-    @if (store.undelivered().length) {
+    @if (undelivered().length) {
       <section class="undelivered" role="group" aria-label="Messages that were not delivered">
-        @for (item of store.undelivered(); track item.id) {
+        @for (item of undelivered(); track item.id) {
           <div class="undelivered-item">
             <div>
               <p class="retained-text">{{ item.text }}</p>
@@ -397,11 +359,11 @@
     }
     @if (destination() && !composerHidden()) {
       <div class="destination">
-        @if (reserved()) { <ex-icon name="lock" [size]="12" /><span>{{ reserved() }}</span> }
+        @if (reserved() || settling() && store.offline()) { <ex-icon name="lock" [size]="12" /><span>{{ reserved() || 'The plan can be read when ' + machineName() + ' is back' }}</span> }
         @else {
           <span>To <strong>{{ destination() }}</strong></span>
           @if (contextLabel()) { <span class="about" [title]="context()">{{ contextLabel() }}</span> }
-          @if (store.running()) { <span class="when">{{ store.steeringEnabled() ? '↵ after this turn, ' + (mac ? '⌥' : 'Alt') + '↵ now' : 'Read when this turn ends' }}</span> }
+          @if (store.running()) { <span class="when">{{ store.steeringEnabled() ? '↵ after this turn, ' + ('Alt+Enter' | keys) + ' now' : 'Read when this turn ends' }}</span> }
         }
       </div>
     }
@@ -416,9 +378,9 @@
       (draftChange)="store.setDraft($event, leadContext())"
       [running]="store.running()"
       [steeringEnabled]="store.steeringEnabled()"
-      [disabled]="!!reserved() || archived() || workspaceUnavailable()"
+      [disabled]="closed()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
-      [submissionDisabled]="store.submissionBlocked()"
+      [submissionDisabled]="keptBack()"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
       [waiting]="store.waitingMessages()"
@@ -481,14 +443,14 @@
       [queueReorderable]="store.queueReorderable()"
       [queueHeld]="heldQueue()"
       (queueResumed)="resumeQueue()"
-      [queue]="store.queue()"
+      [queue]="queue()"
       [queueDisabled]="queueDisabled()"
       [placeholder]="
-        workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
+        waitingToStart() ? 'Write the next message…' : workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : composerOnly() ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
+            : composerOnly() || destination() === 'the lead' ? 'Ask the lead or request more work…' : 'Message the agent, or @ to mention a session…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

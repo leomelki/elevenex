@@ -359,6 +359,11 @@ impl Talk {
     pub async fn says(&mut self, text: &str) -> ItemId {
         self.item(Body::Assistant { text: text.into(), phase: None, plan: false }).await
     }
+    /// Say the last words of a turn and end it.
+    pub async fn turn_ends(&mut self, answer: &str) {
+        self.says(answer).await;
+        self.ends().await;
+    }
     pub async fn ends(&self) {
         self.emit(Event::TurnEnded { outcome: Outcome::Done }).await;
     }

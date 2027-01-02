@@ -1,5 +1,5 @@
 use super::{Issue, Stage, State, Step};
-use crate::{Work, setup::Setup};
+use crate::{Work, held::Waiting, setup::Setup};
 use base::{Error, Millis, ProjectId, RepoId, Result, SessionId, TaskId, WorktreeId};
 use git::Oid;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -29,6 +29,8 @@ pub(crate) struct Row {
     pub updated_at: Millis,
     pub finished_at: Option<Millis>,
     pub position: f64,
+    /// The message the task was made for, while nobody has it.
+    pub start: Option<Waiting>,
 
     pub repo: RepoId,
     pub repo_name: String,
@@ -55,7 +57,8 @@ const COLUMNS: &str = "t.id, t.name, t.branch, t.stage, t.state, t.step, t.setup
     t.path, t.worktree_id, t.external, t.start_commit, t.final_commit, t.temporary, t.created_by,
     t.finish_request, t.updated_at, t.finished_at,
     r.id, r.name, r.path, r.common_dir, r.base_ref, p.id, p.name, p.archived_at IS NOT NULL,
-    (SELECT count(*) FROM repo WHERE project_id = p.id), t.position";
+    (SELECT count(*) FROM repo WHERE project_id = p.id), t.position,
+    h.request, h.text, h.state = 'failed', h.message, h.session_id IS NOT NULL";
 
 impl Row {
     /// `rest` comes after the joins and starts with `WHERE`. The joins are
@@ -64,7 +67,8 @@ impl Row {
         format!(
             "SELECT {COLUMNS} FROM task t
              CROSS JOIN repo r ON r.id = t.repo_id
-             CROSS JOIN project p ON p.id = r.project_id {rest}"
+             CROSS JOIN project p ON p.id = r.project_id
+             LEFT JOIN start h ON h.task_id = t.id AND h.state IN ('waiting', 'failed') {rest}"
         )
     }
 
@@ -107,6 +111,16 @@ impl Row {
             project_archived: row.get(25)?,
             repositories: row.get(26)?,
             position: row.get(27)?,
+            start: match row.get::<_, Option<String>>(28)? {
+                Some(request) => Some(Waiting {
+                    request,
+                    text: row.get(29)?,
+                    failed: row.get(30)?,
+                    message: row.get(31)?,
+                    attached: row.get(32)?,
+                }),
+                None => None,
+            },
         })
     }
 

@@ -17,6 +17,8 @@ export * from './task-terminal';
 export { taskTerminal, taskTerminalFrame, taskTerminalList, taskTerminalService, taskTerminalSize } from './task-terminal-values';
 import type { WaitingWriting, WaitingWritingSnapshot } from './waiting-writing';
 export * from './waiting-writing';
+import type { StartWriting, StartWritingSnapshot } from './start-writing';
+export type * from './start-writing';
 import type { SessionChatAgentRead, SessionChatAgentPage, SessionChatMediaRead, SessionChatMedia, SessionChatChangesRead, SessionChatChangesPage, SessionChatCatalogRead, SessionChatCatalog, SessionChatCommandReply, SessionChatDelivery, SessionChatDeliveryRead, SessionChatRead, SessionChatPage, SessionChatCommand, SessionChatContentRead, SessionChatContent, SessionChatPromptEditRead, SessionChatPromptEdit } from './session-chat';
 import type { SessionChatTurnWorkReply, SessionChatTurnWorkRead, SessionChatToolDetailsReply, SessionChatToolDetailsRead } from './session-chat';
 import type { SessionChatStreamEvent, SessionChatWatch } from './session-chat';
@@ -162,6 +164,9 @@ export interface InvokeContracts {
   'backend-client:state': { args: []; result: BackendClientState };
   'workspace:waiting-read': { args: [expected: EnvironmentSelection]; result: WaitingWritingSnapshot };
   'workspace:waiting-save': { args: [expected: EnvironmentSelection, identity: string, input: WaitingWriting]; result: void };
+  /** The first message of new work and its draft, for one machine. Reading takes over what no open window has. */
+  'start:writing-read': { args: [machine: EnvironmentSelection]; result: StartWritingSnapshot };
+  'start:writing-save': { args: [machine: EnvironmentSelection, identity: string, input: StartWriting]; result: void };
   'remote:hosts': { args: []; result: readonly RemoteHost[] };
   'remote:choose-file': { args: [kind: 'identity' | 'config']; result: string | null };
   'remote:save-host': { args: [host: RemoteHostInput, id: string | null]; result: RemoteHost };
@@ -311,6 +316,8 @@ export interface ElevenexBridge {
   backendClientState(): Promise<BackendClientState>;
   workspaceWaitingRead(expected: EnvironmentSelection): Promise<WaitingWritingSnapshot>;
   workspaceWaitingSave(expected: EnvironmentSelection, identity: string, input: WaitingWriting): Promise<void>;
+  startWritingRead(machine: EnvironmentSelection): Promise<StartWritingSnapshot>;
+  startWritingSave(machine: EnvironmentSelection, identity: string, input: StartWriting): Promise<void>;
   taskArtefactList(scopeId: string, taskId: number, after?: number): Promise<BackendResult<TaskArtefactPage>>;
   taskArtefactVersions(scopeId: string, taskId: number, id: string, after?: number): Promise<BackendResult<TaskArtefactPage>>;
   taskArtefactOpen(scopeId: string, address: TaskArtefactAddress, requestId: string): Promise<BackendResult<TaskArtefactView>>;
@@ -346,8 +353,13 @@ export * from "./session-agents";
 
 export * from './leads';
 import type { LeadsApi } from './leads';
+import type { StartOptions, StartOptionsQuery, StartReceipt, StartRequest } from './start';
+export type * from './start';
 
 export interface WorkspaceApi extends LeadsApi {
+  workspaceStartOptions(scopeId: string, query: StartOptionsQuery): Promise<BackendResult<StartOptions>>;
+  /** If the reply is lost, ask again only with the same request: its ID returns the same receipt. */
+  workspaceStart(scopeId: string, request: StartRequest): Promise<BackendResult<StartReceipt>>;
   workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;
   workspaceCommitPreview(scopeId: string, query: WorkspaceCommitQuery): Promise<BackendResult<WorkspaceCommitPreview>>;
   workspaceGit(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceGitSummary>>;

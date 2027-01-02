@@ -85,6 +85,6 @@
     </button>
   }
   <button class="new-window" type="button" [class.highlighted]="highlight() === 'new'" [disabled]="disabled()" (click)="newWindow.emit()">
-    <ex-icon name="window" [size]="14" /><b>New window</b><ex-kbd>⇧⌘N</ex-kbd>
+    <ex-icon name="window" [size]="14" /><b>New window</b><ex-kbd>{{ 'Mod+Shift+N' | keys }}</ex-kbd>
   </button>
 </section>

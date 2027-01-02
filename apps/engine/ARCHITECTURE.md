@@ -135,6 +135,10 @@ New conversations remember the last mode used with that agent. Older and
 imported conversations with no mode also use Auto. An explicit **Ask first**
 is a saved choice. Auto leaves tool review to the provider.
 
+A new conversation uses the person's default agent, or else the one used last. On a machine
+without either it is the first in the menu that is known to be able to answer (`session/src/able.rs`).
+What agents say is kept, and nobody waits more than 50 ms for one that has not said anything.
+
 In **Full auto**, once the provider accepts the switch, the session approves
 pending and incoming tool permission requests once each. It never saves an
 allow rule. Plan mode suspends automatic approvals. Questions, plan reviews,
@@ -167,10 +171,61 @@ its own tool permissions against the new choice immediately.
 A prompt is `pending` before it is written to the agent, `accepted` once the
 agent owns it, `failed` on a definite refusal and `unconfirmed` if the engine
 or the agent died in between. Unconfirmed prompts are never resent by us.
+The text of an accepted prompt is kept until its turn is over. If the turn was cut off, the next
+load of the conversation looks for it in the agent's own history. A message that is not there
+would be gone without a word, so it is shown as unconfirmed.
 
 `chat` merges saved history with the actor's live tail, by id, in one order,
 and serves windows of it. A stream cursor names a feed, a history revision and
 a position; if any of them is gone the client gets a fresh bounded snapshot.
+
+## From a first message to a lead
+
+A person types a message and nothing was set up before. `server/src/start` composes what turns that
+into a lead at work. `work/src/find` knows the repositories, `work/src/held.rs` holds the message.
+
+```text
+ POST start ─► which repository ─► task + message ─► conversation ─► receipt
+                                         │
+               workspace ready, files in ▼
+                                      keeper ─► Leads::run ─► the conversation has it
+```
+
+**Finding repositories.** `Work::repositories` lists at most 200, the last used first, from three
+sources: those linked to open projects, the folders in which agents worked before, and a walk
+through the home folder. Asking is what starts a search, and nobody is made to wait for it: the
+reply has what is known by then and says with `searching` that more may follow. A search takes at
+most ten seconds and is not repeated for two minutes. The walk is bounded in depth and number, skips
+dependencies and our own checkouts, and never opens a folder for which macOS would ask the person.
+Worktrees count as their repository, by the shared Git directory.
+
+`Work::home_for` chooses for a message, in this order: the first path that was given, a path,
+address or name in its text, the last used repository of the given project, the last used one of the
+machine, and a new one in `~/code`. An address of a repository that is not on the machine is cloned
+there. A repository that no open project has joins the given project, or gets one named after it.
+Nothing that exists is changed. A name that could be a word counts only after one that leads to a
+place, such as "in", and a very common one has to be marked. The examples in `find/mentions.json` are
+the rule. The desktop app reads the same file in its tests, because it says where a message goes
+before it is sent.
+
+**Holding the message.** Table `start` (schema 5) has one row for each request. It is written in the
+transaction that creates the task, and the receipt with task, conversation, project and repository
+follows at once. From then on the engine has the message: the window can close and the engine can
+restart. One keeper for each message waits until the workspace is ready and every announced file was
+uploaded, and then starts the lead. The task shows what it waits for as `start`, `waiting` or
+`failed` with the reason. What fails keeps the text, and `retry` on the task tries again. Files that
+do not arrive for ten minutes fail it. Closing the task drops the message. Once the conversation has
+it, the row keeps only that it was sent.
+
+**At most once.** The request id of the window makes a repeated request answer with the same receipt,
+also after a restart. The same id with other content is refused with `request-reused`. The exact
+request to the lead is saved before it is made, each try under an id of its own, and the journal of
+leads answers a repeated one with its receipt. A prompt is recorded before an agent can see it, so
+after a crash our own database says whether the conversation has the message. Only when it certainly
+does not is there another try.
+
+A message has up to 64,000 characters, counted in UTF-16 units. Links to its files come on top. It
+reaches the lead whole.
 
 ## Leads and linked work
 
@@ -178,7 +233,8 @@ A goal uses one ordinary task, its private integration branch and a single lead
 conversation. `server/src/leads` composes the work, session, Git and document
 services. `model.rs` defines the persisted plan and commands, `journal.rs` owns
 claims, projections and restart recovery, `team.rs` owns assignments and
-candidate checks, and `choice.rs` owns preference changes. The HTTP routes and
+candidate checks, `repos.rs` owns the repositories of a goal and the lead's own
+commits, and `choice.rs` owns preference changes. The HTTP routes and
 MCP tool set call this same service. Role instructions live in `prompts.rs`.
 Changing a role also requires reviewing the tool allowlist and the server-side
 command checks. A prompt alone cannot grant access.
@@ -190,15 +246,105 @@ command checks. A prompt alone cannot grant access.
   reads return `unchanged` unless `full` is requested. Workers see only their
   assignment. The initial prompt, receipts and automatic return messages
   carry the revision, candidate and relevant task tips.
+- **Handing in.** Work that nobody hands in is lost, so the engine keeps these rules itself.
+  It reminds an agent in its own name, once for each state, when a turn ends well and nothing
+  follows: no prompt, news, background work, decision or stop by a person. There is no timer and
+  nothing is polled. Two things end in a reminder:
+  - A worker whose ticket is still open. `reminder::hand_in` decides it in the transaction that
+    ends the turn, so the lead hears of the next turn instead. If that brings no report either,
+    the lead is woken and the plan says so, as below.
+  - A lead that comes to rest although only it can go on (`leads/reminders.rs`): edits that are
+    not committed, a result that is not combined, a task that never started, a candidate that
+    nobody checked. Not while the goal is paused, closed or has an open question, and not while
+    somebody works, is blocked or has taken a checkout over. What a reminder leads to can be the
+    reason for one of another kind, never of the same.
+
+  A reminder is a prompt whose id follows from what it is about, a ticket or the state of the
+  checkouts. Its row is the record, so a restart does not repeat it. One that never reached the
+  agent leaves no row. It gives way to every other prompt. It names Elevenex as its sender, so no
+  window shows it as a message of the person, and it approves nothing.
+- **Work that ended by itself.** A worker whose assignment is over without a report is `blocked`
+  in the plan, with "Stopped without handing in" or the reason of its agent, such as not being
+  signed in. `session::ended` decides it from the ledger alone, so a restart finds the same.
+  `Leads::settle_ended` writes it when a conversation settles its work, before every command and
+  when the engine starts. That is news and no decision: it raises the display revision only. The
+  ticket is over with it, so it counts as one failure. What the engine cut off by stopping counts
+  as none. The checkout is reserved and its scope is free, so the lead can dispatch the task
+  again or give the work to another agent. `session` wakes the lead once, as for any return. A
+  worker that a person stopped stays assigned, because they say what it does next.
+- What the person reads at a glance has a length (`lengths.rs`). It is checked before a request is
+  claimed, for all lines at once. A request of an agent that was refused and changed nothing frees
+  its `requestId`, so the corrected call may have the same one.
+- A goal is called what its first message begins with. `lead_plan` may name it better, and so does
+  a `lead_commit` without a plan, as long as the name is still that one (`naming.rs`). A name that
+  a person gave stays. A worker's conversation is called what its task is called.
 - Leads and workers use their own shell tools for read-only Git commands,
   builds, tests and background jobs. The engine handles commits through
   `worker_report` and integration through `lead_integrate`. Reserve
   `run_terminal` for cases where the person benefits from typing or taking
   over, such as an interactive setup wizard. Both MCP initialization and
   managed prompts carry the same guidance from `mcp/src/instructions.rs`.
+- A goal starts in one repository, its home. `lead_task` with the id or folder of
+  another one adds that to the goal: one ordinary task there, made once per goal
+  and repository, holds its private branch. That checkout is fenced like the
+  home's and only the engine writes its history. A Git folder that no open project
+  has is linked to the goal's project first. `Goal::repos` lists home first and is
+  empty while there is only home, so such plans read as before. Home's task,
+  branch and candidate also stay in the goal. Only `Goal::advance` and
+  `Goal::publish` change them.
+- Bases, overlapping scopes, integration, corrections and clean checks count within
+  one repository. Two names of the same Git directory are one repository.
+  Prerequisites and budgets count across all. A goal has at most 20 repositories,
+  and 64 tasks and other repositories together.
+- `lead_repos` lists repositories linked to open projects, those of the goal's project
+  first, and after them at most 50 that no open project has (`Leads::elsewhere`). Those
+  come from `Work::repositories`, have a path and no id, and are as complete as the
+  search is at that moment. `searching` says that it goes on. The start prompt names up
+  to 12: home, the rest of its project, and then whatever was used last on the machine.
+- **Folders.** An agent may build and write in its own checkout, and in others only if
+  it is given them when it starts. `leads::folders` says which, whatever the harness: a
+  lead gets the checkouts of its other repositories, a verifier at work the copies made
+  for it, everybody else none. They end with the assignment and with the goal. A builder is told
+  where the combined work of the other repositories is, to read it.
+- **A repository that joins later.** The agent of the lead is then outdated.
+  `Sessions::renew` lets it finish its turn and background work, ends it before the next
+  prompt and goes on with a new process in the same conversation. The actor does this
+  itself and the checkout stays the lead's, so a message sent meanwhile is accepted and
+  waits for the new agent. Until then `lead_task` answers with `access`, and a
+  `lead_commit` for an untouched checkout there is refused with `folder-pending`.
+- **Support.** The tasks of a goal that nobody converses in are its branches in other
+  repositories and the copies for verifiers. The card names the open ones as `support`,
+  at most 64. They are not the person's own tasks, and no list shows them as such. Those
+  that only a person can help are in `troubles` too: `setup`, if the checkout could not be
+  made, and `left`, if a copy stays although its verifier is put away, because there are
+  files in it or somebody uses it. Closing the goal closes them all. Files that exist
+  nowhere else are kept then, and the closed task says where.
+- A verifier gets a snapshot of one repository and a copy of each other one the
+  goal has changed, at its candidate (`Worker::pins`). The copies are released with
+  its checkout. Its proof names the candidate of every repository. A change in any
+  of them, or a repository that joins later, makes it stale.
+- A lead edits only in checkouts that Elevenex made for it. In another repository it gets one with
+  the first `lead_task` there, whose answer names it as `yourCheckout`. A small change there is
+  for a builder, and a `lead_commit` without such a checkout says so.
+- `lead_commit` commits exactly the files the lead names in one of its checkouts.
+  It refuses if anything else changed there, if a builder owns one of them or if
+  the candidate moved. Without a plan the first line of its message becomes the only outcome.
+  `lead_plan` accepts such edits while branch and commit are where the plan says. Giving out and
+  combining work need a clean checkout. The result needs the same independent check.
+- `lead_dispatch` can add paths to the scope of a task, with the same check for overlaps.
+- A lead may choose harness, model and effort for a worker, and raise model and
+  effort when it dispatches again. `Sessions::choose_agent` checks the catalog before
+  anything is made. A preset the person set for the role wins. A chosen agent gets
+  the permissions the person uses with it, and never more than the lead has. Without a choice
+  it is the person's default agent, or else that of the lead (`Sessions::usual_agent`), not the
+  one used last somewhere. The start prompt lists the installed agents. It waits at most
+  300 ms for their models.
+- The first message is delivered whole. The plan keeps its first 8,000 characters.
 - The display revision advances with each update. Progress notes leave the
   decision revision and ticket intact. Plans, integration, questions and
-  results require a current decision revision. Dispatch and hold check the
+  results require a current decision revision. Combining a named tip and attaching a named
+  document need one since the last message of the person. Answering, deferring, accepting and pausing name
+  what they are about and are refused only if that has changed. Dispatch and hold check the
   worker. A report needs its live assignment ticket and session. Direct chat
   sends advance the decision revision in the prompt transaction.
 - `desk.rs` builds the compact card with the plan. Decisions, unread answers
@@ -230,7 +376,8 @@ command checks. A prompt alone cannot grant access.
   one-task recovery.
 - `workspaces.rs` returns lead-created temporary checkouts after integration
   for builders, or after a final investigation or verification report. It waits
-  for the agent to finish its turn and checks ownership, revision and activity.
+  for the agent to finish its turn and checks ownership, revision and activity. The copies of a
+  verifier go before its own checkout, so no card names them as left open meanwhile.
   Changes, unsent work, a takeover or **Keep open** prevent automatic release.
   The task moves to finished history. Its branch or pinned commit, conversation
   and evidence survive. Dispatching a correction restores the original task
@@ -245,8 +392,11 @@ command checks. A prompt alone cannot grant access.
   once per plan change, and sends what reads differently. Nothing is written and
   no other window is told.
 - `Sessions::assign_linked` opens the same delegation ledger as an assignment
-  within one task. Turn completion, failure and provider decisions wake the
-  caller without a window. The lead schedules the next tool call. It can reuse
+  within one task. A lead gets one return of a worker, however often it was steered, with the
+  whole note and up to 6,000 bytes of its reply. Turn completion, failure and provider decisions wake the
+  caller without a window. A lead hears only of the first decision of each assignment, so that
+  an agent which asks for every command does not keep it awake. It cannot answer one and goes on
+  with other work. The person is asked on the Desk. The lead schedules the next tool call. It can reuse
   owners for corrections. A report, a preference answer and a provider approval
   have separate authority. Provider approvals stay in the original conversation.
 - New goals have no parallel or assignment budget unless the person sets
@@ -255,19 +405,26 @@ command checks. A prompt alone cannot grant access.
   240,000 bytes with at most 64 linked tasks and 16 prerequisites per task.
 - `evidence.rs` checks the verifier's snapshot, ordered criteria, measurements,
   counts and pinned image artefacts. A short observation accompanies each
-  check. Only results on the current candidate count. A new verifier may name
+  check, and `ran` names what was run for it, which is added to the note. A pass from reading
+  alone is sent back once: some changes have nothing that could run. Only results on the current candidate count. A new verifier may name
   a failed task it replaces. The timeline keeps the failure and the fix.
-- Only a clean, named lead checkout may receive a matching returned commit.
+- Only the clean, named checkout that holds a repository's candidate may receive
+  a matching returned commit.
   Integration is local. Conflicts use the Git service's recovery path.
   An independent verifier works in a detached snapshot. Evidence must cover the
   current criteria in order and name the exact candidate. A changed candidate
   makes earlier proof stale. A trial references an explicit revision of a
   document saved by the lead. Local acceptance records a judgement only.
   Only an explicit workspace command can close a goal. `lifecycle.rs` verifies
-  the candidate and the confirmed team. An optional push pins the accepted
-  object ID and requires the named remote and same-named branch. The engine
+  the candidate and the confirmed team. An optional push of each repository pins
+  the accepted object ID and requires the named remote and same-named branch. Each
+  push is recorded at once. If one fails the goal stays open, and the error names
+  what was pushed and what was not, with the words of the server or of the local hook
+  that refused it. The engine
   records the team, including automatically released tasks, before closing
-  remaining workers and finally the goal.
+  remaining workers and finally the goal. `closedTasks` in the receipt names the goal
+  and the workers from the command. The branches in other repositories close as well and
+  are left out, because desktops refuse a receipt with a task they did not name.
   Reopening restores that set locally. An interrupted close can continue
   without repeating a push. Agents have no publish, close or reopen tool.
 

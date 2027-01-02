@@ -25,8 +25,8 @@ header, their dialogs, and the state behind them. What the engine sends and when
 
 Compose `WorkspaceProjectRailComponent` in `shellRail`, `WorkspaceNavigationComponent` in
 `shellSidebar`, `WorkspaceTaskHeaderComponent` above the conversation and
-`WorkspaceDialogsComponent` beside the shell. `WorkspaceOnboardingComponent` is the card for the
-first project; the machine container owns its flight into the rail.
+`WorkspaceDialogsComponent` beside the shell. Work begins in the [start chat](../start/README.md),
+also before there is a project. Until something was started the sidebar says only that.
 
 `selected()` is `{scopeId, taskId, sessionId}` and names saved conversations only.
 `selectedCreation()` is one that is being created, `taskSelection()` the task of either.
@@ -34,12 +34,12 @@ first project; the machine container owns its flight into the rail.
 
 ## Desk, leads and linked tasks
 
-**New** opens a brief for one task or a goal, and suggests which of the two fits
-what was written. The branch picker and the normal New task shortcut remain
-available. A goal starts a lead in an isolated task.
+**New** opens the [start chat](../start/README.md). What is written there goes to a lead, which
+plans it, starts agents and works across the repositories of the machine. **New task on a branch**
+and **New project** are in the menu beside it.
 **Give to a lead** reuses an existing idle conversation on a clean private branch.
-New workers use the session defaults unless you choose saved presets in
-**Goal actions → Limits**. Leave either limit blank to run without that budget.
+The lead chooses an agent for each task. **Goal actions → Agents and limits** pins a preset for a
+role. Leave either limit blank to run without that budget.
 The integration switch permits combining work locally on the goal branch.
 
 The Desk spans the current machine. It puts open decisions and provider
@@ -63,48 +63,61 @@ The window remembers which lead tab you chose and keeps drafts
 with their original destination. The Desk retains two older pages when the
 first page refreshes. **Latest** returns to the newest window.
 
+A goal opens on its conversation. Once there is a plan, one line above it says how far it is and
+opens the full result. A question or a finished result waits right over the composer: the workspace
+projects `LeadDockComponent` into the `[aboveComposer]` slot of the session chat.
+
+An answer names its question, accepting names the candidate. If an agent reported in the same moment,
+so that the plan has another revision, `LeadStore` reads it and sends the command again as long as it
+still is about the same thing. Everything else says that the plan changed.
+
 Result counts verified outcomes on the current candidate. Expand a row to
 read how it was checked, compare measurements or open the exact image in
 Artefacts. **Check it** and **Fix it** send the visible open point to the lead.
 **Changes** shows local edits when present and the branch comparison otherwise.
+In a goal with several repositories each has changes of its own.
 A new check replaces the earlier failure in the total. The timeline keeps
 the history. Earlier results are labelled when the candidate changes.
 
-Progress opens as a tool in the one side panel. It follows the panel target,
-including when pinned, and shares the normal sizing, keyboard and compact
+Progress opens as a tool in the one side panel, by itself once there is a plan. It follows the
+panel target, including when pinned, and shares the normal sizing, keyboard and compact
 takeover behavior. An explicit panel choice wins over automatic opening.
 Pointing at an option or picking a different one previews the affected
 briefs. **Take over** waits for dispatch to stop. Hand back with a note
 to resume the existing worker.
 
-**Accept** records a local decision. **Push and close** asks for confirmation
-with the exact commit and remote branch. **Close without pushing** keeps it
-local. Close waits for idle work and closes linked tasks before the goal.
+**Accept** records a local decision. **Push and close** asks once and lists every repository with
+its commit and remote branch. **Close without pushing** keeps them local. Close waits for idle work and closes linked tasks before the goal.
 **Recently closed → Undo** reopens the tasks closed with that goal and leaves
 any push in place.
 
 | Key | Where | What it does |
 | --- | --- | --- |
-| `N` | Everywhere | Something new |
+| `N` | Everywhere | Write something new. `Esc` goes back and keeps the text |
 | `↵`, `↑` `↓` | Desk overview | Open the first action, walk the rows |
 | `←` `→` | Desk question | The question before or after |
 | `1`–`4`, `E` | Question | Pick an option, unfold the evidence |
 | `↵`, `L`, `Y` | Question | Take the picked option, not now, let the lead decide |
 | `/`, `O` | Desk question | Write to the lead, open the whole goal |
-| `Q` `R` `C` | Lead | Question, Result, Conversation |
+| `Q` `R` `C` | Lead | Unfold the question, open or close the result, back to the conversation |
 | `H` | Task of a goal | Take over, then write the note for handing back |
-| `Esc` | Everywhere | Up: task, lead, question, overview |
+| `Esc` | Everywhere | Up: result, task, lead, question, overview |
 | `Alt` + `←` `→` | Everywhere | Retrace places across projects |
 
 `MachineWorkspaceComponent.leadKey` passes plain keys on through
 `LeadStore.keys` only when no field, menu, dialog, terminal or tool owns them.
 Enter and Space always press a focused control, except the link to the page that
 is already shown. A page whose way in has disappeared takes the focus at its
-title (`h1[exArrive]`).
+title (`h1[exArrive]`). A control that did its work can be gone as well: `keepFocus` in `leads/kept-focus.ts`
+follows the focused control of a page, gives the focus back to one that was only closed while its work
+ran, and otherwise moves it to what took its place, such as the next step, the next question, or the
+conversation. Use it for every new place with such actions instead of moving the focus after each of them.
 
 The `leads` folder owns the page components and one `LeadStore` per connected
 workspace. `goal-view.ts` and `lead-view.ts` hold the rules for checks, phases, marks and labels as pure
-functions, so the sidebar, the Desk and Progress cannot disagree about a task.
+functions, so the sidebar, the Desk and Progress cannot disagree about a task. A task that is `blocked`
+without a decision to wait for has an agent that stopped. It is marked `stopped`, under **Now**, and its
+note says why in Progress, in the tooltip of its row and over its conversation.
 `WorkspaceStore` owns selection and per-project session memory. `LeadTravel`
 remembers where a goal's name stood on the Desk, so that it can move to the title
 of its page. The connected preview and
@@ -141,6 +154,9 @@ provided. The region supplies the metrics
 
 When the project changes, tasks that belong to both views stay mounted while the other list is
 read. Rows fold in and out; the empty state is for lists that have been read.
+
+A task whose first message waits for its workspace is a lead for whoever looks at it
+(`LeadStore.beginning`), so its row and its page do not change when the lead is there.
 
 The number of conversations shown per task is a preference of the device
 (`SidebarPreferencesService`). What somebody revealed beyond it is kept per task, for at most 200
@@ -218,7 +234,7 @@ scope.
 
 ## A machine that is away
 
-What is loaded stays and can be browsed. `offline()` and `asOf` mark the snapshot.
+What is loaded stays and can be browsed, leads and their plans included. `offline()` and `asOf` mark the snapshot.
 Use `canRead()` for refresh and paging controls because the retained scope may be offline.
 After reconnect, the current project and task pages establish the new stream position before
 waiting work resumes. Picking a different project during recovery finishes that process on

@@ -1,9 +1,10 @@
 // Tool entry point only: electron-builder includes dist/ and renderer/, not test/.
 // No flags, evaluators or fixture hooks are added to the production bridge.
 const { app, nativeTheme } = require('electron');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync } = require('node:fs');
 const { writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { Capture } = require('../../../scripts/desktop-capture/driver.mjs');
 const { runScenario } = require('../../../scripts/desktop-capture/scenario.mjs');
 const { writeReport } = require('../../../scripts/desktop-capture/report.mjs');
@@ -12,8 +13,9 @@ const { writeReport } = require('../../../scripts/desktop-capture/report.mjs');
 // registers its privileged protocol synchronously. Runtime I/O stays asynchronous.
 const config = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
 try {
-  const report = { scenario: config.scenario.label, fixture: !!config.fixture, built: !!config.built,
+  const report = config.run ? JSON.parse(readFileSync(join(config.out, 'report.json'), 'utf8')) : { scenario: config.scenario.label, fixture: !!config.fixture, built: !!config.built,
     startupMs: config.startupMs, captures: [], errors: [], warnings: [], droppedDiagnostics: 0, verified: false };
+  delete report.restart;
   const started = performance.now();
   let capture;
   let window;
@@ -38,6 +40,13 @@ try {
       capture?.dispose();
       app.exit(report.verified ? 0 : 1);
     }
+  };
+  /** As a person leaves: the window closes, and the app ends by itself. What it has not kept by then is lost. */
+  const leave = () => {
+    finished = true;
+    capture.dispose();
+    writeFileSync(join(config.out, 'report.json'), JSON.stringify({ ...report, restart: true }, null, 2) + '\n');
+    window.close();
   };
   process.once('SIGTERM', () => { void save(new Error('Capture cancelled or deadline exceeded')); });
   process.once('uncaughtException', error => { void save(error); });
@@ -66,7 +75,7 @@ try {
       await loaded;
       await capture.theme(config.theme);
       await capture.settle();
-      await runScenario(capture, config, report, started);
+      if (await runScenario(capture, config, report, started)) { leave(); return; }
       report.verified = true;
       await save();
     })().catch(save);
@@ -74,5 +83,7 @@ try {
   // The switches of the development launcher; packaged apps know neither.
   if (config.engine) process.env['ELEVENEX_DESKTOP_DEV_ENGINE'] = config.engine;
   process.env['ELEVENEX_TASK_APP_RUNTIME_DIR'] = config.temporary;
+  // What the app and its engine find when they start, such as another home folder.
+  if (config.scenario.url) require(fileURLToPath(config.scenario.url)).prepare?.(config);
   require('../dist/main.js');
 } catch (error) { console.error(error); app.exit(1); }

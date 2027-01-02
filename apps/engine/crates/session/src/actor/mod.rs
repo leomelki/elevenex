@@ -17,10 +17,11 @@ mod queue;
 mod turn;
 
 use crate::{
-    By, Completion, Queued, Receipt, Settings, SettingsChange, Undelivered,
+    By, Completion, Origin, Queued, Receipt, Settings, SettingsChange, Undelivered,
     choice::UsedSettings,
     hub::Hub,
-    prompt::{self, NewPrompt},
+    images::Images,
+    prompt::{self, NewPrompt, Open},
     row::Facts,
     tail::Tail,
     view::Published,
@@ -113,8 +114,18 @@ pub(crate) enum Command {
     Prewarm,
     /// Close the agent if it still has nothing to do.
     Cool,
+    /// Go on with a new process once that cuts nothing off. Answered when the
+    /// one from before is gone.
+    Renew {
+        reply: Reply<()>,
+    },
     /// Look at what waits in the database.
     Wake,
+    /// The engine has something to say, which only a conversation at rest gets.
+    Remind {
+        new: Box<NewPrompt>,
+        reply: Reply<bool>,
+    },
     /// Delegated work has news for this conversation.
     News,
     Restored {
@@ -187,6 +198,8 @@ pub(crate) struct Actor {
     steering: Option<Arc<Queued>>,
     /// Taken by the agent and not in the transcript yet; true once accepted.
     given: Vec<(Arc<Queued>, bool)>,
+    /// Pictures of what the agent took, until the turn is over.
+    taken: Vec<Arc<Queued>>,
     /// When prompts that joined a finished turn are given up on.
     given_until: Option<Instant>,
     turn: Option<Running>,
@@ -216,13 +229,22 @@ pub(crate) struct Actor {
 
     /// There may be news of delegated work on disk.
     news: bool,
+    /// The last turn ended well, and nobody was told yet that nothing followed. True if it
+    /// began with a reminder.
+    rested: Option<bool>,
+    /// The reminder that the turn began with.
+    reminded: Option<Arc<str>>,
     held: bool,
     leaving: Option<Leaving>,
+    /// Who waits for a process that knows more than the one that runs.
+    renewals: Vec<Reply<()>>,
     idle_since: Option<Instant>,
     /// Unsaved items were checked against history since the agent ended.
     reconciled: bool,
     /// Weight of the tail at which it is checked while the agent runs.
     relief: usize,
+    /// Work may be over, which is told once the state behind it is published.
+    settled: bool,
     /// Replies that go out once the state behind them is published.
     answers: Vec<Box<dyn FnOnce() + Send + Sync>>,
 }
@@ -241,7 +263,7 @@ impl Actor {
         state: watch::Sender<Published>,
         tail: Arc<Tail>,
     ) {
-        let (facts, harness, queue, undelivered) = match load(&hub, id).await {
+        let (facts, harness, Open { queue, undelivered, .. }) = match load(&hub, id).await {
             Ok(loaded) => loaded,
             Err(error) => {
                 // Everyone who asked gets the reason, then it is forgotten.
@@ -275,6 +297,7 @@ impl Actor {
             sending: None,
             steering: None,
             given: vec![],
+            taken: vec![],
             given_until: None,
             turn: None,
             turns: 0,
@@ -291,10 +314,14 @@ impl Actor {
             change: None,
             changes: VecDeque::new(),
             rewrite: None,
+            rested: None,
+            reminded: None,
             held: false,
             leaving: None,
+            renewals: vec![],
             idle_since: None,
             reconciled: true,
+            settled: false,
             answers: vec![],
         };
         Box::pin(actor.run()).await;
@@ -401,6 +428,7 @@ impl Actor {
                     self.close_agent();
                 }
             }
+            Command::Renew { reply } => self.renewals.push(reply),
             Command::News => {
                 self.facts.delegates = true;
                 self.news = true;
@@ -422,6 +450,10 @@ impl Actor {
                 self.answer(reply, answer);
             }
             Command::Wake => {}
+            Command::Remind { new, reply } => {
+                let result = self.remind(*new).await;
+                self.answer(reply, result);
+            }
             Command::Restored { reply } => {
                 self.facts.archived = false;
                 self.facts.paused = true;
@@ -534,6 +566,14 @@ impl Actor {
         if self.leaving.is_some() {
             return false;
         }
+        if !self.renewals.is_empty() && self.step_renew() {
+            return true;
+        }
+        // It reported after all, or its checkout has another owner now.
+        if !self.hub.allows(self.facts.task, self.id) && self.unsay().await {
+            self.settle_over().await;
+            return true;
+        }
         if self.rewrite.is_some() {
             return self.step_rewrite();
         }
@@ -553,6 +593,7 @@ impl Actor {
     /// Stop working: nothing new begins, and the agent is closed.
     async fn leave(&mut self, then: Then, reply: Option<Reply<()>>) {
         self.held = true;
+        self.unsay().await;
         if self.turn.is_some() || !self.queue.is_empty() || self.sending.is_some() {
             // Going on is a person's choice after this.
             self.pause(true).await;
@@ -561,6 +602,7 @@ impl Actor {
         leaving.then = if leaving.then == Then::Gone { Then::Gone } else { then };
         leaving.replies.extend(reply);
         self.recall().await;
+        self.settle_over().await;
         for (_, _, reply) in std::mem::take(&mut self.changes) {
             self.answer(reply, Err(crate::hub::closing()));
         }
@@ -626,7 +668,8 @@ impl Actor {
     }
 
     /// Wake conversations that are owed news.
-    fn tell_callers(&self, callers: Option<Vec<SessionId>>) {
+    fn tell_callers(&mut self, callers: Option<Vec<SessionId>>) {
+        self.settled = true;
         self.hub.stir();
         for caller in callers.unwrap_or_default() {
             // One that is archived or closing learns nothing, which is right.
@@ -647,7 +690,8 @@ impl Drop for Actor {
         self.hub.pulse(self.id, self.facts.task, None, false);
         self.hub.cold(self.id);
         self.hub.forget(self.id, self.publisher.sender());
-        for reply in self.leaving.take().into_iter().flat_map(|leaving| leaving.replies) {
+        let leaving = self.leaving.take().into_iter().flat_map(|leaving| leaving.replies);
+        for reply in leaving.chain(std::mem::take(&mut self.renewals)) {
             self.answer(reply, Ok(()));
         }
         self.answers.drain(..).for_each(|answer| answer());
@@ -663,6 +707,7 @@ impl Command {
             Self::Configure { reply, .. } | Self::Choose { reply, .. } => {
                 drop(reply.send(Err(e())));
             }
+            Self::Remind { reply, .. } => drop(reply.send(Err(e()))),
             Self::Discard { reply, .. }
             | Self::Retry { reply, .. }
             | Self::Promote { reply, .. }
@@ -673,6 +718,7 @@ impl Command {
             | Self::StopWork { reply, .. }
             | Self::Background { reply, .. }
             | Self::Hold { reply, .. }
+            | Self::Renew { reply }
             | Self::Restored { reply }
             | Self::Seen { reply, .. }
             | Self::Leave { reply, .. } => drop(reply.send(Err(e()))),
@@ -681,17 +727,67 @@ impl Command {
     }
 }
 
-type Loaded = (Facts, Arc<dyn Harness>, Vec<Arc<Queued>>, Vec<Undelivered>);
+/// How long the agent's history may take to say whether it has a message.
+const RECORD: Duration = Duration::from_secs(10);
+
+type Loaded = (Facts, Arc<dyn Harness>, Open);
 
 async fn load(hub: &Hub, id: SessionId) -> Result<Loaded> {
     let images = hub.images.clone();
-    let read = move |db: &store::Connection| {
-        let (queue, undelivered) = prompt::load(db, &images, id)?;
-        Ok((Facts::load(db, id)?, queue, undelivered))
-    };
-    let (facts, queue, undelivered) = hub.store.read(read).await?;
+    let read =
+        move |db: &store::Connection| Ok((Facts::load(db, id)?, prompt::load(db, &images, id)?));
+    let (facts, mut open) = hub.store.read(read).await?;
     let harness = hub.harness(&facts.harness)?.clone();
-    Ok((facts, harness, queue, undelivered))
+    if !open.taken.is_empty() {
+        look_for(hub, &facts, &harness, &mut open).await?;
+    }
+    Ok((facts, harness, open))
+}
+
+/// The agent was cut off in a turn. Show what it was asked if its own history does not.
+async fn look_for(
+    hub: &Hub,
+    facts: &Facts,
+    harness: &Arc<dyn Harness>,
+    open: &mut Open,
+) -> Result<()> {
+    let history = match facts.saved() {
+        None => Ok(vec![]),
+        Some(saved) => {
+            let read = guarded(async { harness.history(saved, None).await });
+            within(RECORD, read).await.map(|timeline| timeline.items.clone())
+        }
+    };
+    let history = match history {
+        Ok(items) => items,
+        Err(error) if error.kind() == base::Kind::NotFound => vec![],
+        Err(error) => {
+            // Nobody can tell now. It is looked at again when this is opened the next time.
+            tracing::info!(?error, "cannot tell whether an agent saved its last message");
+            return Ok(());
+        }
+    };
+    let (mut lost, mut saved) = prompt::lost(std::mem::take(&mut open.taken), &history);
+    // What the engine wrote is nothing for a person to look after.
+    lost.retain(|lost| {
+        let theirs = lost.prompt.origin != Origin::Engine;
+        if !theirs {
+            saved.push(lost.prompt.clone());
+        }
+        theirs
+    });
+    let ids = |some: Vec<&Arc<Queued>>| some.iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+    let gone = ids(lost.iter().map(|lost| &lost.prompt).collect());
+    let over = ids(saved.iter().collect());
+    hub.store
+        .write(move |db| {
+            gone.iter().try_for_each(|id| prompt::doubt(db, id))?;
+            over.iter().try_for_each(|id| prompt::forget(db, id))
+        })
+        .await?;
+    saved.iter().for_each(|prompt| Images::discard(&prompt.images));
+    open.undelivered.extend(lost);
+    Ok(())
 }
 
 async fn until(at: Option<Instant>) {

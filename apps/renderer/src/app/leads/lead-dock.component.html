@@ -1,0 +1,32 @@
+@if (leads.goal(); as g) {
+  @let v = view();
+  @if (g.canUndo) {
+    <p class="line" animate.enter="rise" animate.leave="gone"><ex-icon name="check" [size]="14" /><span>You chose <b>{{ g.chosen || 'an option' }}</b></span><button exButton size="sm" variant="ghost" [disabled]="leads.disabled()" (click)="leads.command({ action: 'undo' })">Undo</button></p>
+  }
+  @if (asksInside()) {
+    <p class="line asking" animate.enter="rise" animate.leave="gone"><ex-status-glyph status="attention" [size]="14" /><span>The lead asks something in its conversation</span><button exButton size="sm" (click)="leads.showTab('Conversation')">Open</button></p>
+  }
+  @if (!resultOpen() && (step() || blocked())) {
+    <section class="card next" [attr.data-phase]="v.phase" aria-label="What is next" animate.enter="rise" animate.leave="gone">
+      <ex-goal-ring [checks]="v.checks" [phase]="v.phase" [size]="28" />
+      <div class="what"><strong><ex-ease-swap [value]="labels[v.phase]" /></strong><small [title]="v.headline">{{ blocked() ? 'Answer the open question to accept it.' : v.headline }}</small></div>
+      <div class="ways">
+        @if (v.phase === 'closing') { <button exButton variant="ghost" [disabled]="leads.disabled()" (click)="leads.command({ action: 'reopen' })">Undo close</button> }
+        @else if (g.proof) { <button exButton exTooltip="Show the full result (R)" (click)="reviewed.emit()">Review</button> }
+        @if (step(); as next) { <button #main exButton variant="primary" [disabled]="leads.disabled()" [attr.aria-busy]="leads.busy()" [exTooltip]="next === 'accept' ? 'Keep it on its branch. Publishing is separate.' : ''" (click)="stepped.emit(next)"><ex-ease-swap [value]="steps[next]" /></button> }
+      </div>
+    </section>
+  }
+  @for (question of g.question ? [g.question] : []; track question.id) {
+    <section class="card question" [class.folded]="!unfolded()" [class.later]="question.deferred" aria-label="Open question" animate.enter="rise" animate.leave="gone">
+      <h2><button #title type="button" [attr.aria-expanded]="unfolded()" (click)="turn()">
+        @if (question.deferred) { <ex-icon name="clock" [size]="14" /> } @else { <ex-status-glyph status="attention" [size]="15" /> }
+        <span>{{ question.choice.title }}</span>@if (!unfolded()) { <em>Answer</em> }<ex-icon class="turns" name="chevron-down" [size]="13" />
+      </button></h2>
+      <ex-fold [open]="unfolded()"><div class="asked">
+        <div class="scroll"><ex-lead-question [question]="question" [compact]="true" [active]="unfolded()" /></div>
+        <ex-lead-answer class="flat" [question]="question" [active]="unfolded()" />
+      </div></ex-fold>
+    </section>
+  }
+}

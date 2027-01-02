@@ -42,13 +42,13 @@ export default async function* (capture) {
     assert.ok(normal.panel.width > 0);
     await capture.motion.freeze();
 
-    await capture.click('[aria-label="Wider review (⇧⌘R)"]');
+    await capture.click('[aria-label^="Wider review ("]');
     await finish();
     const wide = await layout();
     assert.ok(wide.panel.width > normal.panel.width);
     assert.equal(wide.chat.width, normal.chat.width);
 
-    await capture.click('[aria-label="Leave wider review (⇧⌘R)"]');
+    await capture.click('[aria-label^="Leave wider review ("]');
     for (const time of [0, 70, 140, 210, 280]) {
       await seek(time);
       const frame = await layout();
@@ -66,7 +66,7 @@ export default async function* (capture) {
     await finish();
 
     // Closing directly from wider review must also preserve the exiting content.
-    await capture.click('[aria-label="Wider review (⇧⌘R)"]');
+    await capture.click('[aria-label^="Wider review ("]');
     await finish();
     await capture.click('[aria-label="Close side panel"]');
     for (const time of [0, 140, 280]) {
@@ -88,8 +88,8 @@ export default async function* (capture) {
   }
 
   await capture.reducedMotion(true);
-  await capture.click('[aria-label="Wider review (⇧⌘R)"]');
-  await capture.click('[aria-label="Leave wider review (⇧⌘R)"]');
+  await capture.click('[aria-label^="Wider review ("]');
+  await capture.click('[aria-label^="Leave wider review ("]');
   const reduced = await layout();
   assert.equal(reduced.content.width, reduced.panel.width);
   yield { name: 'reduced-motion-collapsed', inspect: ['ex-app-shell .panel', '.panel-inner'] };

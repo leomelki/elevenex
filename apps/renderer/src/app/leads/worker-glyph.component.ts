@@ -22,6 +22,7 @@ import { WORKER_LABELS, type WorkerMark } from './lead-view';
         @case ('running') { <rect class="runs" x="1.75" y="1.75" width="10.5" height="10.5" rx="3" pathLength="100" stroke-width="1.8" /> }
         @case ('yours') { <circle cx="7" cy="7" r="2" fill="currentColor" stroke="none" /> }
         @case ('returned') { <rect x="4" y="7" width="6" height="3" rx="1" fill="currentColor" stroke="none" /> }
+        @case ('stopped') { <rect x="4.75" y="4.75" width="4.5" height="4.5" rx="1" fill="currentColor" stroke="none" /> }
         @case ('failed') { <path d="M5.2 5.2l3.6 3.6M8.8 5.2L5.2 8.8" /> }
         @case ('waiting') { <path d="M5.75 5v4M8.25 5v4" /> }
         @case ('you') { <path d="M7 4.2v3.2M7 9.7v.05" /> }
@@ -34,7 +35,7 @@ import { WORKER_LABELS, type WorkerMark } from './lead-view';
     :host([data-mark="running"]) { color: var(--running); }
     :host([data-mark="you"]) { color: var(--attention); }
     :host([data-mark="failed"]) { color: var(--danger); }
-    :host([data-mark="yours"]) { color: var(--ink); }
+    :host([data-mark="yours"]), :host([data-mark="stopped"]) { color: var(--ink); }
     .inverse { stroke: var(--surface-raised); }
     .runs { stroke-dasharray: 28 72; animation: runs 1.5s linear infinite; animation-play-state: var(--ex-live-play-state, running); }
     @keyframes runs { to { stroke-dashoffset: -100; } }

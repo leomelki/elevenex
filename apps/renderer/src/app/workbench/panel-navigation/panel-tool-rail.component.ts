@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
-import { IconComponent, TooltipDirective } from '../../ui';
+import { IconComponent, KeysPipe, TooltipDirective, keys } from '../../ui';
 import type { PanelTool, PanelToolItem } from './panel-navigation.models';
 import { focusVerticalChoice } from './vertical-choice-focus';
 import { PanelToolPreferences } from './panel-tool-preferences';
@@ -7,7 +7,7 @@ import { PanelToolSettingsComponent } from './panel-tool-settings.component';
 
 @Component({
   selector: 'ex-panel-tool-rail',
-  imports: [IconComponent, TooltipDirective, PanelToolSettingsComponent],
+  imports: [IconComponent, KeysPipe, TooltipDirective, PanelToolSettingsComponent],
   templateUrl: './panel-tool-rail.component.html',
   styleUrl: './panel-tool-rail.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,8 +27,7 @@ export class PanelToolRailComponent {
   protected readonly focusKey = linkedSignal(() =>
     this.visible().find(item => item.id === this.tool())?.id ?? this.visible()[0]?.id);
   protected readonly focusNeighbor = focusVerticalChoice;
-  protected readonly modifier = computed(() => this.mac() ? '⌘' : 'Ctrl+');
-  protected readonly toggleShortcut = computed(() => this.modifier() + '\\');
+  protected readonly toggleShortcut = computed(() => keys('Mod+\\', this.mac()));
 
   protected configure(): void {
     this.retainSettings.set(true);

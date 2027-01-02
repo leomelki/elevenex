@@ -189,7 +189,7 @@
     }
     @if (attachmentsEnabled()) {
       <input #fileInput type="file" multiple hidden (change)="filesChosen($event)" />
-      <ex-icon-button icon="attach" label="Attach files (⌘U)" [disabled]="disabled() || sending()" (pressed)="chooseFiles()" />
+      <ex-icon-button icon="attach" [label]="'Attach files (' + ('Mod+U' | keys) + ')'" [disabled]="disabled() || sending()" (pressed)="chooseFiles()" />
     }
     @if (showTools()) {
       <ex-tools-menu
@@ -203,7 +203,7 @@
     @if (showDictation()) {
       <ex-icon-button
         icon="mic"
-        label="Dictate (⌘D)"
+        [label]="'Dictate (' + ('Mod+D' | keys) + ')'"
         [disabled]="disabled() || !!recording()"
         (pressed)="dictate.emit()"
       />
@@ -211,7 +211,7 @@
     @if (running() && stoppable()) {
       <ex-icon-button
         icon="stop"
-        label="Stop agent (⌘.)"
+        [label]="'Stop agent (' + ('Mod+.' | keys) + ')'"
         [disabled]="disabled()"
         (pressed)="stop.emit()"
       />
@@ -231,7 +231,7 @@
           ? 'Queue message (Enter), or Alt Enter to steer'
           : running() ? 'Queue message (Enter)' : submitLabel() ? submitLabel() + ' (Enter)' : 'Send message (Enter)'
       "
-      [title]="waitingFor() ? 'Queue · ↵' : running() ? steeringEnabled() ? 'Queue · ↵, Steer · ⌥↵' : 'Queue · ↵' : (submitLabel() || 'Send') + ' · ↵'"
+      [title]="waitingFor() ? 'Queue · ↵' : running() ? steeringEnabled() ? 'Queue · ↵, Steer · ' + ('Alt+Enter' | keys) : 'Queue · ↵' : (submitLabel() || 'Send') + ' · ↵'"
       (click)="send()"
     >
       @if (waitingFor()) { <ex-icon name="clock" [size]="14" /> Queue }

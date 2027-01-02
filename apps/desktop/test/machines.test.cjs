@@ -12,12 +12,12 @@ test('first-run flag is durable, coalesces writes and preserves damaged preferen
   const path = join(root, 'prefs.json');
   const preferences = new MachinePreferences(path); await preferences.load();
   assert.equal(preferences.hasOpenedMachine, false);
-  const one = preferences.markOpened(); assert.equal(one, preferences.markOpened()); await one;
+  await Promise.all([preferences.markOpened({ kind: 'local' }), preferences.markOpened({ kind: 'local' })]);
   const restored = new MachinePreferences(path); await restored.load();
-  assert.equal(restored.hasOpenedMachine, true);
+  assert.equal(restored.hasOpenedMachine, true); assert.deepEqual(restored.lastMachine, { kind: 'local' });
   await writeFile(path, '{broken');
   const damaged = new MachinePreferences(path); await damaged.load();
-  assert.ok(damaged.error); await assert.rejects(damaged.markOpened());
+  assert.ok(damaged.error); await assert.rejects(damaged.markOpened({ kind: 'local' }));
   assert.equal(await readFile(path, 'utf8'), '{broken');
 });
 
@@ -29,10 +29,12 @@ test('machine snapshots order events, isolate launch requests and only complete 
   const backend = { snapshot: () => local, subscribe: fn => { backendChanged = fn; return () => { backendChanged = null; }; } };
   const remote = { snapshot: () => env, hosts: () => [{ id: 'dev', name: 'Dev', host: 'dev' }], machineStatuses: () => [], backendStatus: () => local,
     subscribeDirectory: fn => { remoteChanged = fn; return () => { remoteChanged = null; }; } };
-  const preferences = { get hasOpenedMachine() { return opened; }, error: null, markOpened: async () => { opened = true; } };
+  const preferences = { get hasOpenedMachine() { return opened; }, lastMachine: { kind: 'local' }, error: null, markOpened: async () => { opened = true; } };
   const machines = new MachineApplication(backend, remote, preferences, (id, state) => events.push([id, state]));
   machines.attach(1); machines.attach(2, { kind: 'local' });
   assert.equal(machines.snapshot(1).launchSelection, null);
+  // A window that joins others is for another machine, so only the first one goes on where somebody was.
+  assert.deepEqual([machines.snapshot(1).lastMachine, machines.snapshot(2).lastMachine], [{ kind: 'local' }, null]);
   assert.deepEqual(machines.snapshot(2).launchSelection, { kind: 'local' });
   await assert.rejects(machines.opened(1, { kind: 'local' }), /not ready/);
   await assert.rejects(machines.opened(1, { kind: 'remote', hostId: 'dev' }), /changed/);
@@ -64,9 +66,10 @@ test('SSH suggestions are bounded and inert: explicit aliases only, no Match exe
 test('machine appearance persists without losing first-run completion and validates edit payloads', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-machine-look-')); t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'prefs.json'), preferences = new MachinePreferences(path); await preferences.load();
-  await Promise.all([preferences.saveAppearance({ name: 'My Mac', hue: 'rose' }), preferences.markOpened()]);
+  await Promise.all([preferences.saveAppearance({ name: 'My Mac', hue: 'rose' }), preferences.markOpened({ kind: 'local' }), preferences.use({ kind: 'remote', hostId: 'dev' })]);
   const restored = new MachinePreferences(path); await restored.load();
   assert.deepEqual(restored.localAppearance, { name: 'My Mac', hue: 'rose' }); assert.equal(restored.hasOpenedMachine, true);
+  assert.deepEqual(restored.lastMachine, { kind: 'remote', hostId: 'dev' });
   const { editInput } = require('../dist/machines/validation');
   for (const input of [{ name: '', hue: 'rose' }, { name: 'Mac', hue: 'pink' }, { name: 'Mac', hue: 'pine', host: 'dev' }]) assert.throws(() => editInput(input, false), /Invalid/);
   for (const input of [{ name: 'Dev', hue: 'pine', host: 'evil; command' }, { name: 'Dev', hue: 'pine', host: 'dev', port: 65536 }, { name: 'Dev', hue: 'pine', host: 'dev', password: 'secret' }]) assert.throws(() => editInput(input, true));

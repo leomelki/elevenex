@@ -17,7 +17,7 @@ impl Agent {
         request
             .headers_mut()
             .insert("authorization", format!("Bearer {}", self.token).parse().unwrap());
-        world.receive(request).await.ok()["result"]["tools"].as_array().unwrap().clone()
+        world.receive(request).await.told()["result"]["tools"].as_array().unwrap().clone()
     }
 
     pub async fn launched(world: &World, count: usize) -> Self {
@@ -43,17 +43,23 @@ impl Agent {
     }
     /// What a tool answers: its data, or why not.
     pub async fn call(&self, world: &World, name: &str, arguments: Value) -> Result<Value, Value> {
+        let report = (name == "worker_report" && arguments["status"] != "progress")
+            .then(|| arguments["ticket"].as_str().map(str::to_owned))
+            .flatten();
         let params = json!({ "name": name, "arguments": arguments });
         let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
         let mut request = world.request(Method::POST, "/api/mcp", Some(call));
         let bearer = format!("Bearer {}", self.token).parse().unwrap();
         request.headers_mut().insert("authorization", bearer);
-        let reply = world.receive(request).await.ok();
+        let reply = world.receive(request).await.told();
         let text = reply["result"]["content"][0]["text"].as_str().expect("an answer").to_owned();
         let mut said: Value = serde_json::from_str(&text).unwrap();
         if reply["result"]["isError"] == true {
             Err(said["error"].take())
         } else {
+            if let Some(ticket) = report {
+                world.agent.reported(&self.token, &ticket);
+            }
             Ok(said["data"].take())
         }
     }

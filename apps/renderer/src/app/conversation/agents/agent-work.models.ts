@@ -74,6 +74,8 @@ export interface AgentWorkReply {
   readonly delivery?: 'message' | 'assignment' | 'completed' | 'failed' | 'stopped' | 'unavailable' | 'decision';
   /** Correlates a completed delegation with its wait receipt in the same turn. */
   readonly assignmentId?: number;
+  /** Epoch ms, when it was delivered to the turn. */
+  readonly at?: number;
   /** The source item in the agent's transcript, when known. */
   readonly replyId?: string;
   readonly text: string;

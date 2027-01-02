@@ -1,6 +1,6 @@
 import type { SessionChatItem } from '@elevenex/shared';
 import { previewChatState, type SessionChatFixture } from './session-chat-fixture';
-import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadTalk, ClosedGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadWorker } from '@elevenex/shared';
+import type { BackendResult, LeadCard, LeadCommand, LeadDetail, LeadGoal, LeadTalk, ClosedGoal, LeadOption, LeadPage, LeadQuestion, LeadRequest, LeadTrouble, LeadWorker } from '@elevenex/shared';
 import { previewSession, previewStamp, previewTask, type WorkspaceRowsFixture } from './workspace-rows-fixture';
 
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
@@ -84,6 +84,12 @@ export class LeadFixture {
   private readonly closed = new Map<number, { receipt: ClosedGoal; goal: LeadGoal }>();
   private readonly since = new Map<number, number>();
   onAsk?: (goal: LeadGoal, talk: LeadTalk) => void;
+  /** Repositories that accept a push. Without an entry a repository has none. */
+  remotes = new Map<number, string>();
+  /** The next push stops after this many repositories. */
+  pushesBefore: number | null = null;
+  /** What only a person can help, by goal. */
+  troubles: ReadonlyMap<number, readonly LeadTrouble[]> = new Map();
 
   sent(session: number, text: string, id: string): void {
     const goal = this.goals.find(item => item.session === session);
@@ -97,7 +103,8 @@ export class LeadFixture {
     this.talks.set(goal, [talk, ...this.talks.get(goal)?.filter(t => t.id !== talk.id) ?? []]);
     this.rows.announce({ leads: [goal] });
   }
-  scenario(goals: LeadGoal[]): void {
+  /** `said` has the conversation of a goal when it is more than its brief and summary. */
+  scenario(goals: LeadGoal[], said: ReadonlyMap<number, readonly (readonly [string, string])[]> = new Map()): void {
     // The viewer may have edited the plan or reopened a goal between scenes.
     // A real engine never moves a task's revision backwards.
     const revisions = new Map(this.goals.map(goal => [goal.task, goal.revision]));
@@ -105,13 +112,22 @@ export class LeadFixture {
     this.goals = goals.map(goal => ({ ...goal, revision: Math.max(goal.revision, (revisions.get(goal.task) ?? 0) + 1) }));
     this.talks.clear(); this.closed.clear(); this.since.clear(); this.undo.clear();
     this.rows.tasks = goals.flatMap(g => [previewTask(g.task, g.project, g.title, g.branch),
+      ...(g.repos?.slice(1).map(row => previewTask(row.task, g.project, g.title, row.branch, { repoName: row.name })) ?? []),
       ...g.workers.map(w => previewTask(w.task, g.project, w.name, w.branch))]);
+    for (const trouble of [...this.troubles.values()].flat()) {
+      const row = this.rows.tasks.find(task => task.id === trouble.task) ?? previewTask(trouble.task, 1, 'Check it again · ' + trouble.repo, '', { repoName: trouble.repo });
+      this.rows.tasks = [...this.rows.tasks.filter(task => task !== row), trouble.kind === 'left' ? row : { ...row, state: 'failed', setupStep: 'checkout',
+        setupIssue: { code: 'other', message: 'The workspace folder is missing.', canUseSnapshot: false, workspaceRecovery: 'new-workspace' } }];
+    }
     this.rows.sessions = goals.flatMap(g => [previewSession(g.session, g.task, g.title, g.workers.length ? 'done' : 'running'),
       ...g.workers.map(w => previewSession(w.session, w.task, w.name, w.state === 'assigned' ? 'running' : 'done'))]);
     for (const goal of goals) {
-      this.talk(goal.session, 'codex', [[goal.brief, goal.summary]]);
-      for (const w of goal.workers) this.talk(w.session, 'claude', [[w.brief, w.note || 'Ready for review.']]);
+      this.talk(goal.session, 'codex', said.get(goal.task) ?? [[goal.brief, goal.summary]], !goal.workers.length);
+      for (const w of goal.workers) this.talk(w.session, w.harness ?? 'claude', [[w.brief, w.note || 'Ready for review.']]);
     }
+    // Replacing the history of an unused conversation makes every window read its own one whole again.
+    this.chat.promptEditingScene(false, 0);
+    this.remotes = new Map();
     this.rows.announce({ reset: true, leads: goals.map(g => g.task) });
   }
   assign(task: number, worker: LeadWorker): void {
@@ -162,6 +178,10 @@ export class LeadFixture {
     this.talk(1101, 'claude', [['Check the retry boundary with a delayed response. Keep the existing API stable.', 'The envelope now carries the key and the time of the first attempt. I am testing a response that arrives after the client gave up.']], true);
     this.rows.announce({ leads: this.goals.map(goal => goal.task) });
   }
+  /** No goal was ever started here. */
+  clear(): void { this.goals = []; this.talks.clear(); this.closed.clear(); this.rows.announce({ reset: true }); }
+  private failing = false;
+  failReads(failing: boolean): void { this.failing = failing; }
   /** Nothing waits for a person any more. */
   settle(): void {
     this.goals = this.goals.map(goal => ({ ...goal, question: null, workers: goal.workers.map(row => row.state === 'blocked' ? { ...row, state: 'planned' } : row) }));
@@ -197,10 +217,10 @@ export class LeadFixture {
       return [id, this.since.get(id)!];
     }));
   }
-  page = async () => success<LeadPage>({ more: false, running: this.running(), started: this.starts(),
+  page = async (): Promise<BackendResult<LeadPage>> => this.failing ? { ok: false, error: { code: 'unavailable', message: 'The engine did not answer.' } } : success<LeadPage>({ more: false, running: this.running(), started: this.starts(),
     closed: [...this.closed.values()].map(item => item.receipt),
     requests: this.goals.length ? this.rows.sessions.filter(row => row.status === 'attention').map(row => ({ task: row.taskId, session: row.id, name: row.name, project: 1, projectName: 'Payments' })) : [],
-    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, talks: this.talks.get(goal.task)?.slice(0, 1),
+    items: this.goals.map((goal): LeadCard => ({ ...goal, children: goal.workers, repoNames: goal.repos?.map(row => row.name), support: [...new Set([...goal.repos?.slice(1) ?? [], ...this.troubles.get(goal.task) ?? []].map(row => row.task))], troubles: this.troubles.get(goal.task), talks: this.talks.get(goal.task)?.slice(0, 1),
       checks: goal.criteria.map((_, i) => goal.proof && !goal.proof.stale ? goal.proof.checks[i]?.verdict ?? 'open' : 'open'),
       stopped: this.talks.get(goal.task)?.[0]?.held, stale: goal.proof?.stale, accepted: goal.proof?.accepted,
       checking: goal.workers.some(w => w.role === 'verifier' && w.state === 'assigned'),
@@ -210,8 +230,9 @@ export class LeadFixture {
   detail = async (_scope: string, task: number) => {
     const goal = this.goals.find(item => item.task === task)!, running = this.running();
     return success<LeadDetail>({ goal, remote: goal.proof?.accepted && !goal.published ? 'origin' : null,
-      talks: this.talks.get(task) ?? [], started: this.starts(), problem: null, live: [{ session: goal.session, agent: 'opus', task: goal.task }, ...goal.workers].map(row => ({ session: row.session, agent: row.agent,
-      harness: row.agent === 'opus' ? 'claude' : 'codex', status: running.includes(row.session) ? 'running' : 'done', doing: running.includes(row.session) ? this.doing(row.session) : null })) });
+      ...(goal.repos ? { remotes: goal.repos.slice(1).map(row => ({ repo: row.repo, remote: goal.proof?.accepted ? this.remotes.get(row.repo) ?? null : null })) } : {}),
+      talks: this.talks.get(task) ?? [], started: this.starts(), problem: null, live: [{ session: goal.session, agent: 'opus', task: goal.task, harness: undefined }, ...goal.workers].map(row => ({ session: row.session, agent: row.agent,
+      harness: row.harness ?? (row.agent === 'opus' ? 'claude' : 'codex'), status: running.includes(row.session) ? 'running' : 'done', doing: running.includes(row.session) ? this.doing(row.session) : null })) });
   };
 
   change = async (_scope: string, request: LeadRequest) => {
@@ -239,6 +260,15 @@ export class LeadFixture {
     if (command.action === 'close') {
       const revision = goal.revision + 1;
       const published = command.remote ? { candidate: command.candidate, remote: command.remote } : goal.published;
+      if (goal.repos && this.pushesBefore !== null) {
+        // Some repositories were pushed, one refused, and the goal stays open with what is known.
+        let left = this.pushesBefore;
+        this.pushesBefore = null;
+        const wanted = new Map([[goal.repos[0]!.repo, command.remote], ...(command.remotes ?? []).map(row => [row.repo, row.remote] as const)]);
+        const repos = goal.repos.map(row => { const remote = wanted.get(row.repo); return remote && left-- > 0 ? { ...row, published: { candidate: row.candidate, remote } } : row; });
+        this.replace(goal, { repos, ...(repos[0]!.published ? { published: repos[0]!.published } : {}) });
+        return { ok: false as const, error: { code: 'BACKEND_FAILED' as const, message: repos.find(row => wanted.get(row.repo) && !row.published)!.name + ' rejected the push. Its branch has newer commits.' } };
+      }
       this.closed.set(task, { receipt: { ...goal, revision, published: !!published }, goal: { ...goal, revision, published } });
       this.goals = this.goals.filter(item => item.task !== task);
       this.setClosed(goal, true);

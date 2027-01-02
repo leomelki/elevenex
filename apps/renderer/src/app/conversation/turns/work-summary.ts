@@ -7,12 +7,14 @@ import type {
 export interface WorkFact {
   readonly kind:
     | "failure" | "files" | "tests" | "commands" | "reads"
-    | "edits" | "searches" | "lists" | "web" | "tools" | "questions" | "agents" | "events";
+    | "edits" | "searches" | "lists" | "web" | "tools" | "questions" | "agents" | "events"
+    | "agents-danger" | "agents-attention";
   readonly label: string;
   readonly icon:
     | "x" | "changes" | "check" | "terminal"
-    | "file" | "search" | "globe" | "plug" | "chat" | "subtask" | "bolt";
-  readonly tone?: "ok" | "danger";
+    | "file" | "search" | "globe" | "plug" | "chat" | "subtask" | "bolt" | "attention";
+  /** Danger and attention stand there without a hover. */
+  readonly tone?: "ok" | "danger" | "attention";
   readonly diff?: { readonly add: number; readonly del: number };
 }
 /** Keep glanceable evidence bounded; details remain in the work timeline. */
@@ -24,6 +26,8 @@ export function summarizeWork(
   sharedChanges = false,
   totals?: WorkFact['diff'],
   agents = 0,
+  /** The turn ended well, so what failed on the way is one fact among others. */
+  calm = false,
 ): readonly WorkFact[] {
   let failures = saved?.failures ?? 0;
   const counts: Partial<Record<WorkStep['kind'], number>> = { ...saved?.counts };
@@ -49,7 +53,7 @@ export function summarizeWork(
     list: lists = 0, web = 0, tool: tools = 0, ask: questions = 0 } = counts;
   const edits = (counts.edit ?? 0) + (counts.create ?? 0);
   const facts: WorkFact[] = [];
-  if (failures)
+  if (failures && !calm)
     facts.push({
       kind: "failure",
       label: `${failures} failed`,
@@ -123,6 +127,8 @@ export function summarizeWork(
     });
   if (events)
     facts.push({ kind: "events", icon: "bolt", label: `${events} ${events === 1 ? "event" : "events"}` });
+  if (failures && calm)
+    facts.push({ kind: "failure", icon: "x", label: `${failures} failed` });
   return facts.slice(0, 4);
 }
 export function formatDuration(seconds: number): string {

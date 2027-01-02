@@ -57,7 +57,7 @@ describe('Terminal launcher', () => {
     const field = await open();
     expect(trigger!.getAttribute('aria-expanded')).toBe('true');
     expect(document.activeElement).toBe(field);
-    expect(options()).toEqual(['New shell⌘T', 'devpnpm dev', 'testvitest run', 'linteslint .']);
+    expect(options()).toEqual(['New shellCtrl+T', 'devpnpm dev', 'testvitest run', 'linteslint .']);
     await type(field, 'vitest');
     expect(options()).toEqual(['testvitest run']);
     expect(field.getAttribute('aria-activedescendant')).toBe(document.querySelector('[role="option"]')!.id);

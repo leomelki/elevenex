@@ -138,6 +138,19 @@ impl Default for Guidance {
     }
 }
 
+impl Guidance {
+    /// For the worker of a goal. Its note says how it hands in, which is not by replying.
+    pub(crate) fn linked() -> Self {
+        Self {
+            assignment:
+                "Another conversation assigned you this work. Complete it directly. Hand in \
+                the result, changed files, checks and blockers the way the note below says."
+                    .into(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Envelope {
     pub fn text(text: impl Into<String>) -> Self {
         Self { text: text.into(), ..Self::default() }

@@ -1,7 +1,7 @@
 # Production machine flow
 
 The lazy application route composes the existing MachineHome, MachineLaunch,
-AddMachine, title island and NewProject components. Their supplied-data APIs
+AddMachine and title island components with the connected workspace. Their supplied-data APIs
 remain usable independently.
 
 An SSH installation failure with action `review-smart-app-control` opens a review by
@@ -24,7 +24,7 @@ against the component preview.
 | `SshSetupService` | One unfinished host draft, debounced/bounded suggestions, validation and save/connect intent |
 | `RemoteChallengeDialog` | Transient credential/trust UI, expiration and secret clearing |
 | `MachineApp` | Window composition, retained modals, title island, update/recovery presentation |
-| `MachineWorkspace` | Connected AppShell composition, scoped feature providers, first-project flight and side-view shells |
+| `MachineWorkspace` | Connected AppShell composition, scoped feature providers, the [start chat](../../start/README.md) and its handover, side-view shells |
 
 Home starts passively. Selecting a machine starts the local engine or connects
 to the selected SSH or Connect machine. Returning
@@ -39,16 +39,29 @@ selected or active SSH route. The card menu still offers the other route. The
 Existing RemoteManager callers retain their default
 restoration semantics; main explicitly requests passive Home for ordinary windows.
 
-Selecting a machine keeps Home's available space fixed. Preparation and pending
-opening appear only on the machine card and in the title island; there is no
-bottom status/cancel row that resizes Home and shifts its centered grid.
+A reload of the window comes back to the machine it was on (`sessionStorage`).
+
+The first window after the app starts goes on where somebody was. Main remembers the machine that was
+chosen last (`MachineState.lastMachine`, in the machine preferences), also if it could not be reached:
+
+- This computer opens by itself, as on the first run. Home is one step away in the title island.
+- For a server or a computer of the account, Home opens with that card focused (`suggested`), so Enter
+  opens it. It is never opened by itself, because that can ask for a password.
+
+A window that joins others opens on Home.
+
+A machine opens once it is selected and its workspace has painted, whether or not it is
+ready. `pendingId` stays until it is, and `MachineApp.connecting` tells this first
+connection from an outage: trust, sign-in and update questions are dialogs over the chat,
+the island shows the progress, and nothing is called lost. A failure ends `pendingId` and
+leaves the view open with its reason and one action. A blocked engine opens its review.
 
 The application subscribes before reading its initial snapshot. Main revisions
 order all machine data, including shared connection presence and host changes
 from other windows. Other windows' credentials, challenges and context never
-enter that presence directory. Launch additionally requires a matching ready
-BackendClient scope; readiness alone from another window cannot launch a stale
-selection. First-run completion is persisted after a machine actually opens.
+enter that presence directory. An opening ends only with a matching ready
+BackendClient scope; readiness alone from another window cannot end that of a stale
+selection. First-run completion is persisted once a machine is open and ready.
 
 SSH suggestions read explicit aliases from the user's top-level config with
 a 1 MiB read limit and eight results. They never run `ssh -G`, evaluate Match
@@ -60,8 +73,8 @@ Credential responses are never persisted or logged. Cancelling an in-flight host
 save may leave a saved card, but cannot subsequently start its connection.
 
 The machine view stays mounted through Home and updates, and is keyed by machine
-identity when switching. Initial preparation stays on Home cards; only an update
-inside an already open view uses full-window GettingReady. Reconnects leave
+identity when switching. An update of a machine that was open before uses
+full-window GettingReady; a first connection never does. Reconnects leave
 content readable with retry/change actions. The connected workspace uses the
 existing BackendClientService scope and owns its bounded pages, drafts and stale
 selection guards. Domain caches and project mutations stay outside the connection
@@ -71,21 +84,16 @@ a machine mounts only that candidate behind inert Home. `MachineWorkspace.prepar
 allows scope-bound navigation reads before launch; `active` separately owns
 interaction. After the first render and two animation frames,
 `prepared({machineId, generation})` acknowledges the paint boundary. The launcher
-requires that acknowledgement and the matching ready backend before opening. Network replies
-do not gate the acknowledgement. This moves first-use templates, styles and
+requires that acknowledgement before opening, and no reply of the backend. This moves first-use templates, styles and
 layout out of the opening animation. Cancellation/switching rejects old
 acknowledgements by candidate generation and disposes pending frames. A retained
 candidate acknowledges the new generation even if reselection preceded Angular's
 next render. The existing workspace remains mounted for a warm return from Home.
 
 Home offers local, SSH and Connect machines.
-The ready machine opens the [connected workspace](../../workspace/README.md).
-An empty backend shows the existing NewProject card over inert shell regions.
-Its named project/folder adapters operate on the selected machine; the shell owns
-the face flight and return to the visible workspace. Its prominent New task
-action receives focus; task creation starts only when requested. Selected sessions
-show the task header with an empty main region. Side views currently provide
-their tabs and frames only.
+Each opens the [connected workspace](../../workspace/README.md), which begins in the
+[start chat](../../start/README.md) unless a conversation or goals were there before.
+A new project leads to the same chat.
 
 ### Elevenex Connect
 
@@ -141,13 +149,13 @@ geometry and interruption checks. Unit tests cover snapshot races, launch
 cancellation, repeat/last selections, credential cleanup, persistence and IPC.
 
 `scenarios/machine-first-open.mjs` additionally checks first/warm launches,
-workspace creation before animation, inert preparation without focus theft,
-ready-backend opening, reversals and narrow reduced motion in both themes.
+the first run without Home, workspace creation before animation, writing before the
+engine is ready, reversals and narrow reduced motion in both themes.
 It records native frame intervals and long animation frames as diagnostics,
 without imposing a hardware-independent FPS threshold.
 
-Preparation failures stay on their machine card with a stopped progress value and
-retry action. Only host-trust errors use the safety tone; the Home island stays
+Preparation failures show in the open chat and on their machine card, with a stopped
+progress value and retry action. Only host-trust errors use the safety tone; the Home island stays
 amber. The launcher retains the last observed progress through a failed snapshot
 and clears errors when preparation restarts. Main's raw diagnostic remains in the
 machine's last status; the card uses its first sentence. Failed preparation no

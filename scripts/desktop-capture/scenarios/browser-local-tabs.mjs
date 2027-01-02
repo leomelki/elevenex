@@ -18,7 +18,7 @@ export default async function* (capture) {
     assert.equal((await state()).tabs.at(-1).agentAccess, 'unavailable');
     await capture.waitFor(() => document.querySelector('.driver')?.textContent.trim() === 'Local · Proxied');
     assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Page address');
-    assert.equal(await capture.evaluate(() => !!document.querySelector('[aria-label="Point and ask (⇧⌘C)"]')), false);
+    assert.equal(await capture.evaluate(() => !!document.querySelector('[aria-label^="Point and ask ("]')), false);
     await capture.motion.finish(); await capture.settle();
     yield { name: `${theme}-local-start`, selector: 'ex-task-browser', inspect: ['.local-only', '.toolbar', '.start-page'] };
     await capture.viewport(440, 560); await capture.reducedMotion(true); await capture.settle();
@@ -49,7 +49,7 @@ export default async function* (capture) {
     await capture.component('ex-task-browser', (component, id) => component.store.command({ kind: 'select', tabId: id }), remote.id);
     await capture.waitFor(() => !document.querySelector('.local-only'));
     await capture.waitFor(() => document.querySelector('.driver')?.textContent.trim() === 'Streaming');
-    assert.equal(await capture.evaluate(() => !!document.querySelector('[aria-label="Point and ask (⇧⌘C)"]')), true);
+    assert.equal(await capture.evaluate(() => !!document.querySelector('[aria-label^="Point and ask ("]')), true);
     yield { name: `${theme}-return-to-remote`, selector: 'ex-task-browser' };
     for (const driver of ['agent', 'needs', 'you']) {
       await capture.component('ex-task-browser', (component, value) => component.store.state.update(state => ({ ...state, tabs: state.tabs.map(tab => tab.id === state.active ? { ...tab, driver: value } : tab) })), driver);

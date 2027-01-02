@@ -41,11 +41,12 @@ import {
   type TurnNavigationItem,
   type MarkdownAsset,
 } from "../src/app/conversation";
-import { ButtonComponent } from "../src/app/ui";
+import { ButtonComponent, KeysPipe } from "../src/app/ui";
 import { previewChatImage } from "./session-chat-media-fixture";
 @Component({
   selector: "ex-conversation-demo",
   imports: [
+    KeysPipe,
     ButtonComponent,
     AgentPickerComponent,
     ApprovalCardComponent,

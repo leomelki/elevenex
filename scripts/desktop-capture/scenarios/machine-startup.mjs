@@ -7,22 +7,6 @@ async function settleMotion(capture) {
     !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
 }
 
-async function homeGeometry(capture) {
-  return capture.evaluate(() => Object.fromEntries(
-    [...document.querySelectorAll('ex-machine-app ex-machine-home, ex-machine-app [data-machine]')].map(element => {
-      const rect = element.getBoundingClientRect();
-      return [element.getAttribute('data-machine') ?? 'home', { x: rect.x, y: rect.y, width: rect.width, height: rect.height }];
-    }),
-  ));
-}
-
-function assertHomeStill(before, after) {
-  assert.deepEqual(Object.keys(after), Object.keys(before));
-  for (const id of Object.keys(before)) for (const axis of ['x', 'y', 'width', 'height']) {
-    assert.ok(Math.abs(before[id][axis] - after[id][axis]) < .05, `${id} ${axis} shifted on selection: ${before[id][axis]} → ${after[id][axis]}`);
-  }
-}
-
 /** Real production composition with the isolated preview platform adapter. */
 export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/machine-startup'; });
@@ -30,17 +14,16 @@ export default async function* (capture) {
   await capture.viewport(1100, 820);
   await capture.theme('light');
   yield { name: 'startup-light', inspect: ['ex-machine-app', 'ex-machine-home', '[data-machine="local"]'] };
-  const initialHome = await homeGeometry(capture);
   await capture.click('[data-machine="local"]');
-  await capture.waitFor(() => document.querySelector('[data-machine="local"] .pending-tag'));
-  assertHomeStill(initialHome, await homeGeometry(capture));
-  assert.equal(await capture.evaluate(() => [...document.querySelectorAll('ex-machine-app button')].some(button => button.textContent.includes('Cancel opening'))), false);
-  yield { name: 'startup-will-open', inspect: ['[data-machine="local"]', 'ex-title-island', 'ex-machine-home'], metadata: { stableHome: initialHome } };
+  // It opens at once and gets ready behind the chat. The island says how far it is.
+  await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open') && document.querySelector('ex-start-chat .notice')?.textContent.includes('Connecting'));
+  await settleMotion(capture);
+  yield { name: 'startup-opens-before-ready', inspect: ['ex-start-chat', 'ex-title-island'] };
   await capture.component('ex-machine-startup-demo', component => component.platform.ready());
   await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open .zoom:not([inert])'));
   await settleMotion(capture);
   await capture.waitFor(() => !document.querySelector('ex-machine-launch .faces')?.childElementCount);
-  yield { name: 'startup-machine-workspace', inspect: ['ex-machine-workspace', 'ex-title-island', 'ex-new-project'] };
+  yield { name: 'startup-machine-workspace', inspect: ['ex-machine-workspace', 'ex-title-island', 'ex-start-chat'] };
   await capture.click('ex-machine-app ex-title-island .trigger');
   await capture.waitFor(() => document.querySelector('ex-machine-panel header button'));
   await settleMotion(capture);
@@ -91,13 +74,12 @@ export default async function* (capture) {
   await settleMotion(capture);
   await capture.theme('dark');
   yield { name: 'startup-machines-dark', inspect: ['ex-machine-home'] };
-  const darkHome = await homeGeometry(capture);
   await capture.click('[data-machine="server-1"]');
-  await capture.waitFor(() => document.querySelector('[data-machine="server-1"] .pending-tag'));
+  // It opens at once and gets ready behind the chat. The island says how far it is.
+  await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open') && document.querySelector('ex-start-chat .notice')?.textContent.includes('Connecting'));
   await settleMotion(capture);
-  assertHomeStill(darkHome, await homeGeometry(capture));
-  yield { name: 'startup-server-pending-dark', inspect: ['[data-machine="server-1"]', 'ex-title-island', 'ex-machine-home'], metadata: { stableHome: darkHome } };
-  await capture.component('ex-machine-app', component => component.home());
+  yield { name: 'startup-server-connecting-dark', inspect: ['ex-start-chat', 'ex-title-island'] };
+  await capture.component('ex-machine-app', component => component.home()); await settleMotion(capture);
   await capture.click('ex-machine-home footer button:first-child');
   await capture.waitFor(() => document.querySelector('.ex-modal-layer:not([inert]) ex-add-machine input'));
   await settleMotion(capture);
@@ -122,9 +104,9 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => document.activeElement?.textContent?.trim()), 'Add a server');
   assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-machine-home footer button').length), 1);
   yield { name: 'startup-machines-dark-narrow', inspect: ['ex-machine-home', 'ex-title-bar'] };
-  const narrowHome = await homeGeometry(capture);
   await capture.click('[data-machine="server-1"]');
-  await capture.waitFor(() => document.querySelector('[data-machine="server-1"] .pending-tag'));
-  assertHomeStill(narrowHome, await homeGeometry(capture));
-  yield { name: 'startup-server-pending-narrow', inspect: ['ex-machine-home', 'ex-title-island'], metadata: { stableHome: narrowHome } };
+  // It opens at once and gets ready behind the chat. The island says how far it is.
+  await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open') && document.querySelector('ex-start-chat .notice')?.textContent.includes('Connecting'));
+  await settleMotion(capture);
+  yield { name: 'startup-server-connecting-narrow', inspect: ['ex-start-chat', 'ex-title-island'] };
 }

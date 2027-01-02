@@ -7,6 +7,7 @@ import {
   signal,
 } from "@angular/core";
 import { SessionChatClient } from "../backend/session-chat-client.service";
+import { acceptChatFiles, ChatFileReader, CHAT_FILE_LIMITS, uploadChatFile } from './chat-files';
 import { SessionChatDrafts, type AttachmentDraft } from "./session-chat-drafts";
 import type { ChatSelection } from "./session-chat.store";
 
@@ -22,7 +23,7 @@ export class SessionChatAttachments {
   private generation = 0;
   private work: (() => Promise<void>)[] = [];
   private working = false;
-  private readonly readers = new Set<FileReader>();
+  private readonly reader = new ChatFileReader();
   private readonly requests = new Map<string, string>();
   readonly files = computed(() => this.entry()?.files() ?? []);
   readonly error = signal("");
@@ -45,8 +46,7 @@ export class SessionChatAttachments {
   private cancel(): void {
     this.generation++;
     this.work = [];
-    for (const reader of this.readers) reader.abort();
-    this.readers.clear();
+    this.reader.stop();
     if (this.selection)
       for (const request of this.requests.values())
         this.client.cancel(this.selection.scopeId, request);
@@ -83,52 +83,9 @@ export class SessionChatAttachments {
       selection = this.selection;
     if (!entry || !selection) return;
     this.error.set("");
-    const accepted: AttachmentDraft[] = [];
-    let size = this.files().reduce((n, f) => n + f.file.size, 0);
-    let imageSize = this.files()
-      .filter((f) => f.kind === "image")
-      .reduce((n, f) => n + f.file.size, 0);
-    for (const file of files.slice(0, 9)) {
-      const kind = /\.(png|jpe?g|gif|webp)$/i.test(file.name)
-        ? "image"
-        : /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name)
-          ? "video"
-          : "file";
-      if (
-        this.files().length + accepted.length >= 8 ||
-        file.size > 20 * 1024 * 1024 ||
-        size + file.size > 32 * 1024 * 1024 ||
-        (kind === "image" && imageSize + file.size > 8 * 1024 * 1024)
-      ) {
-        this.error.set(
-          "Attach up to 8 files: 20 MB each, 32 MB total, with up to 8 MB of images.",
-        );
-        continue;
-      }
-      // Repeated paste/drop of the same selection should not duplicate an upload.
-      if (
-        [...this.files(), ...accepted].some(
-          (f) =>
-            f.file.name === file.name &&
-            f.file.size === file.size &&
-            f.file.lastModified === file.lastModified,
-        )
-      )
-        continue;
-      size += file.size;
-      if (kind === "image") imageSize += file.size;
-      accepted.push({
-        ...(element ? { element: element.snapshot.reference, marker: element.marker } : {}),
-        id: crypto.randomUUID(),
-        path: "",
-        name: file.name,
-        kind,
-        size: file.size,
-        file,
-        status: "uploading",
-        progress: 0,
-      });
-    }
+    const { accepted: fitting, refused } = acceptChatFiles(files, this.files());
+    if (refused) this.error.set(CHAT_FILE_LIMITS);
+    const accepted = element ? fitting.map(file => ({ ...file, element: element.snapshot.reference, marker: element.marker })) : fitting;
     entry.files.update((current) => [...current, ...accepted]);
     // Sequential files keep binary memory and network work bounded.
     const generation = this.generation;
@@ -172,23 +129,6 @@ export class SessionChatAttachments {
       this.working = false;
     }
   }
-  private readData(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      this.readers.add(reader);
-      const done = () => this.readers.delete(reader);
-      reader.onload = () => {
-        done();
-        if (typeof reader.result === "string") resolve(reader.result);
-        else reject(new Error("File read failed"));
-      };
-      reader.onerror = reader.onabort = () => {
-        done();
-        reject(new Error("File read interrupted"));
-      };
-      reader.readAsDataURL(blob);
-    });
-  }
   private async upload(
     file: AttachmentDraft,
     selection: ChatSelection,
@@ -205,42 +145,18 @@ export class SessionChatAttachments {
         );
     };
     try {
-      if (file.kind === "image") {
-        const preview = await this.readData(file.file);
-        update({ preview });
-      }
-      let offset = 0;
-      do {
-        if (!current()) return;
-        const data =
-          (
-            await this.readData(file.file.slice(offset, offset + 512 * 1024))
-          ).split(",")[1] ?? "";
-        if (!current()) return;
-        const requestId = crypto.randomUUID();
-        this.requests.set(file.id, requestId);
-        const result = await this.client.upload(selection.scopeId, {
-          ...selection,
-          requestId,
-          id: file.id,
-          name: file.name,
-          size: file.file.size,
-          offset,
-          data,
-        });
-        this.requests.delete(file.id);
-        if (!current()) return;
-        if (!result.ok) throw new Error("Upload failed · Retry");
-        offset = result.value.offset;
-        update({
-          progress: file.file.size
-            ? Math.round((offset / file.file.size) * 100)
-            : 100,
-          ...(result.value.path
-            ? { path: result.value.path, status: "ready" }
-            : {}),
-        });
-      } while (offset < file.file.size);
+      if (file.kind === "image") update({ preview: await this.reader.read(file.file) });
+      const { taskId, sessionId } = selection;
+      await uploadChatFile({
+        target: { taskId, sessionId }, file, reader: this.reader, current,
+        send: async part => {
+          this.requests.set(file.id, part.requestId);
+          const reply = await this.client.upload(selection.scopeId, part);
+          this.requests.delete(file.id);
+          return reply;
+        },
+        progress: (percent, path) => update({ progress: percent, ...(path ? { path, status: "ready" } : {}) }),
+      });
     } catch {
       update({ status: "error", error: "Upload failed" });
     }

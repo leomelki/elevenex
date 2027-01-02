@@ -13,8 +13,8 @@
           #workButton
           type="button"
           class="work"
-          [disabled]="!showWork()"
-          [attr.aria-expanded]="expanded()"
+          [disabled]="!showWork() || !!activity()"
+          [attr.aria-expanded]="activity() ? null : expanded()"
           [attr.aria-controls]="workId"
           (click)="toggleWork()"
           (pointerdown)="pressWork($event)"
@@ -24,7 +24,7 @@
           (focus)="focusWork()"
           (blur)="workFocused.set(false)"
         >
-          <span class="work-label" [class.failed]="status() === 'failed'"
+          <span class="work-label" [class.failed]="status() === 'failed'" [class.quiet]="activity()"
             >{{ header.verb
             }}@if (header.time) {<span class="work-time">
                 {{ header.time }}</span
@@ -36,10 +36,11 @@
                 <span
                   class="work-item fact"
                   [class.failure]="fact.tone === 'danger'"
+                  [class.notice]="fact.tone === 'attention'"
                   [class.ok]="fact.tone === 'ok'"
                   [style.--fact-index]="i"
                 >
-                  <ex-icon [name]="fact.icon" [size]="12" />
+                  @if (fact.icon === 'attention') { <ex-status-glyph status="attention" [size]="12" /> } @else { <ex-icon [name]="fact.icon" [size]="12" /> }
                   {{ fact.label }}
                   @if (fact.diff; as diff) {
                     <span class="diff">
@@ -55,9 +56,11 @@
               }
             </span>
           }
-          <span class="work-item chevron" [style.--fact-index]="facts().length">
-            <ex-icon name="chevron-right" [size]="12" />
-          </span>
+          @if (!activity()) {
+            <span class="work-item chevron" [style.--fact-index]="facts().length">
+              <ex-icon name="chevron-right" [size]="12" />
+            </span>
+          }
         </button>
         @if (header.live && stoppable()) {
           <button
@@ -121,7 +124,7 @@
       }}</span>
       @if (retryable()) {
         <button exButton variant="secondary" size="sm" (click)="retry.emit()">
-          {{ status() === "failed" ? "Retry" : "Continue" }}
+          {{ status() === "failed" ? errorAction() ?? "Retry" : "Continue" }}
         </button>
       }
     </div>

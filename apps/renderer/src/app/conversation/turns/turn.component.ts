@@ -23,6 +23,7 @@ import type { SessionAgentReturn } from '@elevenex/shared';
 import { AgentMarkComponent } from '../composer/agent-mark.component';
 import { DatePipe } from '@angular/common';
 import { agentControl, agentWorkState, sessionAgentTitle, type AgentWorkCard, type AgentWorkIntent } from '../agents/agent-work.models';
+import { problemText, type ReturnProblem } from '../agents/agent-returns.models';
 import type {
   ChangedFile,
   DeferredTurnWork,
@@ -35,7 +36,7 @@ import type {
 import { WorkTimelineComponent } from "./work-timeline.component";
 import { OutcomeBarComponent } from "./outcome-bar.component";
 import { TurnActsComponent } from "./turn-acts.component";
-import { formatDuration, isProse, summarizeWork } from "./work-summary";
+import { formatDuration, isProse, summarizeWork, type WorkFact } from "./work-summary";
 import type { MarkdownAssetResolver } from "../markdown/markdown-parser";
 import type { ToolContentRequest, ToolDetailsProvider, ToolImageProvider } from "../tool-presentation";
 import { ReplyMarkComponent } from "./reply-mark.component";
@@ -116,6 +117,10 @@ export class TurnComponent implements OnChanges {
   readonly returnedTo = input<readonly SessionAgentReturn[]>([]);
   readonly agentNavigationDisabled = input(false);
   readonly agentRequested = output<AgentWorkIntent>();
+  /** The agent answers for what it does, as a lead does. A call that failed on the way to an answer is no news. */
+  readonly calm = input(false);
+  /** What went wrong with agents that came back during this turn. */
+  readonly problems = input<readonly ReturnProblem[]>([]);
   protected readonly agentState = agentWorkState;
   protected readonly agentTitle = sessionAgentTitle;
   protected openAgent(card: AgentWorkCard, event: Event): void {
@@ -135,6 +140,10 @@ export class TurnComponent implements OnChanges {
   readonly filesDiff = input<{ readonly add: number; readonly del: number }>();
   readonly sharedChanges = input(false);
   readonly error = input("");
+  /** What a failed turn offers instead of “Retry”. */
+  readonly errorAction = input<string>();
+  /** What happens before the agent works. A live turn says this instead of “Working”. */
+  readonly activity = input<string>();
   readonly open = input(false);
   readonly maxVisible = input(5);
   readonly author = input("Agent");
@@ -200,9 +209,10 @@ export class TurnComponent implements OnChanges {
   readonly workLabel = computed(() => {
     const status = this.status();
     const live = status === "live";
-    const seconds = live ? this.liveSeconds() : this.duration();
+    const activity = live ? this.activity() : undefined;
+    const seconds = activity ? 0 : live ? this.liveSeconds() : this.duration();
     const verb = live
-      ? "Working"
+      ? activity ?? "Working"
       : status === "stopped"
         ? "Stopped"
         : status === "failed"
@@ -225,10 +235,16 @@ export class TurnComponent implements OnChanges {
   protected readonly showWork = computed(
     () => !!this.deferredWork() || this.status() === "live" || this.timelineSteps().length > 0,
   );
-  protected readonly facts = computed(() =>
-    this.status() === "live"
-      ? []
-      : summarizeWork(
+  protected readonly facts = computed((): readonly WorkFact[] => {
+    if (this.status() === "live") return [];
+    return [
+      ...this.problems().map((problem): WorkFact => ({
+        kind: problem.tone === 'danger' ? 'agents-danger' : 'agents-attention',
+        icon: problem.tone === 'danger' ? 'x' : 'attention',
+        label: problem.name ? problemText(problem) : problem.count + (problem.count === 1 ? ' agent ' : ' agents ') + problem.words,
+        tone: problem.tone,
+      })),
+      ...summarizeWork(
           this.steps().filter((step) => step.status !== "running"),
           this.files(),
           this.filesTotal() ?? this.files().length,
@@ -236,8 +252,10 @@ export class TurnComponent implements OnChanges {
           this.sharedChanges(),
           this.filesDiff(),
           this.agentCards().length,
+          this.calm() && this.status() === 'done' && /\S/.test(this.answer() ?? ''),
         ),
-  );
+    ];
+  });
   private readonly factsElement =
     viewChild<ElementRef<HTMLElement>>("factsRegion");
   protected readonly factsClipped = signal(false);

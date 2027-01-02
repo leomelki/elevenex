@@ -1,5 +1,5 @@
 //! Bounded projections for Desk, orders independent of a task's Git activity.
-use super::{Leads, model::*};
+use super::{Leads, model::*, repos::TEAM};
 use base::{ProjectId, Result, TaskId};
 use serde_json::{Value, json};
 use store::rusqlite::types::Value as Parameter;
@@ -107,6 +107,7 @@ impl Leads {
                 for item in items.iter_mut().chain(&mut pinned) {
                     let id = item["task"].as_i64().unwrap_or_default();
                     item["talks"] = super::replies::talks(db, id, true)?;
+                    still_open(db, item)?;
                 }
                 let mut requests = Vec::new();
                 if waiting != "[]" {
@@ -135,7 +136,55 @@ impl Leads {
     }
 }
 
+/// A copy for a verifier goes after its report, which is no change of the plan. Cards from
+/// before `support` was kept have none until the next one.
+///
+/// Nobody converses in these tasks, so the card also says which of them only a person can help:
+/// the checkout could not be made, or it is still there although its verifier is done and put
+/// away. That happens when there are files in it, or a person uses it.
+fn still_open(db: &store::Connection, card: &mut Value) -> store::Outcome<()> {
+    let Some(card) = card.as_object_mut() else { return Ok(()) };
+    let Some(saved) = card.remove("support") else { return Ok(()) };
+    let checkers = card.remove("checkers").unwrap_or_default();
+    let mut select = db.prepare_cached(
+        "SELECT t.id, r.name, t.state='failed', v.finished_at IS NOT NULL
+         FROM json_each(?1) s JOIN task t ON t.id=s.value JOIN repo r ON r.id=t.repo_id
+         LEFT JOIN task v ON v.id=json_extract(?2, '$['||s.key||']')
+         WHERE t.finished_at IS NULL ORDER BY s.key",
+    )?;
+    let (mut support, mut troubles) = (Vec::new(), Vec::new());
+    let mut rows = select.query([saved.to_string(), checkers.to_string()])?;
+    while let Some(row) = rows.next()? {
+        let (task, repo): (i64, String) = (row.get(0)?, row.get(1)?);
+        support.push(task);
+        let kind = match (row.get(2)?, row.get(3)?) {
+            (true, _) => "setup",
+            (false, true) => "left",
+            (false, false) => continue,
+        };
+        troubles.push(json!({"task":task,"repo":repo,"kind":kind}));
+    }
+    for (key, rows) in [("support", json!(support)), ("troubles", troubles.into())] {
+        if rows != json!([]) {
+            card.insert(key.into(), rows);
+        }
+    }
+    Ok(())
+}
+
 impl Goal {
+    /// The tasks nobody converses in: where the work of the other repositories comes together,
+    /// and the copies for verifiers, those that are not done first and then the latest. Each
+    /// copy with its verifier.
+    fn support(&self) -> (Vec<TaskId>, Vec<Option<TaskId>>) {
+        let (done, due): (Vec<_>, Vec<_>) =
+            self.workers.iter().rev().partition(|w| w.finished() || w.state == State::Failed);
+        let copies = due.into_iter().chain(done).flat_map(|w| {
+            w.pins.iter().filter_map(|pin| pin.task).map(|copy| (copy, Some(w.task)))
+        });
+        self.others().iter().map(|repo| (repo.task, None)).chain(copies).take(TEAM).unzip()
+    }
+
     pub(super) fn card(&self) -> (Value, i64, i64) {
         let children: Vec<_> = self
             .workers
@@ -167,8 +216,8 @@ impl Goal {
                 proof.and_then(|p| p.checks.get(index)).map_or(json!("open"), |c| json!(c.verdict))
             })
             .collect();
-        let card = json!({"task":self.task,"session":self.session,"project":self.project,
-            "closed":self.closed.as_ref().map(|c|c.at),"published":self.closed.as_ref().is_some_and(|c|c.remote.is_some()),
+        let mut card = json!({"task":self.task,"session":self.session,"project":self.project,
+            "closed":self.closed.as_ref().map(|c|c.at),"published":self.closed.as_ref().is_some_and(Closure::published),
             "review":self.closed.is_some() || !self.paused && self.question.is_none()
                 && self.proof.as_ref().is_some_and(|p| !p.accepted || p.stale),
             "stale":self.proof.as_ref().is_some_and(|p| p.stale),
@@ -177,6 +226,14 @@ impl Goal {
             "checking":self.workers.iter().any(|w| w.state==State::Assigned && w.role==Role::Verifier),
             "next":self.next,"paused":self.paused,"children":children,"question":question,
             "done":self.workers.iter().filter(|w|w.finished()).count()});
+        if !self.repos.is_empty() {
+            card["repos"] = self.repos.iter().map(|repo| repo.name.as_str()).collect();
+        }
+        let (support, checkers) = self.support();
+        if !support.is_empty() {
+            card["support"] = json!(support);
+            card["checkers"] = json!(checkers);
+        }
         (card, priority, asked)
     }
 }

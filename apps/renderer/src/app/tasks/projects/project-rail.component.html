@@ -68,7 +68,7 @@
       }
     </button>
   }
-  <span class="separator" aria-hidden="true"></span>
+  @if (projects().length) { <span class="separator" aria-hidden="true"></span> }
   <button
     class="tile add" #addTile data-flip="add"
     type="button"

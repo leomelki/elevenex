@@ -1,0 +1,8 @@
+/* The place of the composer before a first message, for new sessions and the start chat. */
+.session-composer:has(ex-session-welcome) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.session-composer:has(ex-session-welcome) > :not(ex-session-welcome) { flex-shrink: 0; }

@@ -1,6 +1,8 @@
 //! An agent that answers by itself. What it does follows from the prompt:
 //! `wait` anywhere in it pauses the answer until the test lets it go on, and
-//! `edit` changes a file. Its history outlives the engine.
+//! `edit` changes a file. It does neither for what the engine itself tells it. With
+//! the ticket of a goal it is at work until the test reports for it, unless the prompt
+//! says `give up`. Its history outlives the engine.
 
 use base::{Error, Millis, Result};
 use harness::{
@@ -14,10 +16,10 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 pub struct Echo {
     info: Info,
@@ -31,6 +33,14 @@ struct Inner {
     prompts: Mutex<Vec<String>>,
     ids: AtomicU64,
     go_on: Go,
+    /// Whether the next ones to leave wait for `leave`.
+    lingers: AtomicBool,
+    leaving: AtomicU64,
+    leave: Go,
+    /// The token and the ticket of every final report.
+    reports: watch::Sender<Vec<(String, String)>>,
+    /// Why no agent starts, if none does.
+    refusal: Mutex<Option<String>>,
 }
 struct Go(Semaphore);
 impl Default for Go {
@@ -58,6 +68,25 @@ impl Echo {
     pub fn go_on(&self) {
         self.inner.go_on.0.add_permits(1);
     }
+    /// Agents that are told to leave take until the test lets them.
+    pub fn linger(&self) {
+        self.inner.lingers.store(true, Ordering::SeqCst);
+    }
+    /// How many are on their way out because of that.
+    pub fn leaving(&self) -> u64 {
+        self.inner.leaving.load(Ordering::SeqCst)
+    }
+    pub fn let_leave(&self) {
+        self.inner.lingers.store(false, Ordering::SeqCst);
+        self.inner.leave.0.add_permits(1);
+    }
+    pub fn reported(&self, token: &str, ticket: &str) {
+        self.inner.reports.send_modify(|all| all.push((token.to_owned(), ticket.to_owned())));
+    }
+    /// From now on no agent starts, and this is why. `None` ends that.
+    pub fn refuse(&self, why: Option<&str>) {
+        *self.inner.refusal.lock() = why.map(str::to_owned);
+    }
     pub fn prompts(&self) -> Vec<String> {
         self.inner.prompts.lock().clone()
     }
@@ -70,6 +99,7 @@ struct Talk {
     inner: Arc<Inner>,
     native_id: String,
     cwd: PathBuf,
+    token: String,
     events: Arc<Events>,
     turn: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -115,6 +145,9 @@ impl Harness for Echo {
     }
     fn start(&self, launch: Launch, events: Events) -> Later<'_, Result<Arc<dyn Conversation>>> {
         Box::pin(async move {
+            if let Some(why) = self.inner.refusal.lock().clone() {
+                return Err(Error::unavailable(why));
+            }
             self.inner.launches.lock().push(launch.clone());
             let native_id = match &launch.saved {
                 Some(saved) => saved.native_id.clone(),
@@ -125,6 +158,7 @@ impl Harness for Echo {
                 inner: self.inner.clone(),
                 native_id,
                 cwd: launch.cwd,
+                token: launch.mcp.map(|mcp| mcp.token).unwrap_or_default(),
                 events: Arc::new(events),
                 turn: Mutex::default(),
             };
@@ -174,7 +208,14 @@ impl Conversation for Talk {
         let (inner, events, native) =
             (self.inner.clone(), self.events.clone(), self.native_id.clone());
         let text = prompt.text.clone();
-        let body = session::Envelope::decode(&text).text;
+        let told = session::Envelope::decode(&text);
+        let reminder =
+            told.from.as_ref().is_some_and(|from| from.title.as_deref() == Some("Elevenex"));
+        let body = if reminder { String::new() } else { told.text };
+        let ticket = told.note.as_deref().and_then(|note| {
+            Some(note.split_once("\"ticket\":\"")?.1.split_once('"')?.0.to_owned())
+        });
+        let ticket = ticket.filter(|_| !body.contains("give up"));
         inner.prompts.lock().push(text.to_string());
         let asked = self.item(Body::User(UserMessage {
             text: text.clone(),
@@ -204,7 +245,7 @@ impl Conversation for Talk {
                 detail: None,
             })),
         ];
-        let cwd = self.cwd.clone();
+        let (cwd, token) = (self.cwd.clone(), self.token.clone());
         *self.turn.lock() = Some(tokio::spawn(async move {
             events.send(Event::TurnStarted { prompt: Some(prompt.id.clone()) }).await;
             events.send(Event::Item(asked.clone())).await;
@@ -213,6 +254,15 @@ impl Conversation for Talk {
             events.send(Event::Item(first.clone())).await;
             if body.contains("wait") {
                 inner.go_on.0.acquire().await.expect("never closed").forget();
+            } else if let Some(ticket) = ticket {
+                // Or for a later one, which waits for the end of this turn.
+                let mut reports = inner.reports.subscribe();
+                let of = |all: &[(String, String)]| all.iter().filter(|one| one.0 == token).count();
+                let before = of(&reports.borrow());
+                let over = |all: &Vec<(String, String)>| {
+                    all.iter().any(|one| one.1 == ticket) || of(all) > before
+                };
+                let _ = reports.wait_for(over).await;
             }
             events.send(Event::Append { id: first.id.clone(), text: text.clone() }).await;
             if body.contains("edit") {
@@ -263,6 +313,10 @@ impl Conversation for Talk {
             turn.abort();
         }
         Box::pin(async {
+            if self.inner.lingers.load(Ordering::SeqCst) {
+                self.inner.leaving.fetch_add(1, Ordering::SeqCst);
+                self.inner.leave.0.acquire().await.expect("never closed").forget();
+            }
             self.events.send(Event::Closed(Ok(()))).await;
         })
     }

@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, linkedSignal } from '@angular/core';
-import type { LeadCard, LeadChild } from '@elevenex/shared';
+import type { LeadCard, LeadChild, LeadTrouble } from '@elevenex/shared';
 import { ProjectMarkComponent } from '../tasks';
 import { ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
+import { WorkspaceToolAccess } from '../workspace/workspace-tool-access';
 import { GoalRingComponent } from './goal-ring.component';
 import { working, unread } from './goal-view';
 import { LiveClockComponent } from './live-clock.component';
@@ -20,8 +21,12 @@ import { WorkerGlyphComponent } from './worker-glyph.component';
 export class LeadOutlineComponent {
   protected readonly leads = inject(LeadStore);
   protected readonly workspace = this.leads.workspace;
+  private readonly access = inject(WorkspaceToolAccess, { optional: true });
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef);
-  protected readonly selected = computed(() => !this.leads.creating() && this.workspace.selected()?.sessionId === this.leads.assigned() ? this.workspace.selected()?.taskId : null);
+  protected readonly selected = computed(() => {
+    const selected = this.workspace.selected();
+    return selected && !this.leads.creating() && (selected.sessionId === this.leads.assigned() || !!this.leads.begins()) ? selected.taskId : null;
+  });
   /** What somebody opened or closed. A page inside a goal opens it again. */
   private readonly chosen = linkedSignal<number | null | undefined, { readonly task: number; readonly open: boolean } | null>({
     source: this.selected,
@@ -33,9 +38,10 @@ export class LeadOutlineComponent {
     ...this.leads.view().replaced,
     ...this.leads.cards().flatMap(c => c.children.flatMap(child => child.replaces ? [child.replaces] : [])),
   ]));
+  protected readonly rows = computed(() => [...this.leads.beginning().filter(card => this.leads.project() === 'all' || String(card.project) === this.leads.project()), ...this.leads.visible()]);
   protected readonly groups = computed(() => {
     const byProject = new Map<number, LeadCard[]>();
-    for (const card of this.leads.visible()) {
+    for (const card of this.rows()) {
       const group = byProject.get(card.project);
       if (group) group.push(card); else byProject.set(card.project, [card]);
     }
@@ -58,14 +64,24 @@ export class LeadOutlineComponent {
     return open;
   }
   protected kept(card: LeadCard): boolean { return this.shown(card) || this.opened.has(card.task); }
+  /** Nobody converses there. Its page says what is wrong with the checkout, its changes show what is in it. */
+  protected help(trouble: LeadTrouble): void {
+    if (trouble.kind === 'setup' && this.workspace.taskRecord(trouble.task)?.state === 'failed') this.workspace.openEmptyTask(String(trouble.task));
+    else this.access?.visit({ taskId: trouble.task, tool: 'changes' });
+  }
   protected toggle(card: LeadCard): void { this.chosen.set({ task: card.task, open: !this.shown(card) }); }
   /** The plan of the goal on screen knows more than its row does. */
+  private planned(card: LeadCard, child: LeadChild) { return this.leads.current()?.task === card.task ? this.leads.rows().find(item => item.worker.task === child.task) : undefined; }
+  protected why(card: LeadCard, child: LeadChild): string {
+    const row = this.planned(card, child);
+    return row?.mark === 'stopped' ? '\nStopped. ' + row.line : '';
+  }
   protected mark(card: LeadCard, child: LeadChild): WorkerMark {
-    const row = this.leads.current()?.task === card.task ? this.leads.rows().find(item => item.worker.task === child.task) : undefined;
+    const row = this.planned(card, child);
     if (row) return row.mark;
     if (child.finished || child.state === 'checked' || child.state === 'integrated') return 'done';
     if (this.leads.atWork(child.session)) return 'running';
     if (child.state === 'failed' || child.state === 'returned') return child.state;
-    return child.state === 'held' ? 'yours' : child.state === 'blocked' ? 'waiting' : 'planned';
+    return child.state === 'held' ? 'yours' : child.state === 'blocked' ? 'stopped' : 'planned';
   }
 }

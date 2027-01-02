@@ -11,6 +11,23 @@ workspace recovery. The owner supplies it separately from `archived`; it blocks
 commands and the composer without suggesting the conversation was archived.
 Changing it preserves the draft and reopens live updates once setup completes.
 
+Only what lasts closes the field: `archived`, a `reserved` reason, and a workspace that needs recovery.
+What passes by itself keeps messages back and leaves the field open, because a field that is disabled
+for one frame loses the focus and everything typed after that. This goes for `settling` (the owner still
+reads whose conversation this is) and for the workspace of a start that is being handed over.
+
+## Over the composer, and the first message
+
+`<… aboveComposer>` inside `ex-session-chat` stands first over the composer. It belongs to the owner
+and is kept when the chat itself is replaced.
+
+`firstMessage` is shown until the transcript has the same turn, which then goes on in the same bubble.
+What stops it is said once, in that turn: a workspace that could not be prepared, an agent that did
+not take it (the first of `undelivered`, also after a reload), an engine that stopped while the agent
+started and holds the message (`queueHeld`), and a conversation that stays quiet for five seconds after
+the message was handed over. The last one gives the text back. A held first message is not listed in the
+queue as well: it is shown once, and its one action resumes the queue.
+
 ## Skills and slash commands
 
 Type `/` at the start of the composer to list available skills and commands
@@ -51,15 +68,21 @@ retained parent window.
 
 A person's prompt or an agent assignment starts a turn. A session message
 or delegation update starts a turn when the provider dispatches it as a new
-run (`sender.startsTurn`). The disclosure in the prompt lane shows the
-sender and a preview. Expand it to read the message and open the sender's
-conversation. Live steering and older messages without a recorded boundary
+run (`sender.startsTurn`). It is one quiet line that opens to the report, see
+[Agents in the timeline](../conversation/README.md#agents-in-the-timeline).
+Live steering and older messages without a recorded boundary
 stay in the current turn.
+
+An update names a session, and neither its task nor its agent. The chat of a lead
+(`destination` is the lead) gets both from `leadRows`, so **Open task** finds
+a task outside of the lead's own. Elsewhere they come from the sessions and launches
+this conversation knows.
 The renderer uses `startsChatTurn` in `session-chat-turn-boundary.ts`.
 The engine determines turn boundaries in
 [`chat/src/project/sender.rs`](../../../../engine/crates/chat/src/project/sender.rs).
 
-A same-turn message is a quoted event in the timeline. It reads **X sent a message**, **X
+In the chat of a lead a same-turn message is the same quiet line, in its work.
+Elsewhere it is a quoted event in the timeline. It reads **X sent a message**, **X
 finished**, **X failed** or **X needs you** for each child in a delegation update, with the
 reply in place and an action to open that session. When a wait receipt and an automatic
 completion report the same assignment in a turn, the timeline keeps one row at the first
@@ -725,6 +748,17 @@ choosing another model and narrow reduced-motion layouts in both themes.
 window, hover and keyboard disclosure, low/exhausted states, dismissal focus,
 missing/API-key data and narrow reduced-motion layouts in both themes.
 
+
+`SessionWelcomeComponent` is what a conversation opens on: the question, the presets and a note. It
+takes everything as inputs, and the [start chat](../start/README.md) shows the same one before there
+is a session. Without `manageable` presets can only be chosen, and `pending` keeps their place with
+blank cards. `session-start-layout.css` has the layout around the composer that both share.
+
+`firstMessage` is a message that the task still holds (`WorkspaceTask.start`). It shows as the first
+turn with one line for what happens, or an error with one action (`firstMessageAction`). Writing goes
+on meanwhile and sending waits. When the transcript has the message, its turn takes over the mounted
+bubble and reply line, so nothing enters a second time. `chat-files.ts` has the limits of files and
+their upload in parts, for messages and the start chat.
 
 The component-owned `SessionChatPresets` controller owns preset view models, stable chosen identities, the retained creator draft and stale/disposed reply checks. Transcript state remains in `SessionChatStore`.
 

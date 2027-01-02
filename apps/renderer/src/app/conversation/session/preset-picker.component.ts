@@ -10,13 +10,13 @@ import {
   viewChild,
   type ElementRef,
 } from "@angular/core";
-import { AutoHeightDirective, ButtonComponent, FlipDirective, IconComponent, TooltipDirective } from "../../ui";
+import { AutoHeightDirective, ButtonComponent, FlipDirective, IconComponent, KeysPipe, TooltipDirective } from "../../ui";
 import { NgTemplateOutlet } from "@angular/common";
 import type { AgentConfig } from "../conversation.models";
 import { PresetCardComponent } from "./preset-card.component";
 @Component({
   selector: "ex-preset-picker",
-  imports: [PresetCardComponent, AutoHeightDirective, FlipDirective, ButtonComponent, IconComponent, TooltipDirective, NgTemplateOutlet],
+  imports: [PresetCardComponent, AutoHeightDirective, FlipDirective, ButtonComponent, IconComponent, KeysPipe, TooltipDirective, NgTemplateOutlet],
   templateUrl: "./preset-picker.component.html",
   styleUrl: "./preset-picker.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -50,6 +50,8 @@ export class PresetPickerComponent {
   readonly disabled = input(false);
   readonly adaptive = input(false);
   readonly editing = input(false);
+  /** Cards can also be changed from here. Without it they are only chosen. */
+  readonly manageable = input(true);
   readonly editedPreset = input<AgentConfig>();
   readonly selected = output<string>();
   readonly editRequested = output<string>();
@@ -71,7 +73,7 @@ export class PresetPickerComponent {
     else this.selected.emit(id);
   }
   protected edit(event: Event, id: string): void {
-    if (this.disabled()) return;
+    if (this.disabled() || !this.manageable()) return;
     event.preventDefault();
     this.editRequested.emit(id);
   }

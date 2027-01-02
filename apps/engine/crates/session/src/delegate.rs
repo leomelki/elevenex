@@ -18,12 +18,14 @@ use crate::{
     row::{self, Facts, NewRow},
 };
 use base::{Error, Result, SessionId, digest_hex};
-use harness::Selection;
+use harness::{Catalog, Harness, Model, PlanUsage, QuotaStatus, Selection};
 use rustc_hash::FxHashSet;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// Delegates of delegates, counted from the person's conversation.
 const DEPTH: usize = 4;
+/// How long the start of a goal may wait for agents to list their models.
+const ROSTER: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GoalRole {
@@ -167,17 +169,175 @@ impl Sessions {
     /// A role preset may select a different harness. Never let a preset carry
     /// unrestricted execution into a goal whose lead still needs permissions.
     pub async fn check_worker(&self, caller: SessionId, child: SessionId) -> Result<()> {
-        let (lead, worker) = tokio::try_join!(self.snapshot(caller), self.snapshot(child))?;
-        let unrestricted = |now: &crate::Snapshot| {
-            let mode = now.settings.permission_mode.as_deref();
-            Ok::<_, Error>(self.0.harness(&now.harness)?.info().never_asks(mode))
-        };
-        if !unrestricted(&lead)? && unrestricted(&worker)? {
+        let (lead, worker) = tokio::try_join!(self.is_free(caller), self.is_free(child))?;
+        if !lead && worker {
             return Err(Error::forbidden(
                 "This worker has more access than its lead. Choose a restricted preset or review its permissions.",
             ));
         }
         Ok(())
+    }
+
+    // Agents a lead chooses for its workers.
+
+    /// Complete and check what a lead chose, before anything is made for it. What is left out is
+    /// as the person has it for that agent.
+    pub async fn choose_agent(
+        &self,
+        lead: SessionId,
+        harness: Option<String>,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<(String, Selection)> {
+        let hub = &self.0;
+        if let Some(id) = &harness
+            && hub.harness(id).is_err()
+        {
+            return Err(Error::invalid(format!(
+                "There is no agent “{id}”. Choose one of {}.",
+                hub.harness_ids().join(", ")
+            ))
+            .code("unknown-agent"));
+        }
+        let (harness, usual) = match harness {
+            Some(id) => {
+                let usual = hub.start_with(Some(&id)).await?.selection;
+                (id, usual)
+            }
+            None => self.usual_agent(lead).await?,
+        };
+        let mut selection = match model {
+            // Another model's effort says nothing about this one.
+            Some(model) => Selection { model: Some(model), ..Selection::default() },
+            None => usual,
+        };
+        selection.effort = effort.or(selection.effort);
+        let agent = hub.harness(&harness)?;
+        offered(agent, &selection).await?;
+        if agent.info().never_asks(None) && !self.is_free(lead).await? {
+            return Err(Error::forbidden(format!(
+                "{} never asks before it acts, and this lead has to. Choose another agent.",
+                agent.info().label
+            ))
+            .code("more-access"));
+        }
+        Ok((harness, selection))
+    }
+
+    /// The agent of a worker whose lead chose none: the one the person set as their default, and
+    /// without such a setting the lead's own, which they chose for this goal. What they used last
+    /// somewhere else says nothing about it.
+    pub async fn usual_agent(&self, lead: SessionId) -> Result<(String, Selection)> {
+        let hub = &self.0;
+        let own = hub.store.read(move |db| Facts::load(db, lead)).await?;
+        let free = self.is_free(lead).await?;
+        let presets = self.presets().await?.value;
+        let allowed = |id: &&String| {
+            hub.harness(id).is_ok_and(|agent| free || !agent.info().never_asks(None))
+        };
+        if let Some(id) = presets.harness.as_ref().filter(allowed).filter(|id| **id != own.harness)
+        {
+            return Ok((id.clone(), hub.start_with(Some(id)).await?.selection));
+        }
+        let preset = presets.defaults.get(&own.harness).and_then(|id| presets.get(id));
+        let selection = preset.map_or(own.settings.selection, |preset| preset.selection.clone());
+        Ok((own.harness, selection))
+    }
+
+    /// Give a worker that has not started the agent its lead chose. It gets the permissions the
+    /// person uses with that agent, but no more than the lead has.
+    pub async fn staff(
+        &self,
+        lead: SessionId,
+        worker: SessionId,
+        harness: &str,
+        selection: Selection,
+    ) -> Result<()> {
+        let hub = &self.0;
+        let mut permission_mode = hub.start_with(Some(harness)).await?.permission_mode;
+        let never_asks = hub.harness(harness)?.info().never_asks(permission_mode.as_deref());
+        if never_asks && !self.is_free(lead).await? {
+            permission_mode = choice::default_permission_mode(harness);
+        }
+        let start = choice::UsedSettings { selection, permission_mode };
+        let harness = harness.to_owned();
+        hub.ask(worker, |reply| Command::Choose { harness, start, reply }).await?;
+        Ok(())
+    }
+
+    /// Another model or effort for a worker that has begun. Its agent stays.
+    pub async fn choose_again(
+        &self,
+        worker: SessionId,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> Result<Selection> {
+        let now = self.snapshot(worker).await?;
+        let agent = self.0.harness(&now.harness)?;
+        let mut selection = now.settings.selection.clone();
+        if model.is_some() {
+            selection = choice::fit(agent, Selection { model, ..selection }).await;
+        }
+        selection.effort = effort.or(selection.effort);
+        offered(agent, &selection).await?;
+        Ok(selection)
+    }
+
+    pub async fn reselect(&self, worker: SessionId, selection: Selection) -> Result<()> {
+        let Selection { model, effort, fast } = selection;
+        let change = crate::SettingsChange {
+            model: Some(model),
+            effort: Some(effort),
+            fast: Some(fast),
+            ..Default::default()
+        };
+        self.configure(worker, change, None).await?;
+        Ok(())
+    }
+
+    /// The installed agents with their main models and what is left of each quota, one in a line.
+    /// Returns soon: an agent that has not listed its models by then goes on with that, and is
+    /// named without them. Those the lead may not use are left out.
+    pub async fn roster(&self, lead: SessionId) -> String {
+        let hub = &self.0;
+        let free = self.is_free(lead).await.unwrap_or_default();
+        let until = tokio::time::Instant::now() + ROSTER;
+        let asked: Vec<_> = hub
+            .harnesses
+            .iter()
+            .filter(|agent| free || !agent.info().never_asks(None))
+            .map(|agent| {
+                let agent = agent.clone();
+                (agent.clone(), hub.life.spawn(async move { agent.catalog(false).await }))
+            })
+            .collect();
+        let mut lines = Vec::new();
+        for (agent, catalog) in asked {
+            let info = agent.info();
+            let catalog = match tokio::time::timeout_at(until, catalog).await {
+                Ok(Ok(Some(Ok(catalog)))) => Some(catalog),
+                // Broken, which it would be for a worker as well.
+                Ok(_) => continue,
+                Err(_) => None,
+            };
+            if catalog.as_ref().is_some_and(|known| known.unavailable.is_some()) {
+                continue;
+            }
+            let models = catalog.map_or_else(
+                || "models not listed yet, see list_agent_harnesses".to_owned(),
+                |catalog| main_models(&catalog),
+            );
+            let left = hub.plan_usage(info.id).map(|usage| left(&usage)).unwrap_or_default();
+            lines.push(format!("- {}: {models}{left}", info.id));
+        }
+        lines.join("\n")
+    }
+
+    /// Whether this conversation does everything without asking.
+    async fn is_free(&self, id: SessionId) -> Result<bool> {
+        let now = self.snapshot(id).await?;
+        let mode = now.settings.permission_mode.as_deref();
+        Ok(self.0.harness(&now.harness)?.info().never_asks(mode))
     }
 
     /// Cross-checkout work uses the same durable outcome ledger, without
@@ -519,12 +679,82 @@ impl Sessions {
         // A linked assignment comes with role instructions. The ordinary
         // delegation guide would suggest messaging tools unavailable to it.
         let text = if purpose == Purpose::Assignment && envelope.note.is_some() {
-            envelope.encode(&crate::Guidance::default())
+            envelope.encode(&crate::Guidance::linked())
         } else {
             envelope.encode(&self.0.guidance)
         };
         let draft = Draft { id, envelope, images: vec![], mode };
         NewPrompt::prepare(&self.0.images, scope, draft, text, Origin::Agent, Some(from.id)).await
+    }
+}
+
+/// Refuse what an agent does not offer, and say what it does.
+async fn offered(agent: &Arc<dyn Harness>, selection: &Selection) -> Result<()> {
+    const SHOWN: usize = 24;
+    let label = agent.info().label;
+    let checked = choice::check(agent, selection).await;
+    // Checking has just read it, so this only waits for an agent that does not answer.
+    let catalog = tokio::time::timeout(ROSTER, agent.catalog(false)).await;
+    let catalog = catalog.ok().and_then(Result::ok).unwrap_or_default();
+    if let Some(reason) = catalog.unavailable.as_ref().filter(|_| catalog.models.is_empty()) {
+        return Err(
+            Error::unavailable(format!("{label} cannot be used. {reason}")).code("no-harness")
+        );
+    }
+    let Err(error) = checked else { return Ok(()) };
+    let wanted = selection.model.as_ref().or(catalog.default_model.as_ref());
+    let (what, valid) = if error.has_code("unknown-model") {
+        let ids = catalog.models.iter().map(|model| model.id.clone()).collect::<Vec<_>>();
+        (format!("no model “{}”", wanted.map_or("", String::as_str)), ids)
+    } else if error.has_code("unknown-effort") {
+        let known = catalog
+            .models
+            .iter()
+            .find(|model| Some(&model.id) == wanted || model.resolved.as_ref() == wanted);
+        let efforts = known.and_then(|model| model.efforts.clone()).unwrap_or_default();
+        let model = wanted.map_or("its model", String::as_str);
+        let effort = selection.effort.as_deref().unwrap_or_default();
+        (format!("no effort “{effort}” for {model}"), efforts)
+    } else {
+        return Err(error);
+    };
+    let code = error.code_str().unwrap_or_default().to_owned();
+    let more = valid.len().saturating_sub(SHOWN);
+    let rest =
+        if more > 0 { format!(" and {more} more in list_agent_harnesses") } else { "".into() };
+    let valid = match valid.as_slice() {
+        [] => "Leave it out.".to_owned(),
+        valid => format!("Choose one of {}{rest}.", valid[..valid.len().min(SHOWN)].join(", ")),
+    };
+    Err(Error::invalid(format!("{label} has {what}. {valid}")).code(code))
+}
+
+/// The default first, then in the order of the agent, which lists its best at the top.
+fn main_models(catalog: &Catalog) -> String {
+    const MAIN: usize = 6;
+    let is_default = |model: &&Model| Some(&model.id) == catalog.default_model.as_ref();
+    let (first, others): (Vec<_>, Vec<_>) = catalog.models.iter().partition(is_default);
+    let models = first.into_iter().chain(others);
+    let shown = models.take(MAIN).map(|model| match model.efforts.as_deref() {
+        None | Some([]) => model.id.clone(),
+        Some(efforts) => format!("{} ({})", model.id, efforts.join(" ")),
+    });
+    let mut shown = shown.collect::<Vec<_>>().join(", ");
+    if catalog.models.len() > MAIN {
+        shown.push_str(&format!(" and {} more", catalog.models.len() - MAIN));
+    }
+    shown
+}
+
+fn left(usage: &PlanUsage) -> String {
+    let windows = usage.windows.iter().take(4);
+    let windows = windows.map(|window| format!("{} {:.0}%", window.label, window.remaining));
+    let windows = windows.collect::<Vec<_>>().join(", ");
+    match usage.status {
+        QuotaStatus::Exhausted if windows.is_empty() => ". Quota used up".into(),
+        QuotaStatus::Exhausted => format!(". Quota used up ({windows} left)"),
+        _ if windows.is_empty() => String::new(),
+        _ => format!(". Quota left: {windows}"),
     }
 }
 
@@ -613,5 +843,45 @@ impl crate::Snapshot {
             || !self.work.is_empty()
             || !self.sent.is_empty()
             || (!self.queue.is_empty() && !self.paused)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base::Millis;
+    use harness::UsageWindow;
+
+    #[test]
+    fn a_roster_shows_the_main_models_and_what_is_left() {
+        let model = |id: &str, efforts: &[&str]| Model {
+            id: id.into(),
+            efforts: Some(efforts.iter().map(|effort| (*effort).to_owned()).collect()),
+            ..Model::default()
+        };
+        let mut models = vec![model("large", &["low", "high"]), model("plain", &[])];
+        models.extend((0..6).map(|n| model(&format!("m{n}"), &[])));
+        let catalog = Catalog { models, default_model: Some("plain".into()), ..Catalog::default() };
+        assert_eq!(main_models(&catalog), "plain, large (low high), m0, m1, m2, m3 and 2 more");
+
+        let window = |label: &str, remaining| UsageWindow {
+            id: label.into(),
+            label: label.into(),
+            remaining,
+            resets_at: None,
+        };
+        let mut usage = PlanUsage {
+            plan: None,
+            status: QuotaStatus::Available,
+            windows: vec![window("5 hours", 80.4), window("Week", 12.0)],
+            at: Millis(0),
+        };
+        assert_eq!(left(&usage), ". Quota left: 5 hours 80%, Week 12%");
+        usage.status = QuotaStatus::Exhausted;
+        assert_eq!(left(&usage), ". Quota used up (5 hours 80%, Week 12% left)");
+        usage.windows.clear();
+        assert_eq!(left(&usage), ". Quota used up");
+        usage.status = QuotaStatus::Available;
+        assert_eq!(left(&usage), "");
     }
 }

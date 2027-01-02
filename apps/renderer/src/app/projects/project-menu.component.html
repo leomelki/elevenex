@@ -6,7 +6,7 @@
     @if (item.action === 'archive') { <div class="separator" role="separator"></div> }
     <button type="button" exDropdownItem [disabled]="disabled()" [danger]="item.action === 'delete'" (triggered)="trigger(item.action)">
       <ex-icon [name]="item.icon" [size]="15" /><span class="grow">{{ item.label }}</span>
-      @if (item.action === 'settings') { <ex-kbd>⌘,</ex-kbd> }
+      @if (item.action === 'settings') { <ex-kbd>{{ 'Mod+,' | keys }}</ex-kbd> }
       @if (item.action === 'closed-tasks' && closed() !== undefined) { <span class="count">{{ closed() }}</span> }
     </button>
     }

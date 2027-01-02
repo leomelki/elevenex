@@ -1,4 +1,4 @@
-import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, EngineUsage, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
+import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, EngineUsage, StartWriting, StartWritingSnapshot, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import { Injectable } from '@angular/core';
 import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProjectPage, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTaskPage, WorkspaceTaskQuery, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
 
@@ -14,7 +14,8 @@ export class MachineStartupFixture {
     ? window.elevenex.writeClipboardText(text)
     : navigator.clipboard.writeText(text);
   readonly platform = 'darwin' as const;
-  private state: MachineState = { revision: 0, hasOpenedMachine: false, settingsError: null, hosts: [], remoteMachines: [],
+  /** A window that opens on Home. `reset()` makes it the first run, which opens this computer by itself. */
+  private state: MachineState = { revision: 0, hasOpenedMachine: true, settingsError: null, hosts: [], remoteMachines: [],
     localBackend: { phase: 'starting', version: null }, environment: emptyEnvironment(), launchSelection: null };
   private scope: BackendClientState = { revision: 0, scope: null };
   private readonly listeners = new Set<(state: MachineState) => void>();
@@ -105,6 +106,12 @@ export class MachineStartupFixture {
     if (identity !== key(expected) || identity !== key(this.state.environment.selection)) throw new Error('Stale machine');
     this.waitingSnapshots.set(identity, structuredClone(input));
   };
+  /** The main process keeps these across windows. Here they last as long as the tab. */
+  startWritingRead = async (machine: EnvironmentSelection): Promise<StartWritingSnapshot> => {
+    const identity = key(machine), kept = sessionStorage.getItem('elevenex.start.writing.v1:' + identity);
+    return { identity, ...(kept ? JSON.parse(kept) as StartWriting : { draft: '', files: [], attempt: null }) };
+  };
+  startWritingSave = async (_machine: EnvironmentSelection, identity: string, input: StartWriting): Promise<void> => { sessionStorage.setItem('elevenex.start.writing.v1:' + identity, JSON.stringify(input)); };
   backendClientState = async () => this.scope;
   backendInfo = async () => ({ ok: true as const, value: { backendSha: 'a'.repeat(40) } });
   workspaceEvents = (_scope: string, _watch: WorkspaceWatch, _receive: (event: WorkspaceWatchEvent) => void): { close(): void } => { void _scope; void _watch; void _receive; return { close: () => undefined }; };
@@ -249,7 +256,7 @@ export class MachineStartupFixture {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, connection: { ...environment.connection, phase: 'recovering', retryAt: Date.now() + 4000, retryStoppedAt: undefined, unreachableSince: Date.now(), failure: null, transport: 'closed', application: 'unavailable' } } });
   }
-  reset(opened = false): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'starting', version: null } }); }
+  reset(opened = false, lastMachine: EnvironmentSelection | null = null): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, lastMachine, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'starting', version: null } }); }
 
   private publish(patch: Partial<MachineState>): void {
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };

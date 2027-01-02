@@ -1,7 +1,7 @@
-<div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
+<div class="workspace-frame" [class.ex-offline]="store.offline() || !active()">
   <ex-app-shell #shell [titleBar]="false" [toolRail]="true" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
     <ex-workspace-project-rail shellRail />
-    <ex-workspace-navigation shellSidebar [toolSearch]="true" (searchRequested)="palette.set('all')" />
+    <ex-workspace-navigation shellSidebar [fresh]="starting()" [toolSearch]="true" (searchRequested)="palette.set('all')" />
     <div shellMain class="main-content">
       @if (writingJournal.error()) { <div class="waiting-task" role="alert">{{ writingJournal.error() }}<button exButton size="sm" (click)="writingJournal.retry()">Try again</button></div> }
       <ex-fold class="waiting-region" [open]="store.waitingSessions().length + store.waitingTasks().length > 0"><div class="waiting-creations"><div exAutoHeight><div>
@@ -12,28 +12,31 @@
         <div class="waiting-task" role="status"><ex-icon name="layers" [size]="13" /><span><b>{{ item.draft.title }}</b> · {{ item.status === 'waiting' ? 'waits for ' + machine().name + ' · nothing created yet' : item.status === 'sending' ? 'Creating…' : item.error }}</span>@if (item.status === 'unknown') { <button exButton size="sm" variant="ghost" [disabled]="store.offline()" (click)="store.checkWaitingTask(item.id)">Check creation</button> }@if (item.status === 'waiting') { <button exButton size="sm" variant="ghost" (click)="focusWriting(); store.editWaitingTask(item.id)">Edit</button> }<button exButton size="sm" variant="ghost" [disabled]="item.status === 'sending'" (click)="focusWriting(); store.removeWaitingTask(item.id)">{{ item.status === 'unknown' ? 'I checked · dismiss' : 'Remove' }}</button></div>
       }
       </div></div></div></ex-fold>
-      <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
+      <ex-fold class="snapshot-region" [open]="store.offline() && !starting() && !handing()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
       @if (leads.error() || leads.problem() || leads.notice()) {
         <div class="workspace-recovery" [class.attention]="leads.error() || leads.problem()" role="status">
           <span>{{ leads.error() || leads.problem() || leads.notice() }}</span>
           @if (leads.error() || leads.notice()) { <button exButton size="sm" variant="ghost" (click)="leads.error.set(''); leads.notice.set('')">Dismiss</button> }
         </div>
       }
-      @if (leads.creating()) {
-        <ex-lead-form class="new-work" form="new" />
+      @if (starting() || handing()) {
+        <ex-start-chat [class.over]="handing()" [machine]="machine()" [active]="active()" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (left)="leaveStart()" />
+      }
+      @if (starting()) {
+        <!-- Nothing else to show. -->
       } @else if (leads.desk() && store.scopeId() && store.projects().length) {
         <ex-desk />
       } @else if (store.chatOpen()) {
-        <ex-lead-place [presets]="chatPresets()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (progressRequested)="showProgress()" (ask)="askCheck($event)" (trial)="openLeadTrial($event)" (changes)="reviewGoal()">
+        <ex-lead-place #place [attr.inert]="handing() ? '' : null" [presets]="chatPresets()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (progressRequested)="showProgress()" (conversationFocused)="chat()?.focusConversation()" (ask)="askCheck($event)" (trial)="openLeadTrial($event)" (changes)="reviewGoal()">
         <!-- A lead has a title of its own. Its branch and task actions open under it. -->
-        @if (!leads.lead()) {
+        @if (!leads.lead() && !leads.begins()) {
           <ex-workspace-task-header taskBar [branchLocked]="!!leads.current()" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
         } @else {
           <ex-fold taskBar class="task-bar" [open]="leads.showBranch()">
             @if (branchBar()) { <ex-workspace-task-header [branchLocked]="true" [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" /> }
           </ex-fold>
         }
-        @if (workspaceNotice(); as notice) {
+        @if (!firstMessage() && workspaceNotice(); as notice) {
           <div class="workspace-recovery" [class.attention]="notice.tone === 'attention'" role="status">
             @if (notice.tone === 'working') { <ex-status-glyph status="running" [size]="14" /> } @else { <ex-icon name="workspace" [size]="16" /> }
             <span>{{ notice.description }}</span>
@@ -42,15 +45,17 @@
             }
           </div>
         }
-        <ex-session-chat [leadTalk]="leads.lead() ? leads.talk() : null" [leadRows]="leads.rows()" [leadActivity]="leads.live().get(leads.goal()?.session ?? 0)?.doing ?? ''"
+        <ex-session-chat [firstMessage]="firstMessage()" (firstMessageAction)="actOnFirstMessage()" [leadTalk]="leads.lead() ? leads.talk() : null" [leadRows]="leads.rows()" [leadActivity]="leads.live().get(leads.goal()?.session ?? 0)?.doing ?? ''"
           (leadRead)="leads.goal() && leads.read(leads.goal()!, $event)" (workerOpened)="leads.open($event)" (contextUsed)="leads.about.set(null)"
-          [composerOnly]="leads.composerOnly()" [class.composer-only]="leads.composerOnly()" [destination]="destination()" [reserved]="leads.reserved()" [composerHidden]="leads.worker()?.state === 'held'" (conversationRequested)="leads.showTab('Conversation')" [leadContext]="leads.context()" [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
+          [composerOnly]="leads.composerOnly()" [class.composer-only]="leads.composerOnly()" [destination]="destination()" [reserved]="leads.reserved()" [settling]="leads.settling()" [composerHidden]="leads.worker()?.state === 'held'" (conversationRequested)="leads.showTab('Conversation')" [leadContext]="leads.context()" [workspaceUnavailable]="workspaceUnavailable()" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
           [sessionTitle]="store.selectedSession()?.name ?? ''" [agentFocus]="agentFocus()"
           (artefactRequested)="openChatArtefact($event)"
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
-          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)" />
+          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)">
+          @if (leads.lead() && leads.goal()) { <ex-lead-dock aboveComposer [resultOpen]="leads.composerOnly()" (stepped)="place.act($event)" (reviewed)="place.show('Result')" /> }
+        </ex-session-chat>
         </ex-lead-place>
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {
@@ -78,14 +83,13 @@
             <button exButton (click)="store.refresh()">Refresh workspace</button>
           } @else {
             <ex-icon name="chat" [size]="28" />
-            <h1>Your next task starts here</h1>
-            <p>Choose a session, or start a task in {{ store.selectedProject()?.name ?? 'one of your projects' }}.</p>
-            <button exButton data-new-task variant="primary" [disabled]="store.busy() || !store.projects().length" (click)="store.openNewTask()"><ex-icon name="plus" />New task</button>
+            <h1>Choose a conversation</h1>
+            <p>Everything in a closed task can still be read.</p>
           }
         </section>
       }
     </div>
-    @if (store.scopeId() && store.projects().length) {
+    @if (toolsShown()) {
       <ex-panel-tool-rail shellTools [tools]="tools()" [tool]="panel()" [open]="nav.open()" [mac]="mac"
         (toolRequested)="railTool($event)" (paletteRequested)="palette.set('all')" (toggleRequested)="togglePanel()" />
     }
@@ -95,7 +99,7 @@
       [wide]="shell.panelWide()" [expandable]="!shell.compact()" (wideChange)="nav.setWide($event)" (closed)="closePanel()">
       <ng-container panelTarget>
         @if (panelTask() && (nav.pinned() || !nav.chatMatches())) {
-          <span class="panel-task">{{ nav.pinned() ? 'Pinned · ' : '' }}{{ panelTask()?.name }}</span>
+          <span class="panel-task">{{ nav.pinned() ? 'Pinned · ' : '' }}{{ panelName() }}</span>
         }
       </ng-container>
       <ng-container workspaceOverview>
@@ -161,9 +165,6 @@
     </ex-workspace-panels>
   </ex-app-shell>
 </div>
-@if (onboarding()) {
-  <div class="onboarding-layer" [class.flying]="launch() === 'flying'"><ex-workspace-onboarding [launching]="launch() === 'flying'" (projectSubmitted)="projectSubmitted($event)" /></div>
-}
 <ex-panel-command-palette [open]="palette() !== null" [recentOnly]="palette() === 'recent'" [tool]="panel()" [tools]="tools()" [targets]="nav.targets()" [searchTasks]="nav.searchTasks()"
   [taskId]="nav.taskId()" [recent]="nav.recent()" [actions]="paletteActions()" (placeRequested)="openPlace($event)" (actionRequested)="paletteAction($event)" (closeRequested)="palette.set(null)" />
 <ex-workspace-dialogs />

@@ -26,9 +26,9 @@
               } @else { <p>No matching files</p> }
             </div>
           </ng-template>
-          <ex-icon-button icon="chevron-up" label="Previous file (⌥↑)" size="sm"
+          <ex-icon-button icon="chevron-up" [label]="'Previous file (' + ('Alt+Up' | keys) + ')'" size="sm"
             [disabled]="selectedIndex() === 0" (pressed)="step(-1)" />
-          <ex-icon-button icon="chevron-down" label="Next file (⌥↓)" size="sm"
+          <ex-icon-button icon="chevron-down" [label]="'Next file (' + ('Alt+Down' | keys) + ')'" size="sm"
             [disabled]="selectedIndex() >= total() - 1" (pressed)="step(1)" />
           @if (files().length) {
             <span class="viewed-count" [class.complete]="viewedCount() === files().length" role="status">{{ viewedCount() }} of {{ total() }} viewed</span>
@@ -53,7 +53,7 @@
             [active]="wrap()" (pressed)="toggleWrap()" />
           @if (showWideToggle()) {
             <ex-icon-button [icon]="wide() ? 'shrink' : 'expand'" size="sm"
-              [label]="wide() ? 'Leave wider review (⇧⌘R)' : 'Wider review (⇧⌘R)'" (pressed)="wideChange.emit(!wide())" />
+              [label]="(wide() ? 'Leave wider review (' : 'Wider review (') + ('Mod+Shift+R' | keys) + ')'" (pressed)="wideChange.emit(!wide())" />
           }
           <ng-content select="[reviewToolbarEnd]" />
         </div>

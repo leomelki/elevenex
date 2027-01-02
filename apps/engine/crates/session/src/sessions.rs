@@ -6,9 +6,9 @@ use crate::{
     actor::{Command, saved},
     choice::{self, PRESETS, Start, UsedSettings},
     hub::Hub,
-    prefs,
+    ledger, prefs,
     prompt::{self, NewPrompt},
-    recover,
+    recover, reminder,
     row::{self, NewRow},
     token,
 };
@@ -16,6 +16,7 @@ use base::{Error, Millis, Result, SessionId, TaskId, Topic};
 use harness::{Cut, Decision, Fork, ItemId, Saved, Selection};
 use std::{sync::Arc, time::Duration};
 use store::{Setting, params};
+use tokio::sync::oneshot;
 
 /// All conversations of this engine. Cheap to clone.
 #[derive(Clone)]
@@ -26,6 +27,14 @@ pub struct Sessions(pub(crate) Arc<Hub>);
 pub enum By {
     Person,
     Agent(SessionId),
+}
+
+/// A conversation whose turn ended well and that has nothing else to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rest {
+    pub session: SessionId,
+    /// The turn began with a reminder of the engine and was about nothing else.
+    pub reminded: bool,
 }
 
 /// A conversation to create.
@@ -298,6 +307,20 @@ impl Sessions {
         self.0.tell(id, Command::Prewarm).await
     }
 
+    /// Something changed that an agent learns only when it starts. Let this one
+    /// start again with its next prompt: it ends when it has nothing to do, so
+    /// nothing is cut off, and no prompt is refused or lost meanwhile. Those
+    /// sent after this returns are for the new one. What is returned ends when
+    /// the old one is gone, and may be dropped.
+    pub async fn renew(
+        &self,
+        id: SessionId,
+    ) -> Result<impl Future<Output = ()> + Send + 'static + use<>> {
+        let (reply, gone) = oneshot::channel();
+        self.0.tell(id, Command::Renew { reply }).await?;
+        Ok(async move { drop(gone.await) })
+    }
+
     // Prompts.
 
     /// Send a person's prompt. Returns once it is recorded, which is a promise:
@@ -327,6 +350,39 @@ impl Sessions {
         let mut new = self.prepare(id, draft).await?;
         new.desk = Some(prompt::DeskAsk { text, reply_to });
         self.submit(id, new).await
+    }
+
+    /// Conversations that come to rest, each time once. One listener at a time.
+    pub fn resting(&self) -> tokio::sync::mpsc::UnboundedReceiver<Rest> {
+        self.0.resting()
+    }
+
+    /// Conversations whose work may be over, however it ended. [`crate::ended`] says whether it
+    /// is. One listener at a time.
+    pub fn settling(&self) -> tokio::sync::mpsc::UnboundedReceiver<SessionId> {
+        self.0.settling()
+    }
+
+    /// Say something in the engine's own name to a conversation at rest. `about` names the
+    /// state it is about, for which it is said once, also across restarts. False if it was said
+    /// before, or if there is something else to do by now.
+    pub async fn remind(&self, id: SessionId, about: &[&str], text: String) -> Result<bool> {
+        let new = Box::new(reminder::compose(id, about, text)?);
+        self.0.ask(id, |reply| Command::Remind { new, reply }).await
+    }
+
+    /// Work that was settled as done is taken up again in the turn that runs: a report that
+    /// comes late. The end of that turn settles it, so whoever gave it hears of that.
+    pub async fn take_up_again(&self, worker: SessionId, request: &str) -> Result<()> {
+        let request = request.to_owned();
+        let write = move |db: &store::Transaction<'_>| {
+            let running = "SELECT running_since IS NOT NULL FROM session WHERE id = ?1";
+            if db.query_row(running, [worker.get()], |row| row.get(0))? {
+                ledger::reopen(db, worker, &request)?;
+            }
+            Ok(())
+        };
+        self.0.store.write(write).await
     }
 
     /// Replace an earlier prompt of a person and everything after it.

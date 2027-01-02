@@ -7,13 +7,16 @@
     (historyRequested)="historyRequested.emit($event)" (historyCancelled)="historyCancelled.emit()"
     (latestRequested)="latestRequested.emit()">
     <ng-content select="[chatHistory]" />
-    @for (exchange of exchanges(); track exchange.renderId ?? exchange.id) {
-      @if (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length) {
+    @for (row of rows(); track row.exchange.renderId ?? row.exchange.id) {
+      @let exchange = row.exchange;
+      @if (row.returns; as returns) {
+        <ex-agent-returns [attr.data-chat-anchor]="exchange.id + ':prompt'" [attr.data-chat-row]="exchange.id" [class.before-turn]="row.turn"
+          [returns]="returns" [isNew]="!!exchange.isNew" [resolve]="resolve()" [copiedCode]="copiedCode()" [controlsDisabled]="agentNavigationDisabled()"
+          (requested)="requestTurnAgent(exchange.id, $event)" (layoutChanging)="scroll()?.keepDisclosurePosition($event)"
+          (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" (openFile)="openFile.emit($event)" (openPage)="openPage.emit($event)" />
+      } @else if ((!exchange.sender || exchange.sender.purpose === 'assignment') && (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length)) {
         <ng-template #promptBody>
           <ex-element-prose [text]="exchange.prompt" [resolve]="resolve()" [attachments]="exchange.attachments ?? []" (openLink)="openLink.emit($event)" />
-          <ng-container [ngTemplateOutlet]="promptExtras" />
-        </ng-template>
-        <ng-template #promptExtras>
           @if (exchange.mentions?.length) {
             <div
               class="message-mentions"
@@ -36,7 +39,6 @@
               (copyPath)="copyCode.emit($event)"
             />
           }
-
         </ng-template>
         @if (exchange.sender?.purpose === 'assignment') {
           <ex-agent-assignment [taskId]="taskId()" [attr.data-chat-anchor]="exchange.id + ':prompt'" [sender]="exchange.sender!"
@@ -44,37 +46,17 @@
             [controlsDisabled]="agentNavigationDisabled()" (requested)="agentRequested.emit($event)">
             <ng-container [ngTemplateOutlet]="promptBody" />
           </ex-agent-assignment>
-        } @else if (exchange.sender?.startsTurn) {
-          <ng-template #wakeBody>
-            <ex-markdown [source]="exchange.prompt" [resolve]="resolve()" [copiedCode]="copiedCode()"
-              (openLink)="openLink.emit($event)" (openFile)="openFile.emit($event)" (openPage)="openPage.emit($event)"
-              (copyCode)="copyCode.emit($event)" />
-            <ng-container [ngTemplateOutlet]="promptExtras" />
-          </ng-template>
-          <ex-agent-wake [attr.data-chat-anchor]="exchange.id + ':prompt'" [attr.data-chat-row]="exchange.id" [messageId]="exchange.id"
-            [sender]="exchange.sender!" [text]="exchange.prompt" [time]="exchange.time || ''"
-            [richBody]="!!(exchange.mentions?.length || exchange.attachments?.length)"
-            [isNew]="!!exchange.isNew" [body]="wakeBody" [controlsDisabled]="agentNavigationDisabled()"
-            (requested)="requestTurnAgent(exchange.id, $event)" (layoutChanging)="scroll()?.keepDisclosurePosition($event)"
-            (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" />
         } @else {
           <ex-message [attr.data-chat-anchor]="exchange.id + ':prompt'" role="user"
             [messageId]="exchange.id" [isNew]="exchange.isNew || false"
             [revealOnArrival]="exchange.revealOnArrival ?? true" [sendOrigin]="exchange.sendOrigin"
             [time]="exchange.time || ''" [editable]="promptEditing() && !!exchange.promptEditable"
             [editDisabledReason]="promptEditDisabledReason()" (editRequested)="promptEditRequested.emit(exchange.id)">
-            @if (exchange.sender; as sender) {
-              <button exButton variant="ghost" size="sm" type="button" class="message-sender"
-                [disabled]="agentNavigationDisabled()" (click)="openSender(sender.session, $event)">
-                <ex-agent-mark [harness]="sender.session.selection?.provider" mark="A" />
-                <span>Message from {{ agentTitle(sender.session) }}</span>
-              </button>
-            }
             <ng-container [ngTemplateOutlet]="promptBody" />
           </ex-message>
         }
       }
-      <ex-turn
+      @if (row.turn) { <ex-turn
         [attr.data-chat-anchor]="exchange.id + ':reply'"
         [reach]="reach()"
         [isNew]="exchange.isNew || false"
@@ -82,7 +64,9 @@
         [actions]="actions()"
         [stoppable]="stoppable()"
         [retryable]="retryable()"
-        [steps]="exchange.steps"
+        [steps]="row.steps"
+        [calm]="!!goal()"
+        [problems]="row.problems"
         [agentCards]="exchange.agentCards ?? []"
         [returnedTo]="exchange.returnedTo ?? []"
         [agentNavigationDisabled]="agentNavigationDisabled()"
@@ -110,6 +94,8 @@
         [filesDiff]="exchange.filesDiff"
         [sharedChanges]="exchange.sharedChanges ?? false"
         [error]="exchange.error || ''"
+        [errorAction]="exchange.errorAction"
+        [activity]="exchange.activity"
         [author]="exchange.author || 'Agent'"
         [mark]="exchange.mark || 'EX'"
         [harness]="exchange.harness"
@@ -125,7 +111,7 @@
         (review)="review.emit(exchange.id)"
         (stop)="stop.emit(exchange.id)"
         (retry)="retry.emit(exchange.id)"
-      />
+      /> }
     }
     <ng-content select="[chatContent]" /></ex-chat-scroll
   ><ex-turn-nav

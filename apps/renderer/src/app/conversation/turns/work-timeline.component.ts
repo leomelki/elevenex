@@ -1,5 +1,6 @@
 import { AgentWorkBoardComponent } from '../agents/agent-work-board.component';
 import { AgentWorkReplyComponent } from '../agents/agent-work-reply.component';
+import { AgentReturnsComponent } from '../agents/agent-returns.component';
 import type { AgentWorkIntent, AgentWorkTarget } from '../agents/agent-work.models';
 import { IconButtonComponent } from '../../ui';
 import { NgTemplateOutlet } from "@angular/common";
@@ -48,6 +49,7 @@ const EAGER_INLINE_ROWS = 32;
 @Component({
   selector: "ex-work-timeline",
   imports: [
+    AgentReturnsComponent,
     AgentWorkBoardComponent,
     AgentWorkReplyComponent,
     IconButtonComponent,

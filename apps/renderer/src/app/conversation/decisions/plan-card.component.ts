@@ -10,11 +10,13 @@ import {
   ButtonComponent,
   IconComponent,
   StatusGlyphComponent,
+  KeysPipe,
 } from "../../ui";
 import type { PlanStep } from "../conversation.models";
 @Component({
   selector: "ex-plan-card",
   imports: [
+    KeysPipe,
     AutoHeightDirective,
     ButtonComponent,
     IconComponent,

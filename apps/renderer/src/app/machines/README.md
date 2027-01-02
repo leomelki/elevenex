@@ -41,7 +41,8 @@ revocation in place of saved SSH editing and removal.
 
 `MachineLaunch` keeps `[machineHome]` and `[machineView]` projections mounted and
 makes the inactive side inert. It owns and cancels all Web Animations. Stable
-`machineId` matches the card's `data-machine`. A launch cover-fits the view, carries
+`machineId` matches the card's `data-machine`. Set `animated` to false for a view that
+no card led to, such as the first run: it is simply there. A launch cover-fits the view, carries
 the card face through the transition, and restores keyboard focus on return.
 Its outer launch viewport clips without scrolling; the Home projection owns its
 own scroll area. This prevents focus in a retained iframe from shifting the
@@ -128,9 +129,10 @@ without pending/error state. Pairing text is secret and must not be logged.
 
 `MachineCard` accepts `machine.busy` (`step`, optional `progress`/`meta`) and
 `pending`. Progress changes update in place; step changes reveal new ink; leaving
-busy fades the progress line and settles the presence dot once. Busy cards remain
-selectable: the owner remembers the last requested machine, starts preparation,
-and launches only after it is ready and its card has settled (about 450ms).
+busy fades the progress line and settles the presence dot once. Production opens a
+machine as soon as its workspace has painted and lets it get ready behind the start
+chat, so a card is busy only for somebody who went back Home. Its owner can also keep
+it selectable until it is ready, as `/machine-flow` does.
 Other selections, failures and navigation must cancel the prior pending launch.
 Command/Control intents open a separate window without taking over this one.
 
@@ -139,6 +141,7 @@ offers **View error details…** and emits the `details` action. The application
 owner retains that diagnostic in a scrollable, selectable text dialog; opening
 details never retries the connection. The modal owns Escape and focus return.
 
+`MachineHome.suggested` names the card that begins with the focus, unless somebody is at work already.
 `MachineHome.firstRun` shows one grid and the two dashed `MachineAdd` cards.
 Later visits show the same single grid plus footer actions. `addServer` and
 `pairComputer` return the actual clicked element. Use it as `ModalLayer.from`;

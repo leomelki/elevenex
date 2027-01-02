@@ -50,6 +50,16 @@ impl Fake {
         let vars = vars.filter(|(key, _)| keep(key)).chain(own);
         pi::Pi::new(Environments::fixed(Environment::from_vars(vars)), &self.life)
     }
+    /// Whether the process of this start has ended, or does within `limit`.
+    pub async fn ended(&self, run: usize, limit: Duration) -> bool {
+        let alive = std::fs::File::open(self.path().join(format!("{run}.alive"))).unwrap();
+        let gone = async {
+            while alive.try_lock_shared().is_err() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(limit, gone).await.is_ok()
+    }
     /// What the program received, arguments first.
     pub fn received(&self, run: usize) -> Vec<Value> {
         let log = std::fs::read_to_string(self.path().join(format!("{run}.log"))).unwrap();

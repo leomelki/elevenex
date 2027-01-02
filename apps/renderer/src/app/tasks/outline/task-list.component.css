@@ -45,7 +45,6 @@ h3 {
 h3 span {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  opacity: 0.8;
 }
 .attention-heading span {
   padding: 0 var(--space-1);

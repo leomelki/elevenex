@@ -1,7 +1,8 @@
 use super::{Setup, Start, StartWith};
 use crate::{
-    Work,
+    NewStart, Work,
     checkout::pool,
+    held,
     task::{self, Row, Task},
     text,
 };
@@ -34,7 +35,15 @@ impl Work {
     /// Accept a task. It exists from the moment this returns, and gets ready in
     /// the background. Only a request that cannot work as it was made is
     /// refused; what can be solved is saved with the task instead.
-    pub async fn create_task(&self, mut new: NewTask) -> Result<Task> {
+    pub async fn create_task(&self, new: NewTask) -> Result<Task> {
+        self.create_with(new, None).await
+    }
+
+    pub(crate) async fn create_with(
+        &self,
+        mut new: NewTask,
+        start: Option<NewStart>,
+    ) -> Result<Task> {
         new.name = task::name(&new.name)?;
         new.draft = task::draft(&new.draft)?;
         new.request_id = text::line(&new.request_id, 100, "a request id")?;
@@ -42,7 +51,7 @@ impl Work {
             return Err(Error::invalid("Only a conversation can create a temporary task."));
         }
         let work = self.clone();
-        let id = self.detached(async move { work.accept(new).await }).await?;
+        let id = self.detached(async move { work.accept(new, start).await }).await?;
         Ok(Task::from(&self.row(id).await?))
     }
 
@@ -59,9 +68,9 @@ impl Work {
         Ok(read.await?.as_ref().map(Task::from))
     }
 
-    async fn accept(&self, new: NewTask) -> Result<TaskId> {
+    async fn accept(&self, new: NewTask, start: Option<NewStart>) -> Result<TaskId> {
         let digest = digest(&new)?;
-        match self.accept_new(&new, &digest).await {
+        match self.accept_new(&new, &digest, start.as_ref()).await {
             Ok(id) => Ok(id),
             // Perhaps because the first of two identical requests has already
             // made the branch this one asks for.
@@ -77,7 +86,12 @@ impl Work {
         self.0.store.read(move |db| before(db, &request, &digest)).await
     }
 
-    async fn accept_new(&self, new: &NewTask, digest: &str) -> Result<TaskId> {
+    async fn accept_new(
+        &self,
+        new: &NewTask,
+        digest: &str,
+        held: Option<&NewStart>,
+    ) -> Result<TaskId> {
         if let Some(id) = self.accepted(new, digest).await? {
             return Ok(id);
         }
@@ -86,18 +100,29 @@ impl Work {
         // Each turn somebody else got a new name in between.
         for _ in 0..50 {
             let common = common_dir.clone();
-            let taken = self.0.store.read(move |db| pool::claimed(db, &common)).await?;
+            let mut taken = self.0.store.read(move |db| pool::claimed(db, &common)).await?;
+            if held.is_some() {
+                // A lead integrates into its branch, which must not look shared.
+                taken.extend(["main", "master", "trunk"].map(str::to_owned));
+            }
             let start = Start::decide(&new.start, &new.name, &repository, &taken).await?;
             let branch = start.branch(&repository).await?;
-            let (new, digest) = (new.clone(), digest.to_owned());
-            let common = common_dir.clone();
+            let (new, digest, held) = (new.clone(), digest.to_owned(), held.cloned());
+            let (common, waits) = (common_dir.clone(), held.is_some());
             let write = self.0.store.write(move |db| {
-                insert(db, &new, &digest, &common, &Setup::new(start), branch.as_deref())
+                let setup = Setup::new(start);
+                let accepted = insert(db, &new, &digest, &common, &setup, branch.as_deref())?;
+                if let (Accepted::New(id), Some(held)) = (&accepted, &held) {
+                    held::insert(db, &new.request_id, *id, held)?;
+                }
+                Ok(accepted)
             });
             match write.await? {
                 Accepted::New(id) => {
                     self.0.announce(id);
-                    self.begin(id);
+                    if !waits {
+                        self.begin(id);
+                    }
                     return Ok(id);
                 }
                 Accepted::Before(id) => return Ok(id),

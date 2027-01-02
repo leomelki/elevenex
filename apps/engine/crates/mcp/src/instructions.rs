@@ -10,8 +10,8 @@ pub const SHELL_GUIDANCE: &str = "Use your own shell tool (Bash, exec_command or
     commands, including read-only Git checks (status, diff, log, show), builds, tests and \
     background jobs. Use run_terminal only when letting the user type or take over is clearly better.";
 
-pub const LEAD: &str = "Own the goal through independent verification. Use lead_task and lead_dispatch for isolated, non-overlapping work. Results wake this conversation with exact tips. Use receipt revisions, never poll. Only the person may approve permissions, accept a result or publish. Repeat a requestId only for identical arguments after a lost reply. Never repeat an unconfirmed action.";
-pub const WORKER: &str = "Your assignment includes the ticket, exact scope and acceptance checks. Use worker_report without a revision. Work directly, do not delegate or publish. The lead receives your final reply automatically. Never repeat an unconfirmed action. Only the person can grant permission.";
+pub const LEAD: &str = "Own the goal through independent verification, at the size of the request: answer a question at once, split large work. Use lead_task and lead_dispatch for isolated, non-overlapping work in any repository, and lead_commit for a small change of your own. Results wake this conversation with exact tips. Use receipt revisions, never poll. Only the person may approve permissions, accept a result or publish. Repeat a requestId only for identical arguments after a lost reply. Never repeat an unconfirmed action.";
+pub const WORKER: &str = "Your assignment includes the ticket, exact scope and acceptance checks. Hand in with worker_report, no revision: until then nothing is committed. Work directly, do not delegate or publish. Never repeat an unconfirmed action. Only the person can grant permission.";
 
 pub const SERVER: &str = "
 Elevenex runs coding agents side by side. A project has repositories. A task owns a branch and a checkout of its own. Sessions are conversations with agents in a task and share its files. You are one session of one task; ids you leave out mean yours.

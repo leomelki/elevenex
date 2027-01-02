@@ -12,11 +12,12 @@ import {
   ButtonComponent,
   IconComponent,
   KbdComponent,
+  KeysPipe,
 } from "../../ui";
 import type { ApprovalStatus } from "../conversation.models";
 @Component({
   selector: "ex-approval-card",
-  imports: [AutoHeightDirective, ButtonComponent, IconComponent, KbdComponent],
+  imports: [AutoHeightDirective, ButtonComponent, IconComponent, KbdComponent, KeysPipe],
   templateUrl: "./approval-card.component.html",
   styleUrl: "./approval-card.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,

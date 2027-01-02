@@ -1,0 +1,53 @@
+:host { display: block; min-width: 0; }
+button {
+  display: grid;
+  grid-template-columns: var(--return-marks, 16px) minmax(0, 1fr);
+  gap: var(--return-gap, var(--space-2));
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-ui-size);
+  line-height: var(--text-ui-line);
+  text-align: start;
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+.marks { display: flex; align-items: center; justify-content: center; height: var(--text-ui-line); }
+.marks > * { flex: none; }
+.marks ex-agent-mark { --agent-mark-size: var(--return-logo, 16px); }
+/* Several logos fit where one stands. */
+.marks:has(> :nth-child(2)) > * { --agent-mark-size: 13px; margin-inline: -1px; }
+.what { display: flex; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
+.name, .repo, .preview, .whom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who { display: flex; flex: 0 1 auto; min-width: 0; }
+.who.count { flex: none; }
+.name { flex: 0 1 auto; min-width: 0; color: var(--ink); }
+.repo { flex: none; max-width: 9em; }
+.words { display: inline-flex; flex: none; align-items: baseline; gap: var(--space-1); white-space: nowrap; }
+.words ex-status-glyph { flex: none; align-self: center; }
+.words.problem { flex: 0 1 auto; min-width: 0; }
+.problem > span { flex: none; }
+.problem > .whom { flex: 0 1 auto; min-width: 0; }
+.words[data-tone="danger"] { color: var(--danger); }
+.words[data-tone="attention"] { color: var(--attention); }
+.preview { flex: 0 16 auto; min-width: 0; }
+.chevron { flex: none; align-self: center; transition: transform var(--dur-base) var(--ease-out); }
+:host(.open) .chevron { transform: rotate(90deg); }
+button:hover .name { text-decoration: underline; text-underline-offset: 3px; }
+/* An open line says its whole name, on more than one line if it has to. */
+:host(.open) .what { flex-wrap: wrap; }
+:host(.open) .who { display: block; }
+:host(.open) :is(.name, .whom) { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+time { flex: none; font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+button:is(:hover, :focus-visible) time { opacity: 1; }
+@media (hover: none) { time { opacity: 1; } }
+/* A narrow line keeps the name and what happened. The rest is there once it is open, and always for a screen reader. */
+@container chat-transcript (width <= 420px) { time { display: none; } }
+@container chat-transcript (width <= 340px) {
+  :host(:not(.open)) .repo, :host(:not(.open)) .what:has(.problem) .words:not(.problem) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .chevron, time { transition: none; } }

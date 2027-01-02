@@ -1,7 +1,7 @@
 @let g = leads.goal();
 @let worker = leads.worker();
 <div class="page">
-  @if (leads.lead()) {
+  @if (leads.lead() || leads.begins()) {
     @if (workspace.selectedTask(); as task) {
       <header class="path">
         <nav aria-label="Where you are">
@@ -16,10 +16,10 @@
           }
           <button #actions type="button" class="dots" aria-label="Goal actions" exTooltip="Goal actions" [cdkMenuTriggerFor]="more"><ex-icon name="more" [size]="16" /></button>
           <ng-template #more><ex-dropdown-menu label="More about this goal">
-            <button exDropdownItem (triggered)="progressRequested.emit()"><ex-icon name="plan" [size]="14" />Show progress</button>
+            @if (leads.planned() || g.workers.length) { <button exDropdownItem (triggered)="progressRequested.emit()"><ex-icon name="plan" [size]="14" />Show progress</button> }
             <button exDropdownItem (triggered)="leads.showBranch.set(!leads.showBranch())"><ex-icon name="branch" [size]="14" />{{ leads.showBranch() ? 'Hide branch' : 'Branch and task actions' }}</button>
-            @if (view().phase === 'done' && leads.remote()) { <button exDropdownItem (triggered)="confirm(g, null)"><ex-icon name="archive" [size]="14" />Close without pushing</button> }
-            <button exDropdownItem (triggered)="leads.extra.set(leads.extra() === 'limits' ? null : 'limits')"><ex-icon name="shield" [size]="14" />Limits<span class="off">{{ g.limits.parallel || g.limits.assignments ? 'On' : 'Off' }}</span></button>
+            <button exDropdownItem (triggered)="leads.extra.set(leads.extra() === 'limits' ? null : 'limits')"><ex-icon name="agent" [size]="14" />Agents and limits</button>
+            @if (view().phase === 'done' && leads.canPush()) { <button exDropdownItem (triggered)="closing().ask(g, false)"><ex-icon name="archive" [size]="14" />Close without pushing</button> }
           </ex-dropdown-menu></ng-template>
           <ex-icon-button icon="panel" label="Toggle side panel" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
         }
@@ -31,62 +31,39 @@
     @for (open of form() ? [form()!] : []; track open.id) { <ex-lead-form [form]="open.kind" [presets]="presets()" (leaving)="restoreMenu()" /> }
   </ex-fold>
   @if (g && leads.lead()) {
-    <div class="intro" animate.enter="arrive">
-      <div class="tabs">
-        <ex-segmented label="What to look at" [options]="tabs()" [value]="leads.tab()" (changed)="show($event)" />
-        @if (leads.tab() !== 'Result' && (busy() || view().phase === 'ready')) {
-          <button type="button" class="pulse" animate.enter="pulse-in" animate.leave="pulse-out" (click)="show('Result')">
-            <ex-goal-ring [checks]="view().checks" [phase]="view().phase" [size]="16" />
-            <ex-ease-swap [value]="phases[view().phase]" />
-            @if (busy()) { <ex-live-clock [since]="view().since" />@for (face of faces(); track face) { <ex-agent-mark [harness]="face" mark="A" /> } }
-          </button>
-        }
-      </div>
-      @if (g.canUndo) {
-        <div class="undo" animate.enter="arrive"><ex-icon name="check" [size]="14" /><span>You chose <b>{{ g.chosen || 'an option' }}</b></span><button exButton size="sm" [disabled]="leads.disabled()" (click)="leads.command({ action: 'undo' })">Undo</button></div>
-      }
-    </div>
-    @if (leads.tab() !== 'Conversation') {
-      @for (page of [{ tab: leads.tab() }]; track page.tab) {
-        @let tab = page.tab;
-        <section class="reading scroll" animate.enter="arrive"><div class="sheet" [class.goal]="tab === 'Result'">
-          @if (tab === 'Question' && g.question) { <ex-lead-question [question]="g.question" [compact]="true" /> }
-          @else { <ex-lead-result (trial)="trial.emit($event)" (ask)="ask.emit($event)" (closeGoal)="confirm(g, leads.remote())" (changes)="changes.emit()" /> }
-        </div></section>
-      }
-      @if (leadLive()?.status === 'waiting') {
-        <div class="asks"><ex-status-glyph status="attention" [size]="14" /><span>The lead asks something in its conversation</span><button exButton size="sm" (click)="show('Conversation')">Open</button></div>
-      }
-      @if (leads.tab() === 'Question' && g.question) { <ex-lead-answer class="decide" [question]="g.question" animate.enter="arrive" /> }
-    } @else {
-      <div class="record">
-        <button type="button" class="disclose" [attr.aria-expanded]="record()" (click)="record.set(!record())"><ex-icon name="chevron-right" [size]="13" />Original brief</button>
-        <ex-fold [open]="record()"><div class="lines"><p>{{ g.brief }}</p></div></ex-fold>
-      </div>
+    @if (leads.planned()) {
+      <ex-lead-strip animate.enter="arrive" [open]="leads.composerOnly()" [tasksHidden]="!panelOpen()" (toggled)="show(leads.composerOnly() ? 'Conversation' : 'Result')" (tasks)="progressRequested.emit()" (changes)="seeChanges($event)" />
     }
-  } @else if (leads.lead()) {
-    <section class="loading" role="status">
-      @if (leads.error()) {
-        <button exButton [disabled]="leads.disabled() || leads.loading()" (click)="leads.retry()">Reload goal</button>
-      } @else if (workspace.offline()) {
-        <p>Reconnect to read the goal.</p>
-      } @else {
-        <ex-skeleton variant="rows" [count]="4" />
-        <p>Reading the plan…</p>
-      }
-    </section>
+    @if (leads.composerOnly()) {
+      <section id="lead-result" class="reading scroll" aria-label="Result" animate.enter="unroll"><div class="sheet">
+        <ex-lead-result (trial)="trial.emit($event)" (ask)="ask.emit($event)" (stepped)="act($event)" (changes)="seeChanges($event)" />
+      </div></section>
+    }
+  } @else if (leads.lead() && !g) {
+    @if (leads.error() && !workspace.offline()) {
+      <p class="unread" role="status"><span>The plan could not be read.</span><button exButton size="sm" [disabled]="leads.disabled() || leads.loading()" (click)="leads.retry()">Try again</button></p>
+    }
   } @else if (g && worker) {
     <div class="assignment">
       <button type="button" class="disclose" [attr.aria-expanded]="briefOpen()" (click)="briefOpen.set(!briefOpen())">
         <ex-icon name="chevron-right" [size]="13" /><b>Brief</b><span>{{ worker.brief }}</span>
       </button>
+      @if (row(); as task) {
+        @if (task.harness) { <span class="who" [exTooltip]="task.who" tooltipSide="bottom"><ex-agent-mark [harness]="task.harness" mark="A" />{{ task.agent }}</span> }
+      }
       @if (leads.canTake() || worker.state === 'held') {
         <button exButton size="sm" class="take" [disabled]="worker.state === 'held' || leads.disabled()" exTooltip="Stop the agent and continue here yourself (H)" tooltipSide="bottom" (click)="leads.command({ action: 'take', child: worker.task })"><ex-icon name="hand" [size]="13" />{{ worker.state === 'held' ? 'Yours' : 'Take over' }}</button>
+      }
+      @if (row()?.mark === 'stopped') {
+        <p class="halt" role="status" animate.enter="arrive"><ex-worker-glyph mark="stopped" /><span><b>Stopped.</b> {{ row()!.line }}</span></p>
       }
       <ex-fold [open]="briefOpen()"><div class="lines">
         <p>{{ worker.brief }}</p>
         <dl>
-          <div><dt>Joins</dt><dd><code>{{ g.branch }}</code></dd></div>
+          @if (row(); as task) { <div><dt>Agent</dt><dd>{{ task.who.split('\n')[0] }}</dd></div> }
+          @if (worker.why) { <div><dt>Why this agent</dt><dd>{{ worker.why }}</dd></div> }
+          @if (many()) { <div><dt>Repository</dt><dd>{{ row()?.repo }}</dd></div> }
+          <div><dt>Joins</dt><dd><code>{{ joins() }}</code></dd></div>
           <div><dt>Works in</dt><dd>@if (worker.scope.length === 1 && worker.scope[0] === '.') { The whole checkout } @else { @for (path of worker.scope; track path) { <code>{{ path }}</code> } }</dd></div>
           @if (row()?.mark === 'waiting' || row()?.mark === 'you') { <div><dt>Waits</dt><dd>{{ row()!.line }}</dd></div> }
         </dl>
@@ -105,22 +82,4 @@
   }
 </div>
 
-<ex-modal-layer [open]="!!confirmation()" (closeRequested)="confirmation.set(null)">
-  @if (retained(); as choice) {
-    @let push = choice.remote;
-    @let snapshot = choice.goal;
-    <section class="confirm" role="dialog" aria-modal="true" aria-labelledby="close-lead-title" [attr.inert]="confirmation() ? null : ''">
-      <h2 id="close-lead-title" class="ex-text-title">{{ push ? 'Push and close this goal?' : 'Close this goal?' }}</h2>
-      @if (push) {
-        <p>Push <code>{{ snapshot.candidate.slice(0, 10) }}</code> to <code>{{ push }}/{{ snapshot.branch }}</code>.</p>
-      }
-      <p>Close <strong>{{ snapshot.title }}</strong>@if (snapshot.workers.length) { and {{ snapshot.workers.length === 1 ? 'its task' : 'its ' + snapshot.workers.length + ' tasks' }} }. You can reopen them from the Desk. @if (push || snapshot.closed?.remote || snapshot.published?.candidate === snapshot.candidate) { Undo cannot take back the push. } @else { Your changes stay local. }</p>
-      @if (changed()) { <p role="alert">The goal changed. Review it again before closing.</p> }
-      @else if (leads.error()) { <p role="alert">{{ leads.error() }}</p> }
-      <div class="actions">
-        <button exButton variant="ghost" (click)="confirmation.set(null)">{{ leads.busy() ? 'Hide' : 'Cancel' }}</button>
-        <button exButton variant="primary" [disabled]="leads.disabled() || changed()" (click)="closeGoal()">{{ leads.busy() ? 'Closing…' : push ? 'Push and close' : 'Close goal' }}</button>
-      </div>
-    </section>
-  }
-</ex-modal-layer>
+<ex-lead-close />

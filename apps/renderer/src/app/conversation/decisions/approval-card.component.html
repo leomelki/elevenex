@@ -35,7 +35,7 @@
             [disabled]="disabled() || responding()"
             (click)="decide('always')"
           >
-            Always allow <ex-kbd>⌥↵</ex-kbd>
+            Always allow <ex-kbd>{{ 'Alt+Enter' | keys }}</ex-kbd>
           </button>
         }
         <button

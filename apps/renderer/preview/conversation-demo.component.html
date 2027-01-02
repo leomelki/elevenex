@@ -160,7 +160,7 @@
       [compact]="true"
       [value]="selectedPreset()"
       (selected)="selectedPreset.set($event)"
-    /><ex-preset-card [preset]="presets[0]" [selected]="true" shortcut="⌥1" />
+    /><ex-preset-card [preset]="presets[0]" [selected]="true" [shortcut]="'Alt+1' | keys" />
   </section>
   <section>
     <h2>Composer controls</h2>

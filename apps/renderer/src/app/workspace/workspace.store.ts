@@ -132,6 +132,8 @@ export class WorkspaceStore {
   readonly canRead = computed(() => this.enabled() && !!this.scopeId() && this.backend.state().scope?.id === this.scopeId());
   readonly offline = computed(() => !!this.scopeId() && (!this.canRead() || this.restoring() && this.asOf() !== null));
   readonly asOf = signal<number | null>(null);
+  /** Before the first read of this machine has ended. A reconnect keeps what is shown and is not one. */
+  readonly opening = computed(() => !this.scopeId() || this.restoring() && this.asOf() === null);
   readonly asOfLabel = computed(() => { const at = this.asOf(); return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; });
   private readonly journal = inject(WorkspaceWritingJournal, { optional: true });
   private readonly taskOutbox = new WorkspaceTaskOutbox(this.api, scope => this.valid(scope), this.journal);
@@ -1145,7 +1147,7 @@ export class WorkspaceStore {
   async createProject(intent: CreateProjectIntent): Promise<void> {
     const scope = this.scopeId(), first = intent.project.repos[0];
     if (!scope || !first || this.busy()) return;
-    const laterProject = this.dialog() === 'project' && this.dialogOpen() && this.projectRecords().length > 0;
+    const fromDialog = this.dialog() === 'project' && this.dialogOpen();
     const dialogKey = this.dialogKey();
     this.busy.set(true);
     const draft = intent.project;
@@ -1173,7 +1175,8 @@ export class WorkspaceStore {
       await this.refresh();
       if (!this.valid(scope)) return;
       this.busy.set(false);
-      if (laterProject && this.dialogKey() === dialogKey && this.dialog() === 'project') this.projectCompletion = { scope, projectId: project.project.id };
+      // The dialog gives the focus back as it closes. What comes next takes it after that.
+      if (fromDialog && this.dialogKey() === dialogKey && this.dialog() === 'project') this.projectCompletion = { scope, projectId: project.project.id };
       else this.projectCreated.set(project.project.id);
       this.dialogFrom.set(null); this.dialogOpen.set(false);
     }
@@ -1186,8 +1189,8 @@ export class WorkspaceStore {
     this.outline.narrow([], this.near(null));
     await this.loadTasks();
   }
-  async retryPreparation(recovery?: WorkspaceTaskRecovery): Promise<void> {
-    const task = this.pendingTask(), scope = this.scopeId(), issue = task?.setupIssue;
+  async retryPreparation(recovery?: WorkspaceTaskRecovery, task = this.pendingTask()): Promise<void> {
+    const scope = this.scopeId(), issue = task?.setupIssue;
     if (task?.state !== 'failed' || issue?.closeFailed || !scope || this.busy() || this.offline() || this.loading() || this.mutationUncertain()) return;
     if (recovery === 'use-existing' && issue?.code !== 'external-checkout') return;
     if (recovery === 'snapshot' && !issue?.canUseSnapshot) return;

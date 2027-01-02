@@ -2,7 +2,7 @@ import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
 import type { LeadTarget, LeadTalk, SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { LeadReplyComponent } from '../leads/lead-reply.component';
-import { withoutContext, type WorkerRow } from '../leads/lead-view';
+import { goalMembers, withoutContext, type WorkerRow } from '../leads/lead-view';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -35,13 +35,13 @@ import {
   ChatLoadingComponent,
   ComposerComponent,
   QuestionCardComponent,
-  PresetPickerComponent,
   PresetCreatorComponent,
   ToolContentComponent,
   agentIdentity,
   agentControl,
   sessionAgentTitle,
   type AgentWorkIntent,
+  type ChatGoal,
   type AgentQuestion,
   type ComposerSubmission,
   type QuestionAnswers,
@@ -57,12 +57,12 @@ import {
 import {
   ButtonComponent,
   IconComponent,
-  DropdownComponent,
   FoldComponent,
   PresenceComponent,
   ToastComponent,
   StatusGlyphComponent,
   TickerComponent,
+  KeysPipe,
 } from "../ui";
 import type { StartingSession } from './session-chat-drafts';
 import { ambiguousChatDelivery } from './session-chat-delivery';
@@ -72,6 +72,9 @@ import { SessionPromptEditorComponent } from './session-prompt-editor.component'
 import { SessionAgentComponent, sessionInspectionKey, type InspectableAgent, type SessionAgentNavigation } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
+import { chatHarnesses, chatModels } from './chat-agents';
+import { FirstMessageTurns, type FirstMessage } from './session-chat-first-message';
+import { SessionWelcomeComponent } from './session-welcome.component';
 import { SessionPresetChangesComponent } from "./session-preset-changes.component";
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
@@ -102,6 +105,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
   selector: "ex-session-chat",
   providers: [SessionChatStore, SessionChatMedia, SessionChatAttachments],
   imports: [
+    KeysPipe,
     LeadReplyComponent,
     OpensWhenBackComponent,
     SessionChatContentComponent,
@@ -115,13 +119,12 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     AgentUsageNoticeComponent,
     AgentMarkComponent,
     QuestionCardComponent,
-    PresetPickerComponent,
+    SessionWelcomeComponent,
     PresetCreatorComponent,
     SessionPresetChangesComponent,
     ToolContentComponent,
     ButtonComponent,
     IconComponent,
-    DropdownComponent,
     FoldComponent,
     PresenceComponent,
     ToastComponent,
@@ -129,7 +132,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     TickerComponent,
   ],
   templateUrl: "./session-chat.component.html",
-  styleUrl: "./session-chat.component.css",
+  styleUrls: ["./session-chat.component.css", "./session-start-layout.css"],
   host: {
     "(keydown)": "onKey($event)",
     "(dragover)": "dragOver($event)",
@@ -159,8 +162,29 @@ export class SessionChatComponent {
   readonly creationRetry = output<void>();
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
+  /** The first message of this conversation, until the transcript has it. */
+  readonly firstMessage = input<FirstMessage | null>(null);
+  readonly firstMessageAction = output<void>();
+  /** Kept after the task let go of it: the transcript can be a moment behind. */
+  private readonly begun = linkedSignal<{ readonly key: string; readonly message: FirstMessage | null }, FirstMessage | null>({
+    source: () => ({ key: this.identity(), message: this.firstMessage() }),
+    computation: (now, before) => now.message ?? (before?.source.key === now.key && !before.value?.error ? before.value : null),
+  });
+  /** The turn that took the place of the first message. History above it never does. */
+  private readonly firstTurn = linkedSignal<{ readonly key: string | undefined; readonly id: string | undefined }, string | undefined>({
+    source: () => ({ key: this.begun()?.key, id: this.store.before() ? undefined : this.agentExchanges()[0]?.id }),
+    computation: (now, before) => !now.key ? undefined : before?.source.key === now.key && before.value ? before.value : now.id,
+  });
+  private readonly firstTurns = new FirstMessageTurns();
+  /** Nobody has answered yet: the message waits for its workspace, or could not be sent. */
+  protected readonly waitingToStart = computed(() => !!this.opener() && !this.agentExchanges().length);
   readonly archived = input(false);
   readonly workspaceUnavailable = input(false);
+  /** Nobody writes here now. What passes by itself never closes the field, it only keeps messages back: closed for
+   * a moment, a field loses the focus and what is typed meanwhile. */
+  protected readonly closed = computed(() => !!this.reserved() || this.archived() || this.workspaceUnavailable() && !this.begun() && !this.waitingToStart());
+  protected readonly keptBack = computed(() => this.store.submissionBlocked() || this.settling() || this.workspaceUnavailable() ||
+    this.waitingToStart() && !this.opener()?.error);
   readonly active = input(true);
   readonly machineName = input('the machine');
   readonly reconnectAction = input('Reconnect');
@@ -179,6 +203,8 @@ export class SessionChatComponent {
   readonly contextUsed = output<void>();
   /** Why this conversation takes no messages now. Empty when it does. */
   readonly reserved = input('');
+  /** Whose conversation this is will be known in a moment. */
+  readonly settling = input(false);
   /** Somebody else's field takes the composer's place. The draft stays. */
   readonly composerHidden = input(false);
   readonly agentFocus = input<AgentChatFocus | null>(null);
@@ -207,6 +233,9 @@ export class SessionChatComponent {
     const context = this.context();
     return !context ? '' : context.startsWith('About the check') ? context : context.startsWith('About the result') ? 'About this result' : 'About this question';
   });
+  /** A lead's agents go by their tasks. What they are doing now changes often and is not in here. */
+  protected readonly goal = computed((): ChatGoal | undefined =>
+    this.destination() === 'the lead' ? { members: goalMembers(this.leadRows()) } : undefined, { equal: equalViewData });
   /** The latest words of a page that shows something else, until they are put away. */
   private readonly dismissedReply = signal('');
   protected readonly withoutContext = withoutContext;
@@ -214,7 +243,6 @@ export class SessionChatComponent {
     const last = this.composerOnly() ? this.exchanges().at(-1) : undefined;
     return last && !last.sender && last.prompt && last.id !== this.dismissedReply() && (last.status === 'live' || last.isNew) ? last : null;
   });
-  protected readonly mac = /Mac/i.test(navigator.userAgent);
   protected dismissReply(id?: string): void {
     this.dismissedReply.set(id ?? this.exchanges().at(-1)?.id ?? '');
     const talk = this.leadTalk();
@@ -233,7 +261,29 @@ export class SessionChatComponent {
     return true;
   }
   private readonly agentTurns = new SessionAgentTurnProjection();
-  protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
+  private readonly agentExchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
+    { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
+  /** The agent did not take the first message. It still is what this conversation began with, so its turn says why. */
+  private readonly refused = computed(() => this.agentExchanges().length ? null :
+    this.begun() || this.destination() && this.store.state() && !this.store.before() ? this.store.undelivered()[0] ?? null : null);
+  protected readonly undelivered = computed(() => this.refused() ? this.store.undelivered().slice(1) : this.store.undelivered());
+  /** The engine still has the first message and waits to be told to go on, as after it stopped while the agent
+   * started. Nobody answered yet, so it is the beginning of the conversation and not one more message in the queue. */
+  private readonly onHold = computed(() => {
+    const state = this.store.state(), begun = this.begun(), first = state?.queueHeld && !this.store.dispatching() ? state.queue[0] : undefined;
+    return !first || this.agentExchanges().length || this.refused() || !(begun ? first.text.startsWith(begun.text) : this.destination() && !this.store.before()) ? null : first;
+  });
+  protected readonly queue = computed(() => { const first = this.onHold(); return first ? this.store.queue().filter(item => item.id !== first.id) : this.store.queue(); });
+  /** An agent had it and ended without a trace, as when the engine stops before the agent saved anything. */
+  private readonly lost = signal(false);
+  protected readonly opener = computed<FirstMessage | null>(() => {
+    const refused = this.refused(), kept = refused ?? this.onHold(), message = this.begun() ?? (kept && { key: 'undelivered:' + kept.id, text: kept.text, activity: '' });
+    if (!message) return null;
+    if (refused) return { ...message, action: 'Send again', error: refused.state === 'failed' ? refused.reason || 'It was not sent.' : 'The agent may already have this. Check its work first.' };
+    if (this.onHold()) return { ...message, error: 'The agent stopped before it answered.', action: 'Send again' };
+    return this.lost() ? { ...message, error: 'The agent stopped before it answered.', action: 'Edit and send' } : message;
+  });
+  readonly exchanges = computed(() => this.firstTurns.project(this.agentExchanges(), this.opener(), this.firstTurn()),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
   protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
@@ -471,32 +521,17 @@ export class SessionChatComponent {
     const catalog = this.modelCatalog.value();
     const catalogModels = state && catalog?.provider === state.provider ? catalog.models : [];
     const models = state?.models.length ? state.models : catalogModels;
-    return models.map((model) => ({
-      id: model.id,
-      label: model.label,
-      thinking: model.reasoningEfforts,
-      supportsFastMode: model.supportsFastMode,
-      ...limitFor(limits, model.id),
-    }));
+    return chatModels(models).map(model => ({ ...model, ...limitFor(limits, model.id) }));
   }, { equal: equalViewData });
   readonly providers = computed(() => this.store.state()?.providers ?? [], { equal: equalViewData });
   readonly harnesses = computed<readonly AgentHarness[]>(() => {
     const state = this.store.state();
     if (!state) return [];
-    return this.providers().map((provider) => ({
-      ...provider,
-      mark:
-        (
-          { claude: "Cl", codex: "Cx", pi: "Pi", opencode: "Oc" } as Readonly<
-            Record<string, string>
-          >
-        )[provider.id] ?? provider.label.slice(0, 2),
-      models: provider.id === state.provider ? this.models() : [],
-    }));
+    return chatHarnesses(this.providers(), state.provider, this.models());
   }, { equal: equalViewData });
   readonly showWelcome = computed(
     () =>
-      !this.archived() && !this.destination() &&
+      !this.archived() && !this.destination() && !this.begun() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&
@@ -521,9 +556,10 @@ export class SessionChatComponent {
     this.showWelcome() && this.presetFlow.editing() &&
     !this.store.starting(),
   );
-  protected readonly presetHeadingActions = computed<readonly ("edit" | "new")[]>(() => {
-    if (!this.presetFlow.presets().length && !this.presetEditing()) return ["new"];
-    return this.presetEditing() ? ["new", "edit"] : ["edit", "new"];
+  protected readonly welcomeStatus = computed(() => {
+    if (!this.store.starting()) return '';
+    const creation = this.creation();
+    return creation?.status === 'creating' ? 'Creating session… You can start writing.' : creation ? 'Your draft stays here while you finish creating the session.' : 'Getting your agent ready… You can keep writing.';
   });
   focusPreset(id?: string): void {
     afterNextRender(() => {
@@ -732,6 +768,15 @@ export class SessionChatComponent {
     else if (this.store.state()) this.composer()?.drop(event);
   }
   constructor() {
+    // Handing over takes a moment. Only a conversation that stays quiet has lost it.
+    const quiet = computed(() => !!this.begun() && !this.firstMessage()?.held && !this.firstMessage()?.error && !this.agentExchanges().length && !this.refused() && !this.onHold() &&
+      !!this.store.state() && !this.store.loading() && !this.store.offline() && !this.store.running());
+    effect(onCleanup => {
+      this.lost.set(false);
+      if (!quiet()) return;
+      const timer = setTimeout(() => this.lost.set(true), 5000);
+      onCleanup(() => clearTimeout(timer));
+    });
     effect(onCleanup => {
       const scope = this.slashScope();
       const composer = this.composer();
@@ -992,6 +1037,10 @@ export class SessionChatComponent {
   focusComposer(): void {
     this.composer()?.focusEditor();
   }
+  /** Where reading goes on, without a control that Enter would press. */
+  focusConversation(): void {
+    this.chat()?.scroll()?.viewport().nativeElement.focus({ preventScroll: true });
+  }
   openPromptEditor(itemId: string): void {
     if (!this.selection() || this.archived() || this.store.promptEditDisabledReason()) return;
     this.editingPrompt.set(itemId);
@@ -1003,7 +1052,7 @@ export class SessionChatComponent {
     this.focusComposer();
   }
   submit(submission: ComposerSubmission): void {
-    if (this.presetEditing() || this.reserved()) return;
+    if (this.presetEditing() || this.closed() || this.settling()) return;
     const context = this.context();
     void this.store.submit(context ? { ...submission, text: context + '\n\n' + submission.text } : submission, text => {
       this.composer()?.writeDraft(text);
@@ -1021,7 +1070,8 @@ export class SessionChatComponent {
   /** Why messages wait although nothing runs. */
   protected readonly heldQueue = computed(() => {
     const held = this.store.state()?.queueHeld;
-    if (!held || !this.store.queue().length || this.store.dispatching()) return null;
+    // The first message offers to go on by itself, and that goes for everything behind it.
+    if (!held || !this.store.queue().length || this.store.dispatching() || this.onHold()) return null;
     return held === 'stopped' ? 'the last turn was stopped' : held === 'failed' ? 'the last turn failed' : 'waiting for you';
   });
   /** Moving several times in a row does not wait for each move to be confirmed. */
@@ -1032,6 +1082,14 @@ export class SessionChatComponent {
     void this.store.perform({ type: 'resume-queue' });
   }
   continue(): void {
+    const refused = this.refused();
+    if (refused) { this.deliveryAction('send-again', refused.id); return; }
+    if (this.onHold()) { this.resumeQueue(); return; }
+    if (this.waitingToStart()) {
+      this.firstMessageAction.emit();
+      if (this.lost()) this.begun.set(null);
+      return;
+    }
     this.store.setDraft("Please continue.");
     this.focusComposer();
   }

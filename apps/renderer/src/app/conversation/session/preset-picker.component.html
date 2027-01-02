@@ -30,7 +30,7 @@
         [animate.enter]="ready() ? 'preset-enter' : ''"
         [preset]="preset"
         [selected]="value() === (preset.id || preset.preset || preset.model)"
-        [shortcut]="i < 9 ? '⌥' + (i + 1) : ''"
+        [shortcut]="i < 9 ? ('Alt+' + (i + 1) | keys) : ''"
         [compact]="compact()"
         [disabled]="disabled()"
         (picked)="selected.emit(preset.id || preset.preset || preset.model)"
@@ -72,13 +72,13 @@
       [editing]="editing()"
       [adaptive]="true"
       [slim]="slim"
-      [shortcut]="entry.preset && !slim && !editing() ? '⌥' + (index + 1) : ''"
+      [shortcut]="entry.preset && !slim && !editing() ? ('Alt+' + (index + 1) | keys) : ''"
       [disabled]="disabled()"
       (keydown)="entry.preset && cardKey($event, entry.id)"
       (contextmenu)="entry.preset && edit($event, entry.id)"
       (picked)="activate(entry.id)"
     />
-    @if (entry.preset) {
+    @if (entry.preset && manageable()) {
       @if (editing()) {
         @let removeLabel = 'Remove ' + (entry.preset.preset || entry.preset.modelLabel || entry.preset.model);
         <button exButton class="tile-action remove" variant="ghost" size="sm"

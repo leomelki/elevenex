@@ -80,6 +80,8 @@ These standalone OnPush components consume renderer view models and emit typed i
   Edit mode seeds the name and settings from `initial`. Exclude the edited
   record from `names`. Optional `chatSettings` adds a This chat row that copies
   that mix into the draft and reads In use once the draft matches it.
+- `ChatExchange.activity` names what happens before an agent works and takes the place of “Working”, without a time or a disclosure. `errorAction` names what a failed turn offers instead of “Retry”.
+- `PresetPicker.manageable` set to false leaves out editing, for a place where presets can only be chosen.
 - `SessionStart` selects the provided or first preset, offers task/branch rename intents, and accepts a projected composer. Workspace preparation never disables typing by itself. Readiness and deferred first-message delivery belong to the future session controller.
 - `SideThread` is reusable panel content. When hosted in an overlay, set `trapFocus` to true and own dismissal through `closed`; the CDK restores focus to its originating element. The host owns popover placement. Promote is an intent, never a hidden fork operation.
 - `JobBriefComponent` renders the supplied opening brief of a git-helper session. Inputs are `title`, `time`, and `id`; project the brief as text with inline `code`. It never inserts messages in sessions or starts a helper. The owner supplies what happened, what judgement is needed, and when to stop.
@@ -114,12 +116,39 @@ Activating the preview opens the full-size viewer.
 
 `ChatExchange` accepts a structured sender, an agent list and returned reply
 receipts. `WorkStep` accepts a board, a quoted reply or a named tool action.
-`Chat` shows turn-starting agent messages (`sender.startsTurn`) in a compact
-disclosure in the prompt lane. The collapsed preview and full body share a
-stable prompt anchor and the sender's conversation is available from the
-header action.
 
-`AgentWorkReply` presents messages that arrive during an existing turn. Its
+An exchange that an agent began is an event and never looks like a message of
+the person. `AgentReturns` is one quiet line for it: the logo, who came back,
+its repository and what happened. Opening it shows the report, whether it was
+cut, and a button to the task or conversation. A message that is no return also
+shows the start of its text. Returns share the line of the first one
+while neither the person nor the agent says or does anything in between. Each
+then has its own line below it. What failed, is blocked or needs somebody is
+on the closed line, by name when it is the only one. Assignments keep
+`AgentAssignment`.
+
+`ChatRows` in `agents/agent-returns.ts` turns exchanges into these rows and
+keeps what did not change, so a streamed word renders one row. A turn in which
+nobody did anything has no row. Returns have no `data-user-message`: the
+reminder and the marks of `TurnNav` are for what people said, and a mark also
+shows how the turns after its message are doing.
+
+Give `Chat.goal` (`ChatGoal`) for the talk with a lead. Its `members` name the
+agents by session, with the task, repository, harness and what they
+reported to the plan. This changes three things:
+
+- Agents go by their task, whatever their conversation is called. **Blocked**,
+  **checks passed**, **checks failed** and **checks incomplete** come from the plan. A
+  report belongs to the first return after it. Where the plan or the loaded
+  history does not reach, the line says **returned**.
+- Agents that come back while the lead works are `WorkStep.agentReturns`, the
+  same line in the timeline. What went wrong with them also stands beside **Worked**
+  (`Turn.problems`).
+- A failed call in a turn that ended with an answer is an ordinary fact
+  (`Turn.calm`). It stays red in a turn that failed, stopped or has no answer.
+
+`AgentWorkReply` presents messages that arrive during an existing turn outside of
+a lead. Its
 `sender` is an Elevenex session or a harness subagent (`kind: 'native'`, with
 an optional inspect `target`), so both read the same way. `delivery` names how
 it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,
@@ -506,7 +535,8 @@ transitions and reduced-motion behavior.
 transcript while the lead's Question or Result is visible. `Chat.taskId`
 identifies assignments from a different checkout. The connected adapter passes
 the visible destination and `reserved`, the reason why nothing can be sent there
-now, which replaces the destination line and disables submission. It captures the
+now, which replaces the destination line and closes the field. While the plan is still being read,
+`settling` only keeps messages back. It captures the
 exact candidate or question with the first edit. Switching tabs does not retarget
 a draft. The destination session owns attachments and sends. `composerHidden`
 removes the composer without losing its draft while a person works in a task

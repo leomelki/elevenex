@@ -2,6 +2,7 @@ import {
   WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT,
   WORKSPACE_PROJECT_IMAGE_LIMIT, type BackendResult, type WorkspaceApi, type WorkspaceRepositorySetup,
 } from '@elevenex/shared';
+import { presetId } from '@elevenex/shared/backend-http';
 import type { HttpClient } from './client';
 import { checkoutReadMs } from './request-lifetime';
 import { invalidResponse, requestBackendJson } from './transport';
@@ -11,10 +12,13 @@ import {
   parseWorkspaceTask, parseWorkspaceTaskPage, query, required, savedCommitId, session, stage, text,
 } from './workspace-values';
 import { leadDetail, leadPage, leadReceipt } from './leads';
+import { startOptions, startReceipt, startRequest } from './start';
 import { workspaceEvents } from './workspace-events';
 
 const base = '/api/desktop-workspace';
 const defaultLimit = 768 * 1024;
+// Both can clone repositories before they answer.
+const projectSetupMs = 130_000;
 
 function queryString(values: object): string {
   return new URLSearchParams(
@@ -70,6 +74,21 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
     workspaceChangeLead(scope, request) {
       id(request.task); count(request.revision); required(request.requestId, 128);
       return write(scope, base + '/leads', request, value => leadReceipt(value, request.task), 'POST', 125_000);
+    },
+
+    workspaceStartOptions(scope, input) {
+      const provider = input.provider === undefined ? undefined : presetId(input.provider);
+      const wait = input.wait !== undefined && boolean(input.wait) ? 1 : undefined;
+      const query = queryString({ provider, wait });
+      return read(scope, base + '/start' + (query ? '?' + query : ''), value => startOptions(value, provider), 2 * 1024 * 1024);
+    },
+    workspaceStart(scope, input) {
+      const request = startRequest(input);
+      return write(scope, base + '/start', request, value => {
+        const receipt = startReceipt(value);
+        if (request.projectId !== undefined && receipt.project !== request.projectId) throw invalidResponse();
+        return receipt;
+      }, 'POST', projectSetupMs);
     },
 
     workspaceClosePreview(scope, input) {
@@ -293,7 +312,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         },
         detail,
         'POST',
-        130_000,
+        projectSetupMs,
       );
     },
 

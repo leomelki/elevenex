@@ -95,14 +95,11 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => document.querySelector('.dialog').scrollWidth <= document.querySelector('.dialog').clientWidth), true);
     yield { name: `${theme}-narrow-reduced`, inspect: ['.dialog', 'ex-new-project', 'ex-project-appearance'] };
     await capture.click('.dialog ex-new-project footer button');
-    await capture.waitFor(() => document.activeElement?.matches('[data-new-task]')); await finish();
+    await capture.waitFor(() => document.activeElement?.matches('ex-start-chat textarea')); await finish();
     assert.equal(await capture.evaluate(() => !!document.querySelector('[role="dialog"]')), false);
     assert.equal(await capture.evaluate(() => !!document.querySelector('ex-new-task')), false);
     assert.equal(await capture.evaluate(() => document.querySelector('.workspace-frame').hasAttribute('inert')), false);
-    yield { name: `${theme}-created`, inspect: ['[data-new-task]', 'ex-app-shell', 'ex-project-rail'] };
-    await capture.click('[data-new-task]');
-    await capture.waitFor(() => document.activeElement?.getAttribute('aria-label') === 'Task name');
-    await capture.press('Escape'); await finish();
+    yield { name: `${theme}-created`, inspect: ['ex-start-chat textarea', 'ex-app-shell', 'ex-project-rail'] };
     await capture.reducedMotion(false);
   }
 }
