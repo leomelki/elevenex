@@ -91,6 +91,22 @@
                 (copyCode)="copyCode.emit($event)"
                 (layoutChanging)="layoutChanging.emit($event)"
               />
+            } @else if (step.agentReturns; as returns) {
+              <ex-agent-returns
+                class="agent-step"
+                [inline]="true"
+                [returns]="returns"
+                [isNew]="arrivals().has(step.id)"
+                [resolve]="resolve()"
+                [copiedCode]="copiedCode()"
+                [controlsDisabled]="agentNavigationDisabled()"
+                (requested)="agentRequested.emit($event)"
+                (openLink)="openLink.emit($event)"
+                (openFile)="openFile.emit($event)"
+                (openPage)="openPage.emit($event)"
+                (copyCode)="copyCode.emit($event)"
+                (layoutChanging)="layoutChanging.emit($event)"
+              />
             } @else if (prose(step)) {
               @let latest = step === replyStep();
               <!-- Commentary can still grow while a tool owns the active indicator. -->

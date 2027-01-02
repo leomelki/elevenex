@@ -3,8 +3,9 @@ import type { LeadGoal, LeadMoment, LeadProof, LeadQuestion, LeadRepo, LeadWorke
 import { withoutContext } from '../../src/app/leads/lead-view';
 import { ConnectedWorkspaceFixture } from '../connected-workspace-fixture';
 import { SHOTS } from './lead-shots';
+import { pricesGoal, seedPrices } from './lead-talk';
 
-export type Scene = 'planning' | 'building' | 'checking' | 'failed' | 'ready' | 'done' | 'question' | 'desk' | 'long' | 'empty';
+export type Scene = 'planning' | 'building' | 'checking' | 'failed' | 'ready' | 'done' | 'question' | 'desk' | 'long' | 'returns' | 'empty';
 export const COLOR = 201, SAVES = 203;
 const candidate = '05c3dfd826a3a7d1473d1103db80ac7d30b83854', kit = 'b7714f0c9de2a1d0a5c84e7be1127f03c2a90d16';
 const branch = 'feat/review-languages';
@@ -124,6 +125,13 @@ export class LeadNextFixture extends ConnectedWorkspaceFixture {
   private show(scene: Scene): void {
     this.scene.set(scene);
     if (scene === 'empty') { this.leads.scenario([]); return; }
+    if (scene === 'returns') {
+      this.leads.troubles = new Map();
+      this.leads.scenario([pricesGoal(++this.revision)]);
+      seedPrices(this.chat);
+      this.rows.tasks = this.rows.tasks.map(t => ({ ...t, projectName: 'elevenex' }));
+      return;
+    }
     this.leads.troubles = new Map(scene === 'long' ? [[COLOR, [{ task: 206, repo: 'customer-facing-documentation', kind: 'setup' }, { task: 207, repo: 'syntax-kit', kind: 'left' }]]] : []);
     const color = scene === 'long' ? long(++this.revision) : goal(scene === 'desk' || scene === 'question' ? 'ready' : scene, ++this.revision);
     // This one comes from an older engine, which knows neither repositories nor models.
@@ -147,6 +155,9 @@ export class LeadNextFixture extends ConnectedWorkspaceFixture {
     if (scene === 'desk') this.leads.message(204, { id: crypto.randomUUID(), text: 'Will I still see approvals?', at: ago(3), state: 'answered',
       reply: 'Yes. Permissions and decisions still appear here. Routine updates stay quiet.', tasks: [241] });
   }
+
+  /** The next thing that happens in the talk with ten returns: an agent comes back, another one, the lead answers. */
+  comeBack(step: 1 | 2 | 3): void { seedPrices(this.chat, step); }
 
   private later(ms: number, action: () => void): void {
     const timer = setTimeout(() => { this.timers.delete(timer); action(); }, ms);

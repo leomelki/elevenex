@@ -26,7 +26,6 @@ import type { ChatHistoryRequest } from "../conversation.models";
 interface Reminder {
   readonly id: string;
   readonly text: string;
-  readonly sender?: string;
 }
 interface ReadingAnchor {
   readonly element: Element;
@@ -147,7 +146,7 @@ export class ChatScrollComponent {
   /** Inline evidence grows below its control, even when the reply was pinned
    * to the end. Its layout is also independent of new-message indicators. */
   keepDisclosurePosition(anchor: HTMLElement): void {
-    const turn = anchor.closest('ex-turn');
+    const turn = anchor.closest('ex-turn, ex-agent-returns');
     if (!this.contentReady || !turn || !this.host.contains(anchor)) return;
     const view = this.viewport().nativeElement.getBoundingClientRect();
     const bounds = anchor.getBoundingClientRect();
@@ -706,11 +705,10 @@ export class ChatScrollComponent {
     const useful = candidate && viewport.height >= 240 &&
       (!next || next.getBoundingClientRect().top > probe) &&
       viewport.top - candidate.getBoundingClientRect().bottom >= distance - (retained ? 24 : 0);
-    const sender = candidate?.dataset['agentPrompt'];
-    const text = useful && sender ? 'Message from ' + sender : useful
+    const text = useful
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
-    this.setReminder(text ? { id, text, sender } : null);
+    this.setReminder(text ? { id, text } : null);
   }
   private deferScrollUpdates(): void {
     clearTimeout(this.scrollSettleTimer);

@@ -2,7 +2,7 @@ import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
 import type { LeadTarget, LeadTalk, SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { LeadReplyComponent } from '../leads/lead-reply.component';
-import { withoutContext, type WorkerRow } from '../leads/lead-view';
+import { goalMembers, withoutContext, type WorkerRow } from '../leads/lead-view';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -41,6 +41,7 @@ import {
   agentControl,
   sessionAgentTitle,
   type AgentWorkIntent,
+  type ChatGoal,
   type AgentQuestion,
   type ComposerSubmission,
   type QuestionAnswers,
@@ -223,6 +224,9 @@ export class SessionChatComponent {
     const context = this.context();
     return !context ? '' : context.startsWith('About the check') ? context : context.startsWith('About the result') ? 'About this result' : 'About this question';
   });
+  /** A lead's agents go by their tasks. What they are doing now changes often and is not in here. */
+  protected readonly goal = computed((): ChatGoal | undefined =>
+    this.destination() === 'the lead' ? { members: goalMembers(this.leadRows()) } : undefined, { equal: equalViewData });
   /** The latest words of a page that shows something else, until they are put away. */
   private readonly dismissedReply = signal('');
   protected readonly withoutContext = withoutContext;

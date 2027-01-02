@@ -116,12 +116,39 @@ Activating the preview opens the full-size viewer.
 
 `ChatExchange` accepts a structured sender, an agent list and returned reply
 receipts. `WorkStep` accepts a board, a quoted reply or a named tool action.
-`Chat` shows turn-starting agent messages (`sender.startsTurn`) in a compact
-disclosure in the prompt lane. The collapsed preview and full body share a
-stable prompt anchor and the sender's conversation is available from the
-header action.
 
-`AgentWorkReply` presents messages that arrive during an existing turn. Its
+An exchange that an agent began is an event and never looks like a message of
+the person. `AgentReturns` is one quiet line for it: the logo, who came back,
+its repository and what happened. Opening it shows the report, whether it was
+cut, and a button to the task or conversation. A message that is no return also
+shows the start of its text. Returns share the line of the first one
+while neither the person nor the agent says or does anything in between. Each
+then has its own line below it. What failed, is blocked or needs somebody is
+on the closed line, by name when it is the only one. Assignments keep
+`AgentAssignment`.
+
+`ChatRows` in `agents/agent-returns.ts` turns exchanges into these rows and
+keeps what did not change, so a streamed word renders one row. A turn in which
+nobody did anything has no row. Returns have no `data-user-message`: the
+reminder and the marks of `TurnNav` are for what people said, and a mark also
+shows how the turns after its message are doing.
+
+Give `Chat.goal` (`ChatGoal`) for the talk with a lead. Its `members` name the
+agents by session, with the task, repository, harness and what they
+reported to the plan. This changes three things:
+
+- Agents go by their task, whatever their conversation is called. **Blocked**,
+  **checks passed**, **checks failed** and **checks incomplete** come from the plan. A
+  report belongs to the first return after it. Where the plan or the loaded
+  history does not reach, the line says **returned**.
+- Agents that come back while the lead works are `WorkStep.agentReturns`, the
+  same line in the timeline. What went wrong with them also stands beside **Worked**
+  (`Turn.problems`).
+- A failed call in a turn that ended with an answer is an ordinary fact
+  (`Turn.calm`). It stays red in a turn that failed, stopped or has no answer.
+
+`AgentWorkReply` presents messages that arrive during an existing turn outside of
+a lead. Its
 `sender` is an Elevenex session or a harness subagent (`kind: 'native'`, with
 an optional inspect `target`), so both read the same way. `delivery` names how
 it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,

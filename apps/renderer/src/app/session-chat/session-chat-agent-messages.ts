@@ -15,15 +15,15 @@ export function agentMessageSteps(item: SessionChatRecord, id: string): WorkStep
   if (!sender) return [];
   const known = (session: SessionAgentReference) =>
     session.sessionId === sender.session.sessionId ? { ...session, ...sender.session } : session;
-  const updates = sender.updates;
+  const updates = sender.updates, time = Date.parse(item.timestamp), at = Number.isFinite(time) ? { at: time } : {};
   if (updates?.length)
     // The first entry keeps the record's identity for anchors and arrival motion.
     return updates.map((update, index) => step(index ? id + ':' + index : id, {
       sender: { kind: 'session', session: known(update.session) }, delivery: update.outcome,
       ...(update.assignmentId !== undefined ? { assignmentId: update.assignmentId } : {}),
-      text: update.reply ?? '', truncated: update.truncated === true,
+      text: update.reply ?? '', truncated: update.truncated === true, ...at,
     }));
-  return [step(id, { sender: { kind: 'session', session: sender.session }, delivery: 'message', text: item.text, truncated: item.truncated })];
+  return [step(id, { sender: { kind: 'session', session: sender.session }, delivery: 'message', text: item.text, truncated: item.truncated, ...at })];
 }
 
 function combineAssignmentReplies(first: AgentWorkReply, next: AgentWorkReply): AgentWorkReply | undefined {

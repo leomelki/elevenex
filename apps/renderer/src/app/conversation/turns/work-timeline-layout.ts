@@ -1,8 +1,9 @@
 import type { WorkStep } from "../conversation.models";
 import { isProse } from "./work-summary";
+import { returnProblems } from "../agents/agent-returns.models";
 
 interface SectionFact {
-  readonly kind: WorkStep["kind"] | "failure" | "event" | "agents";
+  readonly kind: WorkStep["kind"] | "failure" | "event" | "agents" | "agents-danger" | "agents-attention";
   readonly count: number;
   readonly noun: string;
   readonly icon: string;
@@ -104,7 +105,9 @@ function sectionSummary(steps: readonly WorkStep[]): readonly SectionFact[] {
     if (step.status === "failed" && !step.recovered && !step.expected)
       failures++;
   }
-  const facts: SectionFact[] = [];
+  const facts: SectionFact[] = returnProblems(steps.flatMap(step => step.agentReturns ?? [])).map(({ tone, count, words }) => ({
+    kind: tone === 'danger' ? 'agents-danger' : 'agents-attention', count, icon: 'subtask',
+    noun: (count === 1 ? 'agent ' : 'agents ') + words, danger: tone === 'danger' }));
   if (failures)
     facts.push({
       kind: "failure",

@@ -1,12 +1,13 @@
 import { NgTemplateOutlet } from '@angular/common';
-import type { SessionAgentReference } from '@elevenex/shared';
 import { AgentAssignmentComponent } from '../agents/agent-assignment.component';
-import { AgentWakeMessageComponent } from '../agents/agent-wake-message.component';
-import { AgentMarkComponent } from '../composer/agent-mark.component';
-import { agentControl, sessionAgentTitle, type AgentWorkIntent } from '../agents/agent-work.models';
+import { ChatRows, isAgentEvent } from '../agents/agent-returns';
+import { AgentReturnsComponent } from '../agents/agent-returns.component';
+import type { ChatGoal } from '../agents/agent-returns.models';
+import type { AgentWorkIntent } from '../agents/agent-work.models';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   input,
   linkedSignal,
   output,
@@ -28,10 +29,8 @@ import { TurnNavComponent } from "../turns/turn-nav.component";
 import { ChatScrollComponent } from "./chat-scroll.component";
 import { MessageComponent } from "./message.component";
 import { AttachmentsComponent } from "./attachments.component";
-import { ButtonComponent } from '../../ui';
 import { MentionComponent } from '../composer/mention.component';
 import { ElementProseComponent } from '../element/element-prose.component';
-import { MarkdownComponent } from '../markdown/markdown.component';
 
 function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
   if (exchange.status === 'live') return 'live';
@@ -39,8 +38,15 @@ function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
   return exchange.files?.length ? 'changes' : undefined;
 }
 
-function navigationLabel(exchange: ChatExchange): string {
-  return exchange.sender?.startsTurn ? 'Message from ' + sessionAgentTitle(exchange.sender.session) : exchange.prompt;
+/** What people said. The turns that agents began belong to the message before them, which shows how they are doing. */
+function navigationItems(exchanges: readonly ChatExchange[]): TurnNavigationItem[] {
+  const items: TurnNavigationItem[] = [];
+  for (const exchange of exchanges) {
+    const state = navigationState(exchange), last = items.at(-1);
+    if (!last || !isAgentEvent(exchange)) items.push({ id: exchange.id, label: exchange.prompt, state });
+    else items[items.length - 1] = { ...last, state: state ?? (last.state === 'changes' ? last.state : undefined) };
+  }
+  return items;
 }
 
 @Component({
@@ -48,15 +54,12 @@ function navigationLabel(exchange: ChatExchange): string {
   imports: [
     NgTemplateOutlet,
     AgentAssignmentComponent,
-    AgentWakeMessageComponent,
-    AgentMarkComponent,
-    ButtonComponent,
+    AgentReturnsComponent,
     AttachmentsComponent,
     TurnComponent,
     TurnNavComponent,
     ChatScrollComponent,
     MessageComponent,
-    MarkdownComponent,
     MentionComponent,
     ElementProseComponent,
   ],
@@ -89,11 +92,14 @@ export class ChatComponent {
   readonly copiedCode = input<string | null>(null);
   readonly toolContentRequested = output<ToolContentRequest>();
   readonly agentRequested = output<AgentWorkIntent>();
+  /** Given, this is the talk of a person with a lead. */
+  readonly goal = input<ChatGoal>();
+  private readonly projection = new ChatRows();
+  protected readonly rows = computed(() => this.projection.project(this.exchanges(), this.goal(), this.historyBefore(), this.historyAfter()));
   protected requestTurnAgent(turnId: string, intent: AgentWorkIntent): void {
     this.agentRequested.emit({ ...intent, turnId });
   }
   readonly agentNavigationDisabled = input(false);
-  protected readonly agentTitle = sessionAgentTitle;
   readonly resolve = input<MarkdownAssetResolver>();
   readonly inspectTool = input<ToolDetailsProvider>();
   readonly toolImages = input<ToolImageProvider>();
@@ -116,23 +122,16 @@ export class ChatComponent {
   readonly navigation = linkedSignal<readonly ChatExchange[], readonly TurnNavigationItem[]>({
     source: this.exchanges,
     computation: (exchanges, previous) => {
+      const items = navigationItems(exchanges), old = previous?.value;
       // Answer chunks update the exchange without changing any CDK marker.
-      if (previous && exchanges.length === previous.value.length && exchanges.every((exchange, index) => {
-        if (exchange === previous.source[index]) return true;
-        const marker = previous.value[index]!;
-        return marker.id === exchange.id && marker.label === navigationLabel(exchange) && marker.state === navigationState(exchange);
-      })) return previous.value;
-      return exchanges.map(exchange => ({ id: exchange.id, label: navigationLabel(exchange), state: navigationState(exchange) }));
+      return old?.length === items.length && items.every((item, index) =>
+        item.id === old[index]!.id && item.label === old[index]!.label && item.state === old[index]!.state) ? old : items;
     },
   }).asReadonly();
   focusLastMessage(): void {
     const id = this.exchanges().at(-1)?.id;
     if (id) this.scroll()?.scrollToMessage(id);
   }
-  protected openSender(session: SessionAgentReference, event: Event): void {
-    this.agentRequested.emit({ target: { kind: 'session', session }, action: 'return', origin: agentControl(event) });
-  }
-
   focusAgent(sessionId: number, itemId?: string): boolean {
     const scroll = this.scroll();
     if (!scroll) return false;
@@ -153,7 +152,11 @@ export class ChatComponent {
       }
     }
     const links = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-agent-session="' + sessionId + '"]'));
-    const target = links.filter(link => !link.disabled && visible(link)).at(-1);
+    // A folded return has no link of its own. Its line stands for it.
+    const line = this.rows().filter(row => row.returns?.some(back => itemId === back.message ||
+      back.target.kind === 'session' && back.target.session.sessionId === sessionId)).at(-1);
+    const target = links.filter(link => !link.disabled && visible(link)).at(-1) ??
+      (line && root.querySelector<HTMLElement>('[data-chat-row="' + CSS.escape(line.exchange.id) + '"]'));
     if (!target) return false;
     scroll.revealAgentAnchor(target);
     return true;

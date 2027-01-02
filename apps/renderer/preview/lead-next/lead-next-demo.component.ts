@@ -5,9 +5,10 @@ import { IslandNameComponent, TitleBarComponent, TitleIslandComponent, type Mach
 import { MachineWorkspaceComponent } from '../../src/app/machines/application/machine-workspace.component';
 import { ButtonComponent, IconComponent, SegmentedComponent } from '../../src/app/ui';
 import { COLOR, LeadNextFixture, SAVES, type Scene } from './lead-next-fixture';
+import { PRICES } from './lead-talk';
 
 const SCENES = [{ id: 'desk', label: 'Desk' }, { id: 'planning', label: 'New goal' }, { id: 'building', label: 'Building' }, { id: 'question', label: 'Question' }, { id: 'checking', label: 'Checking' }, { id: 'failed', label: 'A check failed' }, { id: 'ready', label: 'Ready' }, { id: 'done', label: 'Accepted' },
-  { id: 'long', label: '64 tasks' }, { id: 'empty', label: 'No goals' }];
+  { id: 'returns', label: 'Ten returns' }, { id: 'long', label: '64 tasks' }, { id: 'empty', label: 'No goals' }];
 
 /** Drive the production workspace with the isolated goal fixture. */
 @Component({
@@ -62,7 +63,7 @@ export class LeadNextDemoComponent {
       untracked(() => {
         this.wish.set(null);
         if (wish === 'desk' || wish === 'empty') { leads.showDesk(null); return; }
-        const task = wish === 'question' ? SAVES : COLOR;
+        const task = wish === 'question' ? SAVES : wish === 'returns' ? PRICES : COLOR;
         void leads.open({ task, session: task * 10 });
       });
     });

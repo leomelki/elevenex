@@ -9,6 +9,7 @@
   [inspectTool]="store.tools.provider()"
   [toolImages]="media.toolImages()"
   [exchanges]="exchanges()"
+  [goal]="goal()"
   [agentNavigationDisabled]="agentNavigationDisabled()"
   (agentRequested)="agentIntent($event)"
   [promptEditing]="!archived() && !workspaceUnavailable()"

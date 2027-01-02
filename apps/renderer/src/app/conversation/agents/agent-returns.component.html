@@ -1,0 +1,41 @@
+<ex-agent-return-line [line]="line()" [open]="open()" [controls]="bodyId" [session]="session()" (toggled)="toggle($event)" />
+<ex-fold [id]="bodyId" [open]="open()">
+  @if (open() || read().size) {
+    <ul class="returns" [class.several]="!single()">
+      @for (row of rows(); track row.item.id) {
+        @let item = row.item;
+        <li>
+          @if (!single()) {
+            <ex-agent-return-line [line]="row.line" [open]="shown().has(item.id)" [controls]="bodyId + '-' + $index" [session]="sessionOf(item)" (toggled)="toggleReport(item, $event)" />
+          }
+          <ex-fold [id]="bodyId + '-' + $index" [open]="single() || shown().has(item.id)">
+            @if (read().has(item.id)) {
+              <div class="report">
+                @if (item.text.trim()) {
+                  <ex-markdown [source]="item.text" [resolve]="resolve()" [active]="open() && shown().has(item.id)" [copiedCode]="copiedCode()" (openLink)="openLink.emit($event)"
+                    (openFile)="openFile.emit($event)" (openPage)="openPage.emit($event)" (copyCode)="copyCode.emit($event)" />
+                } @else if (!item.attachments && !item.mentions) {
+                  <p>{{ item.outcome === 'decision' ? 'It asks something in its conversation.' : 'It left no report.' }}</p>
+                }
+                @if (item.mentions; as mentions) {
+                  <div class="mentions" role="list" aria-label="Mentioned sessions">
+                    @for (mention of mentions; track mention.kind + ':' + mention.id) { <ex-mention role="listitem" [mention]="mention" /> }
+                  </div>
+                }
+                @if (item.attachments; as files) { <ex-attachments [files]="files" [mentionedText]="item.text" [resolve]="resolve()" (copyPath)="copyCode.emit($event)" /> }
+                <footer>
+                  <button exButton variant="secondary" size="sm" type="button" [disabled]="controlsDisabled()" (click)="visit(item, $event)">
+                    {{ item.outcome === 'decision' ? 'Open to answer' : item.task ? 'Open task' : 'Open conversation' }}<span class="visually-hidden">: {{ item.name }}</span><ex-icon name="forward" [size]="12" />
+                  </button>
+                  @if (item.time) { <time>{{ item.time }}</time> }
+                  @if (item.truncated) { <span>Cut short. All of it is in {{ item.task ? 'the task' : 'its conversation' }}.</span> }
+                  @if (row.long) { <button exButton variant="ghost" size="sm" type="button" class="less" (click)="close(item, $index)">Show less</button> }
+                </footer>
+              </div>
+            }
+          </ex-fold>
+        </li>
+      }
+    </ul>
+  }
+</ex-fold>

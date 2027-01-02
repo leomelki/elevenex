@@ -36,10 +36,11 @@
                 <span
                   class="work-item fact"
                   [class.failure]="fact.tone === 'danger'"
+                  [class.notice]="fact.tone === 'attention'"
                   [class.ok]="fact.tone === 'ok'"
                   [style.--fact-index]="i"
                 >
-                  <ex-icon [name]="fact.icon" [size]="12" />
+                  @if (fact.icon === 'attention') { <ex-status-glyph status="attention" [size]="12" /> } @else { <ex-icon [name]="fact.icon" [size]="12" /> }
                   {{ fact.label }}
                   @if (fact.diff; as diff) {
                     <span class="diff">

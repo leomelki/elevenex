@@ -307,9 +307,17 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
   const parent = state?.delegation?.parent;
   const known = (id: number) => runtime.sessions.get(id)?.session ?? runtime.references.get(id) ??
     (parent?.sessionId === id ? parent : undefined);
-  const knownSender = sender && known(sender.session.sessionId);
-  const upgradedSender = sender && !sender.session.title && knownSender?.title
-    ? { ...sender, session: { ...sender.session, ...knownSender } } : sender;
+  // An update names a session and leaves out which agent it is and where it works.
+  const complete = (session: SessionAgentReference) => {
+    const found = session.title && session.selection && session.taskId !== undefined ? undefined : known(session.sessionId);
+    return found ? { sessionId: session.sessionId, taskId: session.taskId ?? found.taskId, title: session.title || found.title, selection: session.selection ?? found.selection } : session;
+  };
+  const session = sender && complete(sender.session), updates = sender?.updates?.map(update => {
+    const from = complete(update.session);
+    return from === update.session ? update : { ...update, session: from };
+  });
+  const upgradedSender = sender && session && (session !== sender.session || updates?.some((update, index) => update !== sender.updates![index]))
+    ? { ...sender, session, ...(updates ? { updates } : {}) } : sender;
   const delivered = deliveredSteps(source.steps, known);
   const exchange = delivered === source.steps ? source : { ...source, steps: delivered };
   // A harness agent launched in an earlier turn still names its later messages.

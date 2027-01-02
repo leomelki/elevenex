@@ -61,15 +61,21 @@ retained parent window.
 
 A person's prompt or an agent assignment starts a turn. A session message
 or delegation update starts a turn when the provider dispatches it as a new
-run (`sender.startsTurn`). The disclosure in the prompt lane shows the
-sender and a preview. Expand it to read the message and open the sender's
-conversation. Live steering and older messages without a recorded boundary
+run (`sender.startsTurn`). It is one quiet line that opens to the report, see
+[Agents in the timeline](../conversation/README.md#agents-in-the-timeline).
+Live steering and older messages without a recorded boundary
 stay in the current turn.
+
+An update names a session, and neither its task nor its agent. The chat of a lead
+(`destination` is the lead) gets both from `leadRows`, so **Open task** finds
+a task outside of the lead's own. Elsewhere they come from the sessions and launches
+this conversation knows.
 The renderer uses `startsChatTurn` in `session-chat-turn-boundary.ts`.
 The engine determines turn boundaries in
 [`chat/src/project/sender.rs`](../../../../engine/crates/chat/src/project/sender.rs).
 
-A same-turn message is a quoted event in the timeline. It reads **X sent a message**, **X
+In the chat of a lead a same-turn message is the same quiet line, in its work.
+Elsewhere it is a quoted event in the timeline. It reads **X sent a message**, **X
 finished**, **X failed** or **X needs you** for each child in a delegation update, with the
 reply in place and an action to open that session. When a wait receipt and an automatic
 completion report the same assignment in a turn, the timeline keeps one row at the first
